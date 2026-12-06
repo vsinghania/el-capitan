@@ -12,19 +12,19 @@ import (
 // NewPostgresService constructs a job service using the caller's database pool.
 func NewPostgresService(
 	database *platformpostgres.Database,
-	inputs job.ITaskInputValidator,
+	inputValidator job.ITaskInputValidator,
 	broker job.IBrokerAvailability,
 	observer job.IJobAcceptanceObserver,
 	options job.Options,
 ) (job.IService, error) {
 	repository := postgres.NewRepository(database.ORM())
 	return job.NewService(job.Dependencies{
-		Submissions:        repository,
-		Jobs:               repository,
-		InputValidator:     inputs,
-		Broker:             broker,
-		AcceptanceObserver: observer,
-		Canonicalize:       jsondocument.Canonicalize,
-		NewID:              identity.NewID,
+		SubmissionRepository: repository,
+		InspectionRepository: repository,
+		InputValidator:       inputValidator,
+		Broker:               broker,
+		AcceptanceObserver:   observer,
+		CanonicalizeInput:    jsondocument.Canonicalize,
+		NewDurableID:         identity.NewID,
 	}, options)
 }

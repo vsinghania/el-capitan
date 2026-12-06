@@ -9,7 +9,7 @@ import (
 
 // IAttemptHistory is the job controller's read-only execution dependency.
 type IAttemptHistory interface {
-	ListAttempts(context.Context, string) ([]execution.Attempt, error)
+	ListJobAttempts(ctx context.Context, jobID string) ([]execution.Attempt, error)
 }
 
 type attemptsResponse struct {
@@ -29,13 +29,13 @@ type attemptResponse struct {
 }
 
 func toAttemptsResponse(attempts []execution.Attempt) attemptsResponse {
-	response := attemptsResponse{Attempts: make([]attemptResponse, 0, len(attempts))}
+	attemptHistory := attemptsResponse{Attempts: make([]attemptResponse, 0, len(attempts))}
 	for _, attempt := range attempts {
-		response.Attempts = append(response.Attempts, attemptResponse{
+		attemptHistory.Attempts = append(attemptHistory.Attempts, attemptResponse{
 			ID: attempt.ID, Number: attempt.Number, WorkerID: attempt.WorkerID,
 			FencingToken: attempt.FencingToken, Status: attempt.Status, StartedAt: attempt.StartedAt,
 			DeadlineAt: attempt.DeadlineAt, FinishedAt: attempt.FinishedAt, ErrorCode: attempt.ErrorCode,
 		})
 	}
-	return response
+	return attemptHistory
 }

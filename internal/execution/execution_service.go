@@ -12,74 +12,78 @@ import (
 )
 
 type Service struct {
-	repository IExecutionRepository
-	results    IResultValidator
-	newID      func() string
+	executionRepository IExecutionRepository
+	resultValidator     IResultValidator
+	newAttemptID        func() string
 }
 
-func NewService(repository IExecutionRepository, results IResultValidator, newID func() string) (*Service, error) {
-	if repository == nil || results == nil || newID == nil {
+func NewService(executionRepository IExecutionRepository, resultValidator IResultValidator, newAttemptID func() string) (*Service, error) {
+	if executionRepository == nil || resultValidator == nil || newAttemptID == nil {
 		return nil, errors.New("execution requires a repository, result validator and ID generator")
 	}
-	return &Service{repository: repository, results: results, newID: newID}, nil
+	return &Service{
+		executionRepository: executionRepository,
+		resultValidator:     resultValidator,
+		newAttemptID:        newAttemptID,
+	}, nil
 }
 
-func (service *Service) Register(ctx context.Context, request Registration) error {
-	if !identity.ValidDurableIdentifier(request.WorkerID) || len(request.Types) == 0 || len(request.Types) > MaxTypes {
+func (executionService *Service) RegisterWorker(ctx context.Context, registration Registration) error {
+	if !identity.ValidDurableIdentifier(registration.WorkerID) || len(registration.SupportedTaskTypes) == 0 || len(registration.SupportedTaskTypes) > MaxWorkerTaskTypes {
 		return ErrInvalidRequest
 	}
-	seen := make(map[string]struct{}, len(request.Types))
-	for _, taskType := range request.Types {
-		if _, exists := seen[taskType]; exists || task.ValidateType(taskType) != nil {
+	declaredTaskTypes := make(map[string]struct{}, len(registration.SupportedTaskTypes))
+	for _, taskType := range registration.SupportedTaskTypes {
+		if _, alreadyDeclared := declaredTaskTypes[taskType]; alreadyDeclared || task.ValidateType(taskType) != nil {
 			return ErrInvalidRequest
 		}
-		seen[taskType] = struct{}{}
+		declaredTaskTypes[taskType] = struct{}{}
 	}
-	count, err := service.repository.RegisteredTypes(ctx, request.Types)
+	registeredTaskTypeCount, err := executionService.executionRepository.CountRegisteredTaskTypes(ctx, registration.SupportedTaskTypes)
 	if err != nil {
 		return fmt.Errorf("check worker task types: %w", err)
 	}
-	if count != len(request.Types) {
+	if registeredTaskTypeCount != len(registration.SupportedTaskTypes) {
 		return ErrInvalidRequest
 	}
 	return nil
 }
 
-func (service *Service) Claim(ctx context.Context, request Claim) (*Assignment, error) {
-	if !validIdentifiers(request.WorkerID, request.RequestID, request.DispatchID, request.TaskID) ||
-		task.ValidateType(request.Type) != nil {
+func (executionService *Service) ClaimDispatch(ctx context.Context, claimRequest Claim) (*Assignment, error) {
+	if !validDurableIdentifiers(claimRequest.WorkerID, claimRequest.RequestID, claimRequest.DispatchID, claimRequest.TaskID) ||
+		task.ValidateType(claimRequest.TaskType) != nil {
 		return nil, ErrInvalidRequest
 	}
-	attemptID := service.newID()
+	attemptID := executionService.newAttemptID()
 	if !identity.ValidDurableIdentifier(attemptID) {
 		return nil, errors.New("attempt ID generator returned an invalid identifier")
 	}
-	return service.repository.Claim(ctx, request, attemptID)
+	return executionService.executionRepository.ClaimDispatch(ctx, claimRequest, attemptID)
 }
 
-func (service *Service) Complete(ctx context.Context, request Completion) error {
-	if !validIdentifiers(request.WorkerID, request.TaskID, request.AttemptID) || request.FencingToken < 1 {
+func (executionService *Service) CompleteAttempt(ctx context.Context, completion Completion) error {
+	if !validDurableIdentifiers(completion.WorkerID, completion.TaskID, completion.AttemptID) || completion.FencingToken < 1 {
 		return ErrInvalidRequest
 	}
-	switch request.ErrorCode {
+	switch completion.ErrorCode {
 	case "":
-		if len(request.Result) == 0 || len(request.Result) > MaxResult {
+		if len(completion.Result) == 0 || len(completion.Result) > MaxResultBytes {
 			return ErrInvalidResult
 		}
-		schema, err := service.repository.OutputSchema(ctx, request.TaskID)
+		outputSchema, err := executionService.executionRepository.GetTaskOutputSchema(ctx, completion.TaskID)
 		if err != nil {
 			return err
 		}
-		result, err := service.results.ValidateResult(ctx, schema, request.Result)
+		canonicalResult, err := executionService.resultValidator.ValidateResult(ctx, outputSchema, completion.Result)
 		if err != nil {
 			return err
 		}
-		if len(result) > MaxResult {
+		if len(canonicalResult) > MaxResultBytes {
 			return ErrInvalidResult
 		}
-		request.Result = result
+		completion.Result = canonicalResult
 	case HandlerFailed:
-		if len(request.Result) != 0 {
+		if len(completion.Result) != 0 {
 			return ErrInvalidRequest
 		}
 	default:
@@ -87,20 +91,20 @@ func (service *Service) Complete(ctx context.Context, request Completion) error 
 	}
 
 	// The failure code cannot occur as an unquoted JSON value.
-	fingerprint := sha256.Sum256(append([]byte(request.ErrorCode), request.Result...))
-	return service.repository.Resolve(ctx, request, hex.EncodeToString(fingerprint[:]))
+	completionFingerprint := sha256.Sum256(append([]byte(completion.ErrorCode), completion.Result...))
+	return executionService.executionRepository.FinalizeAttempt(ctx, completion, hex.EncodeToString(completionFingerprint[:]))
 }
 
-func (service *Service) ListAttempts(ctx context.Context, jobID string) ([]Attempt, error) {
+func (executionService *Service) ListJobAttempts(ctx context.Context, jobID string) ([]Attempt, error) {
 	if !identity.ValidDurableIdentifier(jobID) {
 		return nil, ErrInvalidRequest
 	}
-	return service.repository.ListAttempts(ctx, jobID)
+	return executionService.executionRepository.ListJobAttempts(ctx, jobID)
 }
 
-func validIdentifiers(values ...string) bool {
-	for _, value := range values {
-		if !identity.ValidDurableIdentifier(value) {
+func validDurableIdentifiers(identifiers ...string) bool {
+	for _, identifier := range identifiers {
+		if !identity.ValidDurableIdentifier(identifier) {
 			return false
 		}
 	}

@@ -10,31 +10,31 @@ import (
 const reservationDuration = 30 * time.Second
 
 type Service struct {
-	repository IPublicationRepository
-	newID      func() string
+	publicationRepository IPublicationRepository
+	newReservationID      func() string
 }
 
-func NewService(repository IPublicationRepository, newID func() string) (*Service, error) {
-	if repository == nil || newID == nil {
+func NewService(publicationRepository IPublicationRepository, newReservationID func() string) (*Service, error) {
+	if publicationRepository == nil || newReservationID == nil {
 		return nil, errors.New("dispatch requires a repository and reservation ID generator")
 	}
-	return &Service{repository: repository, newID: newID}, nil
+	return &Service{publicationRepository: publicationRepository, newReservationID: newReservationID}, nil
 }
 
-func (service *Service) Types(ctx context.Context) ([]string, error) {
-	return service.repository.Types(ctx)
+func (dispatchService *Service) ListRegisteredTaskTypes(ctx context.Context) ([]string, error) {
+	return dispatchService.publicationRepository.ListRegisteredTaskTypes(ctx)
 }
 
-func (service *Service) Reserve(ctx context.Context) (*Publication, error) {
-	publication, err := service.repository.Reserve(ctx, service.newID(), reservationDuration)
+func (dispatchService *Service) ReserveNextPublication(ctx context.Context) (*Publication, error) {
+	publication, err := dispatchService.publicationRepository.ReserveNextPublication(ctx, dispatchService.newReservationID(), reservationDuration)
 	if err != nil {
 		return nil, fmt.Errorf("reserve dispatch: %w", err)
 	}
 	return publication, nil
 }
 
-func (service *Service) Confirm(ctx context.Context, publication Publication) error {
-	if err := service.repository.Confirm(ctx, publication); err != nil {
+func (dispatchService *Service) MarkPublished(ctx context.Context, publication Publication) error {
+	if err := dispatchService.publicationRepository.MarkPublished(ctx, publication); err != nil {
 		return fmt.Errorf("record dispatch confirmation: %w", err)
 	}
 	return nil

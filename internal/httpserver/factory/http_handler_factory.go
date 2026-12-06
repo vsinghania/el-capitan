@@ -13,12 +13,12 @@ import (
 
 // JobHandlerDependencies supplies the dependencies used by the job controller.
 type JobHandlerDependencies struct {
-	Service  job.IService
-	Attempts jobs.IAttemptHistory
+	JobService     job.IService
+	AttemptHistory jobs.IAttemptHistory
 }
 
 type WorkerHandlerDependencies struct {
-	Service execution.IService
+	ExecutionService execution.IService
 }
 
 // HandlerFactory assembles feature controllers and the shared HTTP router.
@@ -31,17 +31,17 @@ type HandlerFactory struct {
 
 // Build creates the root handler for the caller's HTTP server.
 func (factory HandlerFactory) Build() (http.Handler, error) {
-	jobRoutes, err := jobs.NewHandler(factory.Jobs.Service, factory.Jobs.Attempts)
+	jobHandler, err := jobs.NewHandler(factory.Jobs.JobService, factory.Jobs.AttemptHistory)
 	if err != nil {
 		return nil, err
 	}
-	routes := []httpserver.IRoutes{jobRoutes}
-	if factory.Workers.Service != nil {
-		workerRoutes, err := workers.NewHandler(factory.Workers.Service)
+	routes := []httpserver.IRoutes{jobHandler}
+	if factory.Workers.ExecutionService != nil {
+		workerHandler, err := workers.NewHandler(factory.Workers.ExecutionService)
 		if err != nil {
 			return nil, err
 		}
-		routes = append(routes, workerRoutes)
+		routes = append(routes, workerHandler)
 	}
 	return httpserver.NewHandler(factory.Readiness, factory.Options, routes...)
 }

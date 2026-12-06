@@ -3,24 +3,24 @@ package execution
 import "context"
 
 type IService interface {
-	Register(context.Context, Registration) error
-	Claim(context.Context, Claim) (*Assignment, error)
-	Complete(context.Context, Completion) error
-	ListAttempts(context.Context, string) ([]Attempt, error)
+	RegisterWorker(ctx context.Context, registration Registration) error
+	ClaimDispatch(ctx context.Context, claimRequest Claim) (*Assignment, error)
+	CompleteAttempt(ctx context.Context, completion Completion) error
+	ListJobAttempts(ctx context.Context, jobID string) ([]Attempt, error)
 }
 
 // IExecutionRepository serializes ownership changes on the named task.
-// A nil assignment denotes an obsolete dispatch. Claim and Resolve replay
+// A nil assignment denotes an obsolete dispatch. ClaimDispatch and FinalizeAttempt replay
 // committed requests and check deadlines using the authoritative store's clock.
 type IExecutionRepository interface {
-	RegisteredTypes(context.Context, []string) (int, error)
-	Claim(context.Context, Claim, string) (*Assignment, error)
-	OutputSchema(context.Context, string) ([]byte, error)
-	Resolve(context.Context, Completion, string) error
-	ListAttempts(context.Context, string) ([]Attempt, error)
+	CountRegisteredTaskTypes(ctx context.Context, taskTypes []string) (int, error)
+	ClaimDispatch(ctx context.Context, claimRequest Claim, attemptID string) (*Assignment, error)
+	GetTaskOutputSchema(ctx context.Context, taskID string) ([]byte, error)
+	FinalizeAttempt(ctx context.Context, completion Completion, completionFingerprint string) error
+	ListJobAttempts(ctx context.Context, jobID string) ([]Attempt, error)
 }
 
 // IResultValidator validates and canonicalizes a JSON result with the stored schema.
 type IResultValidator interface {
-	ValidateResult(context.Context, []byte, []byte) ([]byte, error)
+	ValidateResult(ctx context.Context, outputSchemaJSON, resultJSON []byte) ([]byte, error)
 }

@@ -16,17 +16,17 @@ func NewRepository(database *gorm.DB) dispatch.IPublicationRepository {
 	return &repository{database: database}
 }
 
-func (repository *repository) Types(ctx context.Context) ([]string, error) {
-	var types []string
-	err := repository.database.WithContext(ctx).Table("task_definitions").Order("type").Pluck("type", &types).Error
-	return types, err
+func (repository *repository) ListRegisteredTaskTypes(ctx context.Context) ([]string, error) {
+	var taskTypes []string
+	err := repository.database.WithContext(ctx).Table("task_definitions").Order("type").Pluck("type", &taskTypes).Error
+	return taskTypes, err
 }
 
-func (repository *repository) Reserve(ctx context.Context, reservationID string, duration time.Duration) (*dispatch.Publication, error) {
+func (repository *repository) ReserveNextPublication(ctx context.Context, reservationID string, reservationDuration time.Duration) (*dispatch.Publication, error) {
 	var publication dispatch.Publication
 	// SKIP LOCKED lets service instances select distinct unpublished rows.
 	// The statement commits before the publisher starts network I/O.
-	reservation := repository.database.WithContext(ctx).Raw(`
+	reservationQuery := repository.database.WithContext(ctx).Raw(`
 		WITH next_dispatch AS (
 			SELECT id
 			FROM outbox
@@ -41,18 +41,18 @@ func (repository *repository) Reserve(ctx context.Context, reservationID string,
 		    reserved_until = clock_timestamp() + (? * interval '1 millisecond')
 		FROM next_dispatch
 		WHERE pending.id = next_dispatch.id
-		RETURNING pending.id, pending.task_id, pending.task_type AS type, pending.reservation_id
-	`, reservationID, duration.Milliseconds()).Scan(&publication)
-	if reservation.Error != nil || reservation.RowsAffected == 0 {
-		return nil, reservation.Error
+		RETURNING pending.id AS dispatch_id, pending.task_id, pending.task_type, pending.reservation_id
+	`, reservationID, reservationDuration.Milliseconds()).Scan(&publication)
+	if reservationQuery.Error != nil || reservationQuery.RowsAffected == 0 {
+		return nil, reservationQuery.Error
 	}
 	return &publication, nil
 }
 
-func (repository *repository) Confirm(ctx context.Context, publication dispatch.Publication) error {
+func (repository *repository) MarkPublished(ctx context.Context, publication dispatch.Publication) error {
 	return repository.database.WithContext(ctx).Exec(`
 		UPDATE outbox
 		SET published_at = clock_timestamp(), reservation_id = NULL, reserved_until = NULL
 		WHERE id = ? AND reservation_id = ? AND published_at IS NULL
-	`, publication.ID, publication.ReservationID).Error
+	`, publication.DispatchID, publication.ReservationID).Error
 }

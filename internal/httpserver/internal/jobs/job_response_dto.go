@@ -28,24 +28,24 @@ type jobResponse struct {
 	UpdatedAt     time.Time       `json:"updated_at"`
 }
 
-func toJobResponse(accepted job.Job) jobResponse {
+func toJobResponse(jobSnapshot job.Job) jobResponse {
 	return jobResponse{
-		ID:           accepted.ID,
-		TaskID:       accepted.TaskID,
-		Type:         accepted.Type,
-		Status:       accepted.Status,
-		AttemptCount: accepted.AttemptCount,
-		Result:       json.RawMessage(accepted.Result),
-		ErrorCode:    accepted.ErrorCode,
+		ID:           jobSnapshot.ID,
+		TaskID:       jobSnapshot.TaskID,
+		Type:         jobSnapshot.Type,
+		Status:       jobSnapshot.Status,
+		AttemptCount: jobSnapshot.AttemptCount,
+		Result:       json.RawMessage(jobSnapshot.Result),
+		ErrorCode:    jobSnapshot.ErrorCode,
 		Policy: policyResponse{
-			MaxAttempts:      accepted.Policy.MaxAttempts,
-			AttemptTimeoutMS: accepted.Policy.AttemptTimeout.Milliseconds(),
-			RetryBaseMS:      accepted.Policy.RetryBase.Milliseconds(),
-			RetryCapMS:       accepted.Policy.RetryCap.Milliseconds(),
+			MaxAttempts:      jobSnapshot.Policy.MaxAttempts,
+			AttemptTimeoutMS: jobSnapshot.Policy.AttemptTimeout.Milliseconds(),
+			RetryBaseMS:      jobSnapshot.Policy.RetryBase.Milliseconds(),
+			RetryCapMS:       jobSnapshot.Policy.RetryCap.Milliseconds(),
 		},
-		CorrelationID: accepted.CorrelationID,
-		CreatedAt:     accepted.CreatedAt,
-		UpdatedAt:     accepted.UpdatedAt,
+		CorrelationID: jobSnapshot.CorrelationID,
+		CreatedAt:     jobSnapshot.CreatedAt,
+		UpdatedAt:     jobSnapshot.UpdatedAt,
 	}
 }
 

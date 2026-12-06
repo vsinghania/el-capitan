@@ -65,21 +65,21 @@ func (options WorkerOptions) validate() (WorkerOptions, []string, error) {
 	if options.Concurrency < 1 || options.Concurrency > 64 {
 		return options, nil, errors.New("worker concurrency must be between 1 and 64")
 	}
-	if len(options.Handlers) == 0 || len(options.Handlers) > workerwire.MaxTypes {
+	if len(options.Handlers) == 0 || len(options.Handlers) > workerwire.MaxWorkerTaskTypes {
 		return options, nil, errors.New("worker requires between 1 and 32 task handlers")
 	}
 
-	types := make([]string, 0, len(options.Handlers))
-	handlers := make(map[string]Handler, len(options.Handlers))
+	supportedTaskTypes := make([]string, 0, len(options.Handlers))
+	handlersByTaskType := make(map[string]Handler, len(options.Handlers))
 	for taskType, handler := range options.Handlers {
 		if task.ValidateType(taskType) != nil || handler == nil {
 			return options, nil, errors.New("worker requires a non-nil handler per valid versioned task type")
 		}
-		types = append(types, taskType)
-		handlers[taskType] = handler
+		supportedTaskTypes = append(supportedTaskTypes, taskType)
+		handlersByTaskType[taskType] = handler
 	}
-	sort.Strings(types)
-	options.Handlers = handlers
+	sort.Strings(supportedTaskTypes)
+	options.Handlers = handlersByTaskType
 	options.ServiceURL = strings.TrimRight(options.ServiceURL, "/")
-	return options, types, nil
+	return options, supportedTaskTypes, nil
 }

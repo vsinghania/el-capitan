@@ -6,16 +6,16 @@ import (
 )
 
 type IService interface {
-	Types(context.Context) ([]string, error)
-	Reserve(context.Context) (*Publication, error)
-	Confirm(context.Context, Publication) error
+	ListRegisteredTaskTypes(ctx context.Context) ([]string, error)
+	ReserveNextPublication(ctx context.Context) (*Publication, error)
+	MarkPublished(ctx context.Context, publication Publication) error
 }
 
 // IPublicationRepository atomically reserves one oldest pending dispatch. An
-// expired reservation is available to another publisher. Confirm is fenced by
+// expired reservation is available to another publisher. MarkPublished is fenced by
 // reservation ID and leaves a newer reservation untouched.
 type IPublicationRepository interface {
-	Types(context.Context) ([]string, error)
-	Reserve(context.Context, string, time.Duration) (*Publication, error)
-	Confirm(context.Context, Publication) error
+	ListRegisteredTaskTypes(ctx context.Context) ([]string, error)
+	ReserveNextPublication(ctx context.Context, reservationID string, reservationDuration time.Duration) (*Publication, error)
+	MarkPublished(ctx context.Context, publication Publication) error
 }

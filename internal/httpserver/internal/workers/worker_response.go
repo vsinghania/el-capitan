@@ -10,7 +10,7 @@ import (
 	"github.com/vsinghania/workflow-engine/internal/execution"
 )
 
-func writeOutcome(writer http.ResponseWriter, request *http.Request, err error) {
+func writeWorkerOutcome(writer http.ResponseWriter, request *http.Request, err error) {
 	switch {
 	case err == nil:
 		writer.WriteHeader(http.StatusNoContent)

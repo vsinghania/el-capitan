@@ -16,12 +16,12 @@ type Connection struct {
 
 // Open owns the socket through AMQP negotiation. Close interrupts a blocked
 // channel operation and causes the broker to requeue unacknowledged deliveries.
-func Open(ctx context.Context, url string) (*Connection, error) {
+func Open(ctx context.Context, brokerURL string) (*Connection, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	var socket net.Conn
-	var stopHandshake func() bool
-	connection, err := amqp.DialConfig(url, amqp.Config{
+	var stopClosingSocketOnCancellation func() bool
+	amqpConnection, err := amqp.DialConfig(brokerURL, amqp.Config{
 		Heartbeat: 2 * time.Second,
 		Dial: func(network, address string) (net.Conn, error) {
 			var err error
@@ -29,12 +29,12 @@ func Open(ctx context.Context, url string) (*Connection, error) {
 			if err != nil {
 				return nil, err
 			}
-			stopHandshake = context.AfterFunc(ctx, func() { _ = socket.Close() })
+			stopClosingSocketOnCancellation = context.AfterFunc(ctx, func() { _ = socket.Close() })
 			return socket, nil
 		},
 	})
-	if stopHandshake != nil {
-		stopHandshake()
+	if stopClosingSocketOnCancellation != nil {
+		stopClosingSocketOnCancellation()
 	}
 	if err != nil {
 		if socket != nil {
@@ -51,7 +51,7 @@ func Open(ctx context.Context, url string) (*Connection, error) {
 		_ = socket.Close()
 		return nil, err
 	}
-	return &Connection{AMQP: connection, socket: socket}, nil
+	return &Connection{AMQP: amqpConnection, socket: socket}, nil
 }
 
 func (connection *Connection) Close() {

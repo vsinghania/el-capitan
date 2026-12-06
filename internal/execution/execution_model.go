@@ -7,9 +7,9 @@ import (
 )
 
 const (
-	MaxTypes      = 32
-	MaxResult     = 64 * 1024
-	HandlerFailed = "handler_failed"
+	MaxWorkerTaskTypes = 32
+	MaxResultBytes     = 64 * 1024
+	HandlerFailed      = "handler_failed"
 )
 
 var (
@@ -20,8 +20,8 @@ var (
 )
 
 type Registration struct {
-	WorkerID string
-	Types    []string
+	WorkerID           string
+	SupportedTaskTypes []string
 }
 
 type Claim struct {
@@ -29,14 +29,14 @@ type Claim struct {
 	RequestID  string
 	DispatchID string
 	TaskID     string
-	Type       string
+	TaskType   string
 }
 
 type Assignment struct {
 	JobID         string
 	TaskID        string
 	AttemptID     string
-	Type          string
+	TaskType      string
 	Input         []byte
 	CorrelationID string
 	FencingToken  int64

@@ -114,11 +114,11 @@ func acceptSubmission(transaction *gorm.DB, submission job.Submission) (job.Job,
 	if result.RowsAffected == 0 {
 		return existingAcceptance(transaction, submission)
 	}
-	execution, err := createTaskAndDispatch(transaction, submission, now)
+	acceptedTask, err := createTaskAndDispatch(transaction, submission, now)
 	if err != nil {
 		return job.Job{}, false, err
 	}
-	return recordsToJob(record, execution), true, nil
+	return recordsToJob(record, acceptedTask), true, nil
 }
 
 func existingAcceptance(transaction *gorm.DB, submission job.Submission) (job.Job, bool, error) {
@@ -135,8 +135,8 @@ func existingAcceptance(transaction *gorm.DB, submission job.Submission) (job.Jo
 // Both writes use the acceptance transaction. Neither may commit independently
 // of the job insert or a failed outbox write would leave undispatchable work.
 func createTaskAndDispatch(transaction *gorm.DB, submission job.Submission, now time.Time) (taskRecord, error) {
-	execution := taskToRecord(submission)
-	if err := transaction.Create(&execution).Error; err != nil {
+	acceptedTask := taskToRecord(submission)
+	if err := transaction.Create(&acceptedTask).Error; err != nil {
 		return taskRecord{}, err
 	}
 	dispatch := outboxRecord{
@@ -148,5 +148,5 @@ func createTaskAndDispatch(transaction *gorm.DB, submission job.Submission, now 
 	if err := transaction.Create(&dispatch).Error; err != nil {
 		return taskRecord{}, err
 	}
-	return execution, nil
+	return acceptedTask, nil
 }

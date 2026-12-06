@@ -2,8 +2,8 @@
 package dispatch
 
 type Publication struct {
-	ID            string
+	DispatchID    string
 	TaskID        string
-	Type          string
+	TaskType      string
 	ReservationID string
 }

@@ -13,25 +13,25 @@ import (
 )
 
 type workerDelivery struct {
-	taskType string
-	delivery amqp.Delivery
+	taskType       string
+	brokerDelivery amqp.Delivery
 }
 
-func (delivery workerDelivery) notification() (workerwire.Notification, error) {
-	var message workerwire.Notification
-	if len(delivery.delivery.Body) > workerwire.MaxNotificationBytes ||
-		delivery.delivery.ContentType != "application/json" ||
-		json.Unmarshal(delivery.delivery.Body, &message, json.RejectUnknownMembers(true)) != nil ||
-		message.Version != 1 || message.Type != delivery.taskType ||
-		!identity.ValidDurableIdentifier(message.DispatchID) || !identity.ValidDurableIdentifier(message.TaskID) ||
-		delivery.delivery.MessageId != message.DispatchID ||
-		delivery.delivery.RoutingKey != workerwire.ReadyQueue(delivery.taskType) {
-		return message, errors.New("invalid task notification")
+func (delivery workerDelivery) decodeNotification() (workerwire.Notification, error) {
+	var notification workerwire.Notification
+	if len(delivery.brokerDelivery.Body) > workerwire.MaxNotificationBytes ||
+		delivery.brokerDelivery.ContentType != "application/json" ||
+		json.Unmarshal(delivery.brokerDelivery.Body, &notification, json.RejectUnknownMembers(true)) != nil ||
+		notification.Version != 1 || notification.Type != delivery.taskType ||
+		!identity.ValidDurableIdentifier(notification.DispatchID) || !identity.ValidDurableIdentifier(notification.TaskID) ||
+		delivery.brokerDelivery.MessageId != notification.DispatchID ||
+		delivery.brokerDelivery.RoutingKey != workerwire.ReadyQueue(delivery.taskType) {
+		return notification, errors.New("invalid task notification")
 	}
-	return message, nil
+	return notification, nil
 }
 
-func openSubscriptions(ctx context.Context, connection *amqptransport.Connection, types []string, prefetch int) (map[string]<-chan amqp.Delivery, error) {
+func openSubscriptions(ctx context.Context, connection *amqptransport.Connection, taskTypes []string, prefetchPerConsumer int) (map[string]<-chan amqp.Delivery, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	stopTimeout := context.AfterFunc(ctx, connection.Close)
@@ -42,33 +42,33 @@ func openSubscriptions(ctx context.Context, connection *amqptransport.Connection
 	}
 	// RabbitMQ applies per-consumer prefetch. A shared pool separately bounds
 	// active claims and handlers across all subscribed types.
-	if err := channel.Qos(prefetch, 0, false); err != nil {
+	if err := channel.Qos(prefetchPerConsumer, 0, false); err != nil {
 		return nil, err
 	}
-	subscriptions := make(map[string]<-chan amqp.Delivery, len(types))
-	for _, taskType := range types {
-		messages, err := channel.Consume(workerwire.ReadyQueue(taskType), "", false, false, false, false, nil)
+	subscriptions := make(map[string]<-chan amqp.Delivery, len(taskTypes))
+	for _, taskType := range taskTypes {
+		deliveries, err := channel.Consume(workerwire.ReadyQueue(taskType), "", false, false, false, false, nil)
 		if err != nil {
 			return nil, err
 		}
-		subscriptions[taskType] = messages
+		subscriptions[taskType] = deliveries
 	}
 	return subscriptions, nil
 }
 
-func forwardDeliveries(ctx context.Context, taskType string, messages <-chan amqp.Delivery, pending chan<- workerDelivery) {
+func forwardDeliveries(ctx context.Context, taskType string, deliveries <-chan amqp.Delivery, pendingDeliveries chan<- workerDelivery) {
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case message, open := <-messages:
-			if !open {
+		case delivery, subscriptionOpen := <-deliveries:
+			if !subscriptionOpen {
 				return
 			}
 			select {
 			case <-ctx.Done():
 				return
-			case pending <- workerDelivery{taskType: taskType, delivery: message}:
+			case pendingDeliveries <- workerDelivery{taskType: taskType, brokerDelivery: delivery}:
 			}
 		}
 	}

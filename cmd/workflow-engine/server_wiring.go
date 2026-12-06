@@ -39,10 +39,10 @@ func buildHandler(database *postgres.Database, broker *rabbitmq.Broker, options 
 	}
 	handlerFactory := httpHandlerFactory.HandlerFactory{
 		Jobs: httpHandlerFactory.JobHandlerDependencies{
-			Service:  jobService,
-			Attempts: executionService,
+			JobService:     jobService,
+			AttemptHistory: executionService,
 		},
-		Workers:   httpHandlerFactory.WorkerHandlerDependencies{Service: executionService},
+		Workers:   httpHandlerFactory.WorkerHandlerDependencies{ExecutionService: executionService},
 		Readiness: readiness,
 		Options: httpserver.Options{
 			RequestTimeout: options.Runtime.RequestTimeout,
@@ -58,11 +58,11 @@ func buildJobService(
 	metrics *telemetry.Metrics,
 	options serverOptions,
 ) (job.IService, error) {
-	inputs, err := taskServiceFactory.NewInputValidator(options.Definitions)
+	inputValidator, err := taskServiceFactory.NewInputValidator(options.Definitions)
 	if err != nil {
 		return nil, &commandError{message: "input schemas could not be compiled", cause: err}
 	}
-	return jobServiceFactory.NewPostgresService(database, inputs, broker, metrics, job.Options{
+	return jobServiceFactory.NewPostgresService(database, inputValidator, broker, metrics, job.Options{
 		Definitions:  options.Definitions,
 		PolicyLimits: options.PolicyLimits,
 	})

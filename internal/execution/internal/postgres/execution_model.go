@@ -26,11 +26,11 @@ func (attemptRecord) TableName() string {
 	return "attempts"
 }
 
-func (record attemptRecord) toDomain() execution.Attempt {
+func (attempt attemptRecord) toDomain() execution.Attempt {
 	return execution.Attempt{
-		ID: record.ID, Number: record.Number, WorkerID: record.WorkerID,
-		FencingToken: record.FencingToken, Status: record.Status, StartedAt: record.StartedAt,
-		DeadlineAt: record.DeadlineAt, FinishedAt: record.FinishedAt, ErrorCode: record.ErrorCode,
+		ID: attempt.ID, Number: attempt.Number, WorkerID: attempt.WorkerID,
+		FencingToken: attempt.FencingToken, Status: attempt.Status, StartedAt: attempt.StartedAt,
+		DeadlineAt: attempt.DeadlineAt, FinishedAt: attempt.FinishedAt, ErrorCode: attempt.ErrorCode,
 	}
 }
 
@@ -46,10 +46,10 @@ type taskSnapshot struct {
 	CorrelationID    string
 }
 
-func (task taskSnapshot) assignment(record attemptRecord) *execution.Assignment {
+func (lockedTask taskSnapshot) toAssignment(attempt attemptRecord) *execution.Assignment {
 	return &execution.Assignment{
-		JobID: task.JobID, TaskID: task.ID, AttemptID: record.ID, Type: task.Type,
-		Input: task.Input, CorrelationID: task.CorrelationID, FencingToken: record.FencingToken,
-		DeadlineAt: record.DeadlineAt,
+		JobID: lockedTask.JobID, TaskID: lockedTask.ID, AttemptID: attempt.ID, TaskType: lockedTask.Type,
+		Input: lockedTask.Input, CorrelationID: lockedTask.CorrelationID, FencingToken: attempt.FencingToken,
+		DeadlineAt: attempt.DeadlineAt,
 	}
 }

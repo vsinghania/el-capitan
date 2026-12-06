@@ -68,13 +68,13 @@ func admissionFor(
 	}
 	repository := NewRepository(database.ORM())
 	submitter, err := job.NewService(job.Dependencies{
-		Submissions:        repository,
-		Jobs:               repository,
-		InputValidator:     inputs,
-		Broker:             broker,
-		Canonicalize:       jsondocument.Canonicalize,
-		NewID:              identity.NewID,
-		AcceptanceObserver: telemetry.New(),
+		SubmissionRepository: repository,
+		InspectionRepository: repository,
+		InputValidator:       inputs,
+		Broker:               broker,
+		CanonicalizeInput:    jsondocument.Canonicalize,
+		NewDurableID:         identity.NewID,
+		AcceptanceObserver:   telemetry.New(),
 	}, job.Options{
 		Definitions:  definitions,
 		PolicyLimits: task.DefaultPolicyLimits(),
@@ -306,7 +306,7 @@ func TestHTTPAdmissionAndOutageContract(t *testing.T) {
 	}
 	handlerFactory := httpHandlerFactory.HandlerFactory{
 		Jobs: httpHandlerFactory.JobHandlerDependencies{
-			Service: submitter,
+			JobService: submitter,
 		},
 		Readiness: readiness,
 		Options: httpserver.Options{

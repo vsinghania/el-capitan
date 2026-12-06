@@ -13,13 +13,13 @@ import (
 // Dependencies describes the boundaries used by job operations. The caller owns
 // their lifetimes; the service neither opens nor closes infrastructure resources.
 type Dependencies struct {
-	Submissions        ISubmissionRepository
-	Jobs               IInspectionRepository
-	InputValidator     ITaskInputValidator
-	Broker             IBrokerAvailability
-	AcceptanceObserver IJobAcceptanceObserver
-	Canonicalize       func([]byte) ([]byte, error)
-	NewID              func() string
+	SubmissionRepository ISubmissionRepository
+	InspectionRepository IInspectionRepository
+	InputValidator       ITaskInputValidator
+	Broker               IBrokerAvailability
+	AcceptanceObserver   IJobAcceptanceObserver
+	CanonicalizeInput    func([]byte) ([]byte, error)
+	NewDurableID         func() string
 }
 
 type Options struct {
@@ -30,14 +30,14 @@ type Options struct {
 // jobService is the job capability's entry point for submission and inspection.
 // Its immutable acceptance policies are captured at construction.
 type jobService struct {
-	submissions        ISubmissionRepository
-	jobs               IInspectionRepository
-	inputValidator     ITaskInputValidator
-	broker             IBrokerAvailability
-	acceptanceObserver IJobAcceptanceObserver
-	canonicalize       func([]byte) ([]byte, error)
-	newID              func() string
-	policies           map[string]task.Policy
+	submissionRepository ISubmissionRepository
+	inspectionRepository IInspectionRepository
+	inputValidator       ITaskInputValidator
+	broker               IBrokerAvailability
+	acceptanceObserver   IJobAcceptanceObserver
+	canonicalizeInput    func([]byte) ([]byte, error)
+	newDurableID         func() string
+	policies             map[string]task.Policy
 }
 
 func NewService(dependencies Dependencies, options Options) (IService, error) {
@@ -49,25 +49,25 @@ func NewService(dependencies Dependencies, options Options) (IService, error) {
 		return nil, err
 	}
 	return &jobService{
-		submissions:        dependencies.Submissions,
-		jobs:               dependencies.Jobs,
-		inputValidator:     dependencies.InputValidator,
-		broker:             dependencies.Broker,
-		acceptanceObserver: dependencies.AcceptanceObserver,
-		canonicalize:       dependencies.Canonicalize,
-		newID:              dependencies.NewID,
-		policies:           policies,
+		submissionRepository: dependencies.SubmissionRepository,
+		inspectionRepository: dependencies.InspectionRepository,
+		inputValidator:       dependencies.InputValidator,
+		broker:               dependencies.Broker,
+		acceptanceObserver:   dependencies.AcceptanceObserver,
+		canonicalizeInput:    dependencies.CanonicalizeInput,
+		newDurableID:         dependencies.NewDurableID,
+		policies:             policies,
 	}, nil
 }
 
 func validateDependencies(dependencies Dependencies) error {
-	if dependencies.Submissions == nil || dependencies.Jobs == nil {
+	if dependencies.SubmissionRepository == nil || dependencies.InspectionRepository == nil {
 		return errors.New("job service requires submission and inspection repositories")
 	}
 	if dependencies.InputValidator == nil || dependencies.Broker == nil || dependencies.AcceptanceObserver == nil {
 		return errors.New("job service requires validation, broker and observer dependencies")
 	}
-	if dependencies.Canonicalize == nil || dependencies.NewID == nil {
+	if dependencies.CanonicalizeInput == nil || dependencies.NewDurableID == nil {
 		return errors.New("job service requires canonicalization and ID generation")
 	}
 	return nil
@@ -88,40 +88,40 @@ func admissionPolicies(options Options) (map[string]task.Policy, error) {
 }
 
 // GetJob validates the identifier and returns the durable inspection view.
-func (service *jobService) GetJob(ctx context.Context, id string) (Job, error) {
-	if !identity.ValidDurableIdentifier(id) {
+func (service *jobService) GetJob(ctx context.Context, jobID string) (Job, error) {
+	if !identity.ValidDurableIdentifier(jobID) {
 		return Job{}, ErrInvalidRequest
 	}
-	return service.jobs.GetJob(ctx, id)
+	return service.inspectionRepository.GetJob(ctx, jobID)
 }
 
 // Submit resolves existing keys before current catalog or broker checks. A
 // successful new admission commits the job, task and initial dispatch atomically.
 // An interrupted response can follow a commit; callers must retry the same key.
-func (service *jobService) Submit(ctx context.Context, request SubmitRequest) (Job, bool, error) {
-	canonicalInput, err := service.canonicalSubmissionInput(ctx, request)
+func (service *jobService) Submit(ctx context.Context, submitRequest SubmitRequest) (Job, bool, error) {
+	canonicalInput, err := service.canonicalSubmissionInput(ctx, submitRequest)
 	if err != nil {
 		return Job{}, false, err
 	}
-	fingerprint := requestFingerprint(request.Type, canonicalInput)
-	existing, found, err := service.findMatchingSubmission(ctx, request.Key, fingerprint)
+	submissionFingerprint := requestFingerprint(submitRequest.Type, canonicalInput)
+	existingJob, submissionFound, err := service.findMatchingSubmission(ctx, submitRequest.Key, submissionFingerprint)
 	if err != nil {
 		return Job{}, false, err
 	}
-	if found {
-		service.acceptanceObserver.Accepted(ctx, existing, false)
-		return existing, false, nil
+	if submissionFound {
+		service.acceptanceObserver.Accepted(ctx, existingJob, false)
+		return existingJob, false, nil
 	}
-	submission, err := service.prepareSubmission(ctx, request, canonicalInput, fingerprint)
+	submission, err := service.prepareSubmission(ctx, submitRequest, canonicalInput, submissionFingerprint)
 	if err != nil {
 		return Job{}, false, err
 	}
-	accepted, created, err := service.submissions.Accept(ctx, submission)
+	acceptedJob, jobCreated, err := service.submissionRepository.Accept(ctx, submission)
 	if err != nil {
 		return Job{}, false, fmt.Errorf("accept submission: %w", err)
 	}
-	service.acceptanceObserver.Accepted(ctx, accepted, created)
-	return accepted, created, nil
+	service.acceptanceObserver.Accepted(ctx, acceptedJob, jobCreated)
+	return acceptedJob, jobCreated, nil
 }
 
 func (service *jobService) canonicalSubmissionInput(ctx context.Context, request SubmitRequest) ([]byte, error) {
@@ -131,7 +131,7 @@ func (service *jobService) canonicalSubmissionInput(ctx context.Context, request
 	if err := validateSubmissionRequest(request); err != nil {
 		return nil, err
 	}
-	canonicalInput, err := service.canonicalize(request.Input)
+	canonicalInput, err := service.canonicalizeInput(request.Input)
 	if err != nil {
 		return nil, ErrInvalidRequest
 	}
@@ -142,7 +142,7 @@ func (service *jobService) canonicalSubmissionInput(ctx context.Context, request
 }
 
 func (service *jobService) findMatchingSubmission(ctx context.Context, key, fingerprint string) (Job, bool, error) {
-	existing, found, err := service.submissions.FindSubmission(ctx, key)
+	existing, found, err := service.submissionRepository.FindSubmission(ctx, key)
 	if err != nil {
 		return Job{}, false, fmt.Errorf("find submission: %w", err)
 	}
@@ -164,12 +164,12 @@ func (service *jobService) prepareSubmission(
 	}
 	correlationID := request.CorrelationID
 	if correlationID == "" {
-		correlationID = service.newID()
+		correlationID = service.newDurableID()
 	}
 	submission := Submission{
-		JobID:         service.newID(),
-		TaskID:        service.newID(),
-		DispatchID:    service.newID(),
+		JobID:         service.newDurableID(),
+		TaskID:        service.newDurableID(),
+		DispatchID:    service.newDurableID(),
 		Key:           request.Key,
 		Fingerprint:   fingerprint,
 		Type:          request.Type,

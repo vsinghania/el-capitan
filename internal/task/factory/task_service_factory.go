@@ -18,13 +18,13 @@ func NewPostgresService(database *platformpostgres.Database, limits task.PolicyL
 
 // NewInputValidator compiles the task definitions before requests can use them.
 func NewInputValidator(definitions []task.Definition) (job.ITaskInputValidator, error) {
-	inputs, err := schema.NewInputs(definitions)
+	inputValidator, err := schema.NewInputValidator(definitions)
 	if err != nil {
 		return nil, err
 	}
-	return inputs, nil
+	return inputValidator, nil
 }
 
 func NewResultValidator() execution.IResultValidator {
-	return schema.Results{}
+	return schema.ResultValidator{}
 }

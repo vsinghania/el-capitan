@@ -16,11 +16,11 @@ import (
 )
 
 func serve(ctx context.Context, database *postgres.Database, options serverOptions) error {
-	publications, err := dispatchServiceFactory.NewPostgresService(database)
+	dispatchService, err := dispatchServiceFactory.NewPostgresService(database)
 	if err != nil {
 		return err
 	}
-	broker, err := rabbitmq.NewBroker(options.Runtime.BrokerURL, publications)
+	broker, err := rabbitmq.NewBroker(options.Runtime.BrokerURL, dispatchService)
 	if err != nil {
 		return err
 	}

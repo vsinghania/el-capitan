@@ -37,14 +37,14 @@ import (
 
 func TestDispatchThroughTwoWorkersWithLostResponses(t *testing.T) {
 	database, _ := postgrestest.New(t, true)
-	firstType := integrationTaskType()
-	secondType := integrationTaskType()
-	definitions := []task.Definition{integrationDefinition(firstType), integrationDefinition(secondType)}
-	registry, err := taskServiceFactory.NewPostgresService(database, task.DefaultPolicyLimits())
+	successTaskType := integrationTaskType()
+	invalidOutputTaskType := integrationTaskType()
+	definitions := []task.Definition{integrationDefinition(successTaskType), integrationDefinition(invalidOutputTaskType)}
+	catalogService, err := taskServiceFactory.NewPostgresService(database, task.DefaultPolicyLimits())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := registry.RegisterCatalog(t.Context(), definitions); err != nil {
+	if err := catalogService.RegisterCatalog(t.Context(), definitions); err != nil {
 		t.Fatal(err)
 	}
 
@@ -52,11 +52,11 @@ func TestDispatchThroughTwoWorkersWithLostResponses(t *testing.T) {
 	if brokerURL == "" {
 		t.Fatal("TEST_BROKER_URL is required for integration tests")
 	}
-	outbox, err := dispatchServiceFactory.NewPostgresService(database)
+	dispatchService, err := dispatchServiceFactory.NewPostgresService(database)
 	if err != nil {
 		t.Fatal(err)
 	}
-	broker, err := rabbitmq.NewBroker(brokerURL, outbox)
+	broker, err := rabbitmq.NewBroker(brokerURL, dispatchService)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestDispatchThroughTwoWorkersWithLostResponses(t *testing.T) {
 	defer func() {
 		cancel()
 		<-publisherDone
-		removeOwnedQueues(t, brokerURL, firstType, secondType)
+		removeOwnedQueues(t, brokerURL, successTaskType, invalidOutputTaskType)
 	}()
 
 	handler, err := buildHandler(database, broker, serverOptions{
@@ -80,105 +80,105 @@ func TestDispatchThroughTwoWorkersWithLostResponses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	proxy := &workerResponseLoss{handler: handler}
-	server := httptest.NewServer(proxy)
+	responseDroppingHandler := &workerResponseLoss{handler: handler}
+	server := httptest.NewServer(responseDroppingHandler)
 	defer server.Close()
 	awaitWorkerCondition(t, ctx, "publisher readiness", broker.Ready)
 
 	// Accept before workers connect to verify that confirmed messages remain
 	// queued. A claim with an incompatible type must leave the attempt untouched.
-	first := submitIntegrationJob(t, ctx, server.URL, firstType)
-	second := submitIntegrationJob(t, ctx, server.URL, secondType)
+	successJob := submitIntegrationJob(t, ctx, server.URL, successTaskType)
+	invalidOutputJob := submitIntegrationJob(t, ctx, server.URL, invalidOutputTaskType)
 	var dispatchID string
-	if err := database.ORM().WithContext(ctx).Raw("SELECT id FROM outbox WHERE task_id = ?", first.TaskID).
+	if err := database.ORM().WithContext(ctx).Raw("SELECT id FROM outbox WHERE task_id = ?", successJob.TaskID).
 		Row().Scan(&dispatchID); err != nil {
 		t.Fatal(err)
 	}
-	wrongType := workerwire.Claim{
+	incompatibleClaim := workerwire.Claim{
 		WorkerID: "wrong-type", RequestID: "wrong-type", DispatchID: dispatchID,
-		TaskID: first.TaskID, Type: secondType,
+		TaskID: successJob.TaskID, Type: invalidOutputTaskType,
 	}
-	workerHTTP(t, ctx, server.URL, http.MethodPost, workerwire.ClaimPath, wrongType, http.StatusNoContent, nil)
+	workerHTTP(t, ctx, server.URL, http.MethodPost, workerwire.ClaimPath, incompatibleClaim, http.StatusNoContent, nil)
 
-	seen := make(chan workflow.Task, 4)
-	firstDone := startIntegrationWorker(t, ctx, server.URL, brokerURL, firstType, "first-worker", seen, json.RawMessage(`{"sum":6}`))
-	secondDone := startIntegrationWorker(t, ctx, server.URL, brokerURL, secondType, "second-worker", seen, json.RawMessage(`{"wrong":true}`))
+	receivedTasks := make(chan workflow.Task, 4)
+	successWorkerDone := startIntegrationWorker(t, ctx, server.URL, brokerURL, successTaskType, "first-worker", receivedTasks, json.RawMessage(`{"sum":6}`))
+	invalidOutputWorkerDone := startIntegrationWorker(t, ctx, server.URL, brokerURL, invalidOutputTaskType, "second-worker", receivedTasks, json.RawMessage(`{"wrong":true}`))
 	defer func() {
 		cancel()
-		if err := <-firstDone; err != nil {
+		if err := <-successWorkerDone; err != nil {
 			t.Errorf("first worker stopped: %v", err)
 		}
-		if err := <-secondDone; err != nil {
+		if err := <-invalidOutputWorkerDone; err != nil {
 			t.Errorf("second worker stopped: %v", err)
 		}
 	}()
 
-	gotTasks := make(map[string]workflow.Task)
+	assignmentsByTaskType := make(map[string]workflow.Task)
 	for range 2 {
 		select {
-		case assignment := <-seen:
-			gotTasks[assignment.Type] = assignment
+		case assignment := <-receivedTasks:
+			assignmentsByTaskType[assignment.Type] = assignment
 		case <-ctx.Done():
 			t.Fatal("both workers did not receive their compatible assignments")
 		}
 	}
-	if gotTasks[firstType].JobID != first.ID || gotTasks[secondType].JobID != second.ID {
-		t.Fatalf("workers received incompatible assignments: %v", gotTasks)
+	if assignmentsByTaskType[successTaskType].JobID != successJob.ID || assignmentsByTaskType[invalidOutputTaskType].JobID != invalidOutputJob.ID {
+		t.Fatalf("workers received incompatible assignments: %v", assignmentsByTaskType)
 	}
 
 	awaitWorkerCondition(t, ctx, "durable completion replay", func() bool {
-		return proxy.successfulClaims.Load() >= 3 && proxy.successfulCompletions.Load() >= 3
+		return responseDroppingHandler.successfulClaims.Load() >= 3 && responseDroppingHandler.successfulCompletions.Load() >= 3
 	})
 	for _, expected := range []struct {
 		job    integrationJob
 		status string
 		worker string
 	}{
-		{first, "succeeded", "first-worker"},
-		{second, "failed", "second-worker"},
+		{successJob, "succeeded", "first-worker"},
+		{invalidOutputJob, "failed", "second-worker"},
 	} {
-		var found integrationJob
-		workerHTTP(t, ctx, server.URL, http.MethodGet, "/v1/jobs/"+expected.job.ID, nil, http.StatusOK, &found)
-		if found.Status != expected.status || found.AttemptCount != 1 {
-			t.Fatalf("unexpected job state: %+v", found)
+		var inspectedJob integrationJob
+		workerHTTP(t, ctx, server.URL, http.MethodGet, "/v1/jobs/"+expected.job.ID, nil, http.StatusOK, &inspectedJob)
+		if inspectedJob.Status != expected.status || inspectedJob.AttemptCount != 1 {
+			t.Fatalf("unexpected job state: %+v", inspectedJob)
 		}
 		if expected.status == "succeeded" {
-			var result struct{ Sum int }
-			if err := json.Unmarshal(found.Result, &result); err != nil || result.Sum != 6 {
-				t.Fatalf("unexpected success result: %q", found.Result)
+			var sumResult struct{ Sum int }
+			if err := json.Unmarshal(inspectedJob.Result, &sumResult); err != nil || sumResult.Sum != 6 {
+				t.Fatalf("unexpected success result: %q", inspectedJob.Result)
 			}
-		} else if found.ErrorCode != workerwire.HandlerFailed {
-			t.Fatalf("unexpected public error: %q", found.ErrorCode)
+		} else if inspectedJob.ErrorCode != workerwire.HandlerFailed {
+			t.Fatalf("unexpected public error: %q", inspectedJob.ErrorCode)
 		}
 		var history integrationHistory
-		workerHTTP(t, ctx, server.URL, http.MethodGet, "/v1/jobs/"+found.ID+"/attempts", nil, http.StatusOK, &history)
+		workerHTTP(t, ctx, server.URL, http.MethodGet, "/v1/jobs/"+inspectedJob.ID+"/attempts", nil, http.StatusOK, &history)
 		if len(history.Attempts) != 1 || history.Attempts[0].WorkerID != expected.worker ||
 			history.Attempts[0].Status != expected.status || history.Attempts[0].FencingToken != 1 ||
 			history.Attempts[0].FinishedAt == nil {
 			t.Fatalf("unexpected attempt history: %+v", history)
 		}
 	}
-	var marked int64
-	if err := database.ORM().WithContext(ctx).Table("outbox").Where("published_at IS NOT NULL").Count(&marked).Error; err != nil || marked != 2 {
-		t.Fatalf("confirmed publications: %d, %v", marked, err)
+	var publishedDispatchCount int64
+	if err := database.ORM().WithContext(ctx).Table("outbox").Where("published_at IS NOT NULL").Count(&publishedDispatchCount).Error; err != nil || publishedDispatchCount != 2 {
+		t.Fatalf("confirmed publications: %d, %v", publishedDispatchCount, err)
 	}
 
-	assignment := gotTasks[firstType]
+	assignment := assignmentsByTaskType[successTaskType]
 	conflictingCompletion := workerwire.Completion{
 		WorkerID: "first-worker", TaskID: assignment.TaskID, AttemptID: assignment.AttemptID,
 		FencingToken: assignment.FencingToken, Result: json.RawMessage(`{"sum":99}`),
 	}
 	workerHTTP(t, ctx, server.URL, http.MethodPost, workerwire.CompletePath, conflictingCompletion, http.StatusConflict, nil)
-	before := proxy.obsoleteClaims.Load()
+	obsoleteClaimsBeforeReplay := responseDroppingHandler.obsoleteClaims.Load()
 	replayIntegrationDelivery(t, ctx, brokerURL, workerwire.Notification{
-		Version: 1, Type: firstType, DispatchID: dispatchID, TaskID: first.TaskID,
+		Version: 1, Type: successTaskType, DispatchID: dispatchID, TaskID: successJob.TaskID,
 	})
 	awaitWorkerCondition(t, ctx, "duplicate dispatch acknowledged as obsolete", func() bool {
-		return proxy.obsoleteClaims.Load() > before
+		return responseDroppingHandler.obsoleteClaims.Load() > obsoleteClaimsBeforeReplay
 	})
 	select {
-	case extra := <-seen:
-		t.Fatalf("duplicate delivery executed again: %+v", extra)
+	case duplicateAssignment := <-receivedTasks:
+		t.Fatalf("duplicate delivery executed again: %+v", duplicateAssignment)
 	default:
 	}
 }
@@ -189,71 +189,71 @@ func TestPublicationReplayAndAtomicNamedClaim(t *testing.T) {
 	definition := integrationDefinition(integrationTaskType())
 	definitions := []task.Definition{definition}
 	limits := task.DefaultPolicyLimits()
-	registry, err := taskServiceFactory.NewPostgresService(database, limits)
+	catalogService, err := taskServiceFactory.NewPostgresService(database, limits)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := registry.RegisterCatalog(ctx, definitions); err != nil {
+	if err := catalogService.RegisterCatalog(ctx, definitions); err != nil {
 		t.Fatal(err)
 	}
-	inputs, err := taskServiceFactory.NewInputValidator(definitions)
+	inputValidator, err := taskServiceFactory.NewInputValidator(definitions)
 	if err != nil {
 		t.Fatal(err)
 	}
-	admission, err := jobServiceFactory.NewPostgresService(database, inputs, readyIntegrationBroker{}, telemetry.New(),
+	jobService, err := jobServiceFactory.NewPostgresService(database, inputValidator, readyIntegrationBroker{}, telemetry.New(),
 		job.Options{Definitions: definitions, PolicyLimits: limits})
 	if err != nil {
 		t.Fatal(err)
 	}
-	accepted, _, err := admission.Submit(ctx, job.SubmitRequest{
+	acceptedJob, _, err := jobService.Submit(ctx, job.SubmitRequest{
 		Key: "claim-race", Type: definition.Type, Input: []byte(`{"numbers":[1,2,3]}`),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	outbox, err := dispatchServiceFactory.NewPostgresService(database)
+	dispatchService, err := dispatchServiceFactory.NewPostgresService(database)
 	if err != nil {
 		t.Fatal(err)
 	}
-	first, err := outbox.Reserve(ctx)
-	if err != nil || first == nil {
-		t.Fatalf("first reservation: %v, %v", first, err)
+	originalReservation, err := dispatchService.ReserveNextPublication(ctx)
+	if err != nil || originalReservation == nil {
+		t.Fatalf("first reservation: %v, %v", originalReservation, err)
 	}
-	missing, err := outbox.Reserve(ctx)
-	if err != nil || missing != nil {
-		t.Fatalf("reserved dispatch was offered to another publisher: %v, %v", missing, err)
+	competingReservation, err := dispatchService.ReserveNextPublication(ctx)
+	if err != nil || competingReservation != nil {
+		t.Fatalf("reserved dispatch was offered to another publisher: %v, %v", competingReservation, err)
 	}
 	if err := database.ORM().WithContext(ctx).Exec(
-		"UPDATE outbox SET reserved_until = clock_timestamp() - interval '1 second' WHERE id = ?", first.ID,
+		"UPDATE outbox SET reserved_until = clock_timestamp() - interval '1 second' WHERE id = ?", originalReservation.DispatchID,
 	).Error; err != nil {
 		t.Fatal(err)
 	}
-	retried, err := outbox.Reserve(ctx)
-	if err != nil || retried == nil || retried.ID != first.ID || retried.ReservationID == first.ReservationID {
-		t.Fatalf("expired reservation replay: %v, %v", retried, err)
+	replacementReservation, err := dispatchService.ReserveNextPublication(ctx)
+	if err != nil || replacementReservation == nil || replacementReservation.DispatchID != originalReservation.DispatchID || replacementReservation.ReservationID == originalReservation.ReservationID {
+		t.Fatalf("expired reservation replay: %v, %v", replacementReservation, err)
 	}
-	if err := outbox.Confirm(ctx, *first); err != nil {
+	if err := dispatchService.MarkPublished(ctx, *originalReservation); err != nil {
 		t.Fatal(err)
 	}
-	var marked bool
-	if err := database.ORM().WithContext(ctx).Raw("SELECT published_at IS NOT NULL FROM outbox WHERE id = ?", first.ID).
-		Row().Scan(&marked); err != nil || marked {
-		t.Fatalf("old reservation marked a newer reservation published: %v, %v", marked, err)
+	var publicationMarked bool
+	if err := database.ORM().WithContext(ctx).Raw("SELECT published_at IS NOT NULL FROM outbox WHERE id = ?", originalReservation.DispatchID).
+		Row().Scan(&publicationMarked); err != nil || publicationMarked {
+		t.Fatalf("old reservation marked a newer reservation published: %v, %v", publicationMarked, err)
 	}
-	if err := outbox.Confirm(ctx, *retried); err != nil {
+	if err := dispatchService.MarkPublished(ctx, *replacementReservation); err != nil {
 		t.Fatal(err)
 	}
 
-	ownership, err := executionServiceFactory.NewPostgresService(database, taskServiceFactory.NewResultValidator())
+	executionService, err := executionServiceFactory.NewPostgresService(database, taskServiceFactory.NewResultValidator())
 	if err != nil {
 		t.Fatal(err)
 	}
-	claim, winner := raceNamedClaims(t, ownership, accepted, first.ID)
-	replayed, err := ownership.Claim(ctx, claim)
-	if err != nil || replayed == nil || replayed.AttemptID != winner.AttemptID || replayed.FencingToken != winner.FencingToken {
-		t.Fatalf("winning claim replay: %v, %v", replayed, err)
+	winningClaim, winningAssignment := raceNamedClaims(t, executionService, acceptedJob, originalReservation.DispatchID)
+	replayedAssignment, err := executionService.ClaimDispatch(ctx, winningClaim)
+	if err != nil || replayedAssignment == nil || replayedAssignment.AttemptID != winningAssignment.AttemptID || replayedAssignment.FencingToken != winningAssignment.FencingToken {
+		t.Fatalf("winning claim replay: %v, %v", replayedAssignment, err)
 	}
-	history, err := ownership.ListAttempts(ctx, accepted.ID)
+	history, err := executionService.ListJobAttempts(ctx, acceptedJob.ID)
 	if err != nil || len(history) != 1 {
 		t.Fatalf("one durable attempt expected, got %v, %v", history, err)
 	}
@@ -265,24 +265,24 @@ func TestPublicationReplayAndAtomicNamedClaim(t *testing.T) {
 		SET started_at = clock_timestamp() - interval '2 seconds',
 		    deadline_at = clock_timestamp() - interval '1 second'
 		WHERE id = ?
-	`, winner.AttemptID).Error
+	`, winningAssignment.AttemptID).Error
 	if err != nil {
 		t.Fatal(err)
 	}
-	expired, err := ownership.Claim(ctx, claim)
-	if err != nil || expired != nil {
-		t.Fatalf("expired claim replay: %v, %v", expired, err)
+	expiredAssignment, err := executionService.ClaimDispatch(ctx, winningClaim)
+	if err != nil || expiredAssignment != nil {
+		t.Fatalf("expired claim replay: %v, %v", expiredAssignment, err)
 	}
-	err = ownership.Complete(ctx, execution.Completion{
-		TaskID: accepted.TaskID, AttemptID: winner.AttemptID, FencingToken: winner.FencingToken,
-		WorkerID: claim.WorkerID, Result: []byte(`{"sum":6}`),
+	err = executionService.CompleteAttempt(ctx, execution.Completion{
+		TaskID: acceptedJob.TaskID, AttemptID: winningAssignment.AttemptID, FencingToken: winningAssignment.FencingToken,
+		WorkerID: winningClaim.WorkerID, Result: []byte(`{"sum":6}`),
 	})
 	if !errors.Is(err, execution.ErrStaleOwner) {
 		t.Fatalf("late completion returned %v, want stale owner", err)
 	}
-	running, err := admission.GetJob(ctx, accepted.ID)
-	if err != nil || running.Status != job.Running || running.AttemptCount != 1 {
-		t.Fatalf("late completion changed job: %+v, %v", running, err)
+	inspectedJob, err := jobService.GetJob(ctx, acceptedJob.ID)
+	if err != nil || inspectedJob.Status != job.Running || inspectedJob.AttemptCount != 1 {
+		t.Fatalf("late completion changed job: %+v, %v", inspectedJob, err)
 	}
 }
 
@@ -296,37 +296,37 @@ type claimOutcome struct {
 	err        error
 }
 
-func raceNamedClaims(t *testing.T, executionService execution.IService, accepted job.Job, dispatchID string) (execution.Claim, *execution.Assignment) {
+func raceNamedClaims(t *testing.T, executionService execution.IService, acceptedJob job.Job, dispatchID string) (execution.Claim, *execution.Assignment) {
 	t.Helper()
-	const claims = 8
-	start := make(chan struct{})
-	outcomes := make(chan claimOutcome, claims)
-	for index := range claims {
+	const contenderCount = 8
+	startClaims := make(chan struct{})
+	claimOutcomes := make(chan claimOutcome, contenderCount)
+	for index := range contenderCount {
 		go func() {
-			<-start
-			claim := execution.Claim{
+			<-startClaims
+			claimRequest := execution.Claim{
 				WorkerID: fmt.Sprintf("contender-%d", index), RequestID: fmt.Sprintf("request-%d", index),
-				DispatchID: dispatchID, TaskID: accepted.TaskID, Type: accepted.Type,
+				DispatchID: dispatchID, TaskID: acceptedJob.TaskID, TaskType: acceptedJob.Type,
 			}
-			assignment, err := executionService.Claim(t.Context(), claim)
-			outcomes <- claimOutcome{claim: claim, assignment: assignment, err: err}
+			assignment, err := executionService.ClaimDispatch(t.Context(), claimRequest)
+			claimOutcomes <- claimOutcome{claim: claimRequest, assignment: assignment, err: err}
 		}()
 	}
-	close(start)
-	var winners []claimOutcome
-	for range claims {
-		outcome := <-outcomes
+	close(startClaims)
+	var winningClaims []claimOutcome
+	for range contenderCount {
+		outcome := <-claimOutcomes
 		if outcome.err != nil {
 			t.Error(outcome.err)
 		}
 		if outcome.assignment != nil {
-			winners = append(winners, outcome)
+			winningClaims = append(winningClaims, outcome)
 		}
 	}
-	if len(winners) != 1 {
-		t.Fatalf("named dispatch had %d winning claims, want 1", len(winners))
+	if len(winningClaims) != 1 {
+		t.Fatalf("named dispatch had %d winning claims, want 1", len(winningClaims))
 	}
-	return winners[0].claim, winners[0].assignment
+	return winningClaims[0].claim, winningClaims[0].assignment
 }
 
 type integrationJob struct {
@@ -356,32 +356,32 @@ type workerResponseLoss struct {
 
 // Drop the first committed reply for each operation before sending HTTP headers.
 func (proxy *workerResponseLoss) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
-	recorded := httptest.NewRecorder()
-	proxy.handler.ServeHTTP(recorded, request)
-	drop := false
+	recordedResponse := httptest.NewRecorder()
+	proxy.handler.ServeHTTP(recordedResponse, request)
+	dropCommittedResponse := false
 	if request.URL.Path == workerwire.ClaimPath {
-		switch recorded.Code {
+		switch recordedResponse.Code {
 		case http.StatusOK:
-			drop = proxy.successfulClaims.Add(1) == 1
+			dropCommittedResponse = proxy.successfulClaims.Add(1) == 1
 		case http.StatusNoContent:
 			proxy.obsoleteClaims.Add(1)
 		}
 	}
-	if request.URL.Path == workerwire.CompletePath && recorded.Code == http.StatusNoContent {
-		drop = proxy.successfulCompletions.Add(1) == 1
+	if request.URL.Path == workerwire.CompletePath && recordedResponse.Code == http.StatusNoContent {
+		dropCommittedResponse = proxy.successfulCompletions.Add(1) == 1
 	}
-	if drop {
+	if dropCommittedResponse {
 		connection, _, err := http.NewResponseController(writer).Hijack()
 		if err == nil {
 			_ = connection.Close()
 			return
 		}
 	}
-	for name, values := range recorded.Header() {
+	for name, values := range recordedResponse.Header() {
 		writer.Header()[name] = values
 	}
-	writer.WriteHeader(recorded.Code)
-	_, _ = recorded.Body.WriteTo(writer)
+	writer.WriteHeader(recordedResponse.Code)
+	_, _ = recordedResponse.Body.WriteTo(writer)
 }
 
 func integrationTaskType() string {
@@ -396,15 +396,15 @@ func integrationDefinition(taskType string) task.Definition {
 	}
 }
 
-func startIntegrationWorker(t *testing.T, ctx context.Context, endpoint, brokerURL, taskType, workerID string, seen chan<- workflow.Task, result json.RawMessage) <-chan error {
+func startIntegrationWorker(t *testing.T, ctx context.Context, endpoint, brokerURL, taskType, workerID string, receivedTasks chan<- workflow.Task, handlerResult json.RawMessage) <-chan error {
 	t.Helper()
 	worker, err := workflow.NewWorker(workflow.WorkerOptions{
 		ServiceURL: endpoint, BrokerURL: brokerURL, WorkerID: workerID,
 		Handlers: map[string]workflow.Handler{
 			taskType: func(ctx context.Context, assignment workflow.Task) (json.RawMessage, error) {
 				select {
-				case seen <- assignment:
-					return result, nil
+				case receivedTasks <- assignment:
+					return handlerResult, nil
 				case <-ctx.Done():
 					return nil, ctx.Err()
 				}
@@ -414,56 +414,56 @@ func startIntegrationWorker(t *testing.T, ctx context.Context, endpoint, brokerU
 	if err != nil {
 		t.Fatal(err)
 	}
-	done := make(chan error, 1)
-	go func() { done <- worker.Run(ctx) }()
-	return done
+	workerDone := make(chan error, 1)
+	go func() { workerDone <- worker.Run(ctx) }()
+	return workerDone
 }
 
 func submitIntegrationJob(t *testing.T, ctx context.Context, endpoint, taskType string) integrationJob {
 	t.Helper()
-	raw := []byte(fmt.Sprintf(`{"type":%q,"input":{"numbers":[1,2,3]}}`, taskType))
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint+"/v1/jobs", bytes.NewReader(raw))
+	submissionBody := []byte(fmt.Sprintf(`{"type":%q,"input":{"numbers":[1,2,3]}}`, taskType))
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint+"/v1/jobs", bytes.NewReader(submissionBody))
 	if err != nil {
 		t.Fatal(err)
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Idempotency-Key", taskType)
-	var job integrationJob
-	integrationHTTP(t, request, http.StatusAccepted, &job)
-	return job
+	var acceptedJob integrationJob
+	integrationHTTP(t, request, http.StatusAccepted, &acceptedJob)
+	return acceptedJob
 }
 
-func workerHTTP(t *testing.T, ctx context.Context, endpoint, method, path string, payload any, expected int, output any) {
+func workerHTTP(t *testing.T, ctx context.Context, endpoint, method, path string, requestPayload any, expectedStatus int, responseTarget any) {
 	t.Helper()
-	var body io.Reader
-	if payload != nil {
-		raw, err := json.Marshal(payload)
+	var requestBody io.Reader
+	if requestPayload != nil {
+		requestJSON, err := json.Marshal(requestPayload)
 		if err != nil {
 			t.Fatal(err)
 		}
-		body = bytes.NewReader(raw)
+		requestBody = bytes.NewReader(requestJSON)
 	}
-	request, err := http.NewRequestWithContext(ctx, method, endpoint+path, body)
+	request, err := http.NewRequestWithContext(ctx, method, endpoint+path, requestBody)
 	if err != nil {
 		t.Fatal(err)
 	}
 	request.Header.Set("Content-Type", "application/json")
-	integrationHTTP(t, request, expected, output)
+	integrationHTTP(t, request, expectedStatus, responseTarget)
 }
 
-func integrationHTTP(t *testing.T, request *http.Request, expected int, output any) {
+func integrationHTTP(t *testing.T, request *http.Request, expectedStatus int, responseTarget any) {
 	t.Helper()
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer response.Body.Close()
-	if response.StatusCode != expected {
+	if response.StatusCode != expectedStatus {
 		body, _ := io.ReadAll(io.LimitReader(response.Body, 4096))
-		t.Fatalf("%s %s returned %d, want %d (%s)", request.Method, request.URL.Path, response.StatusCode, expected, body)
+		t.Fatalf("%s %s returned %d, want %d (%s)", request.Method, request.URL.Path, response.StatusCode, expectedStatus, body)
 	}
-	if output != nil {
-		if err := json.NewDecoder(response.Body).Decode(output); err != nil {
+	if responseTarget != nil {
+		if err := json.NewDecoder(response.Body).Decode(responseTarget); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -482,7 +482,7 @@ func awaitWorkerCondition(t *testing.T, ctx context.Context, reason string, chec
 	}
 }
 
-func replayIntegrationDelivery(t *testing.T, ctx context.Context, brokerURL string, message workerwire.Notification) {
+func replayIntegrationDelivery(t *testing.T, ctx context.Context, brokerURL string, notification workerwire.Notification) {
 	t.Helper()
 	connection, err := amqptransport.Open(ctx, brokerURL)
 	if err != nil {
@@ -496,20 +496,20 @@ func replayIntegrationDelivery(t *testing.T, ctx context.Context, brokerURL stri
 	if err := channel.Confirm(false); err != nil {
 		t.Fatal(err)
 	}
-	confirmed := channel.NotifyPublish(make(chan amqp.Confirmation, 1))
-	body, err := json.Marshal(message)
+	publishConfirmations := channel.NotifyPublish(make(chan amqp.Confirmation, 1))
+	notificationBody, err := json.Marshal(notification)
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = channel.PublishWithContext(ctx, "", workerwire.ReadyQueue(message.Type), true, false, amqp.Publishing{
-		ContentType: "application/json", MessageId: message.DispatchID, Body: body,
+	err = channel.PublishWithContext(ctx, "", workerwire.ReadyQueue(notification.Type), true, false, amqp.Publishing{
+		ContentType: "application/json", MessageId: notification.DispatchID, Body: notificationBody,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	select {
-	case reply := <-confirmed:
-		if !reply.Ack {
+	case confirmation := <-publishConfirmations:
+		if !confirmation.Ack {
 			t.Fatal("test dispatch was not confirmed")
 		}
 	case <-ctx.Done():

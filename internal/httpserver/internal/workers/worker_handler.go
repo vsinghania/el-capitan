@@ -11,14 +11,14 @@ import (
 )
 
 type Handler struct {
-	execution execution.IService
+	executionService execution.IService
 }
 
-func NewHandler(service execution.IService) (*Handler, error) {
-	if service == nil {
+func NewHandler(executionService execution.IService) (*Handler, error) {
+	if executionService == nil {
 		return nil, errors.New("worker HTTP handler requires an execution service")
 	}
-	return &Handler{execution: service}, nil
+	return &Handler{executionService: executionService}, nil
 }
 
 func (handler *Handler) RegisterRoutes(router chi.Router) {
@@ -28,52 +28,52 @@ func (handler *Handler) RegisterRoutes(router chi.Router) {
 			writeError(writer, http.StatusMethodNotAllowed, "method_not_allowed", "use POST for worker operations")
 		})
 	}
-	router.Post(workerwire.RegisterPath, handler.register)
-	router.Post(workerwire.ClaimPath, handler.claim)
-	router.Post(workerwire.CompletePath, handler.complete)
+	router.Post(workerwire.RegisterPath, handler.registerWorker)
+	router.Post(workerwire.ClaimPath, handler.claimDispatch)
+	router.Post(workerwire.CompletePath, handler.completeAttempt)
 }
 
-func (handler *Handler) register(writer http.ResponseWriter, request *http.Request) {
-	var payload workerwire.Registration
-	if !readRequest(writer, request, &payload) {
+func (handler *Handler) registerWorker(writer http.ResponseWriter, request *http.Request) {
+	var registrationRequest workerwire.Registration
+	if !decodeWorkerRequest(writer, request, &registrationRequest) {
 		return
 	}
-	err := handler.execution.Register(request.Context(), execution.Registration{
-		WorkerID: payload.WorkerID,
-		Types:    payload.Types,
+	err := handler.executionService.RegisterWorker(request.Context(), execution.Registration{
+		WorkerID:           registrationRequest.WorkerID,
+		SupportedTaskTypes: registrationRequest.Types,
 	})
-	writeOutcome(writer, request, err)
+	writeWorkerOutcome(writer, request, err)
 }
 
-func (handler *Handler) claim(writer http.ResponseWriter, request *http.Request) {
-	var payload workerwire.Claim
-	if !readRequest(writer, request, &payload) {
+func (handler *Handler) claimDispatch(writer http.ResponseWriter, request *http.Request) {
+	var claimRequest workerwire.Claim
+	if !decodeWorkerRequest(writer, request, &claimRequest) {
 		return
 	}
-	assignment, err := handler.execution.Claim(request.Context(), execution.Claim{
-		WorkerID: payload.WorkerID, RequestID: payload.RequestID,
-		DispatchID: payload.DispatchID, TaskID: payload.TaskID, Type: payload.Type,
+	assignment, err := handler.executionService.ClaimDispatch(request.Context(), execution.Claim{
+		WorkerID: claimRequest.WorkerID, RequestID: claimRequest.RequestID,
+		DispatchID: claimRequest.DispatchID, TaskID: claimRequest.TaskID, TaskType: claimRequest.Type,
 	})
 	if err != nil || assignment == nil {
-		writeOutcome(writer, request, err)
+		writeWorkerOutcome(writer, request, err)
 		return
 	}
 	writer.Header().Set("X-Correlation-ID", assignment.CorrelationID)
 	writeJSON(writer, http.StatusOK, workerwire.Assignment{
 		JobID: assignment.JobID, TaskID: assignment.TaskID, AttemptID: assignment.AttemptID,
-		Type: assignment.Type, Input: assignment.Input, CorrelationID: assignment.CorrelationID,
+		Type: assignment.TaskType, Input: assignment.Input, CorrelationID: assignment.CorrelationID,
 		FencingToken: assignment.FencingToken, DeadlineAt: assignment.DeadlineAt,
 	})
 }
 
-func (handler *Handler) complete(writer http.ResponseWriter, request *http.Request) {
-	var payload workerwire.Completion
-	if !readRequest(writer, request, &payload) {
+func (handler *Handler) completeAttempt(writer http.ResponseWriter, request *http.Request) {
+	var completionRequest workerwire.Completion
+	if !decodeWorkerRequest(writer, request, &completionRequest) {
 		return
 	}
-	err := handler.execution.Complete(request.Context(), execution.Completion{
-		WorkerID: payload.WorkerID, TaskID: payload.TaskID, AttemptID: payload.AttemptID,
-		FencingToken: payload.FencingToken, Result: payload.Result, ErrorCode: payload.ErrorCode,
+	err := handler.executionService.CompleteAttempt(request.Context(), execution.Completion{
+		WorkerID: completionRequest.WorkerID, TaskID: completionRequest.TaskID, AttemptID: completionRequest.AttemptID,
+		FencingToken: completionRequest.FencingToken, Result: completionRequest.Result, ErrorCode: completionRequest.ErrorCode,
 	})
-	writeOutcome(writer, request, err)
+	writeWorkerOutcome(writer, request, err)
 }

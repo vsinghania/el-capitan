@@ -54,8 +54,10 @@ func TestBrokerConnectsAndShutsDown(t *testing.T) {
 
 type emptyOutbox struct{}
 
-func (emptyOutbox) Types(context.Context) ([]string, error) { return nil, nil }
+func (emptyOutbox) ListRegisteredTaskTypes(context.Context) ([]string, error) { return nil, nil }
 
-func (emptyOutbox) Reserve(context.Context) (*dispatch.Publication, error) { return nil, nil }
+func (emptyOutbox) ReserveNextPublication(context.Context) (*dispatch.Publication, error) {
+	return nil, nil
+}
 
-func (emptyOutbox) Confirm(context.Context, dispatch.Publication) error { return nil }
+func (emptyOutbox) MarkPublished(context.Context, dispatch.Publication) error { return nil }

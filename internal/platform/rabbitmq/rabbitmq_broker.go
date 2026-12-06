@@ -15,19 +15,19 @@ import (
 
 // Broker publishes committed dispatches and reports topology and flow readiness.
 type Broker struct {
-	url          string
-	publications dispatch.IService
-	ready        atomic.Bool
+	connectionURL   string
+	dispatchService dispatch.IService
+	ready           atomic.Bool
 }
 
-func NewBroker(connectionURL string, publications dispatch.IService) (*Broker, error) {
+func NewBroker(connectionURL string, dispatchService dispatch.IService) (*Broker, error) {
 	if _, err := amqp.ParseURI(connectionURL); err != nil {
 		return nil, errors.New("BROKER_URL must be a valid AMQP URL")
 	}
-	if publications == nil {
+	if dispatchService == nil {
 		return nil, errors.New("broker requires the dispatch service")
 	}
-	return &Broker{url: connectionURL, publications: publications}, nil
+	return &Broker{connectionURL: connectionURL, dispatchService: dispatchService}, nil
 }
 
 func (broker *Broker) Ready() bool {
@@ -39,12 +39,12 @@ func (broker *Broker) Run(ctx context.Context) {
 	defer broker.ready.Store(false)
 	outageLogged := false
 	for ctx.Err() == nil {
-		started, err := broker.session(ctx)
+		publisherStarted, err := broker.runPublisherSession(ctx)
 		broker.ready.Store(false)
 		if ctx.Err() != nil {
 			return
 		}
-		if err != nil && (started || !outageLogged) {
+		if err != nil && (publisherStarted || !outageLogged) {
 			slog.WarnContext(ctx, "dispatch publisher interrupted", "error", "dispatch publication unavailable")
 			outageLogged = true
 		}
@@ -52,8 +52,8 @@ func (broker *Broker) Run(ctx context.Context) {
 	}
 }
 
-func (broker *Broker) session(ctx context.Context) (bool, error) {
-	connection, err := amqptransport.Open(ctx, broker.url)
+func (broker *Broker) runPublisherSession(ctx context.Context) (bool, error) {
+	connection, err := amqptransport.Open(ctx, broker.connectionURL)
 	if err != nil {
 		return false, err
 	}
@@ -61,10 +61,10 @@ func (broker *Broker) session(ctx context.Context) (bool, error) {
 	stopOnCancel := context.AfterFunc(ctx, connection.Close)
 	defer stopOnCancel()
 
-	closed := connection.AMQP.NotifyClose(make(chan *amqp.Error, 1))
-	blocked := connection.AMQP.NotifyBlocked(make(chan amqp.Blocking, 8))
+	connectionClosed := connection.AMQP.NotifyClose(make(chan *amqp.Error, 1))
+	flowNotifications := connection.AMQP.NotifyBlocked(make(chan amqp.Blocking, 8))
 	setupCtx, cancelSetup := context.WithTimeout(ctx, 5*time.Second)
-	publisher, err := newPublisher(setupCtx, connection, broker.publications)
+	publisher, err := newPublisher(setupCtx, connection, broker.dispatchService)
 	cancelSetup()
 	if err != nil {
 		return false, err
@@ -73,35 +73,35 @@ func (broker *Broker) session(ctx context.Context) (bool, error) {
 	slog.InfoContext(ctx, "dispatch publisher ready")
 
 	sessionCtx, cancelSession := context.WithCancel(ctx)
-	watched := make(chan struct{})
+	connectionWatcherDone := make(chan struct{})
 	go func() {
-		defer close(watched)
-		broker.watchConnection(sessionCtx, closed, blocked)
+		defer close(connectionWatcherDone)
+		broker.watchConnection(sessionCtx, connectionClosed, flowNotifications)
 		cancelSession()
 		connection.Close()
 	}()
 	defer func() {
 		cancelSession()
-		<-watched
+		<-connectionWatcherDone
 	}()
 
 	return true, publisher.run(sessionCtx, broker.Ready)
 }
 
-func (broker *Broker) watchConnection(ctx context.Context, closed <-chan *amqp.Error, blocked <-chan amqp.Blocking) {
+func (broker *Broker) watchConnection(ctx context.Context, connectionClosed <-chan *amqp.Error, flowNotifications <-chan amqp.Blocking) {
 	defer broker.ready.Store(false)
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-closed:
+		case <-connectionClosed:
 			return
-		case notification, open := <-blocked:
-			if !open {
+		case flowNotification, notificationsOpen := <-flowNotifications:
+			if !notificationsOpen {
 				return
 			}
-			broker.ready.Store(!notification.Active)
-			if notification.Active {
+			broker.ready.Store(!flowNotification.Active)
+			if flowNotification.Active {
 				slog.WarnContext(ctx, "broker connection blocked", "error", "AMQP publishing blocked")
 			}
 		}

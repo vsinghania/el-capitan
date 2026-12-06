@@ -14,23 +14,23 @@ import (
 	"github.com/vsinghania/workflow-engine/internal/workerwire"
 )
 
-type workerClient struct {
-	baseURL string
-	http    *http.Client
+type workerAPIClient struct {
+	baseURL    string
+	httpClient *http.Client
 }
 
-func newWorkerClient(baseURL string) workerClient {
-	return workerClient{
+func newWorkerAPIClient(baseURL string) workerAPIClient {
+	return workerAPIClient{
 		baseURL: baseURL,
-		http: &http.Client{
+		httpClient: &http.Client{
 			Timeout:       5 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 	}
 }
 
-func (client workerClient) register(ctx context.Context, registration workerwire.Registration) error {
-	status, err := client.post(ctx, workerwire.RegisterPath, registration, nil)
+func (client workerAPIClient) registerWorker(ctx context.Context, registration workerwire.Registration) error {
+	status, err := client.postWithRetry(ctx, workerwire.RegisterPath, registration, nil)
 	if err != nil {
 		return err
 	}
@@ -40,13 +40,13 @@ func (client workerClient) register(ctx context.Context, registration workerwire
 	return nil
 }
 
-func (client workerClient) claim(ctx context.Context, claim workerwire.Claim) (*workerwire.Assignment, bool, error) {
+func (client workerAPIClient) claimDispatch(ctx context.Context, claimRequest workerwire.Claim) (*workerwire.Assignment, bool, error) {
 	var assignment workerwire.Assignment
-	status, err := client.post(ctx, workerwire.ClaimPath, claim, func(raw []byte) error {
-		if err := json.Unmarshal(raw, &assignment); err != nil {
+	status, err := client.postWithRetry(ctx, workerwire.ClaimPath, claimRequest, func(responseBody []byte) error {
+		if err := json.Unmarshal(responseBody, &assignment); err != nil {
 			return err
 		}
-		if assignment.TaskID != claim.TaskID || assignment.Type != claim.Type ||
+		if assignment.TaskID != claimRequest.TaskID || assignment.Type != claimRequest.Type ||
 			!identity.ValidDurableIdentifier(assignment.AttemptID) || !identity.ValidDurableIdentifier(assignment.JobID) ||
 			assignment.FencingToken < 1 || assignment.DeadlineAt.IsZero() || len(assignment.Input) == 0 {
 			return errors.New("invalid worker assignment")
@@ -62,42 +62,42 @@ func (client workerClient) claim(ctx context.Context, claim workerwire.Claim) (*
 	return &assignment, false, nil
 }
 
-func (client workerClient) post(ctx context.Context, path string, payload any, decode func([]byte) error) (int, error) {
-	var raw bytes.Buffer
-	encoder := json.NewEncoder(&raw)
+func (client workerAPIClient) postWithRetry(ctx context.Context, path string, requestPayload any, decodeResponse func([]byte) error) (int, error) {
+	var requestBody bytes.Buffer
+	encoder := json.NewEncoder(&requestBody)
 	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(payload); err != nil {
+	if err := encoder.Encode(requestPayload); err != nil {
 		return 0, errors.New("worker request could not be encoded")
 	}
-	delay := 200 * time.Millisecond
+	retryDelay := 200 * time.Millisecond
 	for ctx.Err() == nil {
-		status, retry := client.send(ctx, path, raw.Bytes(), decode)
+		status, retry := client.sendRequest(ctx, path, requestBody.Bytes(), decodeResponse)
 		if !retry {
 			return status, nil
 		}
-		pause(ctx, delay)
-		delay = min(2*time.Second, delay*2)
+		pause(ctx, retryDelay)
+		retryDelay = min(2*time.Second, retryDelay*2)
 	}
 	return 0, ctx.Err()
 }
 
-func (client workerClient) send(ctx context.Context, path string, raw []byte, decode func([]byte) error) (int, bool) {
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, client.baseURL+path, bytes.NewReader(raw))
+func (client workerAPIClient) sendRequest(ctx context.Context, path string, requestBody []byte, decodeResponse func([]byte) error) (int, bool) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, client.baseURL+path, bytes.NewReader(requestBody))
 	if err != nil {
 		return 0, false
 	}
 	request.Header.Set("Content-Type", "application/json")
-	response, err := client.http.Do(request)
+	response, err := client.httpClient.Do(request)
 	if err != nil {
 		return 0, true
 	}
 	defer response.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(response.Body, 1024*1024+1))
+	responseBody, err := io.ReadAll(io.LimitReader(response.Body, 1024*1024+1))
 	if err != nil || response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= 500 {
 		return response.StatusCode, true
 	}
-	if response.StatusCode == http.StatusOK && decode != nil {
-		if len(body) > 1024*1024 || decode(body) != nil {
+	if response.StatusCode == http.StatusOK && decodeResponse != nil {
+		if len(responseBody) > 1024*1024 || decodeResponse(responseBody) != nil {
 			return response.StatusCode, true
 		}
 	}

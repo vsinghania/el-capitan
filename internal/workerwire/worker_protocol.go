@@ -8,13 +8,13 @@ import (
 )
 
 const (
-	RegisterPath  = "/v1/workers/register"
-	ClaimPath     = "/v1/workers/claim"
-	CompletePath  = "/v1/workers/complete"
-	MaxTypes      = 32
-	MaxPayload    = 64 * 1024
-	MaxBody       = 96 * 1024
-	HandlerFailed = "handler_failed"
+	RegisterPath          = "/v1/workers/register"
+	ClaimPath             = "/v1/workers/claim"
+	CompletePath          = "/v1/workers/complete"
+	MaxWorkerTaskTypes    = 32
+	MaxResultBytes        = 64 * 1024
+	MaxWorkerRequestBytes = 96 * 1024
+	HandlerFailed         = "handler_failed"
 )
 
 type Notification struct {

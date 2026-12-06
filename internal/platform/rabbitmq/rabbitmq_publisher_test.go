@@ -18,13 +18,13 @@ func TestPublisherConfirmsOnlyRoutedDelivery(t *testing.T) {
 		{"negative confirm", false, false, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			returns := make(chan amqp.Return, 1)
+			returnedMessages := make(chan amqp.Return, 1)
 			if test.returned {
-				returns <- amqp.Return{}
+				returnedMessages <- amqp.Return{}
 			}
-			confirmations := make(chan amqp.Confirmation, 1)
-			confirmations <- amqp.Confirmation{Ack: test.ack}
-			publisher := publisher{returns: returns, confirmed: confirmations}
+			publishConfirmations := make(chan amqp.Confirmation, 1)
+			publishConfirmations <- amqp.Confirmation{Ack: test.ack}
+			publisher := publisher{returnedMessages: returnedMessages, publishConfirmations: publishConfirmations}
 			for range 10 {
 				err := publisher.awaitConfirmation(t.Context())
 				if (err == nil) != test.wantOK {
@@ -33,17 +33,17 @@ func TestPublisherConfirmsOnlyRoutedDelivery(t *testing.T) {
 				// Refill both buffers to cover select's ordering when either
 				// notification is ready to be consumed.
 				select {
-				case <-returns:
+				case <-returnedMessages:
 				default:
 				}
 				select {
-				case <-confirmations:
+				case <-publishConfirmations:
 				default:
 				}
 				if test.returned {
-					returns <- amqp.Return{}
+					returnedMessages <- amqp.Return{}
 				}
-				confirmations <- amqp.Confirmation{Ack: test.ack}
+				publishConfirmations <- amqp.Confirmation{Ack: test.ack}
 			}
 		})
 	}

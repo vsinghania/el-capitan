@@ -1,0 +1,41 @@
+package workers
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+
+	"github.com/vsinghania/workflow-engine/internal/execution"
+)
+
+func writeWorkerOutcome(writer http.ResponseWriter, request *http.Request, err error) {
+	switch {
+	case err == nil:
+		writer.WriteHeader(http.StatusNoContent)
+	case errors.Is(err, execution.ErrInvalidRequest):
+		writeError(writer, http.StatusBadRequest, "invalid_request", "invalid worker request")
+	case errors.Is(err, execution.ErrInvalidResult):
+		writeError(writer, http.StatusUnprocessableEntity, "invalid_result", "invalid task result")
+	case errors.Is(err, execution.ErrStaleOwner):
+		writeError(writer, http.StatusConflict, "stale_owner", "attempt ownership is no longer valid")
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		writeError(writer, http.StatusServiceUnavailable, "temporarily_unavailable", "service temporarily unavailable")
+	default:
+		slog.ErrorContext(request.Context(), "worker operation failed",
+			"operation", request.Method+" "+request.Pattern, "error", "execution storage failure")
+		writeError(writer, http.StatusInternalServerError, "internal_error", "worker operation failed")
+	}
+}
+
+func writeError(writer http.ResponseWriter, status int, code, message string) {
+	writeJSON(writer, status, map[string]map[string]string{"error": {"code": code, "message": message}})
+}
+
+func writeJSON(writer http.ResponseWriter, status int, value any) {
+	writer.Header().Set("Content-Type", "application/json")
+	writer.Header().Set("Cache-Control", "no-store")
+	writer.WriteHeader(status)
+	_ = json.NewEncoder(writer).Encode(value)
+}

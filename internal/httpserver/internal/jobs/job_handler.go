@@ -8,18 +8,20 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/vsinghania/workflow-engine/internal/execution"
 	"github.com/vsinghania/workflow-engine/internal/job"
 )
 
 type Handler struct {
-	jobs job.IService
+	jobService     job.IService
+	attemptHistory IAttemptHistory
 }
 
-func NewHandler(jobs job.IService) (*Handler, error) {
-	if jobs == nil {
+func NewHandler(jobService job.IService, attemptHistory IAttemptHistory) (*Handler, error) {
+	if jobService == nil {
 		return nil, errors.New("job HTTP handler requires a job service")
 	}
-	return &Handler{jobs: jobs}, nil
+	return &Handler{jobService: jobService, attemptHistory: attemptHistory}, nil
 }
 
 // RegisterRoutes mounts job endpoints on a caller-owned router. It does not
@@ -38,6 +40,14 @@ func (handler *Handler) RegisterRoutes(router chi.Router) {
 	router.Post("/v1/jobs", handler.submit)
 	router.Get("/v1/jobs/{id}", handler.getJob)
 	router.Head("/v1/jobs/{id}", handler.getJob)
+	if handler.attemptHistory != nil {
+		router.HandleFunc("/v1/jobs/{id}/attempts", func(writer http.ResponseWriter, _ *http.Request) {
+			writer.Header().Set("Allow", "GET, HEAD")
+			writeError(writer, http.StatusMethodNotAllowed, "method_not_allowed", "use GET for inspection")
+		})
+		router.Get("/v1/jobs/{id}/attempts", handler.getAttempts)
+		router.Head("/v1/jobs/{id}/attempts", handler.getAttempts)
+	}
 }
 
 func writeJobError(writer http.ResponseWriter, request *http.Request, err error) {
@@ -66,36 +76,55 @@ func writeJobError(writer http.ResponseWriter, request *http.Request, err error)
 }
 
 func (handler *Handler) getJob(writer http.ResponseWriter, request *http.Request) {
-	id, err := inspectionIdentifier(request)
+	jobID, err := inspectionIdentifier(request)
 	if err != nil {
 		writeJobError(writer, request, err)
 		return
 	}
-	found, err := handler.jobs.GetJob(request.Context(), id)
+	inspectedJob, err := handler.jobService.GetJob(request.Context(), jobID)
 	if err != nil {
 		writeJobError(writer, request, err)
 		return
 	}
-	writer.Header().Set("X-Correlation-ID", found.CorrelationID)
-	writeJSON(writer, http.StatusOK, toJobResponse(found))
+	writer.Header().Set("X-Correlation-ID", inspectedJob.CorrelationID)
+	writeJSON(writer, http.StatusOK, toJobResponse(inspectedJob))
 }
 
 func (handler *Handler) submit(writer http.ResponseWriter, request *http.Request) {
-	input, invalid := decodeSubmissionRequest(writer, request)
-	if invalid != nil {
-		writeError(writer, invalid.status, invalid.code, invalid.message)
+	submission, requestError := decodeSubmissionRequest(writer, request)
+	if requestError != nil {
+		writeError(writer, requestError.status, requestError.code, requestError.message)
 		return
 	}
-	accepted, created, err := handler.jobs.Submit(request.Context(), input)
+	acceptedJob, jobCreated, err := handler.jobService.Submit(request.Context(), submission)
 	if err != nil {
 		writeJobError(writer, request, err)
 		return
 	}
 	status := http.StatusOK
-	if created {
+	if jobCreated {
 		status = http.StatusAccepted
 	}
-	writer.Header().Set("Location", "/v1/jobs/"+accepted.ID)
-	writer.Header().Set("X-Correlation-ID", accepted.CorrelationID)
-	writeJSON(writer, status, toJobResponse(accepted))
+	writer.Header().Set("Location", "/v1/jobs/"+acceptedJob.ID)
+	writer.Header().Set("X-Correlation-ID", acceptedJob.CorrelationID)
+	writeJSON(writer, status, toJobResponse(acceptedJob))
+}
+
+func (handler *Handler) getAttempts(writer http.ResponseWriter, request *http.Request) {
+	jobID, err := inspectionIdentifier(request)
+	if err != nil {
+		writeJobError(writer, request, err)
+		return
+	}
+	attempts, err := handler.attemptHistory.ListJobAttempts(request.Context(), jobID)
+	switch {
+	case errors.Is(err, execution.ErrInvalidRequest):
+		writeJobError(writer, request, job.ErrInvalidRequest)
+	case errors.Is(err, execution.ErrJobNotFound):
+		writeJobError(writer, request, job.ErrNotFound)
+	case err != nil:
+		writeJobError(writer, request, err)
+	default:
+		writeJSON(writer, http.StatusOK, toAttemptsResponse(attempts))
+	}
 }

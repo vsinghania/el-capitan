@@ -14,13 +14,13 @@ make migrate
 make serve
 ```
 
-Run the complete collection, or run the **Jobs** folder in order. There are 13
+Run the complete collection, or run the **Jobs** folder in order. There are 14
 requests with response assertions:
 
 | Folder | Requests |
 | --- | --- |
 | Service | Liveness, admission readiness, Prometheus metrics. |
-| Jobs | Submit, inspect, replay the same submission, reject conflicting content. |
+| Jobs | Submit, inspect, replay the same submission, reject conflicting content, inspect attempts. |
 | Validation | Missing key, invalid task input, unknown task type, unsupported media type, unknown job, duplicate JSON keys. |
 
 **Submit job** generates a new idempotency key and captures `jobId` as runtime
@@ -34,8 +34,8 @@ PostgreSQL and RabbitMQ. During a known broker outage, readiness and new admissi
 return 503, while matching duplicates and inspection remain available. The healthy
 readiness assertion intentionally fails in that situation.
 
-Phase 2 only accepts and stores work. These requests do not assert execution,
-results or attempt history, which are not implemented yet.
+The collection also runs with no worker online. The attempts request accepts an
+empty array while work is queued. Execution is covered by the integration suite.
 
 Using an installed Bruno CLI, run from this directory:
 

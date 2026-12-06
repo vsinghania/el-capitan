@@ -17,36 +17,44 @@ const modulePath = "github.com/vsinghania/workflow-engine/"
 type packageBoundary struct {
 	dependencies []string
 	core         bool
-	serviceType  string
+	serviceTypes []string
 }
 
 // Keep the dependency policy explicit when introducing a capability or adapter.
 func capabilityBoundaries() map[string]packageBoundary {
 	return map[string]packageBoundary{
 		"job": {
-			dependencies: []string{"job/internal/helpers", "task"},
+			dependencies: []string{"platform/identity", "task"},
 			core:         true,
-			serviceType:  "jobService",
+			serviceTypes: []string{"jobService"},
 		},
-		"task":                  {core: true, serviceType: "Service"},
-		"health":                {core: true, serviceType: "Service"},
-		"job/internal/helpers":  {core: true},
+		"task":                  {core: true, serviceTypes: []string{"Service"}},
+		"health":                {core: true, serviceTypes: []string{"Service"}},
 		"job/internal/postgres": {dependencies: []string{"job", "task"}},
 		"job/factory": {dependencies: []string{
 			"job", "job/internal/postgres", "platform/identity", "platform/jsondocument", "platform/postgres",
 		}},
 		"task/internal/postgres": {dependencies: []string{"task"}},
-		"task/internal/schema":   {dependencies: []string{"task", "job", "platform/jsondocument"}},
+		"task/internal/schema":   {dependencies: []string{"task", "job", "execution", "platform/jsondocument"}},
 		"task/factory": {dependencies: []string{
-			"task", "task/internal/postgres", "task/internal/schema", "job", "platform/postgres",
+			"task", "task/internal/postgres", "task/internal/schema", "job", "execution", "platform/postgres",
 		}},
 		"httpserver":                     {},
-		"httpserver/internal/jobs":       {dependencies: []string{"job", "platform/jsondocument"}},
-		"httpserver/factory":             {dependencies: []string{"httpserver", "httpserver/internal/jobs", "job"}},
+		"httpserver/internal/jobs":       {dependencies: []string{"job", "execution", "platform/jsondocument"}},
+		"httpserver/internal/workers":    {dependencies: []string{"execution", "platform/jsondocument", "workerwire"}},
+		"httpserver/factory":             {dependencies: []string{"httpserver", "httpserver/internal/jobs", "httpserver/internal/workers", "job", "execution"}},
 		"config":                         {dependencies: []string{"task", "platform/jsondocument"}},
 		"platform/postgres":              {},
 		"platform/postgres/postgrestest": {dependencies: []string{"platform/postgres"}},
 		"platform/rabbitmq":              {},
+		"workerwire":                     {},
+		"execution":                      {dependencies: []string{"platform/identity", "task"}, core: true, serviceTypes: []string{"Service"}},
+		"execution/internal/postgres":    {dependencies: []string{"execution"}},
+		"execution/factory":              {dependencies: []string{"execution", "execution/internal/postgres", "platform/identity", "platform/postgres"}},
+		"dispatch":                       {core: true, serviceTypes: []string{"Service", "Publisher"}},
+		"dispatch/internal/postgres":     {dependencies: []string{"dispatch"}},
+		"dispatch/internal/rabbitmq":     {dependencies: []string{"dispatch", "platform/rabbitmq", "workerwire"}},
+		"dispatch/factory":               {dependencies: []string{"dispatch", "dispatch/internal/postgres", "dispatch/internal/rabbitmq", "platform/identity", "platform/postgres"}},
 		"platform/telemetry":             {dependencies: []string{"job"}},
 		"platform/identity":              {},
 		"platform/jsondocument":          {},
@@ -94,9 +102,9 @@ func checkArchitectureFile(t *testing.T, path, packagePath string, boundary pack
 		checkDependency(t, path, name, boundary)
 	}
 	if boundary.core {
-		checkCoreDeclarations(t, path, file, boundary.serviceType)
+		checkCoreDeclarations(t, path, file, boundary.serviceTypes)
 	}
-	if packagePath == "job/internal/postgres" || packagePath == "task/internal/postgres" {
+	if strings.HasSuffix(packagePath, "/internal/postgres") {
 		checkPrivateRepositoryTypes(t, path, file)
 	}
 	return nil
@@ -137,7 +145,7 @@ func checkDependency(t *testing.T, path, name string, boundary packageBoundary) 
 	}
 }
 
-func checkCoreDeclarations(t *testing.T, path string, file *ast.File, serviceType string) {
+func checkCoreDeclarations(t *testing.T, path string, file *ast.File, serviceTypes []string) {
 	t.Helper()
 	ast.Inspect(file, func(node ast.Node) bool {
 		field, ok := node.(*ast.Field)
@@ -151,7 +159,7 @@ func checkCoreDeclarations(t *testing.T, path string, file *ast.File, serviceTyp
 	})
 	for _, declaration := range file.Decls {
 		operation, ok := declaration.(*ast.FuncDecl)
-		if ok && ast.IsExported(operation.Name.Name) && takesContext(operation) && !isServiceMethod(operation, serviceType) {
+		if ok && ast.IsExported(operation.Name.Name) && takesContext(operation) && !isServiceMethod(operation, serviceTypes) {
 			t.Errorf("%s exposed operation %s outside the domain service", path, operation.Name.Name)
 		}
 	}
@@ -169,7 +177,7 @@ func takesContext(operation *ast.FuncDecl) bool {
 	return ok && qualifier.Name == "context" && parameter.Sel.Name == "Context"
 }
 
-func isServiceMethod(operation *ast.FuncDecl, serviceType string) bool {
+func isServiceMethod(operation *ast.FuncDecl, serviceTypes []string) bool {
 	if operation.Recv == nil {
 		return false
 	}
@@ -178,7 +186,7 @@ func isServiceMethod(operation *ast.FuncDecl, serviceType string) bool {
 		receiver = pointer.X
 	}
 	name, ok := receiver.(*ast.Ident)
-	return ok && name.Name == serviceType
+	return ok && slices.Contains(serviceTypes, name.Name)
 }
 
 func checkPrivateRepositoryTypes(t *testing.T, path string, file *ast.File) {

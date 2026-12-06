@@ -1,7 +1,9 @@
 # Architecture boundaries
 
-The implementation covers phases 1–2. ADRs 0003–0004 define persistence and
-admission behavior; [ADR 0005](decisions/0005-capability-first-organization.md)
+The implementation covers phases 1–3. ADRs 0003–0004 define persistence and
+admission behavior. [ADR 0013](decisions/0013-worker-dispatch-and-ownership.md)
+defines dispatch and worker ownership.
+[ADR 0014](decisions/0014-publishing-transport-boundary.md) records the publishing boundary. [ADR 0005](decisions/0005-capability-first-organization.md)
 records capability-first organization and
 [ADR 0006](decisions/0006-domain-services-and-cohesion.md) defines service entry
 points and implementation cohesion. Future runtime behavior is tracked in
@@ -18,35 +20,46 @@ adapters; core services and persistence contracts are independent of the router.
 
 ```text
 cmd/workflow-engine/          dependency wiring, connections and process lifecycle
+workflow (root package)       public worker SDK
+examples/sum-worker/          consumer using the public Go SDK
 internal/
   task/                       task definitions, execution policy and catalog registration
     internal/
       postgres/               immutable definition persistence and GORM models
-      schema/                 schema compilation and input validation
-    factory/                  catalog service and input validator construction
+      schema/                 schema compilation and payload validation
+    factory/                  catalog service and payload validator construction
   job/                        job values, status, submission and inspection
     internal/
-      helpers/                reusable job functions, including durable identifier validation
       postgres/               job/task/outbox acceptance and inspection projection
     factory/                  job service construction
+  execution/                  worker registration, named claims, completion and attempt history
+    internal/postgres/        atomic task ownership and outcome transitions
+    factory/                  execution service construction
+  dispatch/                   outbox reservations and the publishing loop
+    internal/
+      postgres/               atomic publication reservation and fencing
+      rabbitmq/               dispatch queues, task-ready encoding and publisher confirms
+    factory/                  dispatch service and publisher construction
+  workerwire/                 versioned HTTP and AMQP representations
   health/                     readiness use case and dependency contracts
   httpserver/                 route composition, middleware and operational endpoints
     internal/
-      jobs/                   job controllers, HTTP DTOs and error translation
+      jobs/                   submission, inspection and attempt history
+      workers/                worker HTTP protocol and error translation
     factory/                  root HTTP handler with feature controllers
   config/                     startup configuration and catalog file parsing
   platform/
     postgres/                 shared connection pool and embedded versioned migrations
       postgrestest/           integration-only isolated-schema support
-    rabbitmq/                 AMQP availability and reconnection lifecycle
+    rabbitmq/                 shared AMQP connections and channels
     telemetry/                process metrics and safe lifecycle logging
-    identity/                 ID generation
+    identity/                 ID generation and durable identifier validation
     jsondocument/             strict JSON parsing and canonicalization
 ```
 
 ## Dependency direction
 
-The `job`, `task` and `health` packages own decisions and use cases. Domain
+The `job`, `task`, `execution`, `dispatch` and `health` packages own decisions and use cases. Domain
 values and invariants live in their owning package. Core packages stay
 independent of transport and infrastructure adapters, HTTP frameworks, GORM and
 AMQP clients. The `job` package uses `task.Policy` for the job's acceptance-time
@@ -62,6 +75,10 @@ including interfaces for reads.
   `ITaskInputValidator`, `IBrokerAvailability` and `IJobAcceptanceObserver`.
 - `task/task_interfaces.go` declares `IDefinitionRepository` and the
   `SchemaValidator` function type.
+- `execution/execution_interfaces.go` defines atomic ownership and result
+  validation contracts. `dispatch/dispatch_interfaces.go` defines atomic
+  publication reservation and confirmation contracts and the publishing
+  transport interface.
 - `health/health_interfaces.go` declares the database and broker availability
   contracts for readiness.
 - `httpserver` owns the transport contracts for route registration, readiness
@@ -93,6 +110,13 @@ Each core capability defines its entry point in `<capability>_service.go`.
   Command startup uses `taskServiceFactory.NewPostgresService` to assemble the
   catalog service and `taskServiceFactory.NewInputValidator` to compile schemas
   for job admission.
+- `execution.NewService` validates worker operations and uses a repository
+  for named dispatch claims, authoritative outcomes and attempt history. The
+  result validator checks the immutable output schema outside the transaction.
+- `dispatch.NewService` supplies reservation identities and duration.
+  `dispatch.Publisher` owns the outbox loop and reconnects through
+  `dispatch.IPublishingTransport`. The RabbitMQ adapter confirms delivery
+  before the publisher marks the reservation published.
 - `health.NewService` accepts database and broker availability interfaces and
   exposes the readiness operation, `Check`.
 
@@ -103,14 +127,13 @@ pure validation operations live in their owning capability packages.
 Each type, its constructor and all its receiver methods share one file, as
 recorded in [ADR 0008](decisions/0008-type-and-method-colocation.md). Filenames
 identify the subject and purpose, as in `job_service.go`, `job_handler.go`,
-`job_repository.go` and `rabbitmq_broker.go`.
+`job_repository.go` and `dispatch_publisher.go`.
 Related value types may share a file. Pure helpers retain focused files without
 artificial utility structs. `TestTypesAndReceiverMethodsShareFiles` guards the
 convention across production, tagged and test code.
 
-Job values live in `job/job_model.go`. The job service uses
-`job/internal/helpers/job_identifier.go` to validate lookup IDs and newly
-generated IDs. Task definitions and policies
+Job values live in `job/job_model.go`. Job and execution services share
+durable identifier validation from `platform/identity`. Task definitions and policies
 live in `task/task_definition_model.go` and `task/task_policy_model.go`.
 Submission input, validation and fingerprinting live in `job/job_submission.go`.
 Submission and inspection service methods live in `job/job_service.go`. HTTP
@@ -130,7 +153,8 @@ atomic catalog registration. Registration validates every definition and schema
 before invoking one repository operation. Its PostgreSQL adapter owns immutable
 schema records; its schema adapter owns the pinned compiler and disables external
 resource loading. The schema adapter also implements job input validation using
-acceptance configuration. No adapter imports another capability's adapter.
+acceptance configuration and result validation against the stored schema.
+Capability adapters share business contracts through their owning packages.
 
 **Job:** canonical request identity, existing-key resolution, policy selection,
 broker admission checks and required job lookup. Matching submissions resolve
@@ -139,8 +163,9 @@ and admission decisions do not live in controllers or ORM records.
 
 **Job HTTP controller:** `httpserver/internal/jobs` owns bounded body parsing, DTO
 translation, use-case invocation and status/error mapping. Its handler depends on
-`job.IService` and registers its routes on a `chi.Router` supplied by the
-server.
+`job.IService` for submission and job inspection and uses a read-only execution
+interface for history. The separate worker controller adapts v1 registration,
+claims and completion to `execution.IService`.
 
 **HTTP server:** accepts one or more route registrars and composes their routes
 with `/healthz`, `/readyz`, `/metrics`, request deadlines, request metrics and
@@ -173,10 +198,11 @@ domain model. The executable owns resource lifetimes and sanitizes diagnostics.
 Command dispatch, bounded startup and catalog setup, and HTTP lifecycle live in
 focused files under `cmd/workflow-engine`. Startup
 returns database ownership only on success; commands close it after their work.
-The startup context is released before serving. The broker goroutine starts
-during HTTP setup, and `serve` defers cancelling and joining it before building
-the HTTP handler. Shutdown joins the HTTP and broker goroutines before closing
-the database.
+The startup context is released before serving. The executable starts the
+dispatch publisher during HTTP setup. The dispatch factory assembles the
+PostgreSQL outbox and private RabbitMQ transport. Shutdown joins the HTTP server
+and publisher before closing the database. Each RabbitMQ session owns its
+connection watcher and joins it on close.
 
 ## Persistence guarantees
 
@@ -193,21 +219,30 @@ atomic acceptance. Inspection uses one job/task projection to preserve a
 consistent snapshot. Unknown commit outcomes are recovered by repeating the same
 submission key.
 
-Later execution contracts will express atomic claim/renew/finalize operations.
-They will keep core decisions separate from database locking and conditional
-writes. The root `workflow` package reserves the supported SDK namespace; it does
-not export internal domain or GORM types. The public SDK arrives in phase 3.
+The dispatch adapter uses a bounded `FOR UPDATE SKIP LOCKED` reservation
+statement. Publishing and waiting for RabbitMQ confirmation occur after the
+statement commits. A new reservation after expiry creates a new token and fences
+any late confirmation from the previous publisher.
 
-## Lifecycle and future extraction
+The execution adapter serializes claims and completion on the named task row and
+samples PostgreSQL time after taking that lock. A unique dispatch constraint
+limits each notification to one durable attempt. Claim and completion each
+update attempts, task state and job state in the same transaction. The service
+replays matching committed outcomes and rejects fresh results submitted after
+the fixed attempt deadline. Phase 4 adds renewable leases and recovery.
 
-The executable owns and joins the HTTP server and AMQP availability loop. Signals
-stop admission and trigger bounded HTTP drain; database closure follows request
-shutdown. The broker monitor logs outage transitions and does not publish or
-consume work. Phase 3 will add confirmed publication and topology readiness.
+## Runtime ownership
 
-Capability boundaries support later extraction, but they are not independent
-microservices today. Job admission shares task policy contracts and an atomic
-job/task/outbox data boundary. Extraction requires an explicit decision about API
-contracts, data ownership and transactional guarantees; directories alone do not
-provide deployment independence. No future worker or dispatch packages are
-created until their behavior is implemented.
+The service joins its publisher and HTTP goroutines before closing the database.
+Readiness requires PostgreSQL and an active publishing session that can accept
+messages. The RabbitMQ session reports its readiness after topology setup and
+while broker flow is unblocked. The SDK connects to that topology, shares its
+configured handler capacity across supported task types and acknowledges each
+delivery after an authoritative claim result. Its HTTP retry loop preserves the
+request identity when a response is lost. The SDK uses public-facing task
+values and neither opens a database connection nor declares engine topology.
+
+Job acceptance, dispatch and execution share one PostgreSQL boundary. Their
+service contracts and private adapters keep admission, publication and worker
+ownership changes independently testable. Any later extraction would need
+explicit ownership and transaction guarantees for the shared tables.

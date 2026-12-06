@@ -30,7 +30,7 @@ This document describes milestone scope, not a claim of implemented guarantees. 
 | Brokers | Decided | One RabbitMQ 4.4 connection/namespace per deployment, engine-owned topology and SDK-managed consumption. Known broker outages reject new submissions and fail readiness. |
 | Libraries and versions | Decided for phases 1–2 | GORM, its PostgreSQL driver, golang-migrate, JSON Schema validation, amqp091-go and Prometheus client_golang are pinned in go.mod. |
 
-Persistence, transport and catalog choices are adopted in [ADR 0003](decisions/0003-persistence-and-dispatch.md). Phase 2 admission is defined by [ADR 0004](decisions/0004-durable-admission.md) and the [OpenAPI contract](../api/openapi.json). Worker contracts and execution schema sketches remain future work; phases 1–2 do not establish execution guarantees.
+Persistence, transport and catalog choices are adopted in [ADR 0003](decisions/0003-persistence-and-dispatch.md). Phase 2 admission is defined by [ADR 0004](decisions/0004-durable-admission.md) and the [OpenAPI contract](../api/openapi.json). The [worker protocol](../api/worker-v1.md) and [ADR 0013](decisions/0013-worker-dispatch-and-ownership.md) define Phase 3 dispatch and ownership.
 
 ## Product and consumer responsibilities
 
@@ -114,18 +114,18 @@ Standalone client ----------> Execution service ------> PostgreSQL
 
 The service owns submission/inspection, worker communication and all persistence access. Consumer-owned worker commands assemble the SDK with their handlers; they receive no database connection settings. No separate scheduler service is proposed initially. Recovery belongs to the service and must remain safe with concurrent service instances or sweepers.
 
-Consumers submit through the service API and implement handlers through the public Go SDK. Domain rules and use cases depend on small boundaries rather than transports, GORM or drivers. The persistence boundary guarantees atomic changes without exposing database transaction objects. Task definitions come from startup configuration; schemas are immutable per type and policy changes apply only to newly accepted work. Concrete ownership and message wire contracts arrive with phases 2–4.
+Consumers submit through the service API and implement handlers through the public Go SDK. Domain rules and use cases depend on small boundaries rather than transports, GORM or drivers. The persistence boundary guarantees atomic changes without exposing database transaction objects. Task definitions come from startup configuration; schemas are immutable per type and policy changes apply only to newly accepted work. Phase 3 defines named dispatch, claim, and completion messages. Phase 4 extends the ownership lifecycle.
 
 ### Worker contract and SDK scope
 
 The first version must support worker identification and supported task types, capacity-bounded claims, ownership-bearing assignments, heartbeat renewal, result/error reporting and explicit stale-ownership rejection. The SDK invokes handlers with task/attempt identity and a cancellation-aware context, manages communication and exposes a bounded shutdown lifecycle. Consumer business logic does not implement those mechanics.
 
-The SDK subscribes to task-type queues instead of periodically claiming available work. It acquires capacity, claims a named dispatch and acknowledges delivery after a durable claim or definitive obsolete response. Stable dispatch/request identities reconcile duplicate delivery and uncertain HTTP responses. Before implementing phases 3–4, publish the exact wire contract, bounds and error semantics. Python support is deferred; the versioned worker contract is not.
+The SDK subscribes to task-type queues instead of periodically claiming available work. It acquires capacity, claims a named dispatch and acknowledges delivery after a durable claim or definitive obsolete response. Stable dispatch/request identities reconcile duplicate delivery and uncertain HTTP responses. The [worker protocol](../api/worker-v1.md) specifies the Phase 3 wire format, bounds and errors. Python support is deferred; the versioned worker contract is not.
 
 ### Client contract
 
-Submission, job inspection, liveness, admission readiness and metrics are implemented
-in phase 2. Attempt history and result/error fields arrive with execution in phase 3.
+Phase 2 introduced submission, job inspection, liveness, readiness and metrics.
+Phase 3 adds attempt history and result or error fields.
 
 | Operation | Behavior |
 | --- | --- |
@@ -243,7 +243,7 @@ Publishing a useful development release does not imply production readiness. Ide
 
 ## Open architecture and later decisions
 
-- Remaining D0.1 contracts: exact admission and worker wire formats, execution migrations, atomic ownership/recovery contracts, SDK packaging and observability. Adopted persistence/catalog/dispatch choices are recorded in ADR 0003.
+- Remaining D0.1 contracts: lease renewal, retry and recovery contracts, SDK release packaging and remaining observability. Adopted persistence/catalog/dispatch choices are recorded in ADR 0003.
 - Before shared deployment: authentication, worker authorization and caller isolation.
 - D0.2: cross-language SDK packaging, schema evolution and compatibility testing against the existing worker protocol; extend capability negotiation where demonstrated needs require it. Basic task-type routing belongs to D0.1.
 - D0.3: immutable definition versions, dependency failure policy and atomic successor readiness.

@@ -4,28 +4,44 @@ package factory
 import (
 	"net/http"
 
+	"github.com/vsinghania/workflow-engine/internal/execution"
 	"github.com/vsinghania/workflow-engine/internal/httpserver"
 	"github.com/vsinghania/workflow-engine/internal/httpserver/internal/jobs"
+	"github.com/vsinghania/workflow-engine/internal/httpserver/internal/workers"
 	"github.com/vsinghania/workflow-engine/internal/job"
 )
 
 // JobHandlerDependencies supplies the dependencies used by the job controller.
 type JobHandlerDependencies struct {
-	Service job.IService
+	JobService     job.IService
+	AttemptHistory jobs.IAttemptHistory
+}
+
+type WorkerHandlerDependencies struct {
+	ExecutionService execution.IService
 }
 
 // HandlerFactory assembles feature controllers and the shared HTTP router.
 type HandlerFactory struct {
 	Jobs      JobHandlerDependencies
+	Workers   WorkerHandlerDependencies
 	Readiness httpserver.IReadiness
 	Options   httpserver.Options
 }
 
 // Build creates the root handler for the caller's HTTP server.
 func (factory HandlerFactory) Build() (http.Handler, error) {
-	jobRoutes, err := jobs.NewHandler(factory.Jobs.Service)
+	jobHandler, err := jobs.NewHandler(factory.Jobs.JobService, factory.Jobs.AttemptHistory)
 	if err != nil {
 		return nil, err
 	}
-	return httpserver.NewHandler(factory.Readiness, factory.Options, jobRoutes)
+	routes := []httpserver.IRoutes{jobHandler}
+	if factory.Workers.ExecutionService != nil {
+		workerHandler, err := workers.NewHandler(factory.Workers.ExecutionService)
+		if err != nil {
+			return nil, err
+		}
+		routes = append(routes, workerHandler)
+	}
+	return httpserver.NewHandler(factory.Readiness, factory.Options, routes...)
 }

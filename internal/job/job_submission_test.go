@@ -64,18 +64,18 @@ func options() job.Options {
 
 func serviceFor(
 	repository repositoryStub,
-	inputs job.ITaskInputValidator,
+	inputValidator job.ITaskInputValidator,
 	broker job.IBrokerAvailability,
 	options job.Options,
 ) (job.IService, error) {
 	return job.NewService(job.Dependencies{
-		Submissions:        repository,
-		Jobs:               repository,
-		InputValidator:     inputs,
-		Broker:             broker,
-		AcceptanceObserver: observer{},
-		Canonicalize:       jsondocument.Canonicalize,
-		NewID: func() string {
+		SubmissionRepository: repository,
+		InspectionRepository: repository,
+		InputValidator:       inputValidator,
+		Broker:               broker,
+		AcceptanceObserver:   observer{},
+		CanonicalizeInput:    jsondocument.Canonicalize,
+		NewDurableID: func() string {
 			return "generated_id"
 		},
 	}, options)

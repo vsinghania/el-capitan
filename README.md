@@ -26,8 +26,21 @@ requires a new versioned task type. It does not check RabbitMQ or execute jobs.
 
 `make serve` starts the admission API at `127.0.0.1:8080`. Known broker outages
 reject new submissions with `503`; inspection and matching duplicate requests
-remain available while PostgreSQL is healthy. Jobs stay queued until phase 3
-introduces publishing and workers. Stop the API with Ctrl-C.
+remain available while PostgreSQL is healthy. Stop the API with Ctrl-C.
+
+In a second terminal, start a worker. Repeat the command in a separate terminal
+with `WORKER_ID=sum-2` to run two independent workers.
+
+```sh
+set -a
+. ./.env
+set +a
+WORKER_ID=sum-1 go run ./examples/sum-worker
+```
+
+The worker reads `BROKER_URL` and defaults `WORKFLOW_SERVICE_URL` to
+`http://127.0.0.1:8080`. Only the service uses the database. The example imports
+the root Go SDK and registers the generic `demo.sum.v1` handler.
 
 In another terminal, submit a job:
 
@@ -39,17 +52,18 @@ curl -i http://127.0.0.1:8080/v1/jobs \
 ```
 
 The first request returns `202`. Repeat it with the same key and content to get
-the same job with `200`; changing the content returns `409`. Use the returned
-`Location` path for `GET /v1/jobs/{id}`. Inputs and submission keys are not exposed
-by inspection. The [OpenAPI contract](api/openapi.json) documents bounds, errors,
-policy snapshots and correlation headers.
+the same job with `200`. Changing the content returns `409`. Use the returned
+`Location` to inspect the job and add `/attempts` to read its attempt history.
+With a worker running, the job reaches `succeeded` with `"result":{"sum":6}`.
+The [OpenAPI contract](api/openapi.json) covers clients and the
+[worker protocol](api/worker-v1.md) covers SDK and worker operations.
 
 For an API client, open the [Bruno collection](api/bruno/README.md), select **Local**
-and run it in order. It includes all current endpoints, chained job inspection,
-submission replay/conflict checks and validation examples.
+and run it in order. It includes job and attempt inspection, submission
+replay/conflict checks and validation examples.
 
 `GET /healthz` reports process liveness. `GET /readyz` checks PostgreSQL and the
-monitored broker connection. Phase 3 will also require publisher/topology readiness.
+RabbitMQ publisher, including topology and broker flow status.
 `GET /metrics` exposes process-local Prometheus submission/request counters and
 request duration histograms.
 
@@ -64,8 +78,7 @@ go run ./cmd/workflow-engine serve
 Configuration is listed in [.env.example](.env.example). The default catalog is
 [config/tasks.json](config/tasks.json); override it with `CATALOG_PATH`.
 Durations in the catalog use explicit `_ms` fields. Omitted policies use defaults;
-explicit zero settings fail validation. The sum handler and overflow checks arrive
-with the worker example in phase 3.
+explicit zero settings fail validation.
 
 ## Verification
 
@@ -82,16 +95,17 @@ No destructive reset is required. Integration tests have a 60-second suite timeo
 
 ## Current status
 
-Phases 1 and 2 implement GORM persistence, explicit migrations, task registration,
-durable HTTP admission/inspection, concurrent deduplication, policy snapshots and
-atomic outbox creation. There is no publisher, worker SDK or execution implementation yet.
-The remaining work is tracked in [implementation phases](docs/implementation.md).
+The service supports durable admission, RabbitMQ dispatch, named worker claims,
+result reporting and attempt inspection. In Phase 3, handler failures end the
+job and an abandoned attempt can remain running after its deadline. Phase 4
+adds heartbeat renewal, retry scheduling and crash recovery. The
+[implementation phases](docs/implementation.md) track verification evidence.
 
 ## Product scope
 
-Applications will submit and inspect jobs through the service API. Consumer-owned
-Go workers will use an SDK to subscribe to RabbitMQ and communicate with the
-service for claims, heartbeats and outcomes. Only the service accesses execution
+Applications submit and inspect jobs through the service API. Consumer-owned
+Go workers use the SDK to subscribe to RabbitMQ, claim work and report outcomes.
+The D0.1 release also requires heartbeats. Only the service accesses execution
 storage. One broker is configured per engine deployment.
 
 The first release targets a local, trusted setup with one consuming application
@@ -115,7 +129,8 @@ deployment security, per-job overrides and DAGs are outside D0.1.
 - [ADR 0002](docs/decisions/0002-service-and-consumer-boundary.md): product boundary.
 - [ADR 0003](docs/decisions/0003-persistence-and-dispatch.md): GORM, PostgreSQL, catalog and broker decisions.
 - [ADR 0004](docs/decisions/0004-durable-admission.md): phase 2 admission and idempotency contract.
+- [ADR 0013](docs/decisions/0013-worker-dispatch-and-ownership.md): phase 3 dispatch and ownership.
 
 The module is `github.com/vsinghania/workflow-engine`; the root package is named
-`workflow` and reserves the future public SDK namespace. Dependencies are pinned in
+`workflow` and exports the Go worker SDK. Dependencies are pinned in
 `go.mod` and `go.sum`; no sibling repositories or local path replacements are used.

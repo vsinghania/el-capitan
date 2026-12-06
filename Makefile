@@ -54,4 +54,4 @@ test-integration:
 		TEST_BROKER_URL="$${TEST_BROKER_URL:-$$BROKER_URL}" \
 		go test -race -tags=integration -count=1 -timeout=60s \
 		./internal/job/internal/postgres ./internal/task/internal/postgres \
-		./internal/platform/postgres ./internal/platform/rabbitmq ./cmd/workflow-engine
+		./internal/platform/postgres ./internal/dispatch/internal/rabbitmq ./cmd/workflow-engine

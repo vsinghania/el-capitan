@@ -1,6 +1,3 @@
-// Package workflow is the public package for the workflow engine.
-//
-// The current increment provides service foundations, durable HTTP admission and
-// inspection. Durable execution and public SDK contracts will be introduced in
-// subsequent implementation phases.
+// Package workflow supplies the Go worker SDK for the workflow engine.
+// Consumers use it to connect their handlers to the service and RabbitMQ.
 package workflow

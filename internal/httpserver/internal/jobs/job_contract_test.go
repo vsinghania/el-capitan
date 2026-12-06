@@ -91,20 +91,20 @@ func handlerFor(t *testing.T, repository repositoryStub) http.Handler {
 	t.Helper()
 	metrics := telemetry.New()
 	service, err := job.NewService(job.Dependencies{
-		Submissions:        repository,
-		Jobs:               repository,
-		InputValidator:     healthyDependencies{},
-		Broker:             healthyDependencies{},
-		AcceptanceObserver: metrics,
-		Canonicalize:       jsondocument.Canonicalize,
-		NewID: func() string {
+		SubmissionRepository: repository,
+		InspectionRepository: repository,
+		InputValidator:       healthyDependencies{},
+		Broker:               healthyDependencies{},
+		AcceptanceObserver:   metrics,
+		CanonicalizeInput:    jsondocument.Canonicalize,
+		NewDurableID: func() string {
 			return "generated_id"
 		},
 	}, job.Options{PolicyLimits: task.DefaultPolicyLimits()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	controller, err := jobs.NewHandler(service)
+	controller, err := jobs.NewHandler(service, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

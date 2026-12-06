@@ -14,6 +14,8 @@ type jobView struct {
 	Type             string
 	Status           string
 	AttemptCount     int
+	Result           []byte
+	ErrorCode        string
 	MaxAttempts      int
 	AttemptTimeoutMS int64
 	RetryBaseMS      int64
@@ -35,6 +37,8 @@ func (view jobView) toDomain() job.Job {
 		ID:               view.TaskID,
 		Type:             view.Type,
 		AttemptCount:     view.AttemptCount,
+		Result:           view.Result,
+		ErrorCode:        view.ErrorCode,
 		MaxAttempts:      view.MaxAttempts,
 		AttemptTimeoutMS: view.AttemptTimeoutMS,
 		RetryBaseMS:      view.RetryBaseMS,

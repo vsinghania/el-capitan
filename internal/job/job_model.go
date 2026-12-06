@@ -23,6 +23,8 @@ type Job struct {
 	Type          string
 	Status        Status
 	AttemptCount  int
+	Result        string
+	ErrorCode     string
 	Policy        task.Policy
 	CorrelationID string
 	CreatedAt     time.Time

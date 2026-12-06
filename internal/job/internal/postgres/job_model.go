@@ -26,6 +26,8 @@ type taskRecord struct {
 	JobID            string `gorm:"column:job_id"`
 	Type             string `gorm:"column:type"`
 	Input            []byte `gorm:"column:input;type:jsonb"`
+	Result           []byte `gorm:"column:result;type:json;->"`
+	ErrorCode        string `gorm:"column:error_code;->"`
 	Status           string `gorm:"column:status"`
 	AttemptCount     int    `gorm:"column:attempt_count"`
 	MaxAttempts      int    `gorm:"column:max_attempts"`
@@ -63,18 +65,20 @@ func taskToRecord(submission job.Submission) taskRecord {
 	}
 }
 
-func recordsToJob(record jobRecord, execution taskRecord) job.Job {
+func recordsToJob(record jobRecord, taskRow taskRecord) job.Job {
 	return job.Job{
 		ID:           record.ID,
-		TaskID:       execution.ID,
-		Type:         execution.Type,
+		TaskID:       taskRow.ID,
+		Type:         taskRow.Type,
 		Status:       job.Status(record.Status),
-		AttemptCount: execution.AttemptCount,
+		AttemptCount: taskRow.AttemptCount,
+		Result:       string(taskRow.Result),
+		ErrorCode:    taskRow.ErrorCode,
 		Policy: task.Policy{
-			MaxAttempts:    execution.MaxAttempts,
-			AttemptTimeout: time.Duration(execution.AttemptTimeoutMS) * time.Millisecond,
-			RetryBase:      time.Duration(execution.RetryBaseMS) * time.Millisecond,
-			RetryCap:       time.Duration(execution.RetryCapMS) * time.Millisecond,
+			MaxAttempts:    taskRow.MaxAttempts,
+			AttemptTimeout: time.Duration(taskRow.AttemptTimeoutMS) * time.Millisecond,
+			RetryBase:      time.Duration(taskRow.RetryBaseMS) * time.Millisecond,
+			RetryCap:       time.Duration(taskRow.RetryCapMS) * time.Millisecond,
 		},
 		CorrelationID: record.CorrelationID,
 		CreatedAt:     record.CreatedAt,

@@ -1,0 +1,34 @@
+package main
+
+import (
+	"testing"
+
+	"github.com/vsinghania/workflow-engine"
+)
+
+func TestSumValidatesExactIntegersAndOverflow(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{"quickstart", `{"numbers":[1,2,3]}`, `{"sum":6}`},
+		{"integer JSON forms", `{"numbers":[1.0,2e1]}`, `{"sum":21}`},
+		{"exact range", `{"numbers":[9223372036854775807,1,-1]}`, `{"sum":9223372036854775807}`},
+		{"overflow", `{"numbers":[9223372036854775807,1]}`, ""},
+		{"fraction", `{"numbers":[1.5]}`, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			result, err := sum(t.Context(), workflow.Task{Input: []byte(test.input)})
+			if test.want == "" {
+				if err == nil {
+					t.Fatalf("expected an error, got %s", result)
+				}
+				return
+			}
+			if err != nil || string(result) != test.want {
+				t.Fatalf("sum returned %s, %v, want %s", result, err, test.want)
+			}
+		})
+	}
+}

@@ -1,6 +1,7 @@
 package jobs
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/vsinghania/workflow-engine/internal/job"
@@ -14,33 +15,37 @@ type policyResponse struct {
 }
 
 type jobResponse struct {
-	ID            string         `json:"id"`
-	TaskID        string         `json:"task_id"`
-	Type          string         `json:"type"`
-	Status        job.Status     `json:"status"`
-	AttemptCount  int            `json:"attempt_count"`
-	Policy        policyResponse `json:"policy"`
-	CorrelationID string         `json:"correlation_id"`
-	CreatedAt     time.Time      `json:"created_at"`
-	UpdatedAt     time.Time      `json:"updated_at"`
+	ID            string          `json:"id"`
+	TaskID        string          `json:"task_id"`
+	Type          string          `json:"type"`
+	Status        job.Status      `json:"status"`
+	AttemptCount  int             `json:"attempt_count"`
+	Result        json.RawMessage `json:"result,omitempty"`
+	ErrorCode     string          `json:"error_code,omitempty"`
+	Policy        policyResponse  `json:"policy"`
+	CorrelationID string          `json:"correlation_id"`
+	CreatedAt     time.Time       `json:"created_at"`
+	UpdatedAt     time.Time       `json:"updated_at"`
 }
 
-func toJobResponse(accepted job.Job) jobResponse {
+func toJobResponse(jobSnapshot job.Job) jobResponse {
 	return jobResponse{
-		ID:           accepted.ID,
-		TaskID:       accepted.TaskID,
-		Type:         accepted.Type,
-		Status:       accepted.Status,
-		AttemptCount: accepted.AttemptCount,
+		ID:           jobSnapshot.ID,
+		TaskID:       jobSnapshot.TaskID,
+		Type:         jobSnapshot.Type,
+		Status:       jobSnapshot.Status,
+		AttemptCount: jobSnapshot.AttemptCount,
+		Result:       json.RawMessage(jobSnapshot.Result),
+		ErrorCode:    jobSnapshot.ErrorCode,
 		Policy: policyResponse{
-			MaxAttempts:      accepted.Policy.MaxAttempts,
-			AttemptTimeoutMS: accepted.Policy.AttemptTimeout.Milliseconds(),
-			RetryBaseMS:      accepted.Policy.RetryBase.Milliseconds(),
-			RetryCapMS:       accepted.Policy.RetryCap.Milliseconds(),
+			MaxAttempts:      jobSnapshot.Policy.MaxAttempts,
+			AttemptTimeoutMS: jobSnapshot.Policy.AttemptTimeout.Milliseconds(),
+			RetryBaseMS:      jobSnapshot.Policy.RetryBase.Milliseconds(),
+			RetryCapMS:       jobSnapshot.Policy.RetryCap.Milliseconds(),
 		},
-		CorrelationID: accepted.CorrelationID,
-		CreatedAt:     accepted.CreatedAt,
-		UpdatedAt:     accepted.UpdatedAt,
+		CorrelationID: jobSnapshot.CorrelationID,
+		CreatedAt:     jobSnapshot.CreatedAt,
+		UpdatedAt:     jobSnapshot.UpdatedAt,
 	}
 }
 

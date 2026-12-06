@@ -1,5 +1,6 @@
 // Package workflow is the public package for the workflow engine.
 //
-// The module currently contains project scaffolding. Job submission, durable
-// execution, and handler contracts will be introduced in subsequent increments.
+// The current increment provides service foundations, durable HTTP admission and
+// inspection. Durable execution and public SDK contracts will be introduced in
+// subsequent implementation phases.
 package workflow

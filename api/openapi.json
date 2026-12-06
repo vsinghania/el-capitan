@@ -1,0 +1,158 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Workflow Engine admission API",
+    "version": "0.1.0-dev",
+    "description": "Phase 2 supports durable admission and inspection. Accepted jobs remain queued until phase 3 dispatch and workers are implemented. This local trusted API has no authentication."
+  },
+  "servers": [{"url": "http://127.0.0.1:8080"}],
+  "paths": {
+    "/v1/jobs": {
+      "post": {
+        "operationId": "submitJob",
+        "description": "Commit a job, task, policy snapshot and outbox record atomically. Keys are scoped to this deployment and retained for the lifetime of the job. Matching duplicates resolve before current-catalog and broker checks. Identity normalizes object order and whitespace but preserves array order and number tokens; 1 and 1.0 differ. Correlation metadata and policy do not participate in identity.",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[!-~]+$"}
+          },
+          {
+            "name": "X-Correlation-ID",
+            "in": "header",
+            "required": false,
+            "description": "Optional visible ASCII correlation identifier. An opaque value is generated if omitted. Duplicates retain the original value.",
+            "schema": {"type": "string", "maxLength": 128, "pattern": "^[!-~]*$"}
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "One JSON document, at most 256 KiB. Input is at most 64 KiB before and after canonicalization. Duplicate keys and unknown envelope fields are rejected.",
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Submission"}}}
+        },
+        "responses": {
+          "202": {"$ref": "#/components/responses/Job"},
+          "200": {"$ref": "#/components/responses/Job"},
+          "400": {"$ref": "#/components/responses/Invalid"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "413": {"$ref": "#/components/responses/TooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "503": {"$ref": "#/components/responses/Unavailable"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/jobs/{id}": {
+      "get": {
+        "operationId": "getJob",
+        "description": "Read a durable snapshot. Input and submission key are not exposed. Results, terminal errors and attempt history will be added with execution in phase 3.",
+        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/ID"}}],
+        "responses": {
+          "200": {"$ref": "#/components/responses/Job"},
+          "400": {"$ref": "#/components/responses/Invalid"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "503": {"$ref": "#/components/responses/Unavailable"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/healthz": {
+      "get": {
+        "operationId": "liveness",
+        "responses": {"200": {"description": "Process is serving HTTP.", "content": {"application/json": {"schema": {"type": "object", "properties": {"status": {"const": "ok"}}, "required": ["status"]}}}}}
+      }
+    },
+    "/readyz": {
+      "get": {
+        "operationId": "admissionReadiness",
+        "description": "Requires PostgreSQL and a live, unblocked monitored AMQP connection. Phase 3 adds publisher/topology readiness. A known outage prevents new admissions; a failure racing commit leaves an accepted job with a pending outbox record.",
+        "responses": {
+          "200": {"description": "Ready for durable admission.", "content": {"application/json": {"schema": {"type": "object", "properties": {"status": {"const": "ready"}}, "required": ["status"]}}}},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/metrics": {
+      "get": {
+        "operationId": "metrics",
+        "responses": {"200": {"description": "Process-local Prometheus submission counters, request counters and request duration histograms. Labels do not contain job IDs or task payloads.", "content": {"text/plain": {"schema": {"type": "string"}}, "application/openmetrics-text": {"schema": {"type": "string"}}}}}
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ID": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$"},
+      "Submission": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["type", "input"],
+        "properties": {
+          "type": {"type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]*\\.v[1-9][0-9]*$"},
+          "input": {}
+        },
+        "examples": [{"type": "demo.sum.v1", "input": {"numbers": [1, 2, 3]}}]
+      },
+      "Policy": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["max_attempts", "attempt_timeout_ms", "retry_base_ms", "retry_cap_ms"],
+        "properties": {
+          "max_attempts": {"type": "integer", "minimum": 1, "maximum": 100},
+          "attempt_timeout_ms": {"type": "integer", "minimum": 1},
+          "retry_base_ms": {"type": "integer", "minimum": 1},
+          "retry_cap_ms": {"type": "integer", "minimum": 1}
+        }
+      },
+      "Job": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "task_id", "type", "status", "attempt_count", "policy", "correlation_id", "created_at", "updated_at"],
+        "properties": {
+          "id": {"$ref": "#/components/schemas/ID"},
+          "task_id": {"$ref": "#/components/schemas/ID"},
+          "type": {"type": "string"},
+          "status": {"type": "string", "enum": ["queued", "running", "retry_wait", "succeeded", "failed"]},
+          "attempt_count": {"type": "integer", "minimum": 0},
+          "policy": {"$ref": "#/components/schemas/Policy"},
+          "correlation_id": {"type": "string", "minLength": 1, "maxLength": 128},
+          "created_at": {"type": "string", "format": "date-time"},
+          "updated_at": {"type": "string", "format": "date-time"}
+        }
+      },
+      "Error": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["error"],
+        "properties": {
+          "error": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["code", "message"],
+            "properties": {
+              "code": {"type": "string"},
+              "message": {"type": "string"}
+            }
+          }
+        }
+      }
+    },
+    "responses": {
+      "Job": {
+        "description": "Durable job snapshot: 202 for a new commit, 200 for a matching duplicate or inspection.",
+        "headers": {
+          "Location": {"description": "Inspection path, included on submission responses.", "schema": {"type": "string"}},
+          "X-Correlation-ID": {"schema": {"type": "string"}}
+        },
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Job"}}}
+      },
+      "Invalid": {"description": "Malformed or invalid submission, key, schema input or identifier.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+      "Conflict": {"description": "Key reused with different canonical content.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+      "TooLarge": {"description": "Body or input exceeds byte limits.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+      "UnsupportedMediaType": {"description": "Content-Type must be application/json; charset parameters are supported.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+      "NotFound": {"description": "Unknown job or route.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+      "Unavailable": {"description": "Known broker outage, dependency unavailable, deadline exceeded or cancellation. Retry submissions using the same key; an interrupted response may follow a committed acceptance.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+      "InternalError": {"description": "Unexpected internal failure; diagnostics are not exposed.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
+    }
+  }
+}

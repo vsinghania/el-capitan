@@ -1,62 +1,58 @@
 # Workflow Engine — Agent Guidelines
 
-## Purpose and scope
+This is an independently built and released reusable Go workflow engine. Read
+[the project plan](docs/plan.md) for scope and acceptance criteria, and
+[the architecture](docs/architecture.md) for current boundaries. Record adopted
+choices in ADRs; distinguish decisions from proposals. Keep plans out of this file.
 
-These guidelines define the conventions and engineering practices for this reusable Go workflow engine. The engine is an independent project with its own public contracts and releases.
+## Architecture and capability boundaries
 
-Read [the project plan](docs/plan.md) for scope, milestones, architecture proposals and acceptance criteria. Record adopted architecture choices in architecture decision records (ADRs); do not treat a proposal as an established decision.
+- Organize business code by capability, such as `internal/job` and `internal/task`. Keep domain entities, value objects and their invariants in the owning capability package. Group domain types in files such as `job_model.go` and keep use-case operations in service files. Make helpers private when their callers are in the same package. Add packages for distinct responsibilities or dependency boundaries.
+- Put capability-private packages under `<capability>/internal/`, using names that describe what they own, such as `postgres` or `schema`. Use `<capability>/internal/helpers` for reusable functions with an independent purpose within the capability. Keep operation-specific and type-specific helpers unexported beside their callers. Create nested packages when they have a concrete responsibility.
+- Preserve Clean and Hexagonal Architecture. Core packages use transport-independent contracts and model values. Keep HTTP frameworks, GORM, database drivers, broker clients and external SDKs at the adapter boundary. Infrastructure adapters depend inward.
+- Each domain exposes its business operations through its service. Keep the implementation type, constructor and receiver methods in `<capability>_service.go`. A domain may expose an `IService` from `<capability>_interfaces.go` when callers use a shared service contract. Pure value operations can be called directly.
+- Place each interface in the stable package that owns the contract's meaning. Services own shared business operations and persistence guarantees. A caller may define a narrow local interface for its specific needs. Keep transport contracts with the transport. Inject implementations through constructors. Executables own process assembly and call capability factories or wiring packages to construct private adapters. Avoid mutable globals, service locators and hidden initialization.
+- Declare domain interfaces and named dependency contracts in `<capability>_interfaces.go` within the owning package. Use `IXyz` for named Go interfaces, where `Xyz` describes the responsibility. Examples include `job.IService`, `ITaskInputValidator` and `IInspectionRepository`. Use `I<Responsibility>Repository` for repository interfaces, including read-only contracts.
+- Keep repository implementations private to their capability. Capability wiring constructs them and returns services or cross-capability contracts. Controllers and other capabilities must not call repositories directly.
+- Group HTTP controllers by feature under `internal/httpserver/internal/<feature>`. Keep validation, DTO mapping and route registration there. Controllers call service operations through interfaces. The HTTP handler factory receives dependencies grouped by feature, creates controllers and passes their route registrars to `internal/httpserver`. That package owns the shared router, middleware and operational endpoints. Add endpoints when consumers need them.
+- Keep HTTP DTOs, core values and persistence models separate. Core types carry no JSON or ORM tags. PostgreSQL adapters own GORM models, mapping, queries and transactions. Use GORM with explicit versioned migrations; never `AutoMigrate` at startup.
+- Wrap meaningful boundaries such as persistence, clocks, IDs and external services when isolation or substitution warrants it. Avoid an interface for every struct, generic plugin frameworks and product-specific engine branches.
+- Keep executable wiring in `cmd/`, private implementation in `internal/`, and shared technical infrastructure in narrowly scoped `internal/platform` packages. Avoid catch-all `common`, `utils`, `lib`, global types or ports packages.
+- Enforce dependency direction and service access in architecture tests. Directory placement alone does not establish a boundary.
 
-## Architecture and SOLID
+## Clean Go code
 
-- Follow clean architecture: domain rules and use cases do not depend on HTTP frameworks, database drivers, brokers or external SDKs. Infrastructure adapters depend on the core contracts, not the reverse.
-- Keep transport handlers thin: validate and translate requests, invoke a use case, and translate its result. Keep execution rules out of handlers and persistence adapters.
-- Apply single responsibility to packages, types and functions. Separate behavior that changes for different reasons; keep closely related execution invariants together.
-- Define small interfaces where the consuming code needs a boundary. Implementations must honor the same semantics for errors, cancellation and ownership. Do not introduce an interface for every struct.
-- Inject dependencies explicitly through constructors. Avoid service locators, mutable global state and hidden initialization work. Assemble concrete implementations at application entry points.
-- Use composition and supported task-handler contracts to extend behavior. Do not add product-specific branches to engine logic or build a generic plugin framework ahead of a real need.
-- Wrap meaningful boundaries such as persistence, clocks, ID generation and external services when isolation, substitution or testing warrants it. Ordinary utility packages do not need wrappers by default.
-- Prefer clear code over elaborate abstractions. SOLID is a guide to maintainable boundaries, not a requirement for additional layers or boilerplate.
+- Optimize for readability and maintainability. Apply single responsibility to functions, files and structs: group behavior that changes together and separate unrelated concerns. A file may contain several cohesive types or functions.
+- Keep each struct or named type, its constructors and its receiver methods in the same file, including private methods. Colocate helpers used exclusively by that type where they describe its behavior. Pure shared functions may have focused files; do not create utility structs to imitate classes. Tests may remain in separate `_test.go` files, with each test double beside its own methods. If a type becomes unwieldy, split responsibilities rather than scattering its methods across files.
+- Keep functions focused and at a consistent level of abstraction. Extract non-trivial parsing, calculations, conditional chains and lifecycle stages into descriptively named operations. Do not chase line counts or create helpers that merely hide a simple expression.
+- Use idiomatic Go: `MixedCaps`, standard initialisms (`ID`, `HTTP`), short lowercase package names and descriptive lowercase filenames. Use package functions for pure behavior; do not create structs solely to hold static methods.
+- Name Go files `<subject>_<purpose>.go` where the suffix clarifies the role. Examples include `job_service.go`, `job_handler.go`, `job_repository.go` and `job_model.go`. Use descriptive lowercase words separated by underscores. Keep standard filenames such as `main.go` and `doc.go`, and end test filenames with `_test.go`.
+- Name the operation and object clearly, such as `renewTaskLease` or `finalizeTaskAttempt`. Distinguish optional from required lookups, and queries from mutations. Preserve conventional lifecycle names (`New`, `Open`, `Close`) and required interface methods. Update contracts, callers, tests and examples together when renaming.
+- Name factory import aliases after what they construct, such as `jobServiceFactory`, `taskServiceFactory` and `httpHandlerFactory`.
+- Use descriptive variables; short names such as `ctx`, `err` and loop indices are appropriate in small obvious scopes. Keep parameter lists short and group related inputs into typed structs. Avoid untyped option bags and boolean-heavy APIs.
+- Keep constructors explicit and small. Return initialization errors. Network setup belongs in clearly named lifecycle operations; do not hide fallible work in `init()` or unrelated constructors.
+- Use concrete types internally. Restrict `any`, reflection and generic maps to boundaries that require them and validate their contents there.
+- Use `time.Duration` and `time.Time`. Make serialized numeric units explicit, such as `lease_duration_ms`. Extract unclear conversions into named operations.
+- Format all Go files with `gofmt`. Use multiline error handling, conditionals, loops and complex struct initializations. Never compress multiple statements with explicit semicolons.
+- Separate logical stages with meaningful blank lines. Split long expressions and calls when it improves clarity. Write complex SQL as indented multiline raw strings; document PostgreSQL-specific SQL when its guarantees require it.
+- Prefer straightforward control flow. Comments explain decisions, ownership, concurrency invariants and non-obvious behavior. Document exported contracts, cancellation and retry semantics; avoid comments that restate the code.
+- During refactors, keep transaction boundaries, resource ownership and goroutine shutdown easy to trace. Smaller functions must not obscure atomicity or cleanup.
 
-## Repository independence and public contracts
+## Repository independence and contracts
 
-- Build, test, release and document this module independently. Routine work must not require sibling repositories, local path replacements or a consuming product's configuration.
-- Keep task types, payloads and caller references generic. Business workflows, product permissions and domain-specific behavior belong in consumer-owned handlers or adapters.
-- Own the execution schema and migrations. Consumers use supported APIs or exported library contracts; they never access engine tables or internal packages.
-- Maintain versioned public contracts and pin released dependencies. Prefer additive changes. Document compatibility and migration requirements for breaking changes; avoid coordinated releases across repositories.
-- Own this project's CI, release artifacts, release notes and supported-version policy. Verify published packages and images can be consumed without a shared repository or release pipeline.
-- Keep API specifications, SDKs and consumer examples with the owning module until a concrete reason justifies extracting them.
-- Keep the dependency graph acyclic. Do not require a global shared business-model package, broker or product service for unrelated capabilities.
-- Keep atomic changes within the engine's data boundary. Coordinate external effects through explicit idempotency and reconciliation contracts rather than assumptions about cross-system transactions.
+- Build, test, document and release this module independently, without sibling repositories, local path replacements or consuming-product configuration. Keep its CI, release artifacts, notes and supported-version policy here.
+- Keep task types, payloads and caller references generic. Product workflows, permissions and business behavior belong in consumer-owned handlers/adapters.
+- Own engine tables and migrations. Consumers use supported APIs or public library contracts, never tables or internal packages. Keep specifications, SDKs and examples here until extraction has a concrete benefit.
+- Version public contracts and pin released dependencies. Prefer additive changes; document breaking changes and migrations without requiring coordinated releases across repositories.
+- Keep the dependency graph acyclic. Unrelated capabilities must not require a global business-model package, broker or product service.
+- Keep atomic changes inside the engine's data boundary. Coordinate external effects with explicit idempotency and reconciliation contracts, not cross-system transaction assumptions.
 
-## Go conventions
+## Validation and errors
 
-- Use idiomatic Go and `gofmt`. Use `MixedCaps` for identifiers, standard initialisms such as `ID` and `HTTP`, short lowercase package names, and descriptive lowercase filenames with underscores where helpful.
-- Use package functions and receiver methods according to responsibility. Do not introduce structs solely to contain static utility methods.
-- Name operations and their objects clearly: prefer `renewTaskLease`, `claimEligibleTask` and `finalizeTaskAttempt` over ambiguous names. Preserve conventional names where the contract is clear, including `New`, `Close` and interface-required methods. Short names such as `ctx`, `err` and loop indices are appropriate in small scopes.
-- Distinguish optional lookups from required lookups, and queries from mutations. Update interfaces, callers, examples and test doubles together when renaming.
-- Prefer small functions and focused types. Extract non-trivial calculations and conditions when a name makes their intent clearer; avoid helpers that merely obscure a simple expression.
-- Keep parameter lists short. Group related inputs into typed structs when that improves clarity; avoid untyped option bags and boolean-heavy APIs.
-- Use concrete types internally. Restrict `any`, reflection and generic maps to boundaries that require them, and validate their contents before use.
-- Keep constructors small and explicit. Return initialization errors; avoid network calls or fallible setup hidden in `init()` or unrelated constructors.
-- Use `time.Duration` and `time.Time` for durations and timestamps. Make units explicit in configuration, serialized numeric values and metrics, such as `lease_duration_ms` or `duration_ms`.
-- Write comments for reasoning, concurrency invariants and non-obvious tradeoffs. Document exported contracts, especially ownership, cancellation and retry behavior. Avoid comments that repeat the code.
-
-## Package organization
-
-- Organize cohesive behavior by responsibility. Keep domain and use-case code separate from transport and infrastructure adapters without creating empty layers.
-- Keep executable wiring in `cmd/` and private implementation packages in `internal/`. Export only deliberately supported consumer APIs.
-- Keep types beside the behavior they describe. Do not create a global types package or require a separate interface/types file for every implementation.
-- Avoid catch-all `common`, `utils` or `lib` packages. Give shared code a specific responsibility and a clear owner.
-- Follow an established repository layout when one exists. Add packages and abstractions as the current implementation needs them.
-
-## Validation and error handling
-
-- Validate HTTP inputs, worker messages, configuration and external responses at their boundaries. Validate configuration during startup and fail clearly when required values are missing or invalid.
-- After validation, pass typed values through the core. Domain invariants still belong in the domain/use-case layer and must hold regardless of entry point.
-- Return errors explicitly and wrap them with useful context while preserving error identity. Use `errors.Is` and `errors.As` where appropriate; do not classify failures by matching error strings.
-- Distinguish validation, conflict, not-found, transient and permanent execution failures. Translate domain errors into transport responses at the adapter boundary.
-- Handle errors at the appropriate ownership boundary. Avoid logging the same propagated failure at every layer. Reserve panics for unrecoverable programmer errors, not expected task failures.
-- Keep secrets and internal diagnostics out of public error responses.
+- Validate HTTP inputs, worker messages, configuration and external responses at boundaries. Fail startup clearly for invalid configuration. Pass typed values inward; enforce domain invariants in the core regardless of entry point.
+- Return errors explicitly and wrap them with useful context while preserving identity. Use `errors.Is`/`errors.As`, never error-string matching. Distinguish validation, conflict, not-found, transient and permanent failures; adapters translate them into transport responses.
+- Handle/log failures at the owning boundary without duplicate logs at every layer. Reserve panics for unrecoverable programmer errors.
+- Keep credentials and internal diagnostics out of public responses, source control, fixtures and documentation. Do not reset databases or retained volumes as routine verification.
 
 ## Concurrency and durable execution
 
@@ -75,36 +71,29 @@ Read [the project plan](docs/plan.md) for scope, milestones, architecture propos
 
 ## Logging and observability
 
-- Use a shared structured logger; prefer the standard library's `log/slog` unless the repository has an established choice. Avoid `fmt.Print*` and unstructured logging in application code; CLI output is a separate concern.
-- Use snake_case fields and concise past-tense event messages, such as `task attempt completed`. Include job, task, attempt, worker and trace identifiers where available, through consistent context-aware logging helpers.
-- Use `info` for meaningful lifecycle transitions and operation summaries, `debug` for verbose detail, `warn` for recoverable anomalies and `error` for failures. Include the error under a consistent `error` field.
-- Do not log credentials or full task payloads/results by default. Prefer identifiers, counts, sizes and durations. Any diagnostic payload logging must be explicitly enabled and redact sensitive values.
-- Measure elapsed durations with `time.Since` and use explicit units. Avoid duplicate HTTP request envelopes and repeated completion logs across layers.
-- Add basic logs, metrics and correlation alongside the behavior they describe. Keep unique job/task identifiers out of metric labels; do not defer all observability until a dashboard exists.
+- Use shared structured logging, normally `log/slog`. Avoid `fmt.Print*` and unstructured application logs; CLI output is a separate concern.
+- Configure the process-wide `slog` default once in `main`. Call context-aware `slog` functions at the owning boundary. Tests that replace the default must run serially and restore the previous logging configuration during cleanup.
+- Use snake_case fields, concise past-tense events and consistent `error` fields. Include job, task, attempt, worker and trace identifiers where available through context-aware helpers.
+- Use `info` for lifecycle/operation summaries, `debug` for verbose detail, `warn` for recoverable anomalies and `error` for failures. Avoid duplicate HTTP envelopes and repeated completion logs.
+- Do not log credentials or full payloads/results by default. Prefer identifiers, counts, sizes and durations. Diagnostic payload logging requires explicit enablement and redaction.
+- Measure elapsed time with `time.Since` and explicit units. Add logs, metrics and correlation alongside behavior; keep unique job/task IDs out of metric labels.
 
 ## Testing and verification
 
-- Unit-test domain decisions, validation and error classification. Inject dependencies at meaningful boundaries; avoid mocks that only reproduce implementation details.
-- Use integration tests against real PostgreSQL when it is selected. In-memory substitutes do not establish transaction, locking, uniqueness or recovery correctness.
-- Cover concurrent claims, submission deduplication, retries and exhaustion, attempt deadlines, expired leases, stale-worker rejection, recovery/completion races and durable state across restart.
-- Prefer synchronization primitives, controlled clocks and bounded waits over arbitrary sleeps in concurrency tests. Run such tests with the race detector.
-- Include a standalone consumer example using public contracts. Verify it works without importing internals, accessing engine tables or starting a consuming product.
-- Once a Go module exists, run `gofmt` on changed Go files, `go vet ./...` and `go test ./...`. For concurrency changes, also run `go test -race ./...`. Follow documented integration-test commands and required CI checks as they are introduced.
-- Keep tests proportionate to behavior and risk. Documentation-only changes need content review, not unrelated application tests.
-- Report what was actually checked, what passed and any checks blocked by the environment. Do not claim runtime correctness or production readiness from source inspection alone.
-- Track applicable milestone acceptance criteria from the project plan. Record commands and evidence, distinguishing passed, failed and unverified checks.
+- Unit-test domain decisions, validation and error classification through meaningful boundaries. Avoid mocks that reproduce implementation details; keep tests proportionate to behavior and risk.
+- Use real PostgreSQL integration tests for transaction, locking, uniqueness and recovery guarantees. Cover concurrent claims, deduplication, retries/exhaustion, deadlines, expired leases, stale workers, recovery/completion races and state across restart as behavior is introduced.
+- Prefer synchronization primitives, controlled clocks and bounded waits over arbitrary sleeps. Run concurrency changes with the race detector.
+- After Go changes, run `go fmt ./...`, `go vet ./...` and `go test ./...`. Format integration-tagged files too. Run `go test -race ./...` for concurrency/lifecycle changes and follow the documented integration/CI checks. Documentation-only changes require content review, not unrelated tests.
+- Include a standalone consumer example using public contracts without internals, table access or a consuming product. Verify independent consumption before release.
+- Report actual checks and milestone evidence as passed, failed or unverified. Source inspection and in-memory substitutes do not establish runtime correctness or production readiness.
 
 ## Changes and documentation
 
-- Keep changes focused on the requested milestone. Follow the project plan for capability boundaries; revisit future scope using evidence from completed increments.
-- Keep setup instructions, configuration examples, migrations, public contracts and consumer examples aligned with behavior changes.
-- Document consequential architecture choices and their tradeoffs in ADRs. Preserve the distinction between a locked decision, a proposal and a newly adopted implementation choice.
-- Document compatibility, recovery and data-migration implications when changing persistence or execution semantics.
-- Keep credentials out of source control, fixtures and documentation. Do not perform destructive database resets as routine setup or verification.
+- Keep work within the requested milestone. Add packages and abstractions for current needs; revisit future scope with evidence from completed increments.
+- Align setup, configuration, migrations, contracts, examples and documentation with behavior. Record consequential choices and tradeoffs in ADRs.
+- Document compatibility, recovery and data migration implications. Preserve execution behavior and existing evidence during structural refactors; test deliberate semantic changes separately.
 
-## Git and commit conventions
+## Git conventions
 
-- Use single-line commit messages without a body.
-- Keep subjects concise, ideally at most 72 characters, in imperative mood.
-- Prefer `type(scope): summary` when a scope helps.
-- Allowed types: `feat`, `fix`, `refactor`, `docs`, `test`, `chore`, `build`, `ci`, `perf`, `revert`.
+- Use one-line imperative commit subjects, ideally at most 72 characters, without a body.
+- Prefer `type(scope): summary` when a scope helps. Types: `feat`, `fix`, `refactor`, `docs`, `test`, `chore`, `build`, `ci`, `perf`, `revert`.

@@ -6,7 +6,7 @@ Build an independently deployed durable execution service in Go with a Go worker
 
 This is an independent project. Other projects may use it through released public contracts, but its development, operation and publication must stand on their own. Consumer-specific workflows and handlers belong to their consumers.
 
-This document describes planned work, not implemented capabilities or verified guarantees. Engineering conventions live in [AGENTS.md](../AGENTS.md).
+This document describes milestone scope, not a claim of implemented guarantees. Phase status and verification evidence live in [implementation phases](implementation.md). Engineering conventions live in [AGENTS.md](../AGENTS.md).
 
 ## Decisions and proposals
 
@@ -21,16 +21,16 @@ This document describes planned work, not implemented capabilities or verified g
 | Initial deployment audience | Decided | Local, trusted setup with one consuming application and multiple worker processes. Authentication, caller isolation and shared deployment are outside D0.1. |
 | Execution policy control | Decided | Per-task-type retries and attempt timeouts, with service defaults and operator-enforced limits; no per-job overrides initially. |
 | Starting milestone | Planned | D0.1: distributed job processing with one task per job. |
-| Persistence | Proposed | PostgreSQL as the authoritative execution store. |
-| Initial dispatch | Proposed | Database polling with atomic claims and leases. |
+| Persistence | Decided | PostgreSQL 18 as the authoritative execution store; GORM confined to its adapter and explicit versioned migrations. See [ADR 0003](decisions/0003-persistence-and-dispatch.md). |
+| Initial dispatch | Decided | RabbitMQ task-ready delivery backed by a transactional outbox. SDKs claim named dispatches through the service; workers do not poll for available tasks. |
 | Execution architecture | Proposed | Persisted state transitions; no deterministic code replay initially. |
 | Public contracts | Decided | Submission/inspection API, versioned worker communication contract and Go handler/worker SDK in D0.1. |
-| Initial client transport | Proposed | HTTP with JSON for submission and inspection. Worker transport, wire formats and task-registration mechanics remain open. |
+| Initial client transport | Decided | HTTP/JSON for submission, inspection and worker ownership operations; AMQP delivery through the SDK. A startup JSON catalog supplies task schemas and execution policies. |
 | Later interoperability | Planned | Additional language SDKs use the worker contract introduced in D0.1; a minimal Python example is the proposed first addition. |
-| Brokers | Deferred | Introduce only for a demonstrated delivery or event-consumption need. |
-| Libraries and versions | Partly decided | Go baseline recorded in ADR 0001; PostgreSQL versions, database/migration libraries and telemetry dependencies remain open. |
+| Brokers | Decided | One RabbitMQ 4.4 connection/namespace per deployment, engine-owned topology and SDK-managed consumption. Known broker outages reject new submissions and fail readiness. |
+| Libraries and versions | Decided for phases 1–2 | GORM, its PostgreSQL driver, golang-migrate, JSON Schema validation, amqp091-go and Prometheus client_golang are pinned in go.mod. |
 
-Record the first persistence and transport choices in an ADR before implementation relies on them. Include alternatives, tradeoffs and consequences. PostgreSQL polling is the recommended starting point; it is not yet an adopted architecture decision. API paths, schema sketches and defaults below are proposals until incorporated into the supported contracts.
+Persistence, transport and catalog choices are adopted in [ADR 0003](decisions/0003-persistence-and-dispatch.md). Phase 2 admission is defined by [ADR 0004](decisions/0004-durable-admission.md) and the [OpenAPI contract](../api/openapi.json). Worker contracts and execution schema sketches remain future work; phases 1–2 do not establish execution guarantees.
 
 ## Product and consumer responsibilities
 
@@ -64,7 +64,7 @@ Only D0.1 is the initial implementation scope. Durable multi-task workflows are 
 
 | Milestone | Capability | Demonstrable outcome |
 | --- | --- | --- |
-| D0.1 — Distributed Job Processor | Durable single-task jobs, submission/inspection API, versioned worker protocol, Go SDK, compatible task dispatch, per-task-type execution policies, attempts, leases, fencing, retries, timeouts, recovery and telemetry. | Submit and inspect a job; run two consumer-owned Go workers through the service; kill an owner; recover it; reject a stale result. |
+| D0.1 — Distributed Job Processor | Durable single-task jobs, submission/inspection API, versioned worker protocol, Go SDK, RabbitMQ dispatch/outbox, per-task-type execution policies, attempts, leases, fencing, retries, timeouts, recovery and telemetry. | Submit and inspect a job; run two consumer-owned Go workers through the service and broker; kill an owner; recover it; reject a stale result. |
 | D0.2 — Cross-language Workers | Additional language SDKs using the existing worker protocol, initially demonstrated with a minimal Python example; extend capability negotiation where needed. | Go and Python workers obey the same ownership rules without direct consumer access to engine tables. |
 | D0.3 — Durable DAGs | Versioned definitions and runs, dependency validation and atomic readiness transitions. | Sequential, fan-out and fan-in work resumes after restart without an early join or duplicate logical scheduling. |
 | D0.4 — Scheduling and Events | Persisted delayed/recurring starts, deduplicated triggers and external publication when needed. | Restart across a due time with a documented missed-run policy; duplicate triggers do not duplicate a logical job. |
@@ -82,7 +82,8 @@ A standalone local client submits a deterministic task to the service, retrieves
 Included:
 
 - One job owns one task. Store small inputs/results as bounded JSON; keep job, task and attempt responsibilities distinct without creating placeholder workflow definitions.
-- Durable submission and inspection through a public service API, including submission idempotency; HTTP/JSON remains the proposed transport.
+- Durable HTTP/JSON submission and inspection, including submission idempotency.
+- Transactional outbox publication, confirmed RabbitMQ delivery, bounded SDK consumption and duplicate/obsolete notification handling. One broker is configured per engine deployment.
 - A versioned worker communication contract covering compatible claims, heartbeat renewal, result/error reporting and ownership rejection, plus a public Go handler/worker SDK. Workers communicate with the service and do not connect to the execution store.
 - A generic external consumer example supplies a handler without modifying engine internals. The SDK handles the protocol and handler lifecycle.
 - A deterministic example task such as `demo.sum.v1`, accepting a bounded integer array and returning its sum. Validate size, types and overflow.
@@ -91,7 +92,7 @@ Included:
 - Structured logs, basic metrics and correlation across asynchronous execution.
 - Migrations, local setup, configuration documentation, CI checks and a repeatable demo.
 
-Deferred: DAGs, cross-language execution, brokers, recurring schedules, external event publication, approvals, cancellation and manual retry APIs, object storage, dashboards, production multi-tenancy and Kubernetes. The example accepts registered task inputs, not arbitrary code or shell commands. Task handlers can still receive cancellation through their Go context for timeout, ownership loss and shutdown.
+Deferred: DAGs, cross-language execution, additional broker implementations, recurring schedules, external event publication, approvals, cancellation and manual retry APIs, object storage, dashboards, production multi-tenancy and Kubernetes. The example accepts registered task inputs, not arbitrary code or shell commands. Task handlers can still receive cancellation through their Go context for timeout, ownership loss and shutdown.
 
 This first slice targets a local, trusted setup with one consuming application and multiple worker processes. Authentication, authorization and caller isolation are outside D0.1 and must be designed before shared deployment. An embedded engine mode, arbitrary uploaded code, forced termination of Go handlers and per-job policy overrides are outside the initial scope.
 
@@ -99,27 +100,32 @@ This first slice targets a local, trusted setup with one consuming application a
 
 ```text
 Standalone client ----------> Execution service ------> PostgreSQL
-                              ^
-                              | versioned worker protocol
-                              |
-                      Consumer-owned Go workers
-                              |
-                         Worker SDK
-                              |
-                      Registered handlers
+                              ^       |                (state + outbox)
+                              |       v
+                              |    RabbitMQ
+                              |       |
+                              |       v
+                        HTTP claims / SDK delivery
+                                      |
+                              Consumer-owned Go workers
+                                      |
+                              Registered handlers
 ```
 
 The service owns submission/inspection, worker communication and all persistence access. Consumer-owned worker commands assemble the SDK with their handlers; they receive no database connection settings. No separate scheduler service is proposed initially. Recovery belongs to the service and must remain safe with concurrent service instances or sweepers.
 
-Consumers submit through the service API and implement handlers through the public Go SDK. Domain rules and use cases depend on small boundaries rather than transports or database drivers. The persistence boundary guarantees atomic changes without exposing database transaction objects to consumers or handlers. Service decomposition, worker transport, task-definition registration and submission validation mechanics will be resolved in the architecture review; this layout does not select them.
+Consumers submit through the service API and implement handlers through the public Go SDK. Domain rules and use cases depend on small boundaries rather than transports, GORM or drivers. The persistence boundary guarantees atomic changes without exposing database transaction objects. Task definitions come from startup configuration; schemas are immutable per type and policy changes apply only to newly accepted work. Concrete ownership and message wire contracts arrive with phases 2–4.
 
 ### Worker contract and SDK scope
 
 The first version must support worker identification and supported task types, capacity-bounded claims, ownership-bearing assignments, heartbeat renewal, result/error reporting and explicit stale-ownership rejection. The SDK invokes handlers with task/attempt identity and a cancellation-aware context, manages communication and exposes a bounded shutdown lifecycle. Consumer business logic does not implement those mechanics.
 
-Before implementing this contract, specify transport and versioning, registration and validation of task definitions, payload bounds, error semantics and reconciliation of uncertain claim/completion responses. Define how per-task-type policies reach the service and how policy changes affect already accepted jobs. Python support is deferred; a versioned worker contract is not.
+The SDK subscribes to task-type queues instead of periodically claiming available work. It acquires capacity, claims a named dispatch and acknowledges delivery after a durable claim or definitive obsolete response. Stable dispatch/request identities reconcile duplicate delivery and uncertain HTTP responses. Before implementing phases 3–4, publish the exact wire contract, bounds and error semantics. Python support is deferred; the versioned worker contract is not.
 
-### Proposed client contract
+### Client contract
+
+Submission, job inspection, liveness, admission readiness and metrics are implemented
+in phase 2. Attempt history and result/error fields arrive with execution in phase 3.
 
 | Operation | Behavior |
 | --- | --- |
@@ -127,11 +133,11 @@ Before implementing this contract, specify transport and versioning, registratio
 | `GET /v1/jobs/{id}` | Return durable status, attempt summary, result or sanitized terminal error, and timestamps; unknown IDs return `404`. |
 | `GET /v1/jobs/{id}/attempts` | Return ordered attempts with worker, timings, outcome and sanitized errors. |
 | `GET /healthz` | Report process health. |
-| `GET /readyz` | Report readiness to serve requests, including database availability. |
+| `GET /readyz` | Require database and broker readiness. Known broker outages reject new submissions with `503`; inspection, heartbeats and completion remain available against a healthy database. |
 
 Example input: `{"type":"demo.sum.v1","input":{"numbers":[1,2,3]}}` with an idempotency key. Expected terminal result: `{"sum":6}`.
 
-Repeated keys with the same canonical request return the same job ID. A key reused with different content returns `409`. Protect concurrent submissions with a durable uniqueness constraint. Resolve lost acceptance responses by resubmitting the same key.
+Repeated keys with the same canonical request return the same job ID, including during broker outages. A key reused with different content returns `409`. Protect concurrent submissions with a durable uniqueness constraint. Resolve lost acceptance responses by resubmitting the same key. An outage racing a committed acceptance leaves an accepted job and pending outbox obligation.
 
 Before implementing submission, specify canonicalization, key scope and retention, duplicate-response status, body/result limits and validation errors in the API contract. A local application scope is enough initially; shared use requires authenticated caller scope without importing a product's organization model. No progress percentage is needed initially.
 
@@ -143,7 +149,7 @@ Before implementing submission, specify canonicalization, key scope and retentio
 | Task | Job reference, versioned type, input/result, state, attempt count/limit, next eligible time, current attempt/worker, fencing token, lease expiry and latest error. |
 | Attempt | Task reference, attempt number, worker identity, fencing token, start/end times, absolute deadline and outcome/error. |
 
-Use uniqueness constraints for submission keys and attempt numbers per task. Add state constraints and indexes for eligible and expired work. Commit job/task creation together and related attempt/task/job transitions together. Attempts provide the initial execution history; an event stream and outbox arrive with an actual publication use case.
+Use uniqueness constraints for submission keys, dispatch identities and attempt numbers per task. Add state constraints and indexes for eligible and expired work. Commit job/task/outbox creation together and related attempt/task/job transitions together. Definitions live in the immutable registry implemented in phase 1. Outbox delivery and repair are part of D0.1; a public event stream remains deferred.
 
 ### Lifecycle and ownership
 
@@ -157,12 +163,12 @@ queued -> running -> succeeded
 
 An expired lease or attempt deadline ends the attempt and moves its task to `retry_wait`, or to `failed` when its attempt limit is exhausted. A failed attempt does not fail the job while a retry remains eligible.
 
-1. Accept: validate and atomically persist the job and task before acknowledging acceptance.
-2. Claim: the service selects eligible queued/retry work compatible with the worker's supported task types in a short transaction, locks and rechecks eligibility, increases the attempt number and fencing token, creates the attempt, and assigns worker, lease and absolute deadline. `FOR UPDATE SKIP LOCKED` is a candidate PostgreSQL mechanism.
+1. Accept: validate and atomically persist job, task and dispatch outbox record before acknowledging acceptance. A publisher sends the notification outside the transaction with mandatory routing and publisher confirms.
+2. Claim: on SDK delivery, the service locks the named task, samples database time, checks dispatch identity/type/eligibility, increases attempt and fencing token, and persists ownership and deadline. Duplicate messages must not create new attempts. `FOR UPDATE SKIP LOCKED` remains applicable to bounded background batches rather than worker polling.
 3. Execute: the worker SDK invokes the consumer's handler outside the service transaction with a cancellation-aware context and stable logical task identity. Do not claim beyond available worker capacity.
 4. Renew: require matching task/attempt/token, running state, an unexpired lease and an unexpired absolute deadline. Use authoritative database time; lease renewal cannot extend beyond the deadline.
 5. Finalize: conditionally commit the result or classified failure only while ownership and deadline remain valid. Update attempt, task and derived job state atomically. Explicitly reject stale results.
-6. Retry: persist a failed attempt and its next eligible time using bounded exponential backoff with jitter. Permanent failures and exhausted attempts become terminal.
+6. Retry: persist a failed attempt and its next eligible time using bounded exponential backoff with jitter. When due, create a new dispatch record atomically. Permanent failures and exhausted attempts become terminal.
 7. Recover: service-owned recovery atomically closes expired running attempts and schedules retries or terminal failure. Concurrent sweepers and completion must resolve to one authoritative transition.
 
 Count every claimed attempt, including those lost to a crash. Never reuse an earlier fencing token or revive a terminal task. A surviving worker process can physically keep running after losing ownership; fencing protects engine state, while external effects need their own idempotency contract.
@@ -171,7 +177,7 @@ Processing is at least once with bounded attempts. This guarantees neither event
 
 ### Retry policy, configuration and shutdown
 
-Keep lease duration, heartbeat interval, absolute attempt timeout, total attempt limit, retry backoff/cap, polling/recovery intervals, concurrency and payload limits configurable. Validate configuration at startup, including positive durations, bounded counts and heartbeat timing relative to the lease.
+Keep lease duration, heartbeat interval, absolute attempt timeout, total attempt limit, retry backoff/cap, service scan/recovery intervals, concurrency and payload limits configurable. Validate configuration at startup, including positive durations, bounded counts and heartbeat timing relative to the lease. There is no SDK available-work polling interval.
 
 Consumers configure retry policy and absolute attempt timeout per registered task type. The service applies defaults for omitted settings and validates policies against operator-enforced limits. Per-job overrides are outside D0.1. Lease/recovery configuration belongs to the service; consumers deploy and size their workers through SDK configuration.
 
@@ -191,18 +197,13 @@ Measure accepted/completed/failed jobs, retries, recovered leases, stale updates
 
 ### Implementation sequence
 
-1. Review the architecture within the accepted service/SDK scope and record persistence/transport ADRs, including the worker protocol and task-registration approach. Choose remaining supported versions and dependencies; extend the existing module and CI with migrations and standalone local setup.
-2. Implement validated durable submission, idempotency and inspection. Publish the initial API contract.
-3. Introduce the versioned worker protocol, public Go handler/worker SDK and external consumer example. Implement service-owned atomic claims, compatible dispatch, per-task-type policy validation, attempts and fenced completion with bounded worker concurrency.
-4. Add renewal, deadlines, failure classification, persisted retries and expired-ownership recovery. Test the relevant transactional races as each behavior arrives.
-5. Complete shutdown behavior, two-worker failure demonstrations and telemetry. Keep basic observability present throughout implementation.
-6. Verify the external consumer boundary, finish documentation and record acceptance results. Prepare an independently consumable candidate release.
+Follow the reviewable [implementation phases](implementation.md): foundation, admission, dispatch/SDK, durable lifecycle, and release verification. Each phase has its own exit evidence. Architecture and readability are reviewed alongside behavior, and capability dependency direction is tested. Organize code by domain and cohesive capability, with adapter separation where needed; see [ADR 0005](decisions/0005-capability-first-organization.md). Do not introduce future layers or generic repositories ahead of their consuming use cases.
 
 Each step should leave a demonstrable increment; it need not create a separate service or publication.
 
 ### Acceptance checklist
 
-All criteria are planned and currently unverified. For implementation completion, record each as passed, failed or unverified, with commands and evidence. Use real PostgreSQL for database locking, uniqueness and recovery checks if that backend is adopted.
+End-to-end execution criteria remain planned and unverified. Phase-level results are recorded separately in implementation.md. For D0.1 completion, record each criterion as passed, failed or unverified, with commands and evidence. Use real PostgreSQL for database locking, uniqueness and recovery checks.
 
 | ID | Scenario | Required observation |
 | --- | --- | --- |
@@ -224,6 +225,11 @@ All criteria are planned and currently unverified. For implementation completion
 | A16 | Run workers with different registered task types. | Workers receive only supported work; unsupported types do not consume attempts on incompatible workers. |
 | A17 | Configure different retry/timeout policies for two task types. | Service defaults apply when omitted; valid per-type policies govern execution; policies outside operator limits are rejected clearly. |
 | A18 | Cancel a handler through SDK timeout or ownership loss. | The handler receives cancellation; a handler that continues running cannot commit after authority expires, and worker capacity accounts for it until it exits. |
+| A19 | Crash around publication and publisher confirmation. | Committed outbox records survive; replay may duplicate notifications but cannot strand accepted work. |
+| A20 | Duplicate, obsolete or malformed broker delivery. | Only one attempt is created per dispatch; obsolete messages are acknowledged and malformed/exhausted messages are quarantined and observable. |
+| A21 | Lose RabbitMQ during admission. | Known outages reject new submissions with `503`; existing keys resolve; committed jobs remain recoverable after the broker returns. |
+| A22 | Restart RabbitMQ and workers with retained storage. | Delivery, reconnect and reconciliation resume without deleting or resetting authoritative state. |
+| A23 | Leave many workers idle. | SDKs issue no periodic available-work claims; indexed background scans remain service-owned and bounded. |
 
 Unit tests cover domain decisions, input/configuration validation and error classification. Integration tests cover durable transitions and uniqueness; concurrency checks run with the race detector. Use controlled handlers and synchronization for failures and ownership races. The demo supplements tests and does not establish production readiness, throughput or database failover guarantees.
 
@@ -237,11 +243,11 @@ Publishing a useful development release does not imply production readiness. Ide
 
 ## Open architecture and later decisions
 
-- D0.1 architecture review: persistence and transports, worker protocol wire formats/versioning, task-definition registration and validation, policy defaults/limits/evolution, and SDK packaging. These choices must preserve the accepted service/consumer boundary.
+- Remaining D0.1 contracts: exact admission and worker wire formats, execution migrations, atomic ownership/recovery contracts, SDK packaging and observability. Adopted persistence/catalog/dispatch choices are recorded in ADR 0003.
 - Before shared deployment: authentication, worker authorization and caller isolation.
 - D0.2: cross-language SDK packaging, schema evolution and compatibility testing against the existing worker protocol; extend capability negotiation where demonstrated needs require it. Basic task-type routing belongs to D0.1.
 - D0.3: immutable definition versions, dependency failure policy and atomic successor readiness.
-- D0.4: timezone/missed-run rules, trigger deduplication and whether a broker is justified. External publication requires an outbox, stable event IDs and consumer deduplication; notifications cannot be the only durable record of work.
+- D0.4: timezone/missed-run rules, trigger deduplication and external event contracts. Public event publication can build on the D0.1 outbox but requires stable public event IDs and consumer deduplication; notifications cannot be the only durable record of work.
 - D0.5: cancellation/completion races, approval authorization, linked reruns and artifact storage/retention.
 - D0.6: operator interface and deployment-specific access controls.
 

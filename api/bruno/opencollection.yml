@@ -1,0 +1,24 @@
+opencollection: 1.0.0
+
+info:
+  name: Workflow Engine
+  version: "1"
+
+request:
+  scripts:
+    - type: before-request
+      code: req.setTimeout(7000);
+
+docs:
+  content: |-
+    Workflow Engine phase 2 admission API.
+    Select Local and run in order to share the generated key and captured jobId.
+    Runtime values are not persisted. Accepted work remains queued in phase 2.
+  type: text/markdown
+bundled: false
+extensions:
+  bruno:
+    ignore:
+      - node_modules
+      - .git
+      - reports

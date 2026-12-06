@@ -1,0 +1,195 @@
+package workflow_test
+
+import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+const modulePath = "github.com/vsinghania/workflow-engine/"
+
+type packageBoundary struct {
+	dependencies []string
+	core         bool
+	serviceType  string
+}
+
+// Keep the dependency policy explicit when introducing a capability or adapter.
+func capabilityBoundaries() map[string]packageBoundary {
+	return map[string]packageBoundary{
+		"job": {
+			dependencies: []string{"job/internal/helpers", "task"},
+			core:         true,
+			serviceType:  "jobService",
+		},
+		"task":                  {core: true, serviceType: "Service"},
+		"health":                {core: true, serviceType: "Service"},
+		"job/internal/helpers":  {core: true},
+		"job/internal/postgres": {dependencies: []string{"job", "task"}},
+		"job/factory": {dependencies: []string{
+			"job", "job/internal/postgres", "platform/identity", "platform/jsondocument", "platform/postgres",
+		}},
+		"task/internal/postgres": {dependencies: []string{"task"}},
+		"task/internal/schema":   {dependencies: []string{"task", "job", "platform/jsondocument"}},
+		"task/factory": {dependencies: []string{
+			"task", "task/internal/postgres", "task/internal/schema", "job", "platform/postgres",
+		}},
+		"httpserver":                     {},
+		"httpserver/internal/jobs":       {dependencies: []string{"job", "platform/jsondocument"}},
+		"httpserver/factory":             {dependencies: []string{"httpserver", "httpserver/internal/jobs", "job"}},
+		"config":                         {dependencies: []string{"task", "platform/jsondocument"}},
+		"platform/postgres":              {},
+		"platform/postgres/postgrestest": {dependencies: []string{"platform/postgres"}},
+		"platform/rabbitmq":              {},
+		"platform/telemetry":             {dependencies: []string{"job"}},
+		"platform/identity":              {},
+		"platform/jsondocument":          {},
+	}
+}
+
+func TestCapabilityDependencyBoundaries(t *testing.T) {
+	boundaries := capabilityBoundaries()
+	visited := make(map[string]bool)
+	err := filepath.WalkDir("internal", func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return err
+		}
+		packagePath := strings.TrimPrefix(filepath.ToSlash(filepath.Dir(path)), "internal/")
+		boundary, declared := boundaries[packagePath]
+		if !declared {
+			t.Errorf("%s has no declared capability dependency boundary", packagePath)
+			return nil
+		}
+		visited[packagePath] = true
+		return checkArchitectureFile(t, path, packagePath, boundary)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for packagePath := range boundaries {
+		if !visited[packagePath] {
+			t.Errorf("declared package %s was not checked", packagePath)
+		}
+	}
+}
+
+func checkArchitectureFile(t *testing.T, path, packagePath string, boundary packageBoundary) error {
+	t.Helper()
+	file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+	if err != nil {
+		return err
+	}
+	checkInterfaceNames(t, path, file)
+	for _, imported := range file.Imports {
+		name, err := strconv.Unquote(imported.Path.Value)
+		if err != nil {
+			return err
+		}
+		checkDependency(t, path, name, boundary)
+	}
+	if boundary.core {
+		checkCoreDeclarations(t, path, file, boundary.serviceType)
+	}
+	if packagePath == "job/internal/postgres" || packagePath == "task/internal/postgres" {
+		checkPrivateRepositoryTypes(t, path, file)
+	}
+	return nil
+}
+
+func checkInterfaceNames(t *testing.T, path string, file *ast.File) {
+	t.Helper()
+	ast.Inspect(file, func(node ast.Node) bool {
+		declaration, ok := node.(*ast.TypeSpec)
+		if !ok {
+			return true
+		}
+		if _, isInterface := declaration.Type.(*ast.InterfaceType); !isInterface {
+			return true
+		}
+
+		name := declaration.Name.Name
+		responsibility, hasPrefix := strings.CutPrefix(name, "I")
+		if !hasPrefix || !ast.IsExported(responsibility) || strings.HasSuffix(name, "Interface") {
+			t.Errorf("%s: interface %s must use the IXyz naming convention", path, name)
+		}
+		return true
+	})
+}
+
+func checkDependency(t *testing.T, path, name string, boundary packageBoundary) {
+	t.Helper()
+	if strings.HasPrefix(name, modulePath) {
+		dependency := strings.TrimPrefix(name, modulePath+"internal/")
+		if !slices.Contains(boundary.dependencies, dependency) {
+			t.Errorf("%s imported forbidden project dependency %s", path, name)
+		}
+	} else if boundary.core && strings.Contains(strings.Split(name, "/")[0], ".") {
+		t.Errorf("%s imported infrastructure dependency %s", path, name)
+	}
+	if boundary.core && (name == "database/sql" || name == "net/http" || name == "os") {
+		t.Errorf("%s imported external I/O dependency %s", path, name)
+	}
+}
+
+func checkCoreDeclarations(t *testing.T, path string, file *ast.File, serviceType string) {
+	t.Helper()
+	ast.Inspect(file, func(node ast.Node) bool {
+		field, ok := node.(*ast.Field)
+		if ok && field.Tag != nil {
+			tag := field.Tag.Value
+			if strings.Contains(tag, "gorm:") || strings.Contains(tag, "json:") {
+				t.Errorf("%s mixed a persistence/transport model into the core", path)
+			}
+		}
+		return true
+	})
+	for _, declaration := range file.Decls {
+		operation, ok := declaration.(*ast.FuncDecl)
+		if ok && ast.IsExported(operation.Name.Name) && takesContext(operation) && !isServiceMethod(operation, serviceType) {
+			t.Errorf("%s exposed operation %s outside the domain service", path, operation.Name.Name)
+		}
+	}
+}
+
+func takesContext(operation *ast.FuncDecl) bool {
+	if len(operation.Type.Params.List) == 0 {
+		return false
+	}
+	parameter, ok := operation.Type.Params.List[0].Type.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	qualifier, ok := parameter.X.(*ast.Ident)
+	return ok && qualifier.Name == "context" && parameter.Sel.Name == "Context"
+}
+
+func isServiceMethod(operation *ast.FuncDecl, serviceType string) bool {
+	if operation.Recv == nil {
+		return false
+	}
+	receiver := operation.Recv.List[0].Type
+	if pointer, ok := receiver.(*ast.StarExpr); ok {
+		receiver = pointer.X
+	}
+	name, ok := receiver.(*ast.Ident)
+	return ok && name.Name == serviceType
+}
+
+func checkPrivateRepositoryTypes(t *testing.T, path string, file *ast.File) {
+	t.Helper()
+	ast.Inspect(file, func(node ast.Node) bool {
+		declaration, ok := node.(*ast.TypeSpec)
+		if ok && ast.IsExported(declaration.Name.Name) {
+			if _, concrete := declaration.Type.(*ast.StructType); concrete {
+				t.Errorf("%s exposed concrete persistence type %s", path, declaration.Name.Name)
+			}
+		}
+		return true
+	})
+}

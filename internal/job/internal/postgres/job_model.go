@@ -1,0 +1,95 @@
+package postgres
+
+import (
+	"time"
+
+	"github.com/vsinghania/workflow-engine/internal/job"
+	"github.com/vsinghania/workflow-engine/internal/task"
+)
+
+type jobRecord struct {
+	ID            string    `gorm:"column:id;primaryKey"`
+	SubmissionKey string    `gorm:"column:submission_key"`
+	Fingerprint   string    `gorm:"column:fingerprint"`
+	CorrelationID string    `gorm:"column:correlation_id"`
+	Status        string    `gorm:"column:status"`
+	CreatedAt     time.Time `gorm:"column:created_at;autoCreateTime:false"`
+	UpdatedAt     time.Time `gorm:"column:updated_at;autoUpdateTime:false"`
+}
+
+func (jobRecord) TableName() string {
+	return "jobs"
+}
+
+type taskRecord struct {
+	ID               string `gorm:"column:id;primaryKey"`
+	JobID            string `gorm:"column:job_id"`
+	Type             string `gorm:"column:type"`
+	Input            []byte `gorm:"column:input;type:jsonb"`
+	Status           string `gorm:"column:status"`
+	AttemptCount     int    `gorm:"column:attempt_count"`
+	MaxAttempts      int    `gorm:"column:max_attempts"`
+	AttemptTimeoutMS int64  `gorm:"column:attempt_timeout_ms"`
+	RetryBaseMS      int64  `gorm:"column:retry_base_ms"`
+	RetryCapMS       int64  `gorm:"column:retry_cap_ms"`
+}
+
+func (taskRecord) TableName() string {
+	return "tasks"
+}
+
+type outboxRecord struct {
+	ID        string    `gorm:"column:id;primaryKey"`
+	TaskID    string    `gorm:"column:task_id"`
+	TaskType  string    `gorm:"column:task_type"`
+	CreatedAt time.Time `gorm:"column:created_at;autoCreateTime:false"`
+}
+
+func (outboxRecord) TableName() string {
+	return "outbox"
+}
+
+func taskToRecord(submission job.Submission) taskRecord {
+	return taskRecord{
+		ID:               submission.TaskID,
+		JobID:            submission.JobID,
+		Type:             submission.Type,
+		Input:            submission.Input,
+		Status:           string(job.Queued),
+		MaxAttempts:      submission.Policy.MaxAttempts,
+		AttemptTimeoutMS: submission.Policy.AttemptTimeout.Milliseconds(),
+		RetryBaseMS:      submission.Policy.RetryBase.Milliseconds(),
+		RetryCapMS:       submission.Policy.RetryCap.Milliseconds(),
+	}
+}
+
+func recordsToJob(record jobRecord, execution taskRecord) job.Job {
+	return job.Job{
+		ID:           record.ID,
+		TaskID:       execution.ID,
+		Type:         execution.Type,
+		Status:       job.Status(record.Status),
+		AttemptCount: execution.AttemptCount,
+		Policy: task.Policy{
+			MaxAttempts:    execution.MaxAttempts,
+			AttemptTimeout: time.Duration(execution.AttemptTimeoutMS) * time.Millisecond,
+			RetryBase:      time.Duration(execution.RetryBaseMS) * time.Millisecond,
+			RetryCap:       time.Duration(execution.RetryCapMS) * time.Millisecond,
+		},
+		CorrelationID: record.CorrelationID,
+		CreatedAt:     record.CreatedAt,
+		UpdatedAt:     record.UpdatedAt,
+	}
+}
+
+func submissionToJobRecord(submission job.Submission, now time.Time) jobRecord {
+	return jobRecord{
+		ID:            submission.JobID,
+		SubmissionKey: submission.Key,
+		Fingerprint:   submission.Fingerprint,
+		CorrelationID: submission.CorrelationID,
+		Status:        string(job.Queued),
+		CreatedAt:     now,
+		UpdatedAt:     now,
+	}
+}

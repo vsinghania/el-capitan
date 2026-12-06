@@ -1,0 +1,85 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"net"
+	"net/url"
+	"os"
+	"strconv"
+	"time"
+)
+
+type Server struct {
+	Address         string
+	BrokerURL       string
+	RequestTimeout  time.Duration
+	ShutdownTimeout time.Duration
+}
+
+// LoadServer is separate so migrate/check do not require broker credentials.
+func LoadServer() (Server, error) {
+	configuration := Server{
+		Address:         "127.0.0.1:8080",
+		BrokerURL:       os.Getenv("BROKER_URL"),
+		RequestTimeout:  5 * time.Second,
+		ShutdownTimeout: 30 * time.Second,
+	}
+	if address := os.Getenv("HTTP_ADDRESS"); address != "" {
+		configuration.Address = address
+	}
+	if err := validateHTTPAddress(configuration.Address); err != nil {
+		return Server{}, err
+	}
+	if err := validateBrokerURL(configuration.BrokerURL); err != nil {
+		return Server{}, err
+	}
+	if err := configuration.loadTimeoutOverrides(); err != nil {
+		return Server{}, err
+	}
+	return configuration, nil
+}
+
+func validateHTTPAddress(address string) error {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil || host == "" || len(host) > 253 {
+		return errors.New("HTTP_ADDRESS must contain a host and port")
+	}
+	portNumber, err := strconv.Atoi(port)
+	if err != nil || portNumber < 0 || portNumber > 65535 {
+		return errors.New("HTTP_ADDRESS contains an invalid port")
+	}
+
+	return nil
+}
+
+func validateBrokerURL(value string) error {
+	broker, err := url.Parse(value)
+	if err != nil || broker.Hostname() == "" || (broker.Scheme != "amqp" && broker.Scheme != "amqps") {
+		return errors.New("BROKER_URL must be an AMQP or AMQPS URL with a host")
+	}
+
+	return nil
+}
+
+func (configuration *Server) loadTimeoutOverrides() error {
+	fields := []struct {
+		name   string
+		target *time.Duration
+	}{
+		{"HTTP_REQUEST_TIMEOUT", &configuration.RequestTimeout},
+		{"HTTP_SHUTDOWN_TIMEOUT", &configuration.ShutdownTimeout},
+	}
+	for _, field := range fields {
+		value := os.Getenv(field.name)
+		if value == "" {
+			continue
+		}
+		duration, err := time.ParseDuration(value)
+		if err != nil || duration < time.Millisecond || duration > 5*time.Minute {
+			return fmt.Errorf("%s must be between 1ms and 5m", field.name)
+		}
+		*field.target = duration
+	}
+	return nil
+}

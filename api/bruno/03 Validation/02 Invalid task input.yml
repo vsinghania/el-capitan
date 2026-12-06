@@ -1,0 +1,42 @@
+info:
+  name: Invalid task input
+  type: http
+  seq: 2
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/jobs"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: Idempotency-Key
+      value: "{{idempotencyKey}}-invalid"
+  body:
+    type: json
+    data: |-
+      {
+        "type": "demo.sum.v1",
+        "input": {
+          "numbers": [
+            1,
+            "invalid",
+            3
+          ]
+        }
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Schema-invalid input is rejected", function () {
+          expect(res.getStatus()).to.equal(400);
+          expect(res.getBody().error.code).to.equal("invalid_input");
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true

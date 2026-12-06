@@ -1,0 +1,43 @@
+package config_test
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/vsinghania/workflow-engine/internal/config"
+)
+
+func TestServerConfiguration(t *testing.T) {
+	t.Setenv("BROKER_URL", "amqp://localhost/")
+	t.Setenv("HTTP_ADDRESS", "")
+	t.Setenv("HTTP_REQUEST_TIMEOUT", "")
+	t.Setenv("HTTP_SHUTDOWN_TIMEOUT", "")
+	configuration, err := config.LoadServer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if configuration.Address != "127.0.0.1:8080" || configuration.RequestTimeout != 5*time.Second {
+		t.Fatal("unexpected server defaults")
+	}
+
+	for _, invalid := range []struct {
+		name  string
+		value string
+	}{
+		{"BROKER_URL", "http://hidden-user:hidden-password@localhost/"},
+		{"HTTP_ADDRESS", "localhost:999999"},
+		{"HTTP_REQUEST_TIMEOUT", "0s"},
+	} {
+		t.Run(invalid.name, func(t *testing.T) {
+			t.Setenv(invalid.name, invalid.value)
+			_, err := config.LoadServer()
+			if err == nil {
+				t.Fatal("invalid server configuration accepted")
+			}
+			if strings.Contains(err.Error(), "hidden-password") {
+				t.Fatal("server configuration error exposed credentials")
+			}
+		})
+	}
+}

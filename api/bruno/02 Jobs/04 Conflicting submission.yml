@@ -1,0 +1,41 @@
+info:
+  name: Conflicting submission
+  type: http
+  seq: 4
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/jobs"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: Idempotency-Key
+      value: "{{idempotencyKey}}"
+  body:
+    type: json
+    data: |-
+      {
+        "type": "demo.sum.v1",
+        "input": {
+          "numbers": [
+            10,
+            20
+          ]
+        }
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Different content with the same key is rejected", function () {
+          expect(res.getStatus()).to.equal(409);
+          expect(res.getBody().error.code).to.equal("idempotency_conflict");
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true

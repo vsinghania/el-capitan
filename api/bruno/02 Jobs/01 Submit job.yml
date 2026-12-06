@@ -1,0 +1,58 @@
+info:
+  name: Submit job
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/jobs"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: Idempotency-Key
+      value: "{{idempotencyKey}}"
+    - name: X-Correlation-ID
+      value: bruno-sum-example
+  body:
+    type: json
+    data: |-
+      {
+        "type": "demo.sum.v1",
+        "input": {
+          "numbers": [
+            1,
+            2,
+            3
+          ]
+        }
+      }
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        const suffix = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
+        bru.setVar("idempotencyKey", "bruno-sum-" + suffix);
+        bru.deleteVar("jobId");
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 202) {
+          bru.setVar("jobId", res.getBody().id);
+        }
+    - type: tests
+      code: |-
+        test("New job was durably accepted", function () {
+          expect(res.getStatus()).to.equal(202);
+          expect(res.getBody().id).to.be.a("string").and.not.empty;
+          expect(res.getBody().type).to.equal("demo.sum.v1");
+          expect(res.getBody().policy.max_attempts).to.be.greaterThan(0);
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true
+
+docs: Generates a fresh key on each send. Use Repeat submission to resend that key. Run Jobs in order. This accepts work and does not assert execution or sum=6.

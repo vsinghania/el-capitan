@@ -1,0 +1,28 @@
+info:
+  name: Inspect job
+  type: http
+  seq: 2
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/jobs/{{jobId}}"
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Accepted job can be inspected", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().id).to.equal(bru.getVar("jobId") || bru.getEnvVar("jobId"));
+          expect(res.getBody()).not.to.have.property("input");
+          expect(res.getBody()).not.to.have.property("submission_key");
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true
+
+docs: Run Submit job within the same collection run. For standalone inspection, set Local.jobId to an existing identifier.

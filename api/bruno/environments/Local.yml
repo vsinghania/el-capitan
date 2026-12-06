@@ -1,0 +1,8 @@
+name: Local
+variables:
+  - name: baseUrl
+    value: http://127.0.0.1:8080
+  - name: idempotencyKey
+    value: bruno-manual-sum
+  - name: jobId
+    value: replace-with-a-job-id

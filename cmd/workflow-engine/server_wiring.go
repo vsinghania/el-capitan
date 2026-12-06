@@ -1,0 +1,62 @@
+package main
+
+import (
+	"net/http"
+
+	"github.com/vsinghania/workflow-engine/internal/config"
+	"github.com/vsinghania/workflow-engine/internal/health"
+	"github.com/vsinghania/workflow-engine/internal/httpserver"
+	httpHandlerFactory "github.com/vsinghania/workflow-engine/internal/httpserver/factory"
+	"github.com/vsinghania/workflow-engine/internal/job"
+	jobServiceFactory "github.com/vsinghania/workflow-engine/internal/job/factory"
+	"github.com/vsinghania/workflow-engine/internal/platform/postgres"
+	"github.com/vsinghania/workflow-engine/internal/platform/rabbitmq"
+	"github.com/vsinghania/workflow-engine/internal/platform/telemetry"
+	"github.com/vsinghania/workflow-engine/internal/task"
+	taskServiceFactory "github.com/vsinghania/workflow-engine/internal/task/factory"
+)
+
+type serverOptions struct {
+	Runtime      config.Server
+	PolicyLimits task.PolicyLimits
+	Definitions  []task.Definition
+}
+
+func buildHandler(database *postgres.Database, broker *rabbitmq.Broker, options serverOptions) (http.Handler, error) {
+	metrics := telemetry.New()
+	jobService, err := buildJobService(database, broker, metrics, options)
+	if err != nil {
+		return nil, err
+	}
+	readiness, err := health.NewService(database, broker)
+	if err != nil {
+		return nil, err
+	}
+	handlerFactory := httpHandlerFactory.HandlerFactory{
+		Jobs: httpHandlerFactory.JobHandlerDependencies{
+			Service: jobService,
+		},
+		Readiness: readiness,
+		Options: httpserver.Options{
+			RequestTimeout: options.Runtime.RequestTimeout,
+			Metrics:        metrics,
+		},
+	}
+	return handlerFactory.Build()
+}
+
+func buildJobService(
+	database *postgres.Database,
+	broker *rabbitmq.Broker,
+	metrics *telemetry.Metrics,
+	options serverOptions,
+) (job.IService, error) {
+	inputs, err := taskServiceFactory.NewInputValidator(options.Definitions)
+	if err != nil {
+		return nil, &commandError{message: "input schemas could not be compiled", cause: err}
+	}
+	return jobServiceFactory.NewPostgresService(database, inputs, broker, metrics, job.Options{
+		Definitions:  options.Definitions,
+		PolicyLimits: options.PolicyLimits,
+	})
+}

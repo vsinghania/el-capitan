@@ -1,0 +1,26 @@
+info:
+  name: Readiness
+  type: http
+  seq: 2
+
+http:
+  method: GET
+  url: "{{baseUrl}}/readyz"
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Dependencies are ready for admission", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().status).to.equal("ready");
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true
+
+docs: The normal run expects healthy PostgreSQL and RabbitMQ. A known outage returns 503 with error.code = not_ready.

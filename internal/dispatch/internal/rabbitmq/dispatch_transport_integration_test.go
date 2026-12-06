@@ -8,20 +8,20 @@ import (
 	"testing"
 	"time"
 
-	"github.com/vsinghania/workflow-engine/internal/platform/rabbitmq"
+	"github.com/vsinghania/workflow-engine/internal/dispatch/internal/rabbitmq"
 )
 
-func TestBrokerOpensAndClosesPublishingSession(t *testing.T) {
+func TestTransportOpensAndClosesPublishingSession(t *testing.T) {
 	connectionURL := os.Getenv("TEST_BROKER_URL")
 	if connectionURL == "" {
 		t.Fatal("TEST_BROKER_URL is required for integration tests")
 	}
-	broker, err := rabbitmq.NewBroker(connectionURL)
+	transport, err := rabbitmq.NewTransport(connectionURL)
 	if err != nil {
 		t.Fatal(err)
 	}
 	openCtx, cancelOpen := context.WithTimeout(t.Context(), 10*time.Second)
-	session, err := broker.OpenPublisher(openCtx, nil)
+	session, err := transport.OpenPublisher(openCtx, nil)
 	cancelOpen()
 	if err != nil {
 		t.Fatal(err)

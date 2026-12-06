@@ -10,8 +10,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/vsinghania/workflow-engine/internal/platform/amqptransport"
 	"github.com/vsinghania/workflow-engine/internal/platform/identity"
+	"github.com/vsinghania/workflow-engine/internal/platform/rabbitmq"
 	"github.com/vsinghania/workflow-engine/internal/workerwire"
 )
 
@@ -86,7 +86,7 @@ func (worker *Worker) Run(ctx context.Context) error {
 }
 
 func (worker *Worker) consumeSubscriptions(ctx context.Context, pendingDeliveries chan<- workerDelivery) error {
-	connection, err := amqptransport.Open(ctx, worker.options.BrokerURL)
+	connection, err := rabbitmq.Open(ctx, worker.options.BrokerURL)
 	if err != nil {
 		return err
 	}

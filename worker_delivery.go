@@ -7,8 +7,8 @@ import (
 	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
-	"github.com/vsinghania/workflow-engine/internal/platform/amqptransport"
 	"github.com/vsinghania/workflow-engine/internal/platform/identity"
+	"github.com/vsinghania/workflow-engine/internal/platform/rabbitmq"
 	"github.com/vsinghania/workflow-engine/internal/workerwire"
 )
 
@@ -31,12 +31,12 @@ func (delivery workerDelivery) decodeNotification() (workerwire.Notification, er
 	return notification, nil
 }
 
-func openSubscriptions(ctx context.Context, connection *amqptransport.Connection, taskTypes []string, prefetchPerConsumer int) (map[string]<-chan amqp.Delivery, error) {
+func openSubscriptions(ctx context.Context, connection *rabbitmq.Connection, taskTypes []string, prefetchPerConsumer int) (map[string]<-chan amqp.Delivery, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	stopTimeout := context.AfterFunc(ctx, connection.Close)
 	defer stopTimeout()
-	channel, err := connection.AMQP.Channel()
+	channel, err := rabbitmq.OpenChannel(ctx, connection)
 	if err != nil {
 		return nil, err
 	}

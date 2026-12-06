@@ -4,8 +4,6 @@ import (
 	"net/http"
 
 	"github.com/vsinghania/workflow-engine/internal/config"
-	"github.com/vsinghania/workflow-engine/internal/dispatch"
-	dispatchServiceFactory "github.com/vsinghania/workflow-engine/internal/dispatch/factory"
 	executionServiceFactory "github.com/vsinghania/workflow-engine/internal/execution/factory"
 	"github.com/vsinghania/workflow-engine/internal/health"
 	"github.com/vsinghania/workflow-engine/internal/httpserver"
@@ -22,14 +20,6 @@ type serverOptions struct {
 	Runtime      config.Server
 	PolicyLimits task.PolicyLimits
 	Definitions  []task.Definition
-}
-
-func buildDispatchPublisher(database *postgres.Database, transport dispatch.IPublishingTransport) (*dispatch.Publisher, error) {
-	dispatchService, err := dispatchServiceFactory.NewPostgresService(database)
-	if err != nil {
-		return nil, err
-	}
-	return dispatch.NewPublisher(dispatchService, transport)
 }
 
 func buildHandler(database *postgres.Database, publicationReadiness job.IBrokerAvailability, options serverOptions) (http.Handler, error) {

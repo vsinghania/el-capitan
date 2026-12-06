@@ -10,16 +10,12 @@ import (
 	"time"
 
 	"github.com/vsinghania/workflow-engine/internal/config"
+	dispatchPublisherFactory "github.com/vsinghania/workflow-engine/internal/dispatch/factory"
 	"github.com/vsinghania/workflow-engine/internal/platform/postgres"
-	"github.com/vsinghania/workflow-engine/internal/platform/rabbitmq"
 )
 
 func serve(ctx context.Context, database *postgres.Database, options serverOptions) error {
-	publishingTransport, err := rabbitmq.NewBroker(options.Runtime.BrokerURL)
-	if err != nil {
-		return err
-	}
-	dispatchPublisher, err := buildDispatchPublisher(database, publishingTransport)
+	dispatchPublisher, err := dispatchPublisherFactory.NewRabbitMQPublisher(database, options.Runtime.BrokerURL)
 	if err != nil {
 		return err
 	}

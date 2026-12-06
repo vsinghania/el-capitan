@@ -16,10 +16,13 @@ session reports readiness, confirms deliveries, signals when it closes, and
 owns its connection resources. The publisher owns the retry interval and
 closes each session before reconnecting.
 
-The executable injects the RabbitMQ adapter. The adapter owns AMQP connections,
-topology, message encoding, flow control and publisher confirms. Admission
-and health checks receive the publisher's readiness through their existing
-interfaces.
+The dispatch factory assembles the publisher with the private PostgreSQL and
+RabbitMQ adapters. The RabbitMQ adapter under `dispatch/internal/rabbitmq`
+owns dispatch topology, task-ready message encoding, flow control and publisher
+confirms. It uses the shared AMQP connection and channel operations in
+`platform/rabbitmq`. The Go worker SDK uses those same low-level operations.
+The executable starts and joins the publisher. Admission and health checks
+receive its readiness through their existing interfaces.
 
 ## Consequences
 

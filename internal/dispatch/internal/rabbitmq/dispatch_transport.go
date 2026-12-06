@@ -1,3 +1,4 @@
+// Package rabbitmq implements the dispatch publishing transport.
 package rabbitmq
 
 import (
@@ -6,15 +7,46 @@ import (
 	"errors"
 	"log/slog"
 	"sync/atomic"
+	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
 	"github.com/vsinghania/workflow-engine/internal/dispatch"
-	"github.com/vsinghania/workflow-engine/internal/platform/amqptransport"
+	platformRabbitMQ "github.com/vsinghania/workflow-engine/internal/platform/rabbitmq"
 	"github.com/vsinghania/workflow-engine/internal/workerwire"
 )
 
+// Transport opens RabbitMQ publishing sessions with engine-owned topology.
+type Transport struct {
+	connectionURL string
+}
+
+var _ dispatch.IPublishingTransport = (*Transport)(nil)
+
+func NewTransport(connectionURL string) (*Transport, error) {
+	if _, err := amqp.ParseURI(connectionURL); err != nil {
+		return nil, errors.New("BROKER_URL must be a valid AMQP URL")
+	}
+	return &Transport{connectionURL: connectionURL}, nil
+}
+
+func (transport *Transport) OpenPublisher(ctx context.Context, registeredTaskTypes []string) (dispatch.IPublishingSession, error) {
+	connection, err := platformRabbitMQ.Open(ctx, transport.connectionURL)
+	if err != nil {
+		return nil, err
+	}
+
+	setupCtx, cancelSetup := context.WithTimeout(ctx, 5*time.Second)
+	defer cancelSetup()
+	session, err := newPublishingSession(setupCtx, connection, registeredTaskTypes)
+	if err != nil {
+		connection.Close()
+		return nil, err
+	}
+	return session, nil
+}
+
 type publishingSession struct {
-	connection           *amqptransport.Connection
+	connection           *platformRabbitMQ.Connection
 	channel              *amqp.Channel
 	returnedMessages     <-chan amqp.Return
 	publishConfirmations <-chan amqp.Confirmation
@@ -27,13 +59,13 @@ type publishingSession struct {
 
 var _ dispatch.IPublishingSession = (*publishingSession)(nil)
 
-func newPublishingSession(ctx context.Context, connection *amqptransport.Connection, taskTypes []string) (*publishingSession, error) {
+func newPublishingSession(ctx context.Context, connection *platformRabbitMQ.Connection, taskTypes []string) (*publishingSession, error) {
 	stopSetupTimeout := context.AfterFunc(ctx, connection.Close)
 	defer stopSetupTimeout()
-	connectionClosed := connection.AMQP.NotifyClose(make(chan *amqp.Error, 1))
-	flowNotifications := connection.AMQP.NotifyBlocked(make(chan amqp.Blocking, 8))
+	connectionClosed := connection.NotifyClose()
+	flowNotifications := connection.NotifyBlocked()
 
-	channel, err := connection.AMQP.Channel()
+	channel, err := platformRabbitMQ.OpenChannel(ctx, connection)
 	if err != nil {
 		return nil, err
 	}

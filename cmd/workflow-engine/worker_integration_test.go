@@ -21,12 +21,11 @@ import (
 	amqp "github.com/rabbitmq/amqp091-go"
 	"github.com/vsinghania/workflow-engine"
 	"github.com/vsinghania/workflow-engine/internal/config"
-	dispatchServiceFactory "github.com/vsinghania/workflow-engine/internal/dispatch/factory"
+	dispatchFactory "github.com/vsinghania/workflow-engine/internal/dispatch/factory"
 	"github.com/vsinghania/workflow-engine/internal/execution"
 	executionServiceFactory "github.com/vsinghania/workflow-engine/internal/execution/factory"
 	"github.com/vsinghania/workflow-engine/internal/job"
 	jobServiceFactory "github.com/vsinghania/workflow-engine/internal/job/factory"
-	"github.com/vsinghania/workflow-engine/internal/platform/amqptransport"
 	"github.com/vsinghania/workflow-engine/internal/platform/postgres/postgrestest"
 	"github.com/vsinghania/workflow-engine/internal/platform/rabbitmq"
 	"github.com/vsinghania/workflow-engine/internal/platform/telemetry"
@@ -52,11 +51,7 @@ func TestDispatchThroughTwoWorkersWithLostResponses(t *testing.T) {
 	if brokerURL == "" {
 		t.Fatal("TEST_BROKER_URL is required for integration tests")
 	}
-	publishingTransport, err := rabbitmq.NewBroker(brokerURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dispatchPublisher, err := buildDispatchPublisher(database, publishingTransport)
+	dispatchPublisher, err := dispatchFactory.NewRabbitMQPublisher(database, brokerURL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +206,7 @@ func TestPublicationReplayAndAtomicNamedClaim(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dispatchService, err := dispatchServiceFactory.NewPostgresService(database)
+	dispatchService, err := dispatchFactory.NewPostgresService(database)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -484,12 +479,12 @@ func awaitWorkerCondition(t *testing.T, ctx context.Context, reason string, chec
 
 func replayIntegrationDelivery(t *testing.T, ctx context.Context, brokerURL string, notification workerwire.Notification) {
 	t.Helper()
-	connection, err := amqptransport.Open(ctx, brokerURL)
+	connection, err := rabbitmq.Open(ctx, brokerURL)
 	if err != nil {
 		t.Fatal("open AMQP test connection")
 	}
 	defer connection.Close()
-	channel, err := connection.AMQP.Channel()
+	channel, err := rabbitmq.OpenChannel(ctx, connection)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -521,7 +516,7 @@ func removeOwnedQueues(t *testing.T, brokerURL string, taskTypes ...string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	connection, err := amqptransport.Open(ctx, brokerURL)
+	connection, err := rabbitmq.Open(ctx, brokerURL)
 	if err != nil {
 		t.Error("open AMQP connection for test queue cleanup")
 		return
@@ -529,7 +524,7 @@ func removeOwnedQueues(t *testing.T, brokerURL string, taskTypes ...string) {
 	defer connection.Close()
 	stopOnCancel := context.AfterFunc(ctx, connection.Close)
 	defer stopOnCancel()
-	channel, err := connection.AMQP.Channel()
+	channel, err := rabbitmq.OpenChannel(ctx, connection)
 	if err != nil {
 		t.Error(err)
 		return

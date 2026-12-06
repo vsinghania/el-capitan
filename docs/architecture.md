@@ -36,8 +36,10 @@ internal/
     internal/postgres/        atomic task ownership and outcome transitions
     factory/                  execution service construction
   dispatch/                   outbox reservations and the publishing loop
-    internal/postgres/        atomic publication reservation and fencing
-    factory/                  dispatch service construction
+    internal/
+      postgres/               atomic publication reservation and fencing
+      rabbitmq/               dispatch queues, task-ready encoding and publisher confirms
+    factory/                  dispatch service and publisher construction
   workerwire/                 versioned HTTP and AMQP representations
   health/                     readiness use case and dependency contracts
   httpserver/                 route composition, middleware and operational endpoints
@@ -49,8 +51,7 @@ internal/
   platform/
     postgres/                 shared connection pool and embedded versioned migrations
       postgrestest/           integration-only isolated-schema support
-    amqptransport/            bounded AMQP connection lifecycle
-    rabbitmq/                 RabbitMQ sessions, topology and confirms
+    rabbitmq/                 shared AMQP connections and channels
     telemetry/                process metrics and safe lifecycle logging
     identity/                 ID generation and durable identifier validation
     jsondocument/             strict JSON parsing and canonicalization
@@ -197,10 +198,11 @@ domain model. The executable owns resource lifetimes and sanitizes diagnostics.
 Command dispatch, bounded startup and catalog setup, and HTTP lifecycle live in
 focused files under `cmd/workflow-engine`. Startup
 returns database ownership only on success; commands close it after their work.
-The startup context is released before serving. The executable selects the
-RabbitMQ transport and starts the dispatch publisher during HTTP setup.
-Shutdown joins the HTTP server and publisher before closing the database.
-Each RabbitMQ session owns its connection watcher and joins it on close.
+The startup context is released before serving. The executable starts the
+dispatch publisher during HTTP setup. The dispatch factory assembles the
+PostgreSQL outbox and private RabbitMQ transport. Shutdown joins the HTTP server
+and publisher before closing the database. Each RabbitMQ session owns its
+connection watcher and joins it on close.
 
 ## Persistence guarantees
 

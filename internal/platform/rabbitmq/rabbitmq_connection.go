@@ -1,5 +1,5 @@
-// Package amqptransport bounds AMQP connection establishment and shutdown.
-package amqptransport
+// Package rabbitmq supplies shared AMQP connection and channel handling.
+package rabbitmq
 
 import (
 	"context"
@@ -10,8 +10,8 @@ import (
 )
 
 type Connection struct {
-	AMQP   *amqp.Connection
-	socket net.Conn
+	amqpConnection *amqp.Connection
+	socket         net.Conn
 }
 
 // Open owns the socket through AMQP negotiation. Close interrupts a blocked
@@ -51,9 +51,19 @@ func Open(ctx context.Context, brokerURL string) (*Connection, error) {
 		_ = socket.Close()
 		return nil, err
 	}
-	return &Connection{AMQP: amqpConnection, socket: socket}, nil
+	return &Connection{amqpConnection: amqpConnection, socket: socket}, nil
 }
 
 func (connection *Connection) Close() {
 	_ = connection.socket.Close()
+}
+
+// NotifyClose subscribes to the terminal connection notification.
+func (connection *Connection) NotifyClose() <-chan *amqp.Error {
+	return connection.amqpConnection.NotifyClose(make(chan *amqp.Error, 1))
+}
+
+// NotifyBlocked subscribes to broker flow-control changes.
+func (connection *Connection) NotifyBlocked() <-chan amqp.Blocking {
+	return connection.amqpConnection.NotifyBlocked(make(chan amqp.Blocking, 8))
 }

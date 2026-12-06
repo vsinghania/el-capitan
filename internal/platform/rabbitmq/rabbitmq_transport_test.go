@@ -24,9 +24,9 @@ func TestPublisherConfirmsOnlyRoutedDelivery(t *testing.T) {
 			}
 			publishConfirmations := make(chan amqp.Confirmation, 1)
 			publishConfirmations <- amqp.Confirmation{Ack: test.ack}
-			publisher := publisher{returnedMessages: returnedMessages, publishConfirmations: publishConfirmations}
+			session := publishingSession{returnedMessages: returnedMessages, publishConfirmations: publishConfirmations}
 			for range 10 {
-				err := publisher.awaitConfirmation(t.Context())
+				err := session.awaitConfirmation(t.Context())
 				if (err == nil) != test.wantOK {
 					t.Fatalf("publication confirmation returned %v, want success %t", err, test.wantOK)
 				}

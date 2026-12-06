@@ -7,3 +7,10 @@ type Publication struct {
 	TaskType      string
 	ReservationID string
 }
+
+// TaskReadyNotification identifies committed work for a compatible worker.
+type TaskReadyNotification struct {
+	DispatchID string
+	TaskID     string
+	TaskType   string
+}

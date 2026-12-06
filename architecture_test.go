@@ -17,7 +17,7 @@ const modulePath = "github.com/vsinghania/workflow-engine/"
 type packageBoundary struct {
 	dependencies []string
 	core         bool
-	serviceType  string
+	serviceTypes []string
 }
 
 // Keep the dependency policy explicit when introducing a capability or adapter.
@@ -26,10 +26,10 @@ func capabilityBoundaries() map[string]packageBoundary {
 		"job": {
 			dependencies: []string{"platform/identity", "task"},
 			core:         true,
-			serviceType:  "jobService",
+			serviceTypes: []string{"jobService"},
 		},
-		"task":                  {core: true, serviceType: "Service"},
-		"health":                {core: true, serviceType: "Service"},
+		"task":                  {core: true, serviceTypes: []string{"Service"}},
+		"health":                {core: true, serviceTypes: []string{"Service"}},
 		"job/internal/postgres": {dependencies: []string{"job", "task"}},
 		"job/factory": {dependencies: []string{
 			"job", "job/internal/postgres", "platform/identity", "platform/jsondocument", "platform/postgres",
@@ -49,10 +49,10 @@ func capabilityBoundaries() map[string]packageBoundary {
 		"platform/rabbitmq":              {dependencies: []string{"dispatch", "platform/amqptransport", "workerwire"}},
 		"platform/amqptransport":         {},
 		"workerwire":                     {},
-		"execution":                      {dependencies: []string{"platform/identity", "task"}, core: true, serviceType: "Service"},
+		"execution":                      {dependencies: []string{"platform/identity", "task"}, core: true, serviceTypes: []string{"Service"}},
 		"execution/internal/postgres":    {dependencies: []string{"execution"}},
 		"execution/factory":              {dependencies: []string{"execution", "execution/internal/postgres", "platform/identity", "platform/postgres"}},
-		"dispatch":                       {core: true, serviceType: "Service"},
+		"dispatch":                       {core: true, serviceTypes: []string{"Service", "Publisher"}},
 		"dispatch/internal/postgres":     {dependencies: []string{"dispatch"}},
 		"dispatch/factory":               {dependencies: []string{"dispatch", "dispatch/internal/postgres", "platform/identity", "platform/postgres"}},
 		"platform/telemetry":             {dependencies: []string{"job"}},
@@ -102,7 +102,7 @@ func checkArchitectureFile(t *testing.T, path, packagePath string, boundary pack
 		checkDependency(t, path, name, boundary)
 	}
 	if boundary.core {
-		checkCoreDeclarations(t, path, file, boundary.serviceType)
+		checkCoreDeclarations(t, path, file, boundary.serviceTypes)
 	}
 	if strings.HasSuffix(packagePath, "/internal/postgres") {
 		checkPrivateRepositoryTypes(t, path, file)
@@ -145,7 +145,7 @@ func checkDependency(t *testing.T, path, name string, boundary packageBoundary) 
 	}
 }
 
-func checkCoreDeclarations(t *testing.T, path string, file *ast.File, serviceType string) {
+func checkCoreDeclarations(t *testing.T, path string, file *ast.File, serviceTypes []string) {
 	t.Helper()
 	ast.Inspect(file, func(node ast.Node) bool {
 		field, ok := node.(*ast.Field)
@@ -159,7 +159,7 @@ func checkCoreDeclarations(t *testing.T, path string, file *ast.File, serviceTyp
 	})
 	for _, declaration := range file.Decls {
 		operation, ok := declaration.(*ast.FuncDecl)
-		if ok && ast.IsExported(operation.Name.Name) && takesContext(operation) && !isServiceMethod(operation, serviceType) {
+		if ok && ast.IsExported(operation.Name.Name) && takesContext(operation) && !isServiceMethod(operation, serviceTypes) {
 			t.Errorf("%s exposed operation %s outside the domain service", path, operation.Name.Name)
 		}
 	}
@@ -177,7 +177,7 @@ func takesContext(operation *ast.FuncDecl) bool {
 	return ok && qualifier.Name == "context" && parameter.Sel.Name == "Context"
 }
 
-func isServiceMethod(operation *ast.FuncDecl, serviceType string) bool {
+func isServiceMethod(operation *ast.FuncDecl, serviceTypes []string) bool {
 	if operation.Recv == nil {
 		return false
 	}
@@ -186,7 +186,7 @@ func isServiceMethod(operation *ast.FuncDecl, serviceType string) bool {
 		receiver = pointer.X
 	}
 	name, ok := receiver.(*ast.Ident)
-	return ok && name.Name == serviceType
+	return ok && slices.Contains(serviceTypes, name.Name)
 }
 
 func checkPrivateRepositoryTypes(t *testing.T, path string, file *ast.File) {

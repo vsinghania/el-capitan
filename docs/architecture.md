@@ -2,7 +2,8 @@
 
 The implementation covers phases 1–3. ADRs 0003–0004 define persistence and
 admission behavior. [ADR 0013](decisions/0013-worker-dispatch-and-ownership.md)
-defines dispatch and worker ownership. [ADR 0005](decisions/0005-capability-first-organization.md)
+defines dispatch and worker ownership.
+[ADR 0014](decisions/0014-publishing-transport-boundary.md) records the publishing boundary. [ADR 0005](decisions/0005-capability-first-organization.md)
 records capability-first organization and
 [ADR 0006](decisions/0006-domain-services-and-cohesion.md) defines service entry
 points and implementation cohesion. Future runtime behavior is tracked in
@@ -34,7 +35,7 @@ internal/
   execution/                  worker registration, named claims, completion and attempt history
     internal/postgres/        atomic task ownership and outcome transitions
     factory/                  execution service construction
-  dispatch/                   outbox reservations and publication confirmation
+  dispatch/                   outbox reservations and the publishing loop
     internal/postgres/        atomic publication reservation and fencing
     factory/                  dispatch service construction
   workerwire/                 versioned HTTP and AMQP representations
@@ -49,7 +50,7 @@ internal/
     postgres/                 shared connection pool and embedded versioned migrations
       postgrestest/           integration-only isolated-schema support
     amqptransport/            bounded AMQP connection lifecycle
-    rabbitmq/                 service-owned topology and confirmed publication
+    rabbitmq/                 RabbitMQ sessions, topology and confirms
     telemetry/                process metrics and safe lifecycle logging
     identity/                 ID generation and durable identifier validation
     jsondocument/             strict JSON parsing and canonicalization
@@ -75,7 +76,8 @@ including interfaces for reads.
   `SchemaValidator` function type.
 - `execution/execution_interfaces.go` defines atomic ownership and result
   validation contracts. `dispatch/dispatch_interfaces.go` defines atomic
-  publication reservation and confirmation contracts.
+  publication reservation and confirmation contracts and the publishing
+  transport interface.
 - `health/health_interfaces.go` declares the database and broker availability
   contracts for readiness.
 - `httpserver` owns the transport contracts for route registration, readiness
@@ -110,8 +112,10 @@ Each core capability defines its entry point in `<capability>_service.go`.
 - `execution.NewService` validates worker operations and uses a repository
   for named dispatch claims, authoritative outcomes and attempt history. The
   result validator checks the immutable output schema outside the transaction.
-- `dispatch.NewService` supplies reservation identities and duration. Its
-  caller owns RabbitMQ I/O and confirms the reservation after delivery.
+- `dispatch.NewService` supplies reservation identities and duration.
+  `dispatch.Publisher` owns the outbox loop and reconnects through
+  `dispatch.IPublishingTransport`. The RabbitMQ adapter confirms delivery
+  before the publisher marks the reservation published.
 - `health.NewService` accepts database and broker availability interfaces and
   exposes the readiness operation, `Check`.
 
@@ -122,7 +126,7 @@ pure validation operations live in their owning capability packages.
 Each type, its constructor and all its receiver methods share one file, as
 recorded in [ADR 0008](decisions/0008-type-and-method-colocation.md). Filenames
 identify the subject and purpose, as in `job_service.go`, `job_handler.go`,
-`job_repository.go` and `rabbitmq_broker.go`.
+`job_repository.go` and `dispatch_publisher.go`.
 Related value types may share a file. Pure helpers retain focused files without
 artificial utility structs. `TestTypesAndReceiverMethodsShareFiles` guards the
 convention across production, tagged and test code.
@@ -193,10 +197,10 @@ domain model. The executable owns resource lifetimes and sanitizes diagnostics.
 Command dispatch, bounded startup and catalog setup, and HTTP lifecycle live in
 focused files under `cmd/workflow-engine`. Startup
 returns database ownership only on success; commands close it after their work.
-The startup context is released before serving. The broker goroutine starts
-during HTTP setup, and `serve` defers cancelling and joining it before building
-the HTTP handler. Shutdown joins the HTTP and broker goroutines before closing
-the database.
+The startup context is released before serving. The executable selects the
+RabbitMQ transport and starts the dispatch publisher during HTTP setup.
+Shutdown joins the HTTP server and publisher before closing the database.
+Each RabbitMQ session owns its connection watcher and joins it on close.
 
 ## Persistence guarantees
 
@@ -228,8 +232,9 @@ the fixed attempt deadline. Phase 4 adds renewable leases and recovery.
 ## Runtime ownership
 
 The service joins its publisher and HTTP goroutines before closing the database.
-Readiness requires PostgreSQL and a connected publisher with declared topology
-and unblocked broker flow. The SDK connects to that topology, shares its
+Readiness requires PostgreSQL and an active publishing session that can accept
+messages. The RabbitMQ session reports its readiness after topology setup and
+while broker flow is unblocked. The SDK connects to that topology, shares its
 configured handler capacity across supported task types and acknowledges each
 delivery after an authoritative claim result. Its HTTP retry loop preserves the
 request identity when a response is lost. The SDK uses public-facing task

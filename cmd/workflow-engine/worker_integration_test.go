@@ -52,11 +52,11 @@ func TestDispatchThroughTwoWorkersWithLostResponses(t *testing.T) {
 	if brokerURL == "" {
 		t.Fatal("TEST_BROKER_URL is required for integration tests")
 	}
-	dispatchService, err := dispatchServiceFactory.NewPostgresService(database)
+	publishingTransport, err := rabbitmq.NewBroker(brokerURL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	broker, err := rabbitmq.NewBroker(brokerURL, dispatchService)
+	dispatchPublisher, err := buildDispatchPublisher(database, publishingTransport)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func TestDispatchThroughTwoWorkersWithLostResponses(t *testing.T) {
 	publisherDone := make(chan struct{})
 	go func() {
 		defer close(publisherDone)
-		broker.Run(ctx)
+		dispatchPublisher.Run(ctx)
 	}()
 	defer func() {
 		cancel()
@@ -73,7 +73,7 @@ func TestDispatchThroughTwoWorkersWithLostResponses(t *testing.T) {
 		removeOwnedQueues(t, brokerURL, successTaskType, invalidOutputTaskType)
 	}()
 
-	handler, err := buildHandler(database, broker, serverOptions{
+	handler, err := buildHandler(database, dispatchPublisher, serverOptions{
 		Runtime:     config.Server{RequestTimeout: 3 * time.Second},
 		Definitions: definitions, PolicyLimits: task.DefaultPolicyLimits(),
 	})
@@ -83,7 +83,7 @@ func TestDispatchThroughTwoWorkersWithLostResponses(t *testing.T) {
 	responseDroppingHandler := &workerResponseLoss{handler: handler}
 	server := httptest.NewServer(responseDroppingHandler)
 	defer server.Close()
-	awaitWorkerCondition(t, ctx, "publisher readiness", broker.Ready)
+	awaitWorkerCondition(t, ctx, "publisher readiness", dispatchPublisher.Ready)
 
 	// Accept before workers connect to verify that confirmed messages remain
 	// queued. A claim with an incompatible type must leave the attempt untouched.

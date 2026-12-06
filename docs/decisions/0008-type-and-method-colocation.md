@@ -16,7 +16,8 @@ Keep each struct or named type, its constructor and all its receiver methods in
 one file, including private methods. Keep related type-specific helpers nearby.
 Domain services use `<capability>_service.go`. Controllers and persistence
 adapters follow the same naming pattern, such as `job_handler.go` and
-`job_repository.go`. The broker connection lifecycle lives in `rabbitmq_broker.go`.
+`job_repository.go`. The RabbitMQ adapter follows the same convention. See
+[ADR 0014](0014-publishing-transport-boundary.md) for the current files.
 
 Retain cohesive value/model and boundary-parsing files. Related small types may
 share a file. Shared pure functions remain package functions; do not introduce

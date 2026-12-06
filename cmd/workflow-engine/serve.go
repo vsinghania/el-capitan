@@ -10,29 +10,28 @@ import (
 	"time"
 
 	"github.com/vsinghania/workflow-engine/internal/config"
-	dispatchServiceFactory "github.com/vsinghania/workflow-engine/internal/dispatch/factory"
 	"github.com/vsinghania/workflow-engine/internal/platform/postgres"
 	"github.com/vsinghania/workflow-engine/internal/platform/rabbitmq"
 )
 
 func serve(ctx context.Context, database *postgres.Database, options serverOptions) error {
-	dispatchService, err := dispatchServiceFactory.NewPostgresService(database)
+	publishingTransport, err := rabbitmq.NewBroker(options.Runtime.BrokerURL)
 	if err != nil {
 		return err
 	}
-	broker, err := rabbitmq.NewBroker(options.Runtime.BrokerURL, dispatchService)
+	dispatchPublisher, err := buildDispatchPublisher(database, publishingTransport)
 	if err != nil {
 		return err
 	}
-	brokerCtx, stopBroker := context.WithCancel(ctx)
-	var brokerRun sync.WaitGroup
-	brokerRun.Go(func() { broker.Run(brokerCtx) })
+	publisherCtx, stopPublisher := context.WithCancel(ctx)
+	var publisherRun sync.WaitGroup
+	publisherRun.Go(func() { dispatchPublisher.Run(publisherCtx) })
 	defer func() {
-		stopBroker()
-		brokerRun.Wait()
+		stopPublisher()
+		publisherRun.Wait()
 	}()
 
-	handler, err := buildHandler(database, broker, options)
+	handler, err := buildHandler(database, dispatchPublisher, options)
 	if err != nil {
 		return err
 	}

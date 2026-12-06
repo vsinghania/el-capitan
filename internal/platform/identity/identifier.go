@@ -1,5 +1,4 @@
-// Package helpers contains reusable functions private to the job capability.
-package helpers
+package identity
 
 // ValidDurableIdentifier reports whether a durable identifier has a supported shape.
 func ValidDurableIdentifier(value string) bool {

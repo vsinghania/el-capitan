@@ -24,29 +24,37 @@ type packageBoundary struct {
 func capabilityBoundaries() map[string]packageBoundary {
 	return map[string]packageBoundary{
 		"job": {
-			dependencies: []string{"job/internal/helpers", "task"},
+			dependencies: []string{"platform/identity", "task"},
 			core:         true,
 			serviceType:  "jobService",
 		},
 		"task":                  {core: true, serviceType: "Service"},
 		"health":                {core: true, serviceType: "Service"},
-		"job/internal/helpers":  {core: true},
 		"job/internal/postgres": {dependencies: []string{"job", "task"}},
 		"job/factory": {dependencies: []string{
 			"job", "job/internal/postgres", "platform/identity", "platform/jsondocument", "platform/postgres",
 		}},
 		"task/internal/postgres": {dependencies: []string{"task"}},
-		"task/internal/schema":   {dependencies: []string{"task", "job", "platform/jsondocument"}},
+		"task/internal/schema":   {dependencies: []string{"task", "job", "execution", "platform/jsondocument"}},
 		"task/factory": {dependencies: []string{
-			"task", "task/internal/postgres", "task/internal/schema", "job", "platform/postgres",
+			"task", "task/internal/postgres", "task/internal/schema", "job", "execution", "platform/postgres",
 		}},
 		"httpserver":                     {},
-		"httpserver/internal/jobs":       {dependencies: []string{"job", "platform/jsondocument"}},
-		"httpserver/factory":             {dependencies: []string{"httpserver", "httpserver/internal/jobs", "job"}},
+		"httpserver/internal/jobs":       {dependencies: []string{"job", "execution", "platform/jsondocument"}},
+		"httpserver/internal/workers":    {dependencies: []string{"execution", "platform/jsondocument", "workerwire"}},
+		"httpserver/factory":             {dependencies: []string{"httpserver", "httpserver/internal/jobs", "httpserver/internal/workers", "job", "execution"}},
 		"config":                         {dependencies: []string{"task", "platform/jsondocument"}},
 		"platform/postgres":              {},
 		"platform/postgres/postgrestest": {dependencies: []string{"platform/postgres"}},
-		"platform/rabbitmq":              {},
+		"platform/rabbitmq":              {dependencies: []string{"dispatch", "platform/amqptransport", "workerwire"}},
+		"platform/amqptransport":         {},
+		"workerwire":                     {},
+		"execution":                      {dependencies: []string{"platform/identity", "task"}, core: true, serviceType: "Service"},
+		"execution/internal/postgres":    {dependencies: []string{"execution"}},
+		"execution/factory":              {dependencies: []string{"execution", "execution/internal/postgres", "platform/identity", "platform/postgres"}},
+		"dispatch":                       {core: true, serviceType: "Service"},
+		"dispatch/internal/postgres":     {dependencies: []string{"dispatch"}},
+		"dispatch/factory":               {dependencies: []string{"dispatch", "dispatch/internal/postgres", "platform/identity", "platform/postgres"}},
 		"platform/telemetry":             {dependencies: []string{"job"}},
 		"platform/identity":              {},
 		"platform/jsondocument":          {},
@@ -96,7 +104,7 @@ func checkArchitectureFile(t *testing.T, path, packagePath string, boundary pack
 	if boundary.core {
 		checkCoreDeclarations(t, path, file, boundary.serviceType)
 	}
-	if packagePath == "job/internal/postgres" || packagePath == "task/internal/postgres" {
+	if strings.HasSuffix(packagePath, "/internal/postgres") {
 		checkPrivateRepositoryTypes(t, path, file)
 	}
 	return nil

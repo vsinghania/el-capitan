@@ -1,112 +1,104 @@
-// Package rabbitmq manages the engine's AMQP connection.
+// Package rabbitmq owns the engine's task-ready RabbitMQ topology and publisher.
 package rabbitmq
 
 import (
 	"context"
 	"errors"
 	"log/slog"
-	"net"
 	"sync/atomic"
 	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
+	"github.com/vsinghania/workflow-engine/internal/dispatch"
+	"github.com/vsinghania/workflow-engine/internal/platform/amqptransport"
 )
 
-// Broker maintains the AMQP connection and reports readiness for job admission.
+// Broker publishes committed dispatches and reports topology and flow readiness.
 type Broker struct {
-	url   string
-	ready atomic.Bool
+	url          string
+	publications dispatch.IService
+	ready        atomic.Bool
 }
 
-// NewBroker validates the connection URL for use by Run.
-func NewBroker(connectionURL string) (*Broker, error) {
+func NewBroker(connectionURL string, publications dispatch.IService) (*Broker, error) {
 	if _, err := amqp.ParseURI(connectionURL); err != nil {
 		return nil, errors.New("BROKER_URL must be a valid AMQP URL")
 	}
-	return &Broker{url: connectionURL}, nil
+	if publications == nil {
+		return nil, errors.New("broker requires the dispatch service")
+	}
+	return &Broker{url: connectionURL, publications: publications}, nil
 }
 
 func (broker *Broker) Ready() bool {
 	return broker.ready.Load()
 }
 
-// Run owns connection/reconnect lifecycle until cancellation. It must be joined
-// by its caller. Phase 3 replaces connection readiness with publisher readiness.
+// Run owns the reconnect and publication loop. Its caller cancels and joins it.
 func (broker *Broker) Run(ctx context.Context) {
 	defer broker.ready.Store(false)
 	outageLogged := false
 	for ctx.Err() == nil {
-		connected, err := broker.session(ctx)
+		started, err := broker.session(ctx)
 		broker.ready.Store(false)
 		if ctx.Err() != nil {
 			return
 		}
-		if err != nil && (connected || !outageLogged) {
-			// AMQP errors may include connection credentials. Log a safe category.
-			slog.WarnContext(ctx, "broker connection interrupted",
-				"error", "AMQP connection unavailable",
-			)
+		if err != nil && (started || !outageLogged) {
+			slog.WarnContext(ctx, "dispatch publisher interrupted", "error", "dispatch publication unavailable")
 			outageLogged = true
 		}
-
-		timer := time.NewTimer(time.Second)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return
-		case <-timer.C:
-		}
+		wait(ctx, time.Second)
 	}
-}
-
-func (broker *Broker) openConnection(ctx context.Context) (*amqp.Connection, error) {
-	var socket net.Conn
-	connection, err := amqp.DialConfig(broker.url, amqp.Config{
-		Heartbeat: 2 * time.Second,
-		Dial: func(network, address string) (net.Conn, error) {
-			var err error
-			socket, err = dialHandshakeSocket(ctx, network, address)
-			return socket, err
-		},
-	})
-	if err != nil {
-		if socket != nil {
-			_ = socket.Close()
-		}
-		return nil, err
-	}
-	if err := socket.SetDeadline(time.Time{}); err != nil {
-		_ = connection.CloseDeadline(time.Now().Add(time.Second))
-		return nil, err
-	}
-	return connection, nil
 }
 
 func (broker *Broker) session(ctx context.Context) (bool, error) {
-	connection, err := broker.openConnection(ctx)
+	connection, err := amqptransport.Open(ctx, broker.url)
 	if err != nil {
 		return false, err
 	}
-	defer func() {
-		_ = connection.CloseDeadline(time.Now().Add(time.Second))
-	}()
-	closed := connection.NotifyClose(make(chan *amqp.Error, 1))
-	blocked := connection.NotifyBlocked(make(chan amqp.Blocking, 1))
+	defer connection.Close()
+	stopOnCancel := context.AfterFunc(ctx, connection.Close)
+	defer stopOnCancel()
+
+	closed := connection.AMQP.NotifyClose(make(chan *amqp.Error, 1))
+	blocked := connection.AMQP.NotifyBlocked(make(chan amqp.Blocking, 8))
+	setupCtx, cancelSetup := context.WithTimeout(ctx, 5*time.Second)
+	publisher, err := newPublisher(setupCtx, connection, broker.publications)
+	cancelSetup()
+	if err != nil {
+		return false, err
+	}
 	broker.ready.Store(true)
-	slog.InfoContext(ctx, "broker connection established")
-	return true, broker.watchConnection(ctx, closed, blocked)
+	slog.InfoContext(ctx, "dispatch publisher ready")
+
+	sessionCtx, cancelSession := context.WithCancel(ctx)
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		broker.watchConnection(sessionCtx, closed, blocked)
+		cancelSession()
+		connection.Close()
+	}()
+	defer func() {
+		cancelSession()
+		<-watched
+	}()
+
+	return true, publisher.run(sessionCtx, broker.Ready)
 }
 
-func (broker *Broker) watchConnection(ctx context.Context, closed <-chan *amqp.Error, blocked <-chan amqp.Blocking) error {
+func (broker *Broker) watchConnection(ctx context.Context, closed <-chan *amqp.Error, blocked <-chan amqp.Blocking) {
+	defer broker.ready.Store(false)
 	for {
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return
 		case <-closed:
-			return errors.New("broker connection closed")
+			return
 		case notification, open := <-blocked:
 			if !open {
-				return errors.New("broker notification channel closed")
+				return
 			}
 			broker.ready.Store(!notification.Active)
 			if notification.Active {
@@ -116,15 +108,11 @@ func (broker *Broker) watchConnection(ctx context.Context, closed <-chan *amqp.E
 	}
 }
 
-func dialHandshakeSocket(ctx context.Context, network, address string) (net.Conn, error) {
-	dialer := net.Dialer{Timeout: 5 * time.Second}
-	socket, err := dialer.DialContext(ctx, network, address)
-	if err != nil {
-		return nil, err
+func wait(ctx context.Context, duration time.Duration) {
+	timer := time.NewTimer(duration)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+	case <-timer.C:
 	}
-	if err := socket.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
-		_ = socket.Close()
-		return nil, err
-	}
-	return socket, nil
 }

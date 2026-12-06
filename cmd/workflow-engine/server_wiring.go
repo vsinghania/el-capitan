@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/vsinghania/workflow-engine/internal/config"
+	executionServiceFactory "github.com/vsinghania/workflow-engine/internal/execution/factory"
 	"github.com/vsinghania/workflow-engine/internal/health"
 	"github.com/vsinghania/workflow-engine/internal/httpserver"
 	httpHandlerFactory "github.com/vsinghania/workflow-engine/internal/httpserver/factory"
@@ -28,14 +29,20 @@ func buildHandler(database *postgres.Database, broker *rabbitmq.Broker, options 
 	if err != nil {
 		return nil, err
 	}
+	executionService, err := executionServiceFactory.NewPostgresService(database, taskServiceFactory.NewResultValidator())
+	if err != nil {
+		return nil, err
+	}
 	readiness, err := health.NewService(database, broker)
 	if err != nil {
 		return nil, err
 	}
 	handlerFactory := httpHandlerFactory.HandlerFactory{
 		Jobs: httpHandlerFactory.JobHandlerDependencies{
-			Service: jobService,
+			Service:  jobService,
+			Attempts: executionService,
 		},
+		Workers:   httpHandlerFactory.WorkerHandlerDependencies{Service: executionService},
 		Readiness: readiness,
 		Options: httpserver.Options{
 			RequestTimeout: options.Runtime.RequestTimeout,

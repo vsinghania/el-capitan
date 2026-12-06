@@ -3,8 +3,9 @@
   "info": {
     "title": "Workflow Engine admission API",
     "version": "0.1.0-dev",
-    "description": "Phase 2 supports durable admission and inspection. Accepted jobs remain queued until phase 3 dispatch and workers are implemented. This local trusted API has no authentication."
+    "description": "Submit and inspect durable jobs and their attempts. The service targets a trusted local deployment. Worker operations are documented in worker-v1.md."
   },
+  "externalDocs": {"description": "Worker protocol v1", "url": "worker-v1.md"},
   "servers": [{"url": "http://127.0.0.1:8080"}],
   "paths": {
     "/v1/jobs": {
@@ -46,10 +47,32 @@
     "/v1/jobs/{id}": {
       "get": {
         "operationId": "getJob",
-        "description": "Read a durable snapshot. Input and submission key are not exposed. Results, terminal errors and attempt history will be added with execution in phase 3.",
+        "description": "Read a durable snapshot. Input and submission key are not exposed. Terminal jobs include their result or public error code. Use the attempts endpoint for ordered history.",
         "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/ID"}}],
         "responses": {
           "200": {"$ref": "#/components/responses/Job"},
+          "400": {"$ref": "#/components/responses/Invalid"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "503": {"$ref": "#/components/responses/Unavailable"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/jobs/{id}/attempts": {
+      "get": {
+        "operationId": "listJobAttempts",
+        "description": "Read attempts in ascending attempt order. A known job without attempts returns an empty array.",
+        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/ID"}}],
+        "responses": {
+          "200": {
+            "description": "Durable attempt history.",
+            "content": {"application/json": {"schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["attempts"],
+              "properties": {"attempts": {"type": "array", "items": {"$ref": "#/components/schemas/Attempt"}}}
+            }}}
+          },
           "400": {"$ref": "#/components/responses/Invalid"},
           "404": {"$ref": "#/components/responses/NotFound"},
           "503": {"$ref": "#/components/responses/Unavailable"},
@@ -66,7 +89,7 @@
     "/readyz": {
       "get": {
         "operationId": "admissionReadiness",
-        "description": "Requires PostgreSQL and a live, unblocked monitored AMQP connection. Phase 3 adds publisher/topology readiness. A known outage prevents new admissions; a failure racing commit leaves an accepted job with a pending outbox record.",
+        "description": "Requires PostgreSQL and an unblocked RabbitMQ publisher with declared topology. A known outage prevents new admissions; a failure racing commit leaves an accepted job with a pending outbox record.",
         "responses": {
           "200": {"description": "Ready for durable admission.", "content": {"application/json": {"schema": {"type": "object", "properties": {"status": {"const": "ready"}}, "required": ["status"]}}}},
           "503": {"$ref": "#/components/responses/Unavailable"}
@@ -114,10 +137,28 @@
           "type": {"type": "string"},
           "status": {"type": "string", "enum": ["queued", "running", "retry_wait", "succeeded", "failed"]},
           "attempt_count": {"type": "integer", "minimum": 0},
+          "result": {},
+          "error_code": {"const": "handler_failed"},
           "policy": {"$ref": "#/components/schemas/Policy"},
           "correlation_id": {"type": "string", "minLength": 1, "maxLength": 128},
           "created_at": {"type": "string", "format": "date-time"},
           "updated_at": {"type": "string", "format": "date-time"}
+        }
+      },
+      "Attempt": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "number", "worker_id", "fencing_token", "status", "started_at", "deadline_at"],
+        "properties": {
+          "id": {"$ref": "#/components/schemas/ID"},
+          "number": {"type": "integer", "minimum": 1},
+          "worker_id": {"$ref": "#/components/schemas/ID"},
+          "fencing_token": {"type": "integer", "minimum": 1},
+          "status": {"type": "string", "enum": ["running", "succeeded", "failed"]},
+          "started_at": {"type": "string", "format": "date-time"},
+          "deadline_at": {"type": "string", "format": "date-time"},
+          "finished_at": {"type": "string", "format": "date-time"},
+          "error_code": {"const": "handler_failed"}
         }
       },
       "Error": {

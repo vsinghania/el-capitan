@@ -84,6 +84,8 @@ func jobQuery(database *gorm.DB) *gorm.DB {
         tasks.type,
         jobs.status,
         tasks.attempt_count,
+        tasks.result,
+        tasks.error_code,
         tasks.max_attempts,
         tasks.attempt_timeout_ms,
         tasks.retry_base_ms,

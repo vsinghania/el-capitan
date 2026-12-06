@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vsinghania/workflow-engine/internal/dispatch"
 	"github.com/vsinghania/workflow-engine/internal/platform/rabbitmq"
 )
 
@@ -16,7 +17,7 @@ func TestBrokerConnectsAndShutsDown(t *testing.T) {
 	if connectionURL == "" {
 		t.Fatal("TEST_BROKER_URL is required for integration tests")
 	}
-	broker, err := rabbitmq.NewBroker(connectionURL)
+	broker, err := rabbitmq.NewBroker(connectionURL, emptyOutbox{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,3 +51,11 @@ func TestBrokerConnectsAndShutsDown(t *testing.T) {
 		t.Fatal("stopped monitor retained admission authority")
 	}
 }
+
+type emptyOutbox struct{}
+
+func (emptyOutbox) Types(context.Context) ([]string, error) { return nil, nil }
+
+func (emptyOutbox) Reserve(context.Context) (*dispatch.Publication, error) { return nil, nil }
+
+func (emptyOutbox) Confirm(context.Context, dispatch.Publication) error { return nil }

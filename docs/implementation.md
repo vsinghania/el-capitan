@@ -8,7 +8,7 @@ criteria in the project plan remain unverified until their behavior exists.
 | --- | --- | --- | --- |
 | 1 — Foundation | Architecture/ORM decisions, configuration, domain policy validation, schema compilation, explicit migrations, GORM catalog registration and local PostgreSQL setup. | Static/unit checks and real PostgreSQL tests for catalog atomicity, concurrency, compatibility and retained state. | Complete; locally verified |
 | 2 — Admission | HTTP submission/inspection, canonical request identity, concurrent deduplication, policy snapshots and acceptance/outbox atomicity. | Invalid inputs create no work; duplicate submissions resolve to one job; known broker outages reject new work; inspection survives restart. | Complete; locally verified |
-| 3 — Dispatch and workers | RabbitMQ topology, confirmed outbox publication, registration/routes, named-dispatch claims, bounded Go SDK and generic consumer. | Two workers execute compatible work; duplicate messages do not create attempts; claims/completions reconcile lost responses. | Pending |
+| 3 — Dispatch and workers | RabbitMQ topology, confirmed outbox publication, registration/routes, named-dispatch claims, bounded Go SDK and generic consumer. | Two workers execute compatible work; duplicate messages do not create attempts; claims/completions reconcile lost responses. | Complete; locally verified |
 | 4 — Durable lifecycle | Heartbeats, absolute deadlines, retries, crash recovery, reconciliation and bounded shutdown. | Real transactional race tests and failure demos establish fencing, retry/exhaustion and stale-owner rejection. | Pending |
 | 5 — Release verification | Telemetry completion, standalone consumer candidate, service image, quickstart, compatibility guidance and acceptance report. | Required CI, external consumption without replacements, and evidence for every D0.1 acceptance criterion. | Pending |
 
@@ -177,3 +177,33 @@ API contracts, migration files and module dependencies were unchanged.
 Documentation links, code fences and whitespace checks passed. No remote CI or
 additional Bruno run was performed for this declaration-only change. Integration
 tests used their isolated schemas; existing engine data and volumes were retained.
+
+
+## Phase 3 verification
+
+Phase 3 adds migration 3, confirmed RabbitMQ outbox publication, worker
+registration, atomic named claims and completion, the public Go SDK and the
+sum worker example. The [worker protocol](../api/worker-v1.md) specifies the
+HTTP and AMQP contracts. [ADR 0013](decisions/0013-worker-dispatch-and-ownership.md)
+records the ownership and replay decisions.
+
+Locally verified on 2026-12-06 with Go 1.27.4, PostgreSQL 18.7 and RabbitMQ 4.4.1.
+
+| Check | Result | Evidence |
+| --- | --- | --- |
+| `go fmt ./...`, `make check` and tagged vet | Passed | Formatting, vet, unit and architecture tests and build. The sum example checks exact integer input and overflow. |
+| `go test -race -timeout=60s ./...` | Passed | The unit and contract suite passed with the race detector. |
+| `make test-integration` | Passed | A schema-2 upgrade retained an accepted job and its outbox row. Real PostgreSQL verified reservation expiry, stale publication markers, eight simultaneous claims with one winner, replays and database-time rejection of late results. |
+| Two SDK workers through HTTP, PostgreSQL and RabbitMQ | Passed | Workers handled compatible task types. The service dropped claim and completion replies after commit and the SDK replayed each operation. A duplicate delivery added no attempt, schema-invalid output became a public failure and conflicting completion was rejected. |
+| Compiled service and sum-worker smoke test | Passed | Two independent workers subscribed in a temporary RabbitMQ virtual host. The service returned `{"sum":6}` and attempt history for `[1,2,3]`, and a sanitized failure for an overflowing sum. |
+| HTTP and Bruno documentation | Passed | OpenAPI JSON and the attempt-inspection request YAML parsed. The existing Bruno collection was previously verified in phase 2. |
+| Updated Bruno collection and remote GitHub Actions | Unverified | The browser-independent integration suite exercised the attempt endpoint. The updated collection and remote workflow were not run. |
+
+Integration tests used generated schemas and task-type queues. The compiled
+smoke test used a generated PostgreSQL schema and RabbitMQ virtual host.
+The existing development schema and dependency volumes were preserved.
+
+Phase 3 verifies the dispatch and worker exit criteria. Fixed ownership
+deadlines prevent late results. Heartbeat renewal, retries, recovery of expired
+owners and reconciliation of stranded dispatches remain in Phase 4. The D0.1
+release verification follows in Phase 5.

@@ -26,6 +26,8 @@ type taskRecord struct {
 	JobID            string `gorm:"column:job_id"`
 	Type             string `gorm:"column:type"`
 	Input            []byte `gorm:"column:input;type:jsonb"`
+	Result           []byte `gorm:"column:result;type:json;->"`
+	ErrorCode        string `gorm:"column:error_code;->"`
 	Status           string `gorm:"column:status"`
 	AttemptCount     int    `gorm:"column:attempt_count"`
 	MaxAttempts      int    `gorm:"column:max_attempts"`
@@ -70,6 +72,8 @@ func recordsToJob(record jobRecord, execution taskRecord) job.Job {
 		Type:         execution.Type,
 		Status:       job.Status(record.Status),
 		AttemptCount: execution.AttemptCount,
+		Result:       string(execution.Result),
+		ErrorCode:    execution.ErrorCode,
 		Policy: task.Policy{
 			MaxAttempts:    execution.MaxAttempts,
 			AttemptTimeout: time.Duration(execution.AttemptTimeoutMS) * time.Millisecond,

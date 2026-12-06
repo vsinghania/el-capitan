@@ -2,6 +2,7 @@
 package factory
 
 import (
+	"github.com/vsinghania/workflow-engine/internal/execution"
 	"github.com/vsinghania/workflow-engine/internal/job"
 	platformpostgres "github.com/vsinghania/workflow-engine/internal/platform/postgres"
 	"github.com/vsinghania/workflow-engine/internal/task"
@@ -22,4 +23,8 @@ func NewInputValidator(definitions []task.Definition) (job.ITaskInputValidator, 
 		return nil, err
 	}
 	return inputs, nil
+}
+
+func NewResultValidator() execution.IResultValidator {
+	return schema.Results{}
 }

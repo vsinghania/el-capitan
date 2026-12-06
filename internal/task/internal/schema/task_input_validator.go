@@ -23,18 +23,7 @@ func NewInputs(definitions []task.Definition) (*Inputs, error) {
 		if _, exists := compiled[definition.Type]; exists {
 			return nil, errors.New("duplicate input schema type")
 		}
-		document, err := jsondocument.Decode(definition.InputSchema)
-		if err != nil {
-			return nil, fmt.Errorf("input schema for %s is invalid", definition.Type)
-		}
-		compiler := jsonschema.NewCompiler()
-		compiler.DefaultDraft(jsonschema.Draft2020)
-		compiler.UseLoader(externalResourcesDisabled{})
-		const resource = "urn:workflow:input-schema"
-		if err := compiler.AddResource(resource, document); err != nil {
-			return nil, fmt.Errorf("input schema for %s is invalid", definition.Type)
-		}
-		inputSchema, err := compiler.Compile(resource)
+		inputSchema, err := compileSchema(definition.InputSchema)
 		if err != nil {
 			return nil, fmt.Errorf("input schema for %s could not be compiled", definition.Type)
 		}
@@ -59,4 +48,19 @@ func (inputs *Inputs) ValidateInput(ctx context.Context, taskType string, raw []
 		return job.ErrInvalidRequest
 	}
 	return ctx.Err()
+}
+
+func compileSchema(raw []byte) (*jsonschema.Schema, error) {
+	document, err := jsondocument.Decode(raw)
+	if err != nil {
+		return nil, err
+	}
+	compiler := jsonschema.NewCompiler()
+	compiler.DefaultDraft(jsonschema.Draft2020)
+	compiler.UseLoader(externalResourcesDisabled{})
+	const resource = "urn:workflow:input-schema"
+	if err := compiler.AddResource(resource, document); err != nil {
+		return nil, err
+	}
+	return compiler.Compile(resource)
 }

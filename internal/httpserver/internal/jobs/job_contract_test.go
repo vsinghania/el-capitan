@@ -104,7 +104,7 @@ func handlerFor(t *testing.T, repository repositoryStub) http.Handler {
 	if err != nil {
 		t.Fatal(err)
 	}
-	controller, err := jobs.NewHandler(service)
+	controller, err := jobs.NewHandler(service, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

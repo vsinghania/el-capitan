@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/vsinghania/workflow-engine/internal/job/internal/helpers"
+	"github.com/vsinghania/workflow-engine/internal/platform/identity"
 	"github.com/vsinghania/workflow-engine/internal/task"
 )
 
@@ -89,7 +89,7 @@ func admissionPolicies(options Options) (map[string]task.Policy, error) {
 
 // GetJob validates the identifier and returns the durable inspection view.
 func (service *jobService) GetJob(ctx context.Context, id string) (Job, error) {
-	if !helpers.ValidDurableIdentifier(id) {
+	if !identity.ValidDurableIdentifier(id) {
 		return Job{}, ErrInvalidRequest
 	}
 	return service.jobs.GetJob(ctx, id)
@@ -177,9 +177,9 @@ func (service *jobService) prepareSubmission(
 		Policy:        policy,
 		CorrelationID: correlationID,
 	}
-	if !helpers.ValidDurableIdentifier(submission.JobID) ||
-		!helpers.ValidDurableIdentifier(submission.TaskID) ||
-		!helpers.ValidDurableIdentifier(submission.DispatchID) {
+	if !identity.ValidDurableIdentifier(submission.JobID) ||
+		!identity.ValidDurableIdentifier(submission.TaskID) ||
+		!identity.ValidDurableIdentifier(submission.DispatchID) {
 		return Submission{}, errors.New("ID generator returned an invalid identifier")
 	}
 	return submission, nil

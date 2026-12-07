@@ -17,6 +17,8 @@ type attemptRecord struct {
 	Status                string
 	StartedAt             time.Time
 	DeadlineAt            time.Time
+	LeaseExpiresAt        time.Time
+	LastHeartbeatAt       *time.Time
 	FinishedAt            *time.Time
 	ErrorCode             string
 	CompletionFingerprint string
@@ -30,26 +32,52 @@ func (attempt attemptRecord) toDomain() execution.Attempt {
 	return execution.Attempt{
 		ID: attempt.ID, Number: attempt.Number, WorkerID: attempt.WorkerID,
 		FencingToken: attempt.FencingToken, Status: attempt.Status, StartedAt: attempt.StartedAt,
-		DeadlineAt: attempt.DeadlineAt, FinishedAt: attempt.FinishedAt, ErrorCode: attempt.ErrorCode,
+		DeadlineAt: attempt.DeadlineAt, LeaseExpiresAt: attempt.LeaseExpiresAt, LastHeartbeatAt: attempt.LastHeartbeatAt, FinishedAt: attempt.FinishedAt, ErrorCode: attempt.ErrorCode,
 	}
 }
 
 type taskSnapshot struct {
-	ID               string
-	JobID            string
-	Type             string
-	Input            []byte
-	Status           string
-	AttemptCount     int
-	MaxAttempts      int
-	AttemptTimeoutMS int64
-	CorrelationID    string
+	ID                string
+	JobID             string
+	Type              string
+	Input             []byte
+	Status            string
+	AttemptCount      int
+	MaxAttempts       int
+	AttemptTimeoutMS  int64
+	RetryBaseMS       int64
+	RetryCapMS        int64
+	CurrentDispatchID string
+	NextEligibleAt    *time.Time
+	CorrelationID     string
 }
 
-func (lockedTask taskSnapshot) toAssignment(attempt attemptRecord) *execution.Assignment {
+func (lockedTask taskSnapshot) toAssignment(attempt attemptRecord, now time.Time, heartbeat time.Duration) *execution.Assignment {
 	return &execution.Assignment{
 		JobID: lockedTask.JobID, TaskID: lockedTask.ID, AttemptID: attempt.ID, TaskType: lockedTask.Type,
 		Input: lockedTask.Input, CorrelationID: lockedTask.CorrelationID, FencingToken: attempt.FencingToken,
-		DeadlineAt: attempt.DeadlineAt,
+		LeaseTiming: attempt.timing(now), HeartbeatInterval: heartbeat,
 	}
+}
+
+func (attempt attemptRecord) timing(now time.Time) execution.LeaseTiming {
+	return execution.LeaseTiming{
+		LeaseExpiresAt: attempt.LeaseExpiresAt, DeadlineAt: attempt.DeadlineAt,
+		LeaseRemaining: attempt.LeaseExpiresAt.Sub(now), DeadlineRemaining: attempt.DeadlineAt.Sub(now),
+	}
+}
+
+func (attempt attemptRecord) isCurrent(lockedTask taskSnapshot) bool {
+	return lockedTask.Status == "running" && attempt.Status == "running" &&
+		attempt.Number == lockedTask.AttemptCount && attempt.DispatchID == lockedTask.CurrentDispatchID
+}
+
+func (attempt attemptRecord) expiredReason(now time.Time) string {
+	if !now.Before(attempt.DeadlineAt) {
+		return execution.TimedOut
+	}
+	if !now.Before(attempt.LeaseExpiresAt) {
+		return execution.LeaseExpired
+	}
+	return ""
 }

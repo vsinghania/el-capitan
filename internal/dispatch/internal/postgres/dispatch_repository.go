@@ -52,7 +52,8 @@ func (repository *repository) ReserveNextPublication(ctx context.Context, reserv
 func (repository *repository) MarkPublished(ctx context.Context, publication dispatch.Publication) error {
 	return repository.database.WithContext(ctx).Exec(`
 		UPDATE outbox
-		SET published_at = clock_timestamp(), reservation_id = NULL, reserved_until = NULL
+		SET published_at = statement_timestamp(), last_confirmed_at = statement_timestamp(),
+		    reservation_id = NULL, reserved_until = NULL
 		WHERE id = ? AND reservation_id = ? AND published_at IS NULL
 	`, publication.DispatchID, publication.ReservationID).Error
 }

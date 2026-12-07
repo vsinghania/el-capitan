@@ -69,9 +69,9 @@ func TestDispatchThroughTwoWorkersWithLostResponses(t *testing.T) {
 	}()
 
 	handler, err := buildHandler(database, dispatchPublisher, serverOptions{
-		Runtime:     config.Server{RequestTimeout: 3 * time.Second},
+		Runtime:     config.Server{RequestTimeout: 3 * time.Second, Lifecycle: execution.DefaultLifecycleOptions()},
 		Definitions: definitions, PolicyLimits: task.DefaultPolicyLimits(),
-	})
+	}, telemetry.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ func TestDispatchThroughTwoWorkersWithLostResponses(t *testing.T) {
 			if err := json.Unmarshal(inspectedJob.Result, &sumResult); err != nil || sumResult.Sum != 6 {
 				t.Fatalf("unexpected success result: %q", inspectedJob.Result)
 			}
-		} else if inspectedJob.ErrorCode != workerwire.HandlerFailed {
+		} else if inspectedJob.ErrorCode != workerwire.InvalidResult {
 			t.Fatalf("unexpected public error: %q", inspectedJob.ErrorCode)
 		}
 		var history integrationHistory
@@ -239,7 +239,7 @@ func TestPublicationReplayAndAtomicNamedClaim(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	executionService, err := executionServiceFactory.NewPostgresService(database, taskServiceFactory.NewResultValidator())
+	executionService, err := executionServiceFactory.NewPostgresService(database, taskServiceFactory.NewResultValidator(), execution.DefaultLifecycleOptions().Lease, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,7 +258,8 @@ func TestPublicationReplayAndAtomicNamedClaim(t *testing.T) {
 	err = database.ORM().WithContext(ctx).Exec(`
 		UPDATE attempts
 		SET started_at = clock_timestamp() - interval '2 seconds',
-		    deadline_at = clock_timestamp() - interval '1 second'
+		    deadline_at = statement_timestamp() - interval '1 second',
+		    lease_expires_at = statement_timestamp() - interval '1 second'
 		WHERE id = ?
 	`, winningAssignment.AttemptID).Error
 	if err != nil {
@@ -325,21 +326,31 @@ func raceNamedClaims(t *testing.T, executionService execution.IService, accepted
 }
 
 type integrationJob struct {
-	ID           string          `json:"id"`
-	TaskID       string          `json:"task_id"`
-	Status       string          `json:"status"`
-	AttemptCount int             `json:"attempt_count"`
-	Result       json.RawMessage `json:"result"`
-	ErrorCode    string          `json:"error_code"`
+	ID             string          `json:"id"`
+	TaskID         string          `json:"task_id"`
+	Status         string          `json:"status"`
+	AttemptCount   int             `json:"attempt_count"`
+	NextEligibleAt *time.Time      `json:"next_eligible_at"`
+	Result         json.RawMessage `json:"result"`
+	ErrorCode      string          `json:"error_code"`
 }
 
 type integrationHistory struct {
-	Attempts []struct {
-		WorkerID     string     `json:"worker_id"`
-		Status       string     `json:"status"`
-		FencingToken int64      `json:"fencing_token"`
-		FinishedAt   *time.Time `json:"finished_at"`
-	} `json:"attempts"`
+	Attempts []integrationAttempt `json:"attempts"`
+}
+
+type integrationAttempt struct {
+	ID              string     `json:"id"`
+	Number          int        `json:"number"`
+	WorkerID        string     `json:"worker_id"`
+	Status          string     `json:"status"`
+	FencingToken    int64      `json:"fencing_token"`
+	StartedAt       time.Time  `json:"started_at"`
+	DeadlineAt      time.Time  `json:"deadline_at"`
+	LeaseExpiresAt  time.Time  `json:"lease_expires_at"`
+	LastHeartbeatAt *time.Time `json:"last_heartbeat_at"`
+	FinishedAt      *time.Time `json:"finished_at"`
+	ErrorCode       string     `json:"error_code"`
 }
 
 type workerResponseLoss struct {

@@ -10,6 +10,13 @@ const (
 	MaxWorkerTaskTypes = 32
 	MaxResultBytes     = 64 * 1024
 	HandlerFailed      = "handler_failed"
+	RetryableFailure   = "retryable_failure"
+	PermanentFailure   = "permanent_failure"
+	InvalidResult      = "invalid_result"
+	HandlerPanicked    = "handler_panicked"
+	LeaseExpired       = "lease_expired"
+	TimedOut           = "timed_out"
+	AttemptsExhausted  = "attempts_exhausted"
 )
 
 var (
@@ -40,7 +47,23 @@ type Assignment struct {
 	Input         []byte
 	CorrelationID string
 	FencingToken  int64
-	DeadlineAt    time.Time
+	LeaseTiming
+	HeartbeatInterval time.Duration
+}
+
+// Ownership identifies a single fenced claim across heartbeat and completion.
+type Ownership struct {
+	WorkerID     string
+	TaskID       string
+	AttemptID    string
+	FencingToken int64
+}
+
+type LeaseTiming struct {
+	LeaseExpiresAt    time.Time
+	DeadlineAt        time.Time
+	LeaseRemaining    time.Duration
+	DeadlineRemaining time.Duration
 }
 
 type Completion struct {
@@ -53,13 +76,15 @@ type Completion struct {
 }
 
 type Attempt struct {
-	ID           string
-	Number       int
-	WorkerID     string
-	FencingToken int64
-	Status       string
-	StartedAt    time.Time
-	DeadlineAt   time.Time
-	FinishedAt   *time.Time
-	ErrorCode    string
+	ID              string
+	Number          int
+	WorkerID        string
+	FencingToken    int64
+	Status          string
+	StartedAt       time.Time
+	DeadlineAt      time.Time
+	LeaseExpiresAt  time.Time
+	LastHeartbeatAt *time.Time
+	FinishedAt      *time.Time
+	ErrorCode       string
 }

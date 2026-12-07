@@ -22,13 +22,12 @@ type serverOptions struct {
 	Definitions  []task.Definition
 }
 
-func buildHandler(database *postgres.Database, publicationReadiness job.IBrokerAvailability, options serverOptions) (http.Handler, error) {
-	metrics := telemetry.New()
+func buildHandler(database *postgres.Database, publicationReadiness job.IBrokerAvailability, options serverOptions, metrics *telemetry.Metrics) (http.Handler, error) {
 	jobService, err := buildJobService(database, publicationReadiness, metrics, options)
 	if err != nil {
 		return nil, err
 	}
-	executionService, err := executionServiceFactory.NewPostgresService(database, taskServiceFactory.NewResultValidator())
+	executionService, err := executionServiceFactory.NewPostgresService(database, taskServiceFactory.NewResultValidator(), options.Runtime.Lifecycle.Lease, metrics)
 	if err != nil {
 		return nil, err
 	}

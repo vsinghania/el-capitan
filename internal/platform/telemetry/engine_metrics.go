@@ -10,14 +10,20 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"github.com/vsinghania/workflow-engine/internal/execution"
 	"github.com/vsinghania/workflow-engine/internal/job"
 )
 
 type Metrics struct {
-	registry    *prometheus.Registry
-	submissions *prometheus.CounterVec
-	requests    *prometheus.CounterVec
-	durations   *prometheus.HistogramVec
+	registry            *prometheus.Registry
+	submissions         *prometheus.CounterVec
+	requests            *prometheus.CounterVec
+	durations           *prometheus.HistogramVec
+	executionEvents     *prometheus.CounterVec
+	scanErrors          *prometheus.CounterVec
+	scanLag             *prometheus.GaugeVec
+	queuedAge           prometheus.Gauge
+	pendingPublications prometheus.Gauge
 }
 
 func New() *Metrics {
@@ -35,12 +41,37 @@ func New() *Metrics {
 		Help:    "HTTP request duration in seconds.",
 		Buckets: prometheus.DefBuckets,
 	}, []string{"route"})
-	registry.MustRegister(submissions, requests, durations)
+	events := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "workflow_execution_events_total",
+		Help: "Committed execution transitions and heartbeat outcomes.",
+	}, []string{"event"})
+	scanErrors := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "workflow_execution_scan_errors_total",
+		Help: "Execution scans with storage errors.",
+	}, []string{"scan"})
+	scanLag := prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "workflow_execution_scan_lag_seconds",
+		Help: "Oldest due candidate age in the last successful scan.",
+	}, []string{"scan"})
+	queuedAge := prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "workflow_reconciled_queued_age_seconds",
+		Help: "Oldest dispatch age among reconciled rows in the last successful scan.",
+	})
+	pending := prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "workflow_pending_publications",
+		Help: "Unpublished outbox rows, capped at 1000.",
+	})
+	registry.MustRegister(submissions, requests, durations, events, scanErrors, scanLag, queuedAge, pending)
 	return &Metrics{
-		registry:    registry,
-		submissions: submissions,
-		requests:    requests,
-		durations:   durations,
+		registry:            registry,
+		submissions:         submissions,
+		requests:            requests,
+		durations:           durations,
+		executionEvents:     events,
+		scanErrors:          scanErrors,
+		scanLag:             scanLag,
+		queuedAge:           queuedAge,
+		pendingPublications: pending,
 	}
 }
 
@@ -67,4 +98,35 @@ func (metrics *Metrics) ObserveHTTP(route string, status int, duration time.Dura
 
 func (metrics *Metrics) Handler() http.Handler {
 	return promhttp.HandlerFor(metrics.registry, promhttp.HandlerOpts{})
+}
+
+func (metrics *Metrics) ObserveExecution(event string) {
+	metrics.executionEvents.WithLabelValues(event).Inc()
+}
+
+func (metrics *Metrics) ObserveExecutionSweep(kind execution.SweepKind, result execution.SweepResult, failed bool) {
+	for _, transition := range result.Transitions {
+		switch kind {
+		case execution.ActivateRetries:
+			metrics.ObserveExecution("retry_activated")
+		case execution.ReconcileDispatches:
+			metrics.ObserveExecution("dispatch_reconciled")
+		case execution.RecoverExpired:
+			metrics.ObserveExecution(transition.AttemptReason)
+			if transition.Status == "retry_wait" {
+				metrics.ObserveExecution("retry_scheduled")
+			} else if transition.Reason == execution.AttemptsExhausted {
+				metrics.ObserveExecution("retry_exhausted")
+			}
+		}
+	}
+	if failed {
+		metrics.scanErrors.WithLabelValues(string(kind)).Inc()
+		return
+	}
+	metrics.scanLag.WithLabelValues(string(kind)).Set(result.Lag.Seconds())
+	if kind == execution.ReconcileDispatches {
+		metrics.queuedAge.Set(result.QueuedAge.Seconds())
+		metrics.pendingPublications.Set(float64(result.PendingPublications))
+	}
 }

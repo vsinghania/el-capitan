@@ -35,3 +35,6 @@ The schema upgrade preserves accepted jobs and their outbox entries. Deploy
 with the old executable stopped, run the explicit migration, then start the
 new service. Rollback to phase 2 after execution would discard attempt history
 and is blocked by the down migration once any attempt exists.
+
+[ADR 0015](0015-durable-execution-lifecycle.md) extends the ownership contract
+with renewable leases, retry classification, recovery and reconciliation.

@@ -156,7 +156,7 @@ Use uniqueness constraints for submission keys, dispatch identities and attempt 
 ```text
 queued -> running -> succeeded
              |
-             +-> retry_wait -> running
+             +-> retry_wait -> queued
              |
              +-> failed
 ```
@@ -164,7 +164,7 @@ queued -> running -> succeeded
 An expired lease or attempt deadline ends the attempt and moves its task to `retry_wait`, or to `failed` when its attempt limit is exhausted. A failed attempt does not fail the job while a retry remains eligible.
 
 1. Accept: validate and atomically persist job, task and dispatch outbox record before acknowledging acceptance. A publisher sends the notification outside the transaction with mandatory routing and publisher confirms.
-2. Claim: on SDK delivery, the service locks the named task, samples database time, checks dispatch identity/type/eligibility, increases attempt and fencing token, and persists ownership and deadline. Duplicate messages must not create new attempts. `FOR UPDATE SKIP LOCKED` remains applicable to bounded background batches rather than worker polling.
+2. Claim: on SDK delivery, the service locks the named task, samples database time, checks the current dispatch identity and type, increases attempt and fencing token, and persists ownership with a renewable lease and fixed deadline. Duplicate messages must not create new attempts. `FOR UPDATE SKIP LOCKED` remains applicable to bounded background batches rather than worker polling.
 3. Execute: the worker SDK invokes the consumer's handler outside the service transaction with a cancellation-aware context and stable logical task identity. Do not claim beyond available worker capacity.
 4. Renew: require matching task/attempt/token, running state, an unexpired lease and an unexpired absolute deadline. Use authoritative database time; lease renewal cannot extend beyond the deadline.
 5. Finalize: conditionally commit the result or classified failure only while ownership and deadline remain valid. Update attempt, task and derived job state atomically. Explicitly reject stale results.
@@ -181,7 +181,7 @@ Keep lease duration, heartbeat interval, absolute attempt timeout, total attempt
 
 Consumers configure retry policy and absolute attempt timeout per registered task type. The service applies defaults for omitted settings and validates policies against operator-enforced limits. Per-job overrides are outside D0.1. Lease/recovery configuration belongs to the service; consumers deploy and size their workers through SDK configuration.
 
-Illustrative defaults, pending implementation review: 30-second lease, 10-second heartbeat, 2-minute attempt timeout, 3 total attempts and 1-second initial backoff capped at 30 seconds with jitter. Use shorter controlled timings for tests.
+The defaults are a 30-second lease, 10-second heartbeat, 2-minute attempt timeout, 3 total attempts and a 1-second retry base capped at 30 seconds with full jitter. The service reconciles confirmed, unclaimed dispatches after a configurable stale window. See [ADR 0015](decisions/0015-durable-execution-lifecycle.md).
 
 Document how handlers report transient and permanent failures and how unclassified failures are treated. Ownership loss is not an ordinary handler failure: cancel work cooperatively and leave authoritative recovery to the service. Handle unexpected handler panics at the worker ownership boundary with a documented outcome.
 
@@ -203,7 +203,7 @@ Each step should leave a demonstrable increment; it need not create a separate s
 
 ### Acceptance checklist
 
-End-to-end execution criteria remain planned and unverified. Phase-level results are recorded separately in implementation.md. For D0.1 completion, record each criterion as passed, failed or unverified, with commands and evidence. Use real PostgreSQL for database locking, uniqueness and recovery checks.
+Phase-level verification is recorded in [implementation.md](implementation.md). For D0.1 completion, record each criterion as passed, failed or unverified, with commands and evidence. Use real PostgreSQL for database locking, uniqueness and recovery checks.
 
 | ID | Scenario | Required observation |
 | --- | --- | --- |
@@ -243,7 +243,7 @@ Publishing a useful development release does not imply production readiness. Ide
 
 ## Open architecture and later decisions
 
-- Remaining D0.1 contracts: lease renewal, retry and recovery contracts, SDK release packaging and remaining observability. Adopted persistence/catalog/dispatch choices are recorded in ADR 0003.
+- Remaining D0.1 release work covers packaging and final observability and acceptance verification. ADR 0003 records persistence, catalog and dispatch. ADR 0015 records the durable execution lifecycle.
 - Before shared deployment: authentication, worker authorization and caller isolation.
 - D0.2: cross-language SDK packaging, schema evolution and compatibility testing against the existing worker protocol; extend capability negotiation where demonstrated needs require it. Basic task-type routing belongs to D0.1.
 - D0.3: immutable definition versions, dependency failure policy and atomic successor readiness.

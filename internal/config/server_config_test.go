@@ -41,3 +41,19 @@ func TestServerConfiguration(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadServerValidatesLifecycleOverrides(t *testing.T) {
+	t.Setenv("BROKER_URL", "amqp://localhost")
+	t.Setenv("EXECUTION_LEASE", "900ms")
+	t.Setenv("EXECUTION_HEARTBEAT_INTERVAL", "250ms")
+	t.Setenv("EXECUTION_BATCH_SIZE", "32")
+	configuration, err := config.LoadServer()
+	if err != nil || configuration.Lifecycle.Lease.Duration.Milliseconds() != 900 ||
+		configuration.Lifecycle.Lease.Heartbeat.Milliseconds() != 250 || configuration.Lifecycle.BatchSize != 32 {
+		t.Fatalf("unexpected lifecycle options: %+v, %v", configuration.Lifecycle, err)
+	}
+	t.Setenv("EXECUTION_HEARTBEAT_INTERVAL", "450ms")
+	if _, err := config.LoadServer(); err == nil {
+		t.Fatal("server accepted a heartbeat outside the lease safety margin")
+	}
+}

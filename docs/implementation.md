@@ -1,15 +1,15 @@
 # D0.1 implementation phases
 
 These are reviewable increments within D0.1, not separate services or releases.
-Finish and verify each phase before starting the next. Execution acceptance
-criteria in the project plan remain unverified until their behavior exists.
+Finish and verify each phase before starting the next. The project plan
+tracks overall D0.1 acceptance separately from the phase evidence.
 
 | Phase | Deliverable | Exit evidence | Status |
 | --- | --- | --- | --- |
 | 1 — Foundation | Architecture/ORM decisions, configuration, domain policy validation, schema compilation, explicit migrations, GORM catalog registration and local PostgreSQL setup. | Static/unit checks and real PostgreSQL tests for catalog atomicity, concurrency, compatibility and retained state. | Complete; locally verified |
 | 2 — Admission | HTTP submission/inspection, canonical request identity, concurrent deduplication, policy snapshots and acceptance/outbox atomicity. | Invalid inputs create no work; duplicate submissions resolve to one job; known broker outages reject new work; inspection survives restart. | Complete; locally verified |
 | 3 — Dispatch and workers | RabbitMQ topology, confirmed outbox publication, registration/routes, named-dispatch claims, bounded Go SDK and generic consumer. | Two workers execute compatible work; duplicate messages do not create attempts; claims/completions reconcile lost responses. | Complete; locally verified |
-| 4 — Durable lifecycle | Heartbeats, absolute deadlines, retries, crash recovery, reconciliation and bounded shutdown. | Real transactional race tests and failure demos establish fencing, retry/exhaustion and stale-owner rejection. | Pending |
+| 4 — Durable lifecycle | Heartbeats, absolute deadlines, retries, crash recovery, reconciliation and bounded shutdown. | Real transactional race tests and failure demos establish fencing, retry/exhaustion and stale-owner rejection. | Complete (locally verified) |
 | 5 — Release verification | Telemetry completion, standalone consumer candidate, service image, quickstart, compatibility guidance and acceptance report. | Required CI, external consumption without replacements, and evidence for every D0.1 acceptance criterion. | Pending |
 
 ## Phase 1 verification
@@ -207,3 +207,36 @@ Phase 3 verifies the dispatch and worker exit criteria. Fixed ownership
 deadlines prevent late results. Heartbeat renewal, retries, recovery of expired
 owners and reconciliation of stranded dispatches remain in Phase 4. The D0.1
 release verification follows in Phase 5.
+
+## Phase 4 verification
+
+Locally verified on 2026-12-07 with Go 1.27.4, PostgreSQL 18.7 and RabbitMQ
+4.4.1. `go fmt ./...`, `make check`, `go test -race -timeout=60s ./...`,
+`make test-integration` and `make test-phase4-restart` passed. The latter
+provisions and restarts its own PostgreSQL container. The integration suite
+uses generated schemas and task-type queues. OpenAPI JSON also parsed.
+
+| Criterion | Result | Evidence |
+| --- | --- | --- |
+| P4-01 Healthy execution across a lease | Passed | The recovery worker from the process test ran past its initial lease and succeeded with the original deadline and one attempt of its own. |
+| P4-02 Worker killed after claim and ACK | Passed | The process test sent SIGKILL. RabbitMQ removed its consumer without requeuing the original notification. A second process completed a new dispatch after PostgreSQL recorded lease expiry. |
+| P4-03 Paused worker resumes after reassignment | Passed | A separate worker resumed after SIGSTOP/SIGCONT, saw its context cancelled, and received HTTP 409 for old ownership. The replacement result remained authoritative. |
+| P4-04 Uncertain claim and completion responses | Passed | The HTTP fixture dropped committed replies. Replays reused the same attempts and outcome. A previous matching failure also replayed after reassignment. |
+| P4-05 Lease expiry and fixed deadline | Passed | Real PostgreSQL rejected renewal after lease expiry and both worker operations after a deadline crossed while waiting for the task lock. An independent worker renewed repeatedly and its attempt still timed out at the fixed deadline. |
+| P4-06 Ownership versus recovery | Passed | A task lock held across the deadline made waiting heartbeat/completion requests stale. Recovery serialized with valid completion, and the grant stayed fixed across renewals. |
+| P4-07 Retry eligibility and new dispatch | Passed | Full-jitter bounds, durable eligibility, a new dispatch and monotonically higher attempt number/token were verified. A successful retry retained only its result at job level. |
+| P4-08 Permanent failure and exhaustion | Passed | Permanent and legacy failures terminated immediately. Repeated lease expiries used the attempt budget and retained separate exhaustion and attempt reasons. |
+| P4-09 Retained-data restart | Passed | After stopping the service runtime and worker, the isolated PostgreSQL container restarted. A new service runtime and worker used the persisted eligibility, and the prior successful job remained terminal. |
+| P4-10 Concurrent sweepers and retry schedulers | Passed | Two maintenance instances shared PostgreSQL. They produced one recovery transition and one dispatch generation. |
+| P4-11 Obsolete and duplicate dispatches | Passed | A previous generation became obsolete when retry was queued. Eight concurrent claims for a current delivery yielded one owner. |
+| P4-12 Real quarantine repair | Passed | RabbitMQ dead-lettered a valid notification. The publisher confirmed a replay with the same ID, then a worker claimed its first attempt. |
+| P4-13 Backlog and overlapping reconciliation | Passed | With 5,009 queued dispatches, overlapping scans remained bounded. Replay preserved confirmation history, respected cooldown and raced safely with claim. |
+| P4-14 Broker outage | Passed | A TCP proxy cut the fixture’s real AMQP connections. Lease renewal, retry completion and database scheduling continued. New submissions were rejected, duplicates resolved, and publication resumed on reconnection. |
+| P4-15 Clock skew and transient responses | Passed | Deterministic SDK tests used skewed wall timestamps, delayed responses and transient errors. The SDK cancelled at its conservative local bound, and PostgreSQL independently enforced ownership. |
+| P4-16 Bounded drain | Passed | Shutdown stopped claims, renewed through the drain and returned while a consumer handler was still blocked. The slot stayed occupied during live ownership loss and recovery completed abandoned work. |
+| P4-17 Upgrade from Phase 3 | Passed | The PostgreSQL migration preserved queued, running and terminal jobs, policies, results, attempt history and dispatch identity. The original running deadline bounded its migrated lease. |
+| P4-18 Existing behavior and invalid output | Passed | Phase 1–3 integration tests passed. Schema-invalid SDK output produced the documented permanent `invalid_result` code and duplicate admission preserved its semantics. |
+
+[ADR 0015](decisions/0015-durable-execution-lifecycle.md) records the upgrade,
+failure mapping and age-based reconciliation trade-off. Remote CI and release
+verification remain pending. Phase 5 is outside this implementation.

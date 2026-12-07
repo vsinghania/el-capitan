@@ -55,8 +55,8 @@ The first request returns `202`. Repeat it with the same key and content to get
 the same job with `200`. Changing the content returns `409`. Use the returned
 `Location` to inspect the job and add `/attempts` to read its attempt history.
 With a worker running, the job reaches `succeeded` with `"result":{"sum":6}`.
-The [OpenAPI contract](api/openapi.json) covers clients and the
-[worker protocol](api/worker-v1.md) covers SDK and worker operations.
+The [OpenAPI contract](api/openapi.json) and [worker protocol](api/worker-v1.md)
+describe submission, inspection and worker operations.
 
 For an API client, open the [Bruno collection](api/bruno/README.md), select **Local**
 and run it in order. It includes job and attempt inspection, submission
@@ -64,8 +64,8 @@ replay/conflict checks and validation examples.
 
 `GET /healthz` reports process liveness. `GET /readyz` checks PostgreSQL and the
 RabbitMQ publisher, including topology and broker flow status.
-`GET /metrics` exposes process-local Prometheus submission/request counters and
-request duration histograms.
+`GET /metrics` exposes process-local Prometheus HTTP, submission, heartbeat,
+retry, expiry, reconciliation, scan lag and pending publication metrics.
 
 To use an existing database and broker, supply `DATABASE_URL` and `BROKER_URL`:
 
@@ -80,11 +80,27 @@ Configuration is listed in [.env.example](.env.example). The default catalog is
 Durations in the catalog use explicit `_ms` fields. Omitted policies use defaults;
 explicit zero settings fail validation.
 
+The service defaults to a 30-second lease, 10-second heartbeat, one-second
+recovery and retry scans, and five-second reconciliation scans for dispatches
+unclaimed for at least five minutes. Each scan considers up to 100 candidates.
+Configuration uses the `EXECUTION_*` settings in [.env.example](.env.example).
+The heartbeat interval can be at most one third of the lease. Workers learn
+the cadence on claim. Set `WorkerOptions.ShutdownDrain` for a drain other than
+five seconds.
+
+Stop the Phase 3 engine and workers before running `make migrate` for migration
+4. Back up the database before the upgrade and restart with the Phase 4 engine
+and SDK. Short leases require an SDK that renews. Migration 4 preserves
+existing attempts and dispatches and refuses schema downgrade. See
+[ADR 0015](docs/decisions/0015-durable-execution-lifecycle.md).
+
 ## Verification
 
 ```sh
 make check
+go test -race -timeout=60s ./...
 make test-integration
+make test-phase4-restart
 ```
 
 `make check` checks formatting, vets, tests and builds all packages without running
@@ -93,20 +109,24 @@ tests. PostgreSQL tests use isolated generated schemas. Settings come from `.env
 or exported `TEST_DATABASE_URL` and `TEST_BROKER_URL` for separate dependencies.
 No destructive reset is required. Integration tests have a 60-second suite timeout.
 
+The integration suite starts independent SDK worker processes, kills an owner
+after RabbitMQ ACK, and verifies autonomous retry and stale-owner rejection.
+`make test-phase4-restart` provisions a disposable PostgreSQL container, restarts
+it with retained data, and checks retry eligibility after service and worker
+restart. It uses the configured integration broker and its own generated queue.
+
 ## Current status
 
-The service supports durable admission, RabbitMQ dispatch, named worker claims,
-result reporting and attempt inspection. In Phase 3, handler failures end the
-job and an abandoned attempt can remain running after its deadline. Phase 4
-adds heartbeat renewal, retry scheduling and crash recovery. The
+Phase 4 adds renewable ownership, durable retries, expired-attempt recovery,
+stranded-dispatch reconciliation and bounded worker drain. The
 [implementation phases](docs/implementation.md) track verification evidence.
 
 ## Product scope
 
 Applications submit and inspect jobs through the service API. Consumer-owned
-Go workers use the SDK to subscribe to RabbitMQ, claim work and report outcomes.
-The D0.1 release also requires heartbeats. Only the service accesses execution
-storage. One broker is configured per engine deployment.
+Go workers use the SDK to subscribe to RabbitMQ, claim work, renew leases and
+report outcomes. Only the service accesses execution storage. Each engine
+deployment configures one broker.
 
 The first release targets a local, trusted setup with one consuming application
 and multiple workers. It includes submission deduplication, compatible dispatch,
@@ -129,7 +149,8 @@ deployment security, per-job overrides and DAGs are outside D0.1.
 - [ADR 0002](docs/decisions/0002-service-and-consumer-boundary.md): product boundary.
 - [ADR 0003](docs/decisions/0003-persistence-and-dispatch.md): GORM, PostgreSQL, catalog and broker decisions.
 - [ADR 0004](docs/decisions/0004-durable-admission.md): phase 2 admission and idempotency contract.
-- [ADR 0013](docs/decisions/0013-worker-dispatch-and-ownership.md): phase 3 dispatch and ownership.
+- [ADR 0013](docs/decisions/0013-worker-dispatch-and-ownership.md) records Phase 3 dispatch and ownership.
+- [ADR 0015](docs/decisions/0015-durable-execution-lifecycle.md) records Phase 4 leases, retries, recovery and reconciliation.
 
 The module is `github.com/vsinghania/workflow-engine`; the root package is named
 `workflow` and exports the Go worker SDK. Dependencies are pinned in

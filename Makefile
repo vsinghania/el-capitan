@@ -1,4 +1,4 @@
-.PHONY: fmt fmt-check vet test build check env db-up db-stop infra-up infra-stop migrate startup-check serve test-integration
+.PHONY: fmt fmt-check vet test build check env db-up db-stop infra-up infra-stop migrate startup-check serve test-integration test-phase4-restart
 
 fmt:
 	gofmt -w .
@@ -55,3 +55,11 @@ test-integration:
 		go test -race -tags=integration -count=1 -timeout=60s \
 		./internal/job/internal/postgres ./internal/task/internal/postgres \
 		./internal/platform/postgres ./internal/dispatch/internal/rabbitmq ./cmd/workflow-engine
+
+# Restart only a PostgreSQL container created by this test. The configured
+# integration broker remains available and sees only generated test queues.
+test-phase4-restart:
+	@if [ -f .env ]; then set -a; . ./.env; set +a; fi; \
+		TEST_BROKER_URL="$${TEST_BROKER_URL:-$$BROKER_URL}" PHASE4_TEST_DATABASE_RESTART=1 \
+		go test -race -tags=integration -count=1 -timeout=60s \
+		-run '^TestRetrySurvivesIsolatedPostgresServiceAndWorkerRestart$$' ./cmd/workflow-engine

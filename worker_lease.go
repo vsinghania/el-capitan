@@ -1,0 +1,57 @@
+package workflow
+
+import (
+	"errors"
+	"time"
+
+	"github.com/vsinghania/workflow-engine/internal/workerwire"
+)
+
+type claimedAssignment struct {
+	wire              workerwire.Assignment
+	window            ownershipWindow
+	heartbeatInterval time.Duration
+}
+
+func (assignment claimedAssignment) task() Task {
+	return Task{
+		JobID: assignment.wire.JobID, TaskID: assignment.wire.TaskID, AttemptID: assignment.wire.AttemptID,
+		Type: assignment.wire.Type, Input: assignment.wire.Input, CorrelationID: assignment.wire.CorrelationID,
+		FencingToken: assignment.wire.FencingToken, DeadlineAt: assignment.wire.DeadlineAt,
+		LeaseExpiresAt: assignment.wire.LeaseExpiresAt,
+	}
+}
+
+type ownershipWindow struct {
+	leaseUntil time.Time
+	deadline   time.Time
+}
+
+// Anchor relative time at the start of the successful HTTP request. This
+// discounts the full round trip, including time spent awaiting the response.
+func localOwnershipWindow(timing workerwire.LeaseTiming, sentAt time.Time) (ownershipWindow, error) {
+	if timing.LeaseExpiresAt.IsZero() || timing.DeadlineAt.IsZero() || timing.LeaseExpiresAt.After(timing.DeadlineAt) ||
+		timing.LeaseRemainingMS < 0 || timing.LeaseRemainingMS > timing.DeadlineRemainingMS ||
+		timing.DeadlineRemainingMS > (24*time.Hour).Milliseconds() {
+		return ownershipWindow{}, errors.New("invalid ownership timing")
+	}
+	return ownershipWindow{
+		leaseUntil: sentAt.Add(time.Duration(timing.LeaseRemainingMS) * time.Millisecond),
+		deadline:   sentAt.Add(time.Duration(timing.DeadlineRemainingMS) * time.Millisecond),
+	}, nil
+}
+
+func (window ownershipWindow) afterRenewal(renewed ownershipWindow) ownershipWindow {
+	// Retain an earlier safe estimate for the fixed deadline. An existing
+	// lease bound is still safe even if this response incurred a longer RTT.
+	if renewed.deadline.Before(window.deadline) {
+		window.deadline = renewed.deadline
+	}
+	if renewed.leaseUntil.After(window.leaseUntil) {
+		window.leaseUntil = renewed.leaseUntil
+	}
+	if window.leaseUntil.After(window.deadline) {
+		window.leaseUntil = window.deadline
+	}
+	return window
+}

@@ -17,15 +17,17 @@ type attemptsResponse struct {
 }
 
 type attemptResponse struct {
-	ID           string     `json:"id"`
-	Number       int        `json:"number"`
-	WorkerID     string     `json:"worker_id"`
-	FencingToken int64      `json:"fencing_token"`
-	Status       string     `json:"status"`
-	StartedAt    time.Time  `json:"started_at"`
-	DeadlineAt   time.Time  `json:"deadline_at"`
-	FinishedAt   *time.Time `json:"finished_at,omitempty"`
-	ErrorCode    string     `json:"error_code,omitempty"`
+	ID              string     `json:"id"`
+	Number          int        `json:"number"`
+	WorkerID        string     `json:"worker_id"`
+	FencingToken    int64      `json:"fencing_token"`
+	Status          string     `json:"status"`
+	StartedAt       time.Time  `json:"started_at"`
+	DeadlineAt      time.Time  `json:"deadline_at"`
+	LeaseExpiresAt  time.Time  `json:"lease_expires_at"`
+	LastHeartbeatAt *time.Time `json:"last_heartbeat_at,omitempty"`
+	FinishedAt      *time.Time `json:"finished_at,omitempty"`
+	ErrorCode       string     `json:"error_code,omitempty"`
 }
 
 func toAttemptsResponse(attempts []execution.Attempt) attemptsResponse {
@@ -34,7 +36,8 @@ func toAttemptsResponse(attempts []execution.Attempt) attemptsResponse {
 		attemptHistory.Attempts = append(attemptHistory.Attempts, attemptResponse{
 			ID: attempt.ID, Number: attempt.Number, WorkerID: attempt.WorkerID,
 			FencingToken: attempt.FencingToken, Status: attempt.Status, StartedAt: attempt.StartedAt,
-			DeadlineAt: attempt.DeadlineAt, FinishedAt: attempt.FinishedAt, ErrorCode: attempt.ErrorCode,
+			DeadlineAt: attempt.DeadlineAt, LeaseExpiresAt: attempt.LeaseExpiresAt,
+			LastHeartbeatAt: attempt.LastHeartbeatAt, FinishedAt: attempt.FinishedAt, ErrorCode: attempt.ErrorCode,
 		})
 	}
 	return attemptHistory

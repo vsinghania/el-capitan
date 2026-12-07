@@ -18,28 +18,31 @@ import (
 // Task describes a claimed task. TaskID is stable across attempts and may be
 // used as an idempotency key by a consumer's external side effects.
 type Task struct {
-	JobID         string
-	TaskID        string
-	AttemptID     string
-	Type          string
-	Input         json.RawMessage
-	CorrelationID string
-	FencingToken  int64
-	DeadlineAt    time.Time
+	JobID          string
+	TaskID         string
+	AttemptID      string
+	Type           string
+	Input          json.RawMessage
+	CorrelationID  string
+	FencingToken   int64
+	DeadlineAt     time.Time
+	LeaseExpiresAt time.Time // Initial lease expiry as reported by the engine.
 }
 
-// Handler executes consumer code. The context signals timeout and shutdown.
+// Handler executes consumer code. The context signals loss of ownership or shutdown.
 // Return a JSON value conforming to the configured output schema or an error.
+// Ordinary errors are retryable. Use Permanent for an error that cannot succeed on retry.
 type Handler func(context.Context, Task) (json.RawMessage, error)
 
 // WorkerOptions configures a single worker process. WorkerID must be unique
 // among live workers. Concurrency defaults to one and is limited to 64.
 type WorkerOptions struct {
-	ServiceURL  string
-	BrokerURL   string
-	WorkerID    string
-	Concurrency int
-	Handlers    map[string]Handler
+	ServiceURL    string
+	BrokerURL     string
+	WorkerID      string
+	Concurrency   int
+	ShutdownDrain time.Duration // Defaults to five seconds when zero.
+	Handlers      map[string]Handler
 }
 
 func (options WorkerOptions) validate() (WorkerOptions, []string, error) {
@@ -64,6 +67,12 @@ func (options WorkerOptions) validate() (WorkerOptions, []string, error) {
 	}
 	if options.Concurrency < 1 || options.Concurrency > 64 {
 		return options, nil, errors.New("worker concurrency must be between 1 and 64")
+	}
+	if options.ShutdownDrain == 0 {
+		options.ShutdownDrain = 5 * time.Second
+	}
+	if options.ShutdownDrain < time.Millisecond || options.ShutdownDrain > 5*time.Minute {
+		return options, nil, errors.New("worker shutdown drain must be between 1ms and 5m")
 	}
 	if len(options.Handlers) == 0 || len(options.Handlers) > workerwire.MaxWorkerTaskTypes {
 		return options, nil, errors.New("worker requires between 1 and 32 task handlers")

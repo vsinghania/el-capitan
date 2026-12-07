@@ -48,7 +48,7 @@ func sum(ctx context.Context, task workflow.Task) (json.RawMessage, error) {
 		Numbers []json.RawMessage `json:"numbers"`
 	}
 	if err := json.Unmarshal(task.Input, &sumInput); err != nil || sumInput.Numbers == nil || len(sumInput.Numbers) > 1000 {
-		return nil, errors.New("expected an array of up to 1000 integers")
+		return nil, workflow.Permanent(errors.New("expected an array of up to 1000 integers"))
 	}
 	var total big.Int
 	for _, numberJSON := range sumInput.Numbers {
@@ -56,19 +56,19 @@ func sum(ctx context.Context, task workflow.Task) (json.RawMessage, error) {
 			return nil, err
 		}
 		if len(numberJSON) == 0 || (numberJSON[0] != '-' && (numberJSON[0] < '0' || numberJSON[0] > '9')) {
-			return nil, errors.New("expected a signed 64-bit integer")
+			return nil, workflow.Permanent(errors.New("expected a signed 64-bit integer"))
 		}
 
 		// JSON Schema treats values like 1.0 and 1e2 as integers. Parse
 		// them exactly so the sum never rounds through a floating point value.
 		var number big.Rat
 		if _, valid := number.SetString(string(numberJSON)); !valid || !number.IsInt() || !number.Num().IsInt64() {
-			return nil, errors.New("expected a signed 64-bit integer")
+			return nil, workflow.Permanent(errors.New("expected a signed 64-bit integer"))
 		}
 		total.Add(&total, number.Num())
 	}
 	if !total.IsInt64() {
-		return nil, errors.New("sum exceeded the signed 64-bit range")
+		return nil, workflow.Permanent(errors.New("sum exceeded the signed 64-bit range"))
 	}
 	return json.Marshal(struct {
 		Sum int64 `json:"sum"`

@@ -11,7 +11,9 @@ import (
 
 	"github.com/vsinghania/workflow-engine/internal/config"
 	dispatchPublisherFactory "github.com/vsinghania/workflow-engine/internal/dispatch/factory"
+	executionServiceFactory "github.com/vsinghania/workflow-engine/internal/execution/factory"
 	"github.com/vsinghania/workflow-engine/internal/platform/postgres"
+	"github.com/vsinghania/workflow-engine/internal/platform/telemetry"
 )
 
 func serve(ctx context.Context, database *postgres.Database, options serverOptions) error {
@@ -19,15 +21,12 @@ func serve(ctx context.Context, database *postgres.Database, options serverOptio
 	if err != nil {
 		return err
 	}
-	publisherCtx, stopPublisher := context.WithCancel(ctx)
-	var publisherRun sync.WaitGroup
-	publisherRun.Go(func() { dispatchPublisher.Run(publisherCtx) })
-	defer func() {
-		stopPublisher()
-		publisherRun.Wait()
-	}()
-
-	handler, err := buildHandler(database, dispatchPublisher, options)
+	metrics := telemetry.New()
+	maintenance, err := executionServiceFactory.NewPostgresMaintenance(database, options.Runtime.Lifecycle, metrics)
+	if err != nil {
+		return err
+	}
+	handler, err := buildHandler(database, dispatchPublisher, options, metrics)
 	if err != nil {
 		return err
 	}
@@ -37,6 +36,15 @@ func serve(ctx context.Context, database *postgres.Database, options serverOptio
 	}
 	server := newHTTPServer(handler, options.Runtime)
 	defer server.Close()
+
+	backgroundCtx, stopBackground := context.WithCancel(ctx)
+	var background sync.WaitGroup
+	background.Go(func() { dispatchPublisher.Run(backgroundCtx) })
+	background.Go(func() { maintenance.Run(backgroundCtx) })
+	defer func() {
+		stopBackground()
+		background.Wait()
+	}()
 
 	return serveHTTP(ctx, server, listener, options.Runtime.ShutdownTimeout)
 }

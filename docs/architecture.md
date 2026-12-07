@@ -1,8 +1,9 @@
 # Architecture boundaries
 
-The implementation covers phases 1–3. ADRs 0003–0004 define persistence and
+The implementation covers phases 1–4. ADRs 0003–0004 define persistence and
 admission behavior. [ADR 0013](decisions/0013-worker-dispatch-and-ownership.md)
-defines dispatch and worker ownership.
+defines dispatch and worker ownership. [ADR 0015](decisions/0015-durable-execution-lifecycle.md)
+extends ownership with leases, retries, recovery and stranded-dispatch reconciliation.
 [ADR 0014](decisions/0014-publishing-transport-boundary.md) records the publishing boundary. [ADR 0005](decisions/0005-capability-first-organization.md)
 records capability-first organization and
 [ADR 0006](decisions/0006-domain-services-and-cohesion.md) defines service entry
@@ -32,9 +33,9 @@ internal/
     internal/
       postgres/               job/task/outbox acceptance and inspection projection
     factory/                  job service construction
-  execution/                  worker registration, named claims, completion and attempt history
-    internal/postgres/        atomic task ownership and outcome transitions
-    factory/                  execution service construction
+  execution/                  named claims, lease renewal, outcomes and lifecycle scans
+    internal/postgres/        atomic state changes, scheduling and reconciliation
+    factory/                  execution service and maintenance construction
   dispatch/                   outbox reservations and the publishing loop
     internal/
       postgres/               atomic publication reservation and fencing
@@ -199,9 +200,10 @@ Command dispatch, bounded startup and catalog setup, and HTTP lifecycle live in
 focused files under `cmd/workflow-engine`. Startup
 returns database ownership only on success; commands close it after their work.
 The startup context is released before serving. The executable starts the
-dispatch publisher during HTTP setup. The dispatch factory assembles the
-PostgreSQL outbox and private RabbitMQ transport. Shutdown joins the HTTP server
-and publisher before closing the database. Each RabbitMQ session owns its
+dispatch publisher and execution maintenance after constructing the HTTP server.
+The dispatch factory assembles the PostgreSQL outbox and private RabbitMQ
+transport. Shutdown drains HTTP and joins the publisher and maintenance before
+closing the database. Each RabbitMQ session owns its
 connection watcher and joins it on close.
 
 ## Persistence guarantees
@@ -224,23 +226,32 @@ statement. Publishing and waiting for RabbitMQ confirmation occur after the
 statement commits. A new reservation after expiry creates a new token and fences
 any late confirmation from the previous publisher.
 
-The execution adapter serializes claims and completion on the named task row and
-samples PostgreSQL time after taking that lock. A unique dispatch constraint
-limits each notification to one durable attempt. Claim and completion each
-update attempts, task state and job state in the same transaction. The service
-replays matching committed outcomes and rejects fresh results submitted after
-the fixed attempt deadline. Phase 4 adds renewable leases and recovery.
+The execution adapter takes the task lock first for claims, heartbeat, completion,
+recovery, retry activation and reconciliation. It samples PostgreSQL time after
+locking. A claim persists its fenced attempt and moves the job and task to
+running together. Completion checks a committed fingerprint before validating
+fresh authority. Recovery checks the current attempt and uses the same retry
+decision as worker completion. Retry activation creates a new current dispatch
+and a pending outbox row in one transaction.
+
+Maintenance reads bounded indexed batches and skips task rows locked by another
+operation. Reconciliation takes the outbox lock after the task lock and resets
+the confirmed marker for the same dispatch. Publication transactions only lock
+outbox rows. The reservation token fences old publishers independently of
+execution ownership.
 
 ## Runtime ownership
 
-The service joins its publisher and HTTP goroutines before closing the database.
-Readiness requires PostgreSQL and an active publishing session that can accept
-messages. The RabbitMQ session reports its readiness after topology setup and
+Admission readiness requires PostgreSQL and an active publishing session that
+can accept messages. Heartbeats, completion and the maintenance loops depend
+on PostgreSQL, so they continue during a broker outage. The RabbitMQ session reports its readiness after topology setup and
 while broker flow is unblocked. The SDK connects to that topology, shares its
 configured handler capacity across supported task types and acknowledges each
 delivery after an authoritative claim result. Its HTTP retry loop preserves the
-request identity when a response is lost. The SDK uses public-facing task
-values and neither opens a database connection nor declares engine topology.
+request identity when a response is lost. The SDK renews with server-relative
+timing, releases intake on shutdown, and keeps renewing through bounded drain.
+A cancelled handler keeps its slot until it returns or the worker exits. The
+SDK uses public task values and connects only to HTTP and AMQP.
 
 Job acceptance, dispatch and execution share one PostgreSQL boundary. Their
 service contracts and private adapters keep admission, publication and worker

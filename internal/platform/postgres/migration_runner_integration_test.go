@@ -179,3 +179,88 @@ func TestExecutionMigrationPreservesPhaseTwoWork(t *testing.T) {
 		t.Fatalf("migration did not preserve phase 2 acceptance: %t, %v", preserved, err)
 	}
 }
+
+func TestLifecycleMigrationPreservesPhaseThreeWork(t *testing.T) {
+	database, options := postgrestest.New(t, false)
+	source, err := iofs.New(os.DirFS("."), "migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := database.ORM().DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	driver, err := pgxmigrate.WithInstance(pool, &pgxmigrate.Config{StatementTimeout: 5 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner, err := migrate.NewWithInstance("iofs", source, "pgx5", driver)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer runner.Close()
+	if err := runner.Migrate(3); err != nil {
+		t.Fatal(err)
+	}
+
+	orm := database.ORM().WithContext(t.Context())
+	if err := orm.Exec(`
+		INSERT INTO task_definitions (type, input_schema, output_schema, schema_hash)
+		VALUES ('test.lifecycle_upgrade.v1', '{}', '{}', repeat('a', 64));
+
+		INSERT INTO jobs (id, submission_key, fingerprint, correlation_id, status, created_at, updated_at)
+		SELECT 'job-' || state, 'key-' || state, repeat('b', 64), 'correlation-' || state, state, now(), now()
+		FROM (VALUES ('queued'), ('running'), ('succeeded'), ('failed')) AS states(state);
+
+		INSERT INTO tasks (id, job_id, type, input, status, max_attempts, attempt_timeout_ms, retry_base_ms, retry_cap_ms,
+		                   attempt_count, result, error_code)
+		SELECT 'task-' || status, id, 'test.lifecycle_upgrade.v1', '{"value":1}', status, 3, 120000, 1000, 30000,
+		       CASE WHEN status = 'queued' THEN 0 ELSE 1 END,
+		       CASE WHEN status = 'succeeded' THEN '{"sum":6}'::json END,
+		       CASE WHEN status = 'failed' THEN 'handler_failed' END
+		FROM jobs;
+
+		INSERT INTO outbox (id, task_id, task_type, created_at, published_at)
+		SELECT 'dispatch-' || status, id, type, now(), CASE WHEN status <> 'queued' THEN now() END
+		FROM tasks;
+
+		INSERT INTO attempts (id, task_id, dispatch_id, worker_id, request_id, number, fencing_token, status, started_at,
+		                      deadline_at, finished_at, error_code, completion_fingerprint)
+		SELECT 'attempt-' || status, id, 'dispatch-' || status, 'legacy-worker', 'legacy-request', 1, 1, status,
+		       now() - interval '1 second', now() + interval '119 seconds',
+		       CASE WHEN status <> 'running' THEN now() END,
+		       error_code, CASE WHEN status <> 'running' THEN repeat('c', 64) END
+		FROM tasks WHERE status <> 'queued';
+	`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := postgres.Migrate(t.Context(), options, 5*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.CheckSchema(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	var preserved int
+	err = orm.Raw(`
+		SELECT count(*) FROM jobs j JOIN tasks t ON t.job_id = j.id
+		JOIN outbox o ON o.task_id = t.id AND o.id = t.current_dispatch_id
+		LEFT JOIN attempts a ON a.task_id = t.id
+		WHERE t.status = j.status AND j.submission_key = 'key-' || j.status
+		  AND t.input = '{"value":1}'::jsonb AND t.max_attempts = 3 AND t.next_eligible_at IS NULL
+		  AND o.id = 'dispatch-' || j.status AND o.last_confirmed_at IS NOT DISTINCT FROM o.published_at
+		  AND CASE j.status
+		    WHEN 'queued' THEN a.id IS NULL AND o.claimed_at IS NULL AND t.attempt_count = 0
+		    WHEN 'running' THEN a.lease_expires_at = a.deadline_at AND a.last_heartbeat_at IS NULL
+		      AND a.finished_at IS NULL AND a.started_at = o.claimed_at
+		    WHEN 'succeeded' THEN t.result::jsonb = '{"sum":6}'::jsonb AND a.completion_fingerprint = repeat('c', 64)
+		    WHEN 'failed' THEN t.error_code = 'handler_failed' AND a.error_code = 'handler_failed'
+		  END
+	`).Row().Scan(&preserved)
+	if err != nil || preserved != 4 {
+		t.Fatalf("migration preserved %d Phase 3 rows, want 4: %v", preserved, err)
+	}
+	if err := orm.Exec("UPDATE tasks SET current_dispatch_id = 'dispatch-running' WHERE id = 'task-queued'").Error; err == nil {
+		t.Fatal("migration allowed a dispatch belonging to a different task")
+	}
+}

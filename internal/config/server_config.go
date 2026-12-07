@@ -8,6 +8,8 @@ import (
 	"os"
 	"strconv"
 	"time"
+
+	"github.com/vsinghania/workflow-engine/internal/execution"
 )
 
 type Server struct {
@@ -15,6 +17,7 @@ type Server struct {
 	BrokerURL       string
 	RequestTimeout  time.Duration
 	ShutdownTimeout time.Duration
+	Lifecycle       execution.LifecycleOptions
 }
 
 // LoadServer is separate so migrate/check do not require broker credentials.
@@ -37,7 +40,9 @@ func LoadServer() (Server, error) {
 	if err := configuration.loadTimeoutOverrides(); err != nil {
 		return Server{}, err
 	}
-	return configuration, nil
+	var err error
+	configuration.Lifecycle, err = loadLifecycleOptions()
+	return configuration, err
 }
 
 func validateHTTPAddress(address string) error {

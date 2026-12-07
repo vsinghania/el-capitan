@@ -11,11 +11,12 @@ import (
 	"time"
 
 	"github.com/vsinghania/workflow-engine/internal/platform/identity"
+	"github.com/vsinghania/workflow-engine/internal/platform/jsondocument"
 	"github.com/vsinghania/workflow-engine/internal/platform/rabbitmq"
 	"github.com/vsinghania/workflow-engine/internal/workerwire"
 )
 
-const handlerDrainTimeout = 5 * time.Second
+const claimWindow = 15 * time.Second
 
 // Worker subscribes to registered task types and runs handlers in a fixed pool.
 type Worker struct {
@@ -40,7 +41,7 @@ func NewWorker(options WorkerOptions) (*Worker, error) {
 }
 
 // Run registers and consumes until ctx is cancelled. It may be called once per
-// Worker. Cancellation stops new claims and allows up to five seconds before
+// Worker. Cancellation stops new claims and allows the configured drain period before
 // cancelling the remaining handler contexts. A handler that ignores cancellation
 // may keep running, so consumers must make external effects safe to repeat.
 func (worker *Worker) Run(ctx context.Context) error {
@@ -76,11 +77,13 @@ func (worker *Worker) Run(ctx context.Context) error {
 		handlerSlots.Wait()
 		close(handlersDrained)
 	}()
-	drainTimer := time.NewTimer(handlerDrainTimeout)
+	drainTimer := time.NewTimer(worker.options.ShutdownDrain)
 	defer drainTimer.Stop()
 	select {
 	case <-handlersDrained:
 	case <-drainTimer.C:
+		cancelHandlerLifecycle()
+		<-handlersDrained
 	}
 	return nil
 }
@@ -130,10 +133,12 @@ func (worker *Worker) handleDelivery(claimCtx, handlerLifecycleCtx context.Conte
 		_ = delivery.brokerDelivery.Reject(false)
 		return
 	}
-	assignment, invalidClaim, err := worker.apiClient.claimDispatch(claimCtx, workerwire.Claim{
+	deliveryCtx, cancelClaim := context.WithTimeout(claimCtx, claimWindow)
+	assignment, invalidClaim, err := worker.apiClient.claimDispatch(deliveryCtx, workerwire.Claim{
 		WorkerID: worker.options.WorkerID, RequestID: identity.NewID(), DispatchID: notification.DispatchID,
 		TaskID: notification.TaskID, Type: notification.Type,
 	})
+	cancelClaim()
 	if err != nil {
 		if claimCtx.Err() == nil {
 			slog.WarnContext(claimCtx, "worker claim deferred", "worker_id", worker.options.WorkerID,
@@ -153,44 +158,113 @@ func (worker *Worker) handleDelivery(claimCtx, handlerLifecycleCtx context.Conte
 	}
 }
 
-func (worker *Worker) executeAssignment(ctx context.Context, assignment workerwire.Assignment) {
-	attemptCtx, cancelAttempt := context.WithDeadline(ctx, assignment.DeadlineAt)
-	defer cancelAttempt()
-	if attemptCtx.Err() != nil {
+func (worker *Worker) executeAssignment(ctx context.Context, assignment claimedAssignment) {
+	attemptCtx, cancelAttempt := context.WithDeadline(ctx, assignment.window.deadline)
+	if attemptCtx.Err() != nil || !time.Now().Before(assignment.window.leaseUntil) {
+		cancelAttempt()
 		return
 	}
-	handlerResult, handlerErr := invokeHandler(attemptCtx, worker.options.Handlers[assignment.Type], Task(assignment))
-	if attemptCtx.Err() != nil {
-		return
+	owner := workerwire.Heartbeat{
+		WorkerID: worker.options.WorkerID, TaskID: assignment.wire.TaskID,
+		AttemptID: assignment.wire.AttemptID, FencingToken: assignment.wire.FencingToken,
 	}
-	completionRequest := workerwire.Completion{
-		WorkerID: worker.options.WorkerID, TaskID: assignment.TaskID,
-		AttemptID: assignment.AttemptID, FencingToken: assignment.FencingToken,
-	}
-	if handlerErr != nil || len(handlerResult) > workerwire.MaxResultBytes || !json.Valid(handlerResult) {
-		completionRequest.ErrorCode = workerwire.HandlerFailed
-	} else {
-		completionRequest.Result = handlerResult
-	}
+	heartbeatDone := make(chan struct{})
+	go func() {
+		defer close(heartbeatDone)
+		defer cancelAttempt()
+		worker.renewOwnership(attemptCtx, owner, assignment)
+	}()
+	defer func() {
+		cancelAttempt()
+		<-heartbeatDone
+	}()
 
-	completionStatus, err := worker.apiClient.postWithRetry(attemptCtx, workerwire.CompletePath, completionRequest, nil)
-	if err == nil && (completionStatus == http.StatusUnprocessableEntity || completionStatus == http.StatusBadRequest) && completionRequest.ErrorCode == "" {
-		completionRequest.Result = nil
-		completionRequest.ErrorCode = workerwire.HandlerFailed
-		completionStatus, err = worker.apiClient.postWithRetry(attemptCtx, workerwire.CompletePath, completionRequest, nil)
+	// A slot keeps waiting for a handler after lease loss, so a handler that
+	// ignores cancellation cannot cause overbooking. At final shutdown a slot
+	// can leave the consumer goroutine, which has no SDK resources to release.
+	type handlerOutcome struct {
+		result json.RawMessage
+		err    error
 	}
-	if err != nil || completionStatus != http.StatusNoContent {
-		slog.WarnContext(attemptCtx, "worker completion unresolved", "worker_id", worker.options.WorkerID,
-			"task_id", assignment.TaskID, "attempt_id", assignment.AttemptID,
-			"status", completionStatus, "error", "completion was not accepted")
+	handled := make(chan handlerOutcome, 1)
+	go func() {
+		if err := attemptCtx.Err(); err != nil {
+			handled <- handlerOutcome{err: err}
+			return
+		}
+		result, err := invokeHandler(attemptCtx, worker.options.Handlers[assignment.wire.Type], assignment.task())
+		handled <- handlerOutcome{result: result, err: err}
+	}()
+
+	select {
+	case outcome := <-handled:
+		if attemptCtx.Err() == nil {
+			worker.completeAssignment(attemptCtx, owner, outcome.result, outcome.err)
+		}
+	case <-ctx.Done():
 	}
+}
+
+func (worker *Worker) renewOwnership(ctx context.Context, owner workerwire.Heartbeat, assignment claimedAssignment) {
+	window := assignment.window
+	for ctx.Err() == nil {
+		remaining := time.Until(window.leaseUntil)
+		if remaining <= 0 {
+			return
+		}
+		// An attempt with a short deadline or a slow claim response may have
+		// less time left than the normal cadence.
+		renewCtx, cancelRenewal := context.WithDeadline(ctx, window.leaseUntil)
+		pause(renewCtx, max(time.Millisecond, min(assignment.heartbeatInterval, remaining/3)))
+		renewed, err := worker.apiClient.renewLease(renewCtx, owner)
+		now := time.Now()
+		cancelRenewal()
+		if err != nil || !now.Before(window.leaseUntil) || !now.Before(renewed.leaseUntil) {
+			return
+		}
+		window = window.afterRenewal(renewed)
+	}
+}
+
+func (worker *Worker) completeAssignment(ctx context.Context, owner workerwire.Heartbeat, result json.RawMessage, handlerErr error) {
+	completion := workerwire.Completion{
+		WorkerID: owner.WorkerID, TaskID: owner.TaskID, AttemptID: owner.AttemptID, FencingToken: owner.FencingToken,
+	}
+	switch {
+	case handlerErr != nil:
+		completion.ErrorCode = handlerFailureCode(handlerErr)
+	case !validHandlerResult(result):
+		completion.ErrorCode = workerwire.InvalidResult
+	default:
+		completion.Result = result
+	}
+	status, err := worker.apiClient.postWithRetry(ctx, workerwire.CompletePath, completion, nil)
+	if err == nil && (status == http.StatusUnprocessableEntity || status == http.StatusBadRequest) && completion.ErrorCode == "" {
+		// A definitive validation response means this result was not committed.
+		completion.Result = nil
+		completion.ErrorCode = workerwire.InvalidResult
+		status, err = worker.apiClient.postWithRetry(ctx, workerwire.CompletePath, completion, nil)
+	}
+	if err != nil || status != http.StatusNoContent {
+		slog.WarnContext(ctx, "worker completion unresolved", "worker_id", owner.WorkerID,
+			"task_id", owner.TaskID, "attempt_id", owner.AttemptID,
+			"status", status, "error", "completion was not accepted")
+	}
+}
+
+func validHandlerResult(result json.RawMessage) bool {
+	if len(result) > workerwire.MaxResultBytes {
+		return false
+	}
+	_, err := jsondocument.Decode(result)
+	return err == nil
 }
 
 func invokeHandler(ctx context.Context, handler Handler, task Task) (result json.RawMessage, err error) {
 	defer func() {
 		if recover() != nil {
 			slog.WarnContext(ctx, "task handler panicked", "task_id", task.TaskID, "attempt_id", task.AttemptID)
-			err = errors.New("task handler panicked")
+			err = handlerPanic{}
 		}
 	}()
 	return handler(ctx, task)

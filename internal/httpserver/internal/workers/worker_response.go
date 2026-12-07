@@ -8,6 +8,7 @@ import (
 	"net/http"
 
 	"github.com/vsinghania/workflow-engine/internal/execution"
+	"github.com/vsinghania/workflow-engine/internal/workerwire"
 )
 
 func writeWorkerOutcome(writer http.ResponseWriter, request *http.Request, err error) {
@@ -38,4 +39,11 @@ func writeJSON(writer http.ResponseWriter, status int, value any) {
 	writer.Header().Set("Cache-Control", "no-store")
 	writer.WriteHeader(status)
 	_ = json.NewEncoder(writer).Encode(value)
+}
+
+func toLeaseTiming(timing execution.LeaseTiming) workerwire.LeaseTiming {
+	return workerwire.LeaseTiming{
+		LeaseExpiresAt: timing.LeaseExpiresAt, DeadlineAt: timing.DeadlineAt,
+		LeaseRemainingMS: timing.LeaseRemaining.Milliseconds(), DeadlineRemainingMS: timing.DeadlineRemaining.Milliseconds(),
+	}
 }

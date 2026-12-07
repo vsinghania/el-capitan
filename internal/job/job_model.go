@@ -18,15 +18,16 @@ const (
 
 // Job excludes input payloads. Policy is the durable acceptance-time snapshot.
 type Job struct {
-	ID            string
-	TaskID        string
-	Type          string
-	Status        Status
-	AttemptCount  int
-	Result        string
-	ErrorCode     string
-	Policy        task.Policy
-	CorrelationID string
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
+	ID             string
+	TaskID         string
+	Type           string
+	Status         Status
+	AttemptCount   int
+	NextEligibleAt *time.Time
+	Result         string
+	ErrorCode      string
+	Policy         task.Policy
+	CorrelationID  string
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
 }

@@ -22,18 +22,20 @@ func (jobRecord) TableName() string {
 }
 
 type taskRecord struct {
-	ID               string `gorm:"column:id;primaryKey"`
-	JobID            string `gorm:"column:job_id"`
-	Type             string `gorm:"column:type"`
-	Input            []byte `gorm:"column:input;type:jsonb"`
-	Result           []byte `gorm:"column:result;type:json;->"`
-	ErrorCode        string `gorm:"column:error_code;->"`
-	Status           string `gorm:"column:status"`
-	AttemptCount     int    `gorm:"column:attempt_count"`
-	MaxAttempts      int    `gorm:"column:max_attempts"`
-	AttemptTimeoutMS int64  `gorm:"column:attempt_timeout_ms"`
-	RetryBaseMS      int64  `gorm:"column:retry_base_ms"`
-	RetryCapMS       int64  `gorm:"column:retry_cap_ms"`
+	ID                string `gorm:"column:id;primaryKey"`
+	JobID             string `gorm:"column:job_id"`
+	Type              string `gorm:"column:type"`
+	Input             []byte `gorm:"column:input;type:jsonb"`
+	Result            []byte `gorm:"column:result;type:json;->"`
+	ErrorCode         string `gorm:"column:error_code;->"`
+	Status            string `gorm:"column:status"`
+	CurrentDispatchID string
+	NextEligibleAt    *time.Time `gorm:"->"`
+	AttemptCount      int        `gorm:"column:attempt_count"`
+	MaxAttempts       int        `gorm:"column:max_attempts"`
+	AttemptTimeoutMS  int64      `gorm:"column:attempt_timeout_ms"`
+	RetryBaseMS       int64      `gorm:"column:retry_base_ms"`
+	RetryCapMS        int64      `gorm:"column:retry_cap_ms"`
 }
 
 func (taskRecord) TableName() string {
@@ -53,27 +55,29 @@ func (outboxRecord) TableName() string {
 
 func taskToRecord(submission job.Submission) taskRecord {
 	return taskRecord{
-		ID:               submission.TaskID,
-		JobID:            submission.JobID,
-		Type:             submission.Type,
-		Input:            submission.Input,
-		Status:           string(job.Queued),
-		MaxAttempts:      submission.Policy.MaxAttempts,
-		AttemptTimeoutMS: submission.Policy.AttemptTimeout.Milliseconds(),
-		RetryBaseMS:      submission.Policy.RetryBase.Milliseconds(),
-		RetryCapMS:       submission.Policy.RetryCap.Milliseconds(),
+		ID:                submission.TaskID,
+		JobID:             submission.JobID,
+		Type:              submission.Type,
+		Input:             submission.Input,
+		Status:            string(job.Queued),
+		CurrentDispatchID: submission.DispatchID,
+		MaxAttempts:       submission.Policy.MaxAttempts,
+		AttemptTimeoutMS:  submission.Policy.AttemptTimeout.Milliseconds(),
+		RetryBaseMS:       submission.Policy.RetryBase.Milliseconds(),
+		RetryCapMS:        submission.Policy.RetryCap.Milliseconds(),
 	}
 }
 
 func recordsToJob(record jobRecord, taskRow taskRecord) job.Job {
 	return job.Job{
-		ID:           record.ID,
-		TaskID:       taskRow.ID,
-		Type:         taskRow.Type,
-		Status:       job.Status(record.Status),
-		AttemptCount: taskRow.AttemptCount,
-		Result:       string(taskRow.Result),
-		ErrorCode:    taskRow.ErrorCode,
+		ID:             record.ID,
+		TaskID:         taskRow.ID,
+		Type:           taskRow.Type,
+		Status:         job.Status(record.Status),
+		AttemptCount:   taskRow.AttemptCount,
+		NextEligibleAt: taskRow.NextEligibleAt,
+		Result:         string(taskRow.Result),
+		ErrorCode:      taskRow.ErrorCode,
 		Policy: task.Policy{
 			MaxAttempts:    taskRow.MaxAttempts,
 			AttemptTimeout: time.Duration(taskRow.AttemptTimeoutMS) * time.Millisecond,

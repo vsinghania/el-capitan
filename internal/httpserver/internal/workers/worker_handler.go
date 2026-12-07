@@ -22,7 +22,7 @@ func NewHandler(executionService execution.IService) (*Handler, error) {
 }
 
 func (handler *Handler) RegisterRoutes(router chi.Router) {
-	for _, path := range []string{workerwire.RegisterPath, workerwire.ClaimPath, workerwire.CompletePath} {
+	for _, path := range []string{workerwire.RegisterPath, workerwire.ClaimPath, workerwire.HeartbeatPath, workerwire.CompletePath} {
 		router.HandleFunc(path, func(writer http.ResponseWriter, _ *http.Request) {
 			writer.Header().Set("Allow", "POST")
 			writeError(writer, http.StatusMethodNotAllowed, "method_not_allowed", "use POST for worker operations")
@@ -30,6 +30,7 @@ func (handler *Handler) RegisterRoutes(router chi.Router) {
 	}
 	router.Post(workerwire.RegisterPath, handler.registerWorker)
 	router.Post(workerwire.ClaimPath, handler.claimDispatch)
+	router.Post(workerwire.HeartbeatPath, handler.renewLease)
 	router.Post(workerwire.CompletePath, handler.completeAttempt)
 }
 
@@ -62,8 +63,25 @@ func (handler *Handler) claimDispatch(writer http.ResponseWriter, request *http.
 	writeJSON(writer, http.StatusOK, workerwire.Assignment{
 		JobID: assignment.JobID, TaskID: assignment.TaskID, AttemptID: assignment.AttemptID,
 		Type: assignment.TaskType, Input: assignment.Input, CorrelationID: assignment.CorrelationID,
-		FencingToken: assignment.FencingToken, DeadlineAt: assignment.DeadlineAt,
+		FencingToken: assignment.FencingToken, LeaseTiming: toLeaseTiming(assignment.LeaseTiming),
+		HeartbeatIntervalMS: assignment.HeartbeatInterval.Milliseconds(),
 	})
+}
+
+func (handler *Handler) renewLease(writer http.ResponseWriter, request *http.Request) {
+	var heartbeatRequest workerwire.Heartbeat
+	if !decodeWorkerRequest(writer, request, &heartbeatRequest) {
+		return
+	}
+	timing, err := handler.executionService.RenewLease(request.Context(), execution.Ownership{
+		WorkerID: heartbeatRequest.WorkerID, TaskID: heartbeatRequest.TaskID, AttemptID: heartbeatRequest.AttemptID,
+		FencingToken: heartbeatRequest.FencingToken,
+	})
+	if err != nil {
+		writeWorkerOutcome(writer, request, err)
+		return
+	}
+	writeJSON(writer, http.StatusOK, toLeaseTiming(timing))
 }
 
 func (handler *Handler) completeAttempt(writer http.ResponseWriter, request *http.Request) {

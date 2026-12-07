@@ -1,9 +1,9 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "Workflow Engine admission API",
+    "title": "Workflow Engine v1 API",
     "version": "0.1.0-dev",
-    "description": "Submit and inspect durable jobs and their attempts. The service targets a trusted local deployment. Worker operations are documented in worker-v1.md."
+    "description": "Submit and inspect durable jobs. Workers claim dispatches, renew leases and commit outcomes. The service targets a trusted local deployment."
   },
   "externalDocs": {"description": "Worker protocol v1", "url": "worker-v1.md"},
   "servers": [{"url": "http://127.0.0.1:8080"}],
@@ -80,6 +80,180 @@
         }
       }
     },
+    "/v1/workers/register": {
+      "post": {
+        "operationId": "registerWorker",
+        "description": "Validate a worker ID and its registered task types.",
+        "requestBody": {
+          "required": true,
+          "description": "Strict JSON request, at most 96 KiB.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkerRegistration"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Registration validated."
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidWorkerRequest"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "503": {
+            "$ref": "#/components/responses/WorkerUnavailable"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/workers/claim": {
+      "post": {
+        "operationId": "claimDispatch",
+        "description": "Claim the current dispatch or replay a still-valid claim with the original worker and request IDs.",
+        "requestBody": {
+          "required": true,
+          "description": "Strict JSON request, at most 96 KiB.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkerClaim"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Assignment with server-relative lease and deadline timing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkerAssignment"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Obsolete, incompatible, expired or already claimed dispatch."
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidWorkerRequest"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "503": {
+            "$ref": "#/components/responses/WorkerUnavailable"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/workers/heartbeat": {
+      "post": {
+        "operationId": "renewLease",
+        "description": "Renew the current fenced lease up to its fixed deadline.",
+        "requestBody": {
+          "required": true,
+          "description": "Strict JSON request, at most 96 KiB.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkerOwner"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Renewed lease timing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkerLeaseTiming"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidWorkerRequest"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "503": {
+            "$ref": "#/components/responses/WorkerUnavailable"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "409": {
+            "$ref": "#/components/responses/StaleOwner"
+          }
+        }
+      }
+    },
+    "/v1/workers/complete": {
+      "post": {
+        "operationId": "completeAttempt",
+        "description": "Commit a result or failure. Matching committed outcomes replay across expiry and reassignment.",
+        "requestBody": {
+          "required": true,
+          "description": "Strict JSON request, at most 96 KiB.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkerCompletion"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Completion committed or matching committed outcome replayed."
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidWorkerRequest"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "503": {
+            "$ref": "#/components/responses/WorkerUnavailable"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "409": {
+            "$ref": "#/components/responses/StaleOwner"
+          },
+          "422": {
+            "$ref": "#/components/responses/InvalidWorkerResult"
+          }
+        }
+      }
+    },
     "/healthz": {
       "get": {
         "operationId": "liveness",
@@ -99,13 +273,89 @@
     "/metrics": {
       "get": {
         "operationId": "metrics",
-        "responses": {"200": {"description": "Process-local Prometheus submission counters, request counters and request duration histograms. Labels do not contain job IDs or task payloads.", "content": {"text/plain": {"schema": {"type": "string"}}, "application/openmetrics-text": {"schema": {"type": "string"}}}}}
+        "responses": {"200": {"description": "Process-local Prometheus submission, execution, recovery, outbox and HTTP metrics. Labels do not contain job IDs or task payloads.", "content": {"text/plain": {"schema": {"type": "string"}}, "application/openmetrics-text": {"schema": {"type": "string"}}}}}
       }
     }
   },
   "components": {
     "schemas": {
       "ID": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$"},
+      "WorkerRegistration": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["worker_id", "types"],
+        "properties": {
+          "worker_id": {"$ref": "#/components/schemas/ID"},
+          "types": {"type": "array", "items": {"type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]*\\.v[1-9][0-9]*$"}, "uniqueItems": true, "minItems": 1, "maxItems": 32}
+        }
+      },
+      "WorkerClaim": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["worker_id", "request_id", "dispatch_id", "task_id", "type"],
+        "properties": {
+          "worker_id": {"$ref": "#/components/schemas/ID"},
+          "request_id": {"$ref": "#/components/schemas/ID"},
+          "dispatch_id": {"$ref": "#/components/schemas/ID"},
+          "task_id": {"$ref": "#/components/schemas/ID"},
+          "type": {"type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]*\\.v[1-9][0-9]*$"}
+        }
+      },
+      "WorkerOwner": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["worker_id", "task_id", "attempt_id", "fencing_token"],
+        "properties": {
+          "worker_id": {"$ref": "#/components/schemas/ID"},
+          "task_id": {"$ref": "#/components/schemas/ID"},
+          "attempt_id": {"$ref": "#/components/schemas/ID"},
+          "fencing_token": {"type": "integer", "minimum": 1}
+        }
+      },
+      "WorkerLeaseTiming": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["lease_expires_at", "deadline_at", "lease_remaining_ms", "deadline_remaining_ms"],
+        "properties": {
+          "lease_expires_at": {"type": "string", "format": "date-time"},
+          "deadline_at": {"type": "string", "format": "date-time"},
+          "lease_remaining_ms": {"type": "integer", "minimum": 0},
+          "deadline_remaining_ms": {"type": "integer", "minimum": 0}
+        }
+      },
+      "WorkerAssignment": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["job_id", "task_id", "attempt_id", "type", "input", "correlation_id", "fencing_token", "lease_expires_at", "deadline_at", "lease_remaining_ms", "deadline_remaining_ms", "heartbeat_interval_ms"],
+        "properties": {
+          "job_id": {"$ref": "#/components/schemas/ID"},
+          "task_id": {"$ref": "#/components/schemas/ID"},
+          "attempt_id": {"$ref": "#/components/schemas/ID"},
+          "type": {"type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]*\\.v[1-9][0-9]*$"},
+          "input": {},
+          "correlation_id": {"type": "string"},
+          "fencing_token": {"type": "integer", "minimum": 1},
+          "lease_expires_at": {"type": "string", "format": "date-time"},
+          "deadline_at": {"type": "string", "format": "date-time"},
+          "lease_remaining_ms": {"type": "integer", "minimum": 0},
+          "deadline_remaining_ms": {"type": "integer", "minimum": 0},
+          "heartbeat_interval_ms": {"type": "integer", "minimum": 1}
+        }
+      },
+      "WorkerCompletion": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["worker_id", "task_id", "attempt_id", "fencing_token"],
+        "properties": {
+          "worker_id": {"$ref": "#/components/schemas/ID"},
+          "task_id": {"$ref": "#/components/schemas/ID"},
+          "attempt_id": {"$ref": "#/components/schemas/ID"},
+          "fencing_token": {"type": "integer", "minimum": 1},
+          "result": {},
+          "error_code": {"enum": ["handler_failed", "retryable_failure", "permanent_failure", "invalid_result", "handler_panicked"]}
+        },
+        "oneOf": [{"required": ["result"]}, {"required": ["error_code"]}]
+      },
       "Submission": {
         "type": "object",
         "additionalProperties": false,
@@ -138,7 +388,8 @@
           "status": {"type": "string", "enum": ["queued", "running", "retry_wait", "succeeded", "failed"]},
           "attempt_count": {"type": "integer", "minimum": 0},
           "result": {},
-          "error_code": {"const": "handler_failed"},
+          "error_code": {"enum": ["handler_failed", "permanent_failure", "invalid_result", "handler_panicked", "attempts_exhausted"]},
+          "next_eligible_at": {"type": "string", "format": "date-time"},
           "policy": {"$ref": "#/components/schemas/Policy"},
           "correlation_id": {"type": "string", "minLength": 1, "maxLength": 128},
           "created_at": {"type": "string", "format": "date-time"},
@@ -148,17 +399,19 @@
       "Attempt": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "number", "worker_id", "fencing_token", "status", "started_at", "deadline_at"],
+        "required": ["id", "number", "worker_id", "fencing_token", "status", "started_at", "deadline_at", "lease_expires_at"],
         "properties": {
           "id": {"$ref": "#/components/schemas/ID"},
           "number": {"type": "integer", "minimum": 1},
           "worker_id": {"$ref": "#/components/schemas/ID"},
           "fencing_token": {"type": "integer", "minimum": 1},
-          "status": {"type": "string", "enum": ["running", "succeeded", "failed"]},
+          "status": {"type": "string", "enum": ["running", "succeeded", "failed", "lease_expired", "timed_out"]},
           "started_at": {"type": "string", "format": "date-time"},
           "deadline_at": {"type": "string", "format": "date-time"},
+          "lease_expires_at": {"type": "string", "format": "date-time"},
+          "last_heartbeat_at": {"type": "string", "format": "date-time"},
           "finished_at": {"type": "string", "format": "date-time"},
-          "error_code": {"const": "handler_failed"}
+          "error_code": {"enum": ["handler_failed", "retryable_failure", "permanent_failure", "invalid_result", "handler_panicked", "lease_expired", "timed_out"]}
         }
       },
       "Error": {
@@ -187,6 +440,10 @@
         },
         "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Job"}}}
       },
+      "InvalidWorkerRequest": {"description": "Invalid worker identity, task type, ownership tuple or request body.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+      "StaleOwner": {"description": "Expired, superseded or conflicting ownership operation.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+      "InvalidWorkerResult": {"description": "Result failed validation before commitment.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+      "WorkerUnavailable": {"description": "Worker operation interrupted or authoritative storage unavailable.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
       "Invalid": {"description": "Malformed or invalid submission, key, schema input or identifier.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
       "Conflict": {"description": "Key reused with different canonical content.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
       "TooLarge": {"description": "Body or input exceeds byte limits.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},

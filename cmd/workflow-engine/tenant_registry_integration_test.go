@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -299,6 +300,10 @@ func TestBuiltinInstallationPinsVersionAndRejectsIncompatibleContract(t *testing
 }
 
 func TestDefaultServerStartsWithoutCatalogOrBroker(t *testing.T) {
+	const (
+		requestTimeout  = 5 * time.Second
+		shutdownTimeout = 2 * time.Second
+	)
 	_, database := postgrestest.New(t, true)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -309,45 +314,60 @@ func TestDefaultServerStartsWithoutCatalogOrBroker(t *testing.T) {
 	t.Setenv("HTTP_ADDRESS", address)
 	t.Setenv("HTTP_TLS_CERT_FILE", "")
 	t.Setenv("HTTP_TLS_KEY_FILE", "")
+	t.Setenv("HTTP_REQUEST_TIMEOUT", requestTimeout.String())
+	t.Setenv("HTTP_SHUTDOWN_TIMEOUT", shutdownTimeout.String())
 	t.Setenv("BROKER_URL", "invalid")
 	t.Setenv("EXECUTION_LEASE", "invalid")
 	configuration := registryCLIConfig(database)
 	configuration.CatalogPath = "/missing/legacy/catalog.json"
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
+	// All probes share one test-owned connection pool so an unused dial
+	// cannot outlive the client and keep the server waiting for headers.
+	transport := &http.Transport{
+		DialContext:     (&net.Dialer{Timeout: requestTimeout}).DialContext,
+		MaxConnsPerHost: 1,
+	}
+	client := &http.Client{Transport: transport, Timeout: requestTimeout}
+	serveCtx, stopServer := context.WithCancel(t.Context())
 	served := make(chan error, 1)
 	go func() {
-		served <- serveEngine(ctx, configuration)
+		served <- serveEngine(serveCtx, configuration)
 	}()
 	defer func() {
-		cancel()
+		transport.CloseIdleConnections()
+		stopServer()
 		select {
 		case err := <-served:
 			if err != nil {
-				t.Errorf("default registry failed to serve: %v", err)
+				t.Errorf("default registry failed to serve or drain: %v", err)
 			}
-		case <-time.After(3 * time.Second):
-			t.Error("default registry did not stop")
+		case <-time.After(shutdownTimeout + time.Second):
+			t.Error("default registry did not finish its bounded shutdown")
 		}
 	}()
 
+	startupCtx, cancelStartup := context.WithTimeout(serveCtx, requestTimeout)
+	defer cancelStartup()
 	endpoint := "http://" + address
-	awaitWorkerCondition(t, ctx, "database-only readiness", func() bool {
-		request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"/readyz", nil)
+	awaitWorkerCondition(t, startupCtx, "database-only readiness", func() bool {
+		request, err := http.NewRequestWithContext(startupCtx, http.MethodGet, endpoint+"/readyz", nil)
 		if err != nil {
 			return false
 		}
-		response, err := http.DefaultClient.Do(request)
+		response, err := client.Do(request)
 		if err != nil {
 			return false
 		}
-		response.Body.Close()
-		return response.StatusCode == http.StatusOK
+		_, readErr := io.Copy(io.Discard, response.Body)
+		closeErr := response.Body.Close()
+		return readErr == nil && closeErr == nil && response.StatusCode == http.StatusOK
 	})
-	registryHTTP(t, endpoint, http.MethodPost, "/v1/jobs", "", "", "{}", http.StatusNotFound)
-	registryHTTP(t, endpoint, http.MethodPost, "/v1/workers/register", "", "", "{}", http.StatusNotFound)
+	cancelStartup()
+
+	registryHTTPWithClient(t, client, endpoint, http.MethodPost, "/v1/jobs", "", "", "{}", http.StatusNotFound)
+	registryHTTPWithClient(t, client, endpoint, http.MethodPost, "/v1/workers/register", "", "", "{}", http.StatusNotFound)
 	operator := runRegistryCLI[cliIssuedKey](t, database, "operator-key", "create", "--name", "default-owner")
-	createTestTenant(t, endpoint, operator.APIKey, "default-tenant")
+	registryHTTPWithClient(t, client, endpoint, http.MethodPost, "/v1/admin/tenants",
+		operator.APIKey, "", `{"name":"default-tenant"}`, http.StatusCreated)
 }
 
 func registryTestServer(t *testing.T, database *postgres.Database) *httptest.Server {

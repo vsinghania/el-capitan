@@ -200,6 +200,11 @@ func TestTaskDefinitionAPIAndSDKDuringDependencyOutages(t *testing.T) {
 
 func registryHTTP(t *testing.T, endpoint, method, path, token, key, body string, status int) (string, http.Header) {
 	t.Helper()
+	return registryHTTPWithClient(t, http.DefaultClient, endpoint, method, path, token, key, body, status)
+}
+
+func registryHTTPWithClient(t *testing.T, client *http.Client, endpoint, method, path, token, key, body string, status int) (string, http.Header) {
+	t.Helper()
 	request, err := http.NewRequestWithContext(t.Context(), method, endpoint+path, strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
@@ -213,7 +218,7 @@ func registryHTTP(t *testing.T, endpoint, method, path, token, key, body string,
 	if key != "" {
 		request.Header.Set("Idempotency-Key", key)
 	}
-	response, err := http.DefaultClient.Do(request)
+	response, err := client.Do(request)
 	if err != nil {
 		t.Fatal(err)
 	}

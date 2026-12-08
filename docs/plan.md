@@ -65,8 +65,8 @@ Only D0.1 is the initial implementation scope. Durable multi-task workflows are 
 | Milestone | Capability | Demonstrable outcome |
 | --- | --- | --- |
 | D0.1 — Distributed Job Processor | Durable single-task jobs, submission/inspection API, versioned worker protocol, Go SDK, RabbitMQ dispatch/outbox, per-task-type execution policies, attempts, leases, fencing, retries, timeouts, recovery and telemetry. | Submit and inspect a job; run two consumer-owned Go workers through the service and broker; kill an owner; recover it; reject a stale result. |
-| D0.2 — Cross-language Workers | Additional language SDKs using the existing worker protocol, initially demonstrated with a minimal Python example; extend capability negotiation where needed. | Go and Python workers obey the same ownership rules without direct consumer access to engine tables. |
-| D0.3 — Durable DAGs | Versioned definitions and runs, dependency validation and atomic readiness transitions. | Sequential, fan-out and fan-in work resumes after restart without an early join or duplicate logical scheduling. |
+| D0.2 — Dynamic Definitions and Durable DAGs | Dynamic task registry, standalone task admission, versioned workflow definitions and durable DAG execution. | Register contracts at runtime, pin exact versions, and verify sequential, fan-out and fan-in work across restart. |
+| Later — Cross-language Workers | Additional SDKs using the worker protocol, initially demonstrated with a minimal Python example. | Go and Python workers obey the same ownership rules without direct consumer access to engine tables. |
 | D0.4 — Scheduling and Events | Persisted delayed/recurring starts, deduplicated triggers and external publication when needed. | Restart across a due time with a documented missed-run policy; duplicate triggers do not duplicate a logical job. |
 | D0.5 — Controls and Artifacts | Cooperative cancellation, approval waits/signals, explicit reruns and artifact references. | Defined cancellation/completion races, durable waits, rejected stale signals and output provenance. |
 | D0.6 — Operational Interface | Job/run inspection, attempts, failures, artifacts and supported operator actions. | A generic end-to-end demo exposes progress, recovery and supported controls. |
@@ -241,12 +241,27 @@ Before publishing, verify installation/consumption of the candidate artifact out
 
 Publishing a useful development release does not imply production readiness. Identify incomplete criteria explicitly; do not mark the milestone complete while required criteria remain failed or unverified.
 
+## D0.2 phases
+
+| Phase | Status | Scope |
+| --- | --- | --- |
+| 1 — Foundation | Implemented | PostgreSQL-backed logical task names and immutable versions, idempotent registration, bounded discovery, exact retrieval, and the Go management client. The original job execution path continues during this phase. |
+| 2 — Standalone task execution | Planned | Pin exact definition versions at admission and snapshot effective policies. Replace job admission and the startup catalog, and consolidate the clean-slate migration baseline. |
+| Later — Workflow definitions and DAG execution | Planned | Register immutable workflow definitions, pin referenced definitions, and persist runs, runtime nodes, and atomic dependency readiness. |
+| Workflow composition | Deferred | A node may reference a task definition version or a workflow definition version. Child workflow execution and its runtime lifecycle are deferred beyond Phase 1. |
+
+[ADR 0016](decisions/0016-dynamic-task-definitions.md) records the registry and
+workflow composition decisions. [Implementation evidence](implementation.md#d02-phase-1--dynamic-task-definitions)
+tracks Phase 1 verification.
+
 ## Open architecture and later decisions
 
 - Remaining D0.1 release work covers packaging and final observability and acceptance verification. ADR 0003 records persistence, catalog and dispatch. ADR 0015 records the durable execution lifecycle.
 - Before shared deployment: authentication, worker authorization and caller isolation.
-- D0.2: cross-language SDK packaging, schema evolution and compatibility testing against the existing worker protocol; extend capability negotiation where demonstrated needs require it. Basic task-type routing belongs to D0.1.
-- D0.3: immutable definition versions, dependency failure policy and atomic successor readiness.
+- D0.2 workflow execution: dependency failure policy, runtime node transitions
+  and child workflow lifecycle details.
+- Cross-language SDK packaging and worker compatibility testing. Extend
+  capability negotiation where consumer use cases require it.
 - D0.4: timezone/missed-run rules, trigger deduplication and external event contracts. Public event publication can build on the D0.1 outbox but requires stable public event IDs and consumer deduplication; notifications cannot be the only durable record of work.
 - D0.5: cancellation/completion races, approval authorization, linked reruns and artifact storage/retention.
 - D0.6: operator interface and deployment-specific access controls.

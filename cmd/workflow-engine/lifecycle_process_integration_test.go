@@ -249,8 +249,9 @@ func startLifecycleHTTPFixture(t *testing.T, database *postgres.Database, option
 		t.Fatal(err)
 	}
 	handler, err := buildHandler(database, publisher, serverOptions{
-		Runtime:      config.Server{RequestTimeout: 2 * time.Second, Lifecycle: options},
-		PolicyLimits: limits, Definitions: []task.Definition{definition},
+		DefinitionPolicyDefaults: task.DefaultPolicy(),
+		Runtime:                  config.Server{RequestTimeout: 2 * time.Second, Lifecycle: options},
+		PolicyLimits:             limits, Definitions: []task.Definition{definition},
 	}, metrics)
 	if err != nil {
 		t.Fatal(err)

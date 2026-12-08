@@ -1,7 +1,8 @@
 # Architecture boundaries
 
-The implementation covers phases 1–4. ADRs 0003–0004 define persistence and
-admission behavior. [ADR 0013](decisions/0013-worker-dispatch-and-ownership.md)
+D0.2 Phase 1 adds the dynamic task definition registry described in
+[ADR 0016](decisions/0016-dynamic-task-definitions.md). D0.1 phases 1–4
+provide the running job execution path described in ADRs 0003–0004. [ADR 0013](decisions/0013-worker-dispatch-and-ownership.md)
 defines dispatch and worker ownership. [ADR 0015](decisions/0015-durable-execution-lifecycle.md)
 extends ownership with leases, retries, recovery and stranded-dispatch reconciliation.
 [ADR 0014](decisions/0014-publishing-transport-boundary.md) records the publishing boundary. [ADR 0005](decisions/0005-capability-first-organization.md)
@@ -21,10 +22,13 @@ adapters; core services and persistence contracts are independent of the router.
 
 ```text
 cmd/workflow-engine/          dependency wiring, connections and process lifecycle
-workflow (root package)       public worker SDK
+workflow (root package)       public Go definition client and worker SDK
 examples/sum-worker/          consumer using the public Go SDK
 internal/
-  task/                       task definitions, execution policy and catalog registration
+  taskdefinition/             dynamic registry, versioning, idempotency and discovery
+    internal/postgres/        logical definition locks and immutable version storage
+    factory/                  registry service composition
+  task/                       execution policy and temporary startup catalog
     internal/
       postgres/               immutable definition persistence and GORM models
       schema/                 schema compilation and payload validation
@@ -47,6 +51,7 @@ internal/
     internal/
       jobs/                   submission, inspection and attempt history
       workers/                worker HTTP protocol and error translation
+      taskdefinitions/        registry requests, discovery and exact version retrieval
     factory/                  root HTTP handler with feature controllers
   config/                     startup configuration and catalog file parsing
   platform/
@@ -56,11 +61,12 @@ internal/
     telemetry/                process metrics and safe lifecycle logging
     identity/                 ID generation and durable identifier validation
     jsondocument/             strict JSON parsing and canonicalization
+    jsonschema/               local Draft 2020-12 compilation
 ```
 
 ## Dependency direction
 
-The `job`, `task`, `execution`, `dispatch` and `health` packages own decisions and use cases. Domain
+The `job`, `task`, `taskdefinition`, `execution`, `dispatch` and `health` packages own decisions and use cases. Domain
 values and invariants live in their owning package. Core packages stay
 independent of transport and infrastructure adapters, HTTP frameworks, GORM and
 AMQP clients. The `job` package uses `task.Policy` for the job's acceptance-time
@@ -76,6 +82,8 @@ including interfaces for reads.
   `ITaskInputValidator`, `IBrokerAvailability` and `IJobAcceptanceObserver`.
 - `task/task_interfaces.go` declares `IDefinitionRepository` and the
   `SchemaValidator` function type.
+- `taskdefinition/task_definition_interfaces.go` defines the registration and
+  discovery service, the transaction guarantee, and the schema validation port.
 - `execution/execution_interfaces.go` defines atomic ownership and result
   validation contracts. `dispatch/dispatch_interfaces.go` defines atomic
   publication reservation and confirmation contracts and the publishing
@@ -111,6 +119,10 @@ Each core capability defines its entry point in `<capability>_service.go`.
   Command startup uses `taskServiceFactory.NewPostgresService` to assemble the
   catalog service and `taskServiceFactory.NewInputValidator` to compile schemas
   for job admission.
+- `taskdefinition.NewService` resolves replays before applying current policy,
+  validates new contracts and delegates version allocation to its private adapter.
+  The HTTP factory gives the registry controller only the service and a metrics
+  observer.
 - `execution.NewService` validates worker operations and uses a repository
   for named dispatch claims, authoritative outcomes and attempt history. The
   result validator checks the immutable output schema outside the transaction.
@@ -149,13 +161,21 @@ and wiring expose services and shared contracts within the engine.
 
 ## Responsibilities
 
-**Task:** versioned task identity, definition bounds, policy validation and
+**Legacy task catalog:** versioned task identity, definition bounds, policy validation and
 atomic catalog registration. Registration validates every definition and schema
 before invoking one repository operation. Its PostgreSQL adapter owns immutable
-schema records; its schema adapter owns the pinned compiler and disables external
-resource loading. The schema adapter also implements job input validation using
+schema records; its schema adapter uses the platform compiler, which
+disables external resource loading. The schema adapter also implements job input validation using
 acceptance configuration and result validation against the stored schema.
 Capability adapters share business contracts through their owning packages.
+
+**Task definition registry:** PostgreSQL stores logical names and immutable
+versions. The service canonicalizes schemas and computes the registration
+fingerprint before lookup. It compiles schemas and resolves policy before a
+fresh registration transaction. The transaction locks the logical definition,
+increments its version and commits the immutable row. A key race rolls back
+the losing allocation before replay lookup. The registry has no broker
+dependency and discovery uses bounded indexed keyset queries.
 
 **Job:** canonical request identity, existing-key resolution, policy selection,
 broker admission checks and required job lookup. Matching submissions resolve
@@ -242,8 +262,10 @@ execution ownership.
 
 ## Runtime ownership
 
-Admission readiness requires PostgreSQL and an active publishing session that
-can accept messages. Heartbeats, completion and the maintenance loops depend
+Job admission readiness requires PostgreSQL and an active publishing session
+that can accept messages. Registry operations need PostgreSQL and remain
+available during a broker outage. The publisher continues to provision only
+types from the legacy startup catalog. Heartbeats, completion and the maintenance loops depend
 on PostgreSQL, so they continue during a broker outage. The RabbitMQ session reports its readiness after topology setup and
 while broker flow is unblocked. The SDK connects to that topology, shares its
 configured handler capacity across supported task types and acknowledges each

@@ -15,7 +15,8 @@ func clearEnvironment(t *testing.T) {
 	for _, name := range []string{
 		"DATABASE_URL", "CATALOG_PATH", "DATABASE_TIMEOUT", "MIGRATION_TIMEOUT",
 		"MAX_ATTEMPT_TIMEOUT", "MAX_RETRY_CAP", "DATABASE_MAX_OPEN_CONNS",
-		"DATABASE_MAX_IDLE_CONNS", "MAX_ATTEMPTS",
+		"DATABASE_MAX_IDLE_CONNS", "MAX_ATTEMPTS", "DEFAULT_MAX_ATTEMPTS",
+		"DEFAULT_ATTEMPT_TIMEOUT", "DEFAULT_RETRY_BASE", "DEFAULT_RETRY_CAP",
 	} {
 		t.Setenv(name, "")
 	}
@@ -34,11 +35,14 @@ func TestConfigurationDefaultsAndOverrides(t *testing.T) {
 
 	t.Setenv("DATABASE_TIMEOUT", "2s")
 	t.Setenv("MAX_ATTEMPTS", "7")
+	t.Setenv("DEFAULT_MAX_ATTEMPTS", "2")
+	t.Setenv("DEFAULT_ATTEMPT_TIMEOUT", "8s")
 	configuration, err = config.Load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if configuration.DatabaseTimeout != 2*time.Second || configuration.PolicyLimits.MaxAttempts != 7 {
+	if configuration.DatabaseTimeout != 2*time.Second || configuration.PolicyLimits.MaxAttempts != 7 ||
+		configuration.DefinitionPolicyDefaults.MaxAttempts != 2 || configuration.DefinitionPolicyDefaults.AttemptTimeout != 8*time.Second {
 		t.Fatal("overrides were not applied")
 	}
 }

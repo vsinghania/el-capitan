@@ -15,15 +15,16 @@ import (
 )
 
 type Metrics struct {
-	registry            *prometheus.Registry
-	submissions         *prometheus.CounterVec
-	requests            *prometheus.CounterVec
-	durations           *prometheus.HistogramVec
-	executionEvents     *prometheus.CounterVec
-	scanErrors          *prometheus.CounterVec
-	scanLag             *prometheus.GaugeVec
-	queuedAge           prometheus.Gauge
-	pendingPublications prometheus.Gauge
+	registry                    *prometheus.Registry
+	submissions                 *prometheus.CounterVec
+	taskDefinitionRegistrations *prometheus.CounterVec
+	requests                    *prometheus.CounterVec
+	durations                   *prometheus.HistogramVec
+	executionEvents             *prometheus.CounterVec
+	scanErrors                  *prometheus.CounterVec
+	scanLag                     *prometheus.GaugeVec
+	queuedAge                   prometheus.Gauge
+	pendingPublications         prometheus.Gauge
 }
 
 func New() *Metrics {
@@ -31,6 +32,10 @@ func New() *Metrics {
 	submissions := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "workflow_submissions_total",
 		Help: "Durable submission outcomes observed by this process.",
+	}, []string{"outcome"})
+	registrations := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "workflow_task_definition_registrations_total",
+		Help: "Task definition registration requests by outcome.",
 	}, []string{"outcome"})
 	requests := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "workflow_http_requests_total",
@@ -61,17 +66,18 @@ func New() *Metrics {
 		Name: "workflow_pending_publications",
 		Help: "Unpublished outbox rows, capped at 1000.",
 	})
-	registry.MustRegister(submissions, requests, durations, events, scanErrors, scanLag, queuedAge, pending)
+	registry.MustRegister(submissions, registrations, requests, durations, events, scanErrors, scanLag, queuedAge, pending)
 	return &Metrics{
-		registry:            registry,
-		submissions:         submissions,
-		requests:            requests,
-		durations:           durations,
-		executionEvents:     events,
-		scanErrors:          scanErrors,
-		scanLag:             scanLag,
-		queuedAge:           queuedAge,
-		pendingPublications: pending,
+		registry:                    registry,
+		submissions:                 submissions,
+		taskDefinitionRegistrations: registrations,
+		requests:                    requests,
+		durations:                   durations,
+		executionEvents:             events,
+		scanErrors:                  scanErrors,
+		scanLag:                     scanLag,
+		queuedAge:                   queuedAge,
+		pendingPublications:         pending,
 	}
 }
 
@@ -86,6 +92,10 @@ func (metrics *Metrics) Accepted(ctx context.Context, accepted job.Job, created 
 		)
 	}
 	metrics.submissions.WithLabelValues(outcome).Inc()
+}
+
+func (metrics *Metrics) ObserveTaskDefinitionRegistration(outcome string) {
+	metrics.taskDefinitionRegistrations.WithLabelValues(outcome).Inc()
 }
 
 func (metrics *Metrics) ObserveHTTP(route string, status int, duration time.Duration) {

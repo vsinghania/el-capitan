@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 
+	"github.com/vsinghania/workflow-engine/internal/platform/identity"
 	"github.com/vsinghania/workflow-engine/internal/task"
 )
 
@@ -25,7 +26,7 @@ type Submission struct {
 }
 
 func validateSubmissionRequest(request SubmitRequest) error {
-	if !printableKey(request.Key) || len(request.CorrelationID) > 128 {
+	if !identity.ValidIdempotencyKey(request.Key) || len(request.CorrelationID) > 128 {
 		return ErrInvalidRequest
 	}
 	for _, character := range request.CorrelationID {
@@ -45,18 +46,6 @@ func validateSubmissionRequest(request SubmitRequest) error {
 	}
 
 	return nil
-}
-
-func printableKey(value string) bool {
-	if len(value) == 0 || len(value) > 128 {
-		return false
-	}
-	for _, character := range value {
-		if character < 0x21 || character > 0x7e {
-			return false
-		}
-	}
-	return true
 }
 
 // requestFingerprint excludes submission key, correlation and execution policy.

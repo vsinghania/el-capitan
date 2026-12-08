@@ -3,6 +3,10 @@
 - Status: Accepted
 - Date: 2026-12-01
 
+[ADR 0016](0016-dynamic-task-definitions.md) supersedes the catalog decision for
+D0.2 task definitions. This ADR continues to describe D0.1 job execution during
+the transition.
+
 ## Context
 
 The service/SDK product boundary is accepted in ADR 0002. Implementation needs

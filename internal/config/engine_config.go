@@ -13,25 +13,27 @@ import (
 )
 
 type Config struct {
-	DatabaseURL      string
-	CatalogPath      string
-	DatabaseTimeout  time.Duration
-	MigrationTimeout time.Duration
-	MaxOpenConns     int
-	MaxIdleConns     int
-	PolicyLimits     task.PolicyLimits
+	DatabaseURL              string
+	CatalogPath              string
+	DatabaseTimeout          time.Duration
+	MigrationTimeout         time.Duration
+	MaxOpenConns             int
+	MaxIdleConns             int
+	PolicyLimits             task.PolicyLimits
+	DefinitionPolicyDefaults task.Policy
 }
 
 // Load reports configuration field names without echoing connection strings.
 func Load() (Config, error) {
 	configuration := Config{
-		DatabaseURL:      os.Getenv("DATABASE_URL"),
-		CatalogPath:      "config/tasks.json",
-		DatabaseTimeout:  5 * time.Second,
-		MigrationTimeout: 30 * time.Second,
-		MaxOpenConns:     16,
-		MaxIdleConns:     4,
-		PolicyLimits:     task.DefaultPolicyLimits(),
+		DatabaseURL:              os.Getenv("DATABASE_URL"),
+		CatalogPath:              "config/tasks.json",
+		DatabaseTimeout:          5 * time.Second,
+		MigrationTimeout:         30 * time.Second,
+		MaxOpenConns:             16,
+		MaxIdleConns:             4,
+		PolicyLimits:             task.DefaultPolicyLimits(),
+		DefinitionPolicyDefaults: task.DefaultPolicy(),
 	}
 
 	if err := validateDatabaseURL(configuration.DatabaseURL); err != nil {
@@ -82,6 +84,9 @@ func (configuration *Config) loadDurationOverrides() error {
 		{"MIGRATION_TIMEOUT", &configuration.MigrationTimeout},
 		{"MAX_ATTEMPT_TIMEOUT", &configuration.PolicyLimits.MaxAttemptTimeout},
 		{"MAX_RETRY_CAP", &configuration.PolicyLimits.MaxRetryCap},
+		{"DEFAULT_ATTEMPT_TIMEOUT", &configuration.DefinitionPolicyDefaults.AttemptTimeout},
+		{"DEFAULT_RETRY_BASE", &configuration.DefinitionPolicyDefaults.RetryBase},
+		{"DEFAULT_RETRY_CAP", &configuration.DefinitionPolicyDefaults.RetryCap},
 	}
 
 	for _, field := range fields {
@@ -108,6 +113,7 @@ func (configuration *Config) loadIntegerOverrides() error {
 		{"DATABASE_MAX_OPEN_CONNS", &configuration.MaxOpenConns},
 		{"DATABASE_MAX_IDLE_CONNS", &configuration.MaxIdleConns},
 		{"MAX_ATTEMPTS", &configuration.PolicyLimits.MaxAttempts},
+		{"DEFAULT_MAX_ATTEMPTS", &configuration.DefinitionPolicyDefaults.MaxAttempts},
 	}
 
 	for _, field := range fields {

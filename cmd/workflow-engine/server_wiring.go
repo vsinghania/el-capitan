@@ -14,12 +14,15 @@ import (
 	"github.com/vsinghania/workflow-engine/internal/platform/telemetry"
 	"github.com/vsinghania/workflow-engine/internal/task"
 	taskServiceFactory "github.com/vsinghania/workflow-engine/internal/task/factory"
+	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
+	taskDefinitionServiceFactory "github.com/vsinghania/workflow-engine/internal/taskdefinition/factory"
 )
 
 type serverOptions struct {
-	Runtime      config.Server
-	PolicyLimits task.PolicyLimits
-	Definitions  []task.Definition
+	Runtime                  config.Server
+	PolicyLimits             task.PolicyLimits
+	DefinitionPolicyDefaults task.Policy
+	Definitions              []task.Definition
 }
 
 func buildHandler(database *postgres.Database, publicationReadiness job.IBrokerAvailability, options serverOptions, metrics *telemetry.Metrics) (http.Handler, error) {
@@ -28,6 +31,13 @@ func buildHandler(database *postgres.Database, publicationReadiness job.IBrokerA
 		return nil, err
 	}
 	executionService, err := executionServiceFactory.NewPostgresService(database, taskServiceFactory.NewResultValidator(), options.Runtime.Lifecycle.Lease, metrics)
+	if err != nil {
+		return nil, err
+	}
+	definitionService, err := taskDefinitionServiceFactory.NewPostgresService(database, taskdefinition.Options{
+		Defaults: options.DefinitionPolicyDefaults,
+		Limits:   options.PolicyLimits,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -40,7 +50,10 @@ func buildHandler(database *postgres.Database, publicationReadiness job.IBrokerA
 			JobService:     jobService,
 			AttemptHistory: executionService,
 		},
-		Workers:   httpHandlerFactory.WorkerHandlerDependencies{ExecutionService: executionService},
+		Workers: httpHandlerFactory.WorkerHandlerDependencies{ExecutionService: executionService},
+		TaskDefinitions: httpHandlerFactory.TaskDefinitionHandlerDependencies{
+			Service: definitionService, RegistrationObserver: metrics,
+		},
 		Readiness: readiness,
 		Options: httpserver.Options{
 			RequestTimeout: options.Runtime.RequestTimeout,

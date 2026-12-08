@@ -19,7 +19,7 @@ var migrationFiles embed.FS
 
 var ErrSchemaVersion = errors.New("database schema is missing, dirty or incompatible")
 
-const schemaVersion = 4
+const schemaVersion = 5
 
 // Migrate owns a dedicated connection pool. Cancellation stops between migration
 // files; lock and statement timeouts bound an in-flight database operation.

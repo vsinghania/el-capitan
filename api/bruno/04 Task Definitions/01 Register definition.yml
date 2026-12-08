@@ -1,0 +1,44 @@
+info:
+  name: Register definition
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/task-definitions"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: Idempotency-Key
+      value: "{{definitionKey}}"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "{{definitionName}}",
+        "input_schema": {"type":"object","properties":{"artifact":{"type":"string"}}},
+        "output_schema": {"type":"object"},
+        "default_execution_policy": {"max_attempts":2}
+      }
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        const prefix = "bruno." + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
+        bru.setVar("definitionPrefix", prefix);
+        bru.setVar("definitionName", prefix + ".parse");
+        bru.setVar("definitionKey", prefix);
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 201) {
+          bru.setVar("definitionVersionId", res.getBody().id);
+          bru.setVar("definitionVersion", String(res.getBody().version));
+        }
+    - type: tests
+      code: |-
+        test("A new logical task type received version 1", function () {
+          expect(res.getStatus()).to.equal(201);
+          expect(res.getBody().version).to.equal(1);
+          expect(res.getBody().default_execution_policy.max_attempts).to.equal(2);
+        });

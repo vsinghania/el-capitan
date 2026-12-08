@@ -240,3 +240,69 @@ uses generated schemas and task-type queues. OpenAPI JSON also parsed.
 [ADR 0015](decisions/0015-durable-execution-lifecycle.md) records the upgrade,
 failure mapping and age-based reconciliation trade-off. Remote CI and release
 verification remain pending. Phase 5 is outside this implementation.
+
+## D0.2 Phase 1 — Dynamic task definitions
+
+Migration 5 creates the dynamic registry and moves the original catalog to
+`legacy_task_definitions`. PostgreSQL preserves the existing foreign keys and
+execution records. The engine still loads the JSON catalog for the legacy job,
+worker and dispatch paths. Registry registration uses no broker connection,
+topology or worker lookup.
+
+The `taskdefinition` service canonicalizes inputs, resolves registration
+replays, and validates new schemas and policies. Its private PostgreSQL adapter
+commits the logical identity, counter and immutable version together. The
+counter update locks only the logical definition being registered. A uniqueness
+conflict on the registration key rolls back the allocation before the service
+reads the winning version. The database enforces unique logical names, unique
+definition/version pairs, unique registration keys, valid policy values, required
+schemas and a foreign key from the version to its logical definition.
+PostgreSQL `json` preserves the canonical schema number tokens for exact reads.
+
+The controller and public Go client expose registration, bounded logical and
+version listing, and exact version retrieval. The API uses explicit keyset
+cursors with a default limit of 25 and a maximum of 100. The HTTP metrics record
+latency and status by route template. Registration has an outcome counter for
+creation, replay, conflict, schema/policy errors and service failures. Logs omit
+schemas and registration keys.
+
+### Phase 1 acceptance
+
+| Criteria | Result | Evidence |
+| --- | --- | --- |
+| P1.1–P1.2 | Passed | Migration and running-service API tests verified independent registration while the legacy catalog was loaded. |
+| P1.3–P1.7 | Passed | PostgreSQL tests using separate service instances and pools verified contiguous versions, matching and competing keys, replay of an older version, and identical contracts with distinct keys. |
+| P1.8–P1.9 | Passed | Unit and API tests rejected invalid schemas and policies. PostgreSQL tests retrieved the original schema and resolved policy after subsequent registrations and after a restart with stricter configuration. |
+| P1.10 | Passed | HTTP and SDK registry tests ran with the publisher unable to connect and job readiness returning 503. They also verified PostgreSQL outage and recovery. |
+| P1.11–P1.12 | Passed | HTTP and SDK tests retrieved exact versions, followed definition and version cursors, and verified page limits and missing resources. |
+| P1.13–P1.14 | Passed | A forced insert failure and same-key races verified full rollback. Exact retrieval and replay survived a real engine process restart. |
+| P1.15–P1.16 | Passed | Race-enabled unit, dependency-boundary, PostgreSQL, RabbitMQ, HTTP, and retained-database restart suites passed. |
+| P1.17 | Passed | Updated the OpenAPI contract, Bruno request collection, API and SDK guide, project plan, architecture, and [ADR 0016](decisions/0016-dynamic-task-definitions.md). |
+
+### Checks run
+
+- `go fmt ./...`, `make check`, and `go test -race ./...` passed.
+- `make test-integration` passed against PostgreSQL 18.7 and RabbitMQ 4.4.1.
+- `make test-phase4-restart` passed against a disposable PostgreSQL container
+  with retained retry state.
+- The built engine was restarted against an isolated schema while RabbitMQ
+  was unreachable. Exact retrieval, replay after a default policy change,
+  the Go guide example, and all six Bruno registry requests passed.
+- OpenAPI references resolved, and the registry request and response schemas
+  compiled and accepted the sample data. The Bruno YAML files parsed.
+  GitHub Actions was unverified in this session.
+
+### Phase 2 boundary
+
+Phase 2 replaces legacy job admission with standalone tasks that pin exact
+registry versions and snapshot the policy effective for each task. It removes
+the startup catalog and legacy schema references in job admission, worker type
+and result validation, and dispatch topology. Phase 2 also consolidates the
+development migration baseline. Review those dependencies together before
+replacing the job path, and verify that admission and replay both preserve the
+version and policy chosen on the original submission.
+
+Future workflow nodes can pin task or child workflow definition versions.
+Runtime orchestration state belongs to the workflow node independently of its
+executable task or child workflow run. Workflow persistence and execution are
+later phases.

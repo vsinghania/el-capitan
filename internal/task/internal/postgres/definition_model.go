@@ -16,7 +16,7 @@ type definitionRecord struct {
 }
 
 func (definitionRecord) TableName() string {
-	return "task_definitions"
+	return "legacy_task_definitions"
 }
 
 func definitionToRecord(definition task.Definition) definitionRecord {

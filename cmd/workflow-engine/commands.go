@@ -71,8 +71,9 @@ func serveEngine(ctx context.Context, configuration config.Config) error {
 	}
 	defer engine.database.Close()
 	return serve(ctx, engine.database, serverOptions{
-		Runtime:      server,
-		Definitions:  engine.definitions,
-		PolicyLimits: configuration.PolicyLimits,
+		Runtime:                  server,
+		Definitions:              engine.definitions,
+		PolicyLimits:             configuration.PolicyLimits,
+		DefinitionPolicyDefaults: configuration.DefinitionPolicyDefaults,
 	})
 }

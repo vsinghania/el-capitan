@@ -1,0 +1,19 @@
+info:
+  name: List versions
+  type: http
+  seq: 5
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/task-definitions/{{definitionName}}/versions?limit=1"
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The definition has one immutable version", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().items).to.have.lengthOf(1);
+          expect(res.getBody().items[0].id).to.equal(bru.getVar("definitionVersionId"));
+          expect(res.getBody()).to.not.have.property("next_after_version");
+        });

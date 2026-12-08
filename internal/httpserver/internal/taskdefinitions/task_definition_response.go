@@ -1,0 +1,85 @@
+package taskdefinitions
+
+import (
+	"encoding/json"
+	"net/http"
+	"time"
+
+	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
+)
+
+type definitionResponse struct {
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	LatestVersion int64  `json:"latest_version"`
+}
+
+type definitionPageResponse struct {
+	Items         []definitionResponse `json:"items"`
+	NextAfterName string               `json:"next_after_name,omitempty"`
+}
+
+type policyResponse struct {
+	MaxAttempts      int   `json:"max_attempts"`
+	AttemptTimeoutMS int64 `json:"attempt_timeout_ms"`
+	RetryBaseMS      int64 `json:"retry_base_ms"`
+	RetryCapMS       int64 `json:"retry_cap_ms"`
+}
+
+type versionSummaryResponse struct {
+	ID               string         `json:"id"`
+	TaskDefinitionID string         `json:"task_definition_id"`
+	Name             string         `json:"name"`
+	Version          int64          `json:"version"`
+	ContentHash      string         `json:"content_hash"`
+	Policy           policyResponse `json:"default_execution_policy"`
+	CreatedAt        time.Time      `json:"created_at"`
+}
+
+type versionResponse struct {
+	versionSummaryResponse
+	InputSchema  json.RawMessage `json:"input_schema"`
+	OutputSchema json.RawMessage `json:"output_schema"`
+}
+
+type versionPageResponse struct {
+	Items            []versionSummaryResponse `json:"items"`
+	NextAfterVersion int64                    `json:"next_after_version,omitempty"`
+}
+
+func toVersionSummary(version taskdefinition.VersionSummary) versionSummaryResponse {
+	return versionSummaryResponse{
+		ID:               version.ID,
+		TaskDefinitionID: version.TaskDefinitionID,
+		Name:             version.Name,
+		Version:          version.Version,
+		ContentHash:      version.ContentHash,
+		CreatedAt:        version.CreatedAt,
+		Policy: policyResponse{
+			MaxAttempts:      version.Policy.MaxAttempts,
+			AttemptTimeoutMS: version.Policy.AttemptTimeout.Milliseconds(),
+			RetryBaseMS:      version.Policy.RetryBase.Milliseconds(),
+			RetryCapMS:       version.Policy.RetryCap.Milliseconds(),
+		},
+	}
+}
+
+type errorResponse struct {
+	Error errorDetail `json:"error"`
+}
+
+type errorDetail struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+func writeError(writer http.ResponseWriter, status int, code, message string) {
+	writeJSON(writer, status, errorResponse{Error: errorDetail{Code: code, Message: message}})
+}
+
+func writeJSON(writer http.ResponseWriter, status int, value any) {
+	writer.Header().Set("Content-Type", "application/json")
+	writer.Header().Set("Cache-Control", "no-store")
+	writer.WriteHeader(status)
+	_ = json.NewEncoder(writer).Encode(value)
+}

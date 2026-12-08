@@ -24,7 +24,7 @@ func NewRepository(database *gorm.DB, lease execution.LeasePolicy) execution.IEx
 
 func (repository *repository) CountRegisteredTaskTypes(ctx context.Context, taskTypes []string) (int, error) {
 	var registeredTaskTypeCount int64
-	err := repository.database.WithContext(ctx).Table("task_definitions").
+	err := repository.database.WithContext(ctx).Table("legacy_task_definitions").
 		Where("type IN ?", taskTypes).Count(&registeredTaskTypeCount).Error
 	return int(registeredTaskTypeCount), err
 }
@@ -199,9 +199,9 @@ func lockOwnedAttempt(transaction *gorm.DB, owner execution.Ownership) (taskSnap
 
 func (repository *repository) GetTaskOutputSchema(ctx context.Context, taskID string) ([]byte, error) {
 	var storedDefinition struct{ OutputSchema []byte }
-	err := repository.database.WithContext(ctx).Table("task_definitions").
-		Select("task_definitions.output_schema").
-		Joins("JOIN tasks ON tasks.type = task_definitions.type").
+	err := repository.database.WithContext(ctx).Table("legacy_task_definitions").
+		Select("legacy_task_definitions.output_schema").
+		Joins("JOIN tasks ON tasks.type = legacy_task_definitions.type").
 		Where("tasks.id = ?", taskID).Take(&storedDefinition).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, execution.ErrStaleOwner

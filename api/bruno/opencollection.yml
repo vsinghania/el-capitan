@@ -11,9 +11,9 @@ request:
 
 docs:
   content: |-
-    Workflow Engine phase 2 admission API.
-    Select Local and run in order to share the generated key and captured jobId.
-    Runtime values are not persisted. Accepted work remains queued in phase 2.
+    Workflow Engine job admission and dynamic task definition registry.
+    Select Local and run each folder in order to chain keys and identifiers.
+    Runtime values are scoped to the collection run.
   type: text/markdown
 bundled: false
 extensions:

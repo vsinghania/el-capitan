@@ -6,3 +6,13 @@ variables:
     value: bruno-manual-sum
   - name: jobId
     value: replace-with-a-job-id
+  - name: definitionName
+    value: repository.parse
+  - name: definitionPrefix
+    value: repository
+  - name: definitionKey
+    value: bruno-manual-definition
+  - name: definitionVersion
+    value: "1"
+  - name: definitionVersionId
+    value: replace-with-a-definition-version-id

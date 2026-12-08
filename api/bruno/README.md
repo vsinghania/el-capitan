@@ -14,20 +14,26 @@ make migrate
 make serve
 ```
 
-Run the complete collection, or run the **Jobs** folder in order. There are 14
-requests with response assertions:
+Run the complete collection, or run the **Jobs** or **Task Definitions**
+folder in order. The collection has 20 requests with response assertions.
 
 | Folder | Requests |
 | --- | --- |
 | Service | Liveness, admission readiness, Prometheus metrics. |
 | Jobs | Submit, inspect, replay the same submission, reject conflicting content, inspect attempts. |
 | Validation | Missing key, invalid task input, unknown task type, unsupported media type, unknown job, duplicate JSON keys. |
+| Task Definitions | Register a definition, replay the key, reject a conflict, list definitions and versions, and retrieve the exact contract. |
 
 **Submit job** generates a new idempotency key and captures `jobId` as runtime
 variables. Replays and conflict checks use those values. Runtime values are not
 written into the checked-in environment. For individual requests outside a
 collection run, set `Local.jobId` and `Local.idempotencyKey` to an existing job/key
 when needed. The replay example expects a job created by Submit job.
+
+**Register definition** generates a logical task name and registration key.
+The chained checks reuse those values and the returned version ID. The entire
+**Task Definitions** folder runs while the service is connected to PostgreSQL
+and RabbitMQ is unavailable.
 
 Every request has a seven-second timeout. The normal run expects healthy
 PostgreSQL and RabbitMQ. During a known broker outage, readiness and new admission
@@ -44,10 +50,6 @@ bru run --env Local -r
 ```
 
 Override `baseUrl` in Local to target another trusted development instance. Each
-full run creates one durable job; it does not delete jobs or reset the database.
+full run creates one durable job and one dynamic task definition version.
 The collection uses Bruno's safe JavaScript APIs and requires no external script
 libraries or developer-mode sandbox permissions.
-
-The YAML collection was verified with Bruno CLI 4.4.0 in the safe sandbox against
-the local phase 2 API:
-13 requests and 13 tests passed, including the chained submission/inspection flow.

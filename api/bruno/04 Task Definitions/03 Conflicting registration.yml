@@ -1,0 +1,31 @@
+info:
+  name: Conflicting registration
+  type: http
+  seq: 3
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/task-definitions"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: Idempotency-Key
+      value: "{{definitionKey}}"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "{{definitionName}}",
+        "input_schema": {"type":"object","properties":{"artifact":{"type":"string"}}},
+        "output_schema": false,
+        "default_execution_policy": {"max_attempts":2}
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("A changed schema cannot reuse the registration key", function () {
+          expect(res.getStatus()).to.equal(409);
+          expect(res.getBody().error.code).to.equal("idempotency_conflict");
+        });

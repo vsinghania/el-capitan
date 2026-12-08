@@ -8,10 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"sync"
 	"testing"
@@ -22,7 +19,7 @@ import (
 )
 
 func TestWorkerRenewsAndRetryQueuesWhileBrokerDisconnected(t *testing.T) {
-	proxy := newBrokerPartition(t, os.Getenv("TEST_BROKER_URL"))
+	proxy := newTCPPartition(t, os.Getenv("TEST_BROKER_URL"), "5672")
 	options := execution.DefaultLifecycleOptions()
 	options.Lease = execution.LeasePolicy{Duration: 600 * time.Millisecond, Heartbeat: 150 * time.Millisecond}
 	options.RecoveryInterval = 25 * time.Millisecond
@@ -194,97 +191,4 @@ func startLifecycleWorker(t *testing.T, fixture lifecycleHTTPFixture, brokerURL,
 	}()
 	t.Cleanup(func() { cancel(); <-done })
 	return cancel, done
-}
-
-// brokerPartition closes only the AMQP connections owned by this test. Real
-// RabbitMQ stays live for unrelated users and for other integration scenarios.
-type brokerPartition struct {
-	url         string
-	target      string
-	listener    net.Listener
-	mu          sync.Mutex
-	online      bool
-	connections map[net.Conn]struct{}
-	bridges     sync.WaitGroup
-}
-
-func newBrokerPartition(t *testing.T, brokerURL string) *brokerPartition {
-	t.Helper()
-	parsed, err := url.Parse(brokerURL)
-	if err != nil || parsed.Host == "" {
-		t.Fatal("TEST_BROKER_URL must address the local AMQP broker")
-	}
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	target := parsed.Host
-	parsed.Host = listener.Addr().String()
-	proxy := &brokerPartition{
-		url: parsed.String(), target: target, listener: listener, online: true, connections: make(map[net.Conn]struct{}),
-	}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		proxy.serve(t.Context())
-	}()
-	t.Cleanup(func() {
-		_ = listener.Close()
-		proxy.setOnline(false)
-		<-done
-		proxy.bridges.Wait()
-	})
-	return proxy
-}
-
-func (proxy *brokerPartition) setOnline(online bool) {
-	proxy.mu.Lock()
-	defer proxy.mu.Unlock()
-	proxy.online = online
-	if !online {
-		for connection := range proxy.connections {
-			_ = connection.Close()
-		}
-	}
-}
-
-func (proxy *brokerPartition) serve(ctx context.Context) {
-	for {
-		inbound, err := proxy.listener.Accept()
-		if err != nil {
-			return
-		}
-		proxy.mu.Lock()
-		if proxy.online {
-			proxy.connections[inbound] = struct{}{}
-			proxy.bridges.Go(func() { proxy.bridge(ctx, inbound) })
-		} else {
-			_ = inbound.Close()
-		}
-		proxy.mu.Unlock()
-	}
-}
-
-func (proxy *brokerPartition) bridge(ctx context.Context, inbound net.Conn) {
-	defer func() {
-		_ = inbound.Close()
-		proxy.mu.Lock()
-		delete(proxy.connections, inbound)
-		proxy.mu.Unlock()
-	}()
-	dialer := net.Dialer{Timeout: time.Second}
-	outbound, err := dialer.DialContext(ctx, "tcp", proxy.target)
-	if err != nil {
-		return
-	}
-	defer outbound.Close()
-	done := make(chan struct{})
-	go func() {
-		_, _ = io.Copy(inbound, outbound)
-		_ = inbound.Close()
-		close(done)
-	}()
-	_, _ = io.Copy(outbound, inbound)
-	_ = outbound.Close()
-	<-done
 }

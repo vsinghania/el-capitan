@@ -16,3 +16,16 @@ func ValidDurableIdentifier(value string) bool {
 	}
 	return true
 }
+
+// ValidIdempotencyKey accepts 1 to 128 visible ASCII characters.
+func ValidIdempotencyKey(value string) bool {
+	if len(value) == 0 || len(value) > 128 {
+		return false
+	}
+	for _, character := range value {
+		if character < 0x21 || character > 0x7e {
+			return false
+		}
+	}
+	return true
+}

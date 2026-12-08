@@ -53,7 +53,7 @@ test-integration:
 		TEST_DATABASE_URL="$${TEST_DATABASE_URL:-$$DATABASE_URL}" \
 		TEST_BROKER_URL="$${TEST_BROKER_URL:-$$BROKER_URL}" \
 		go test -race -tags=integration -count=1 -timeout=60s \
-		./internal/job/internal/postgres ./internal/task/internal/postgres \
+		./internal/job/internal/postgres ./internal/task/internal/postgres ./internal/taskdefinition/internal/postgres \
 		./internal/platform/postgres ./internal/dispatch/internal/rabbitmq ./cmd/workflow-engine
 
 # Restart only a PostgreSQL container created by this test. The configured

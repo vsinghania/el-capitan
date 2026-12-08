@@ -18,7 +18,7 @@ func NewRepository(database *gorm.DB) dispatch.IPublicationRepository {
 
 func (repository *repository) ListRegisteredTaskTypes(ctx context.Context) ([]string, error) {
 	var taskTypes []string
-	err := repository.database.WithContext(ctx).Table("task_definitions").Order("type").Pluck("type", &taskTypes).Error
+	err := repository.database.WithContext(ctx).Table("legacy_task_definitions").Order("type").Pluck("type", &taskTypes).Error
 	return taskTypes, err
 }
 

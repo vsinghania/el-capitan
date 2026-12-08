@@ -1,0 +1,163 @@
+package taskdefinition
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/vsinghania/workflow-engine/internal/task"
+)
+
+type Options struct {
+	Defaults task.Policy
+	Limits   task.PolicyLimits
+}
+
+type Dependencies struct {
+	Repository     IDefinitionRepository
+	ValidateSchema SchemaValidator
+	NewID          func() string
+}
+
+type definitionService struct {
+	dependencies Dependencies
+	options      Options
+}
+
+func NewService(dependencies Dependencies, options Options) (IService, error) {
+	if dependencies.Repository == nil || dependencies.ValidateSchema == nil || dependencies.NewID == nil {
+		return nil, errors.New("task definition service requires a repository, schema validator and ID generator")
+	}
+	if err := validatePolicy(options.Defaults, options.Limits); err != nil {
+		return nil, fmt.Errorf("task definition policy defaults: %w", err)
+	}
+	return &definitionService{dependencies: dependencies, options: options}, nil
+}
+
+// Register resolves an existing key before compilation or applying current policy.
+func (service *definitionService) Register(ctx context.Context, request RegisterRequest) (Version, bool, error) {
+	version, err := registrationVersion(request)
+	if err != nil {
+		return Version{}, false, err
+	}
+	explicitPolicy, err := json.Marshal(request.Policy)
+	if err != nil {
+		return Version{}, false, fmt.Errorf("encode registration policy: %w", err)
+	}
+	fingerprint := hashContract(version, explicitPolicy)
+	existing, found, err := service.findReplay(ctx, request.Key, fingerprint)
+	if err != nil || found {
+		return existing, false, err
+	}
+
+	version, err = service.resolveContract(ctx, version, request.Policy)
+	if err != nil {
+		return Version{}, false, err
+	}
+	version.ID = service.dependencies.NewID()
+	registered, err := service.dependencies.Repository.Register(ctx, Registration{
+		DefinitionID: service.dependencies.NewID(),
+		Version:      version,
+		Key:          request.Key,
+		Fingerprint:  fingerprint,
+	})
+	if errors.Is(err, ErrRegistrationConflict) {
+		// The repository rolled back the losing transaction. The winning key
+		// is committed and visible to this new query.
+		existing, found, err := service.findReplay(ctx, request.Key, fingerprint)
+		if err == nil && !found {
+			err = errors.New("committed task definition registration could not be found")
+		}
+		return existing, false, err
+	}
+	if err != nil {
+		return Version{}, false, err
+	}
+	return registered, true, nil
+}
+
+func (service *definitionService) findReplay(ctx context.Context, key, fingerprint string) (Version, bool, error) {
+	existing, found, err := service.dependencies.Repository.FindRegistration(ctx, key)
+	if err != nil || !found {
+		return Version{}, false, err
+	}
+	if existing.Fingerprint != fingerprint {
+		return Version{}, true, ErrRegistrationConflict
+	}
+	return existing.Version, true, nil
+}
+
+func (service *definitionService) resolveContract(ctx context.Context, version Version, overrides PolicyOverrides) (Version, error) {
+	if err := service.dependencies.ValidateSchema(ctx, version.InputSchema); err != nil {
+		return Version{}, fmt.Errorf("input schema: %w", err)
+	}
+	if err := service.dependencies.ValidateSchema(ctx, version.OutputSchema); err != nil {
+		return Version{}, fmt.Errorf("output schema: %w", err)
+	}
+	version.Policy = resolvePolicy(service.options.Defaults, overrides)
+	if err := validatePolicy(version.Policy, service.options.Limits); err != nil {
+		return Version{}, err
+	}
+	resolvedPolicy, err := json.Marshal(version.Policy)
+	if err != nil {
+		return Version{}, fmt.Errorf("encode resolved policy: %w", err)
+	}
+	version.ContentHash = hashContract(version, resolvedPolicy)
+	return version, nil
+}
+
+func hashContract(version Version, encodedPolicy []byte) string {
+	hash := sha256.New()
+	// Names and canonical JSON contain no raw NUL, making the tuple unambiguous.
+	for _, part := range [][]byte{[]byte(version.Name), version.InputSchema, version.OutputSchema, encodedPolicy} {
+		_, _ = hash.Write(part)
+		_, _ = hash.Write([]byte{0})
+	}
+	return hex.EncodeToString(hash.Sum(nil))
+}
+
+func (service *definitionService) ListDefinitions(ctx context.Context, query DefinitionQuery) (DefinitionPage, error) {
+	limit, err := pageSize(query.Limit)
+	if err != nil || query.AfterName != "" && !validName(query.AfterName) {
+		return DefinitionPage{}, ErrInvalidRequest
+	}
+	query.Limit = limit + 1
+	items, err := service.dependencies.Repository.ListDefinitions(ctx, query)
+	if err != nil {
+		return DefinitionPage{}, err
+	}
+	page := DefinitionPage{Items: items}
+	if len(items) > limit {
+		page.Items = items[:limit]
+		page.NextAfterName = page.Items[limit-1].Name
+	}
+	return page, nil
+}
+
+func (service *definitionService) ListVersions(ctx context.Context, query VersionQuery) (VersionPage, error) {
+	limit, err := pageSize(query.Limit)
+	if err != nil || !validName(query.Name) || query.AfterVersion < 0 {
+		return VersionPage{}, ErrInvalidRequest
+	}
+	query.Limit = limit + 1
+	items, err := service.dependencies.Repository.ListVersions(ctx, query)
+	if err != nil {
+		return VersionPage{}, err
+	}
+	page := VersionPage{Items: items}
+	if len(items) > limit {
+		page.Items = items[:limit]
+		page.NextAfterVersion = page.Items[limit-1].Version
+	}
+	return page, nil
+}
+
+func (service *definitionService) GetVersion(ctx context.Context, name string, version int64) (Version, error) {
+	if !validName(name) || version < 1 {
+		return Version{}, ErrInvalidRequest
+	}
+	return service.dependencies.Repository.GetVersion(ctx, name, version)
+}

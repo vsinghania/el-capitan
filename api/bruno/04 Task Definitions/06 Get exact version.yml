@@ -1,0 +1,20 @@
+info:
+  name: Get exact version
+  type: http
+  seq: 6
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/task-definitions/{{definitionName}}/versions/{{definitionVersion}}"
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The exact version returns schemas and effective policy", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().id).to.equal(bru.getVar("definitionVersionId"));
+          expect(res.getBody().input_schema.properties.artifact.type).to.equal("string");
+          expect(res.getBody().output_schema.type).to.equal("object");
+          expect(res.getBody().default_execution_policy.attempt_timeout_ms).to.be.greaterThan(0);
+        });

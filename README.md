@@ -1,6 +1,6 @@
 # Workflow Engine
 
-A durable execution service in Go with a Go worker SDK, developed and published independently of its consumers. Start with durable background jobs, then grow into multi-task workflows.
+A durable execution service with a Go client and worker SDK, developed and published independently of its consumers. Start with durable background jobs, then grow into multi-task workflows.
 
 ## Start the current increment
 
@@ -21,12 +21,13 @@ stops the dependencies without deleting their data.
 
 `make migrate` explicitly applies embedded forward migrations. `make startup-check`
 checks schema compatibility, compiles the task catalog and atomically registers
-its immutable schema definitions using GORM. Repeat it safely; a changed schema
+its immutable schema definitions in the legacy catalog table. Repeat it safely; a changed schema
 requires a new versioned task type. It does not check RabbitMQ or execute jobs.
 
 `make serve` starts the admission API at `127.0.0.1:8080`. Known broker outages
 reject new submissions with `503`; inspection and matching duplicate requests
-remain available while PostgreSQL is healthy. Stop the API with Ctrl-C.
+remain available while PostgreSQL is healthy. The dynamic task definition
+registry also remains available. Stop the API with Ctrl-C.
 
 In a second terminal, start a worker. Repeat the command in a separate terminal
 with `WORKER_ID=sum-2` to run two independent workers.
@@ -60,12 +61,13 @@ describe submission, inspection and worker operations.
 
 For an API client, open the [Bruno collection](api/bruno/README.md), select **Local**
 and run it in order. It includes job and attempt inspection, submission
-replay/conflict checks and validation examples.
+replay/conflict checks, task definition registration and validation examples.
 
 `GET /healthz` reports process liveness. `GET /readyz` checks PostgreSQL and the
 RabbitMQ publisher, including topology and broker flow status.
 `GET /metrics` exposes process-local Prometheus HTTP, submission, heartbeat,
-retry, expiry, reconciliation, scan lag and pending publication metrics.
+retry, expiry, reconciliation, scan lag, pending publication and registry
+registration metrics.
 
 To use an existing database and broker, supply `DATABASE_URL` and `BROKER_URL`:
 
@@ -88,11 +90,25 @@ The heartbeat interval can be at most one third of the lease. Workers learn
 the cadence on claim. Set `WorkerOptions.ShutdownDrain` for a drain other than
 five seconds.
 
-Stop the Phase 3 engine and workers before running `make migrate` for migration
-4. Back up the database before the upgrade and restart with the Phase 4 engine
-and SDK. Short leases require an SDK that renews. Migration 4 preserves
-existing attempts and dispatches and refuses schema downgrade. See
+If upgrading from D0.1 Phase 3, stop that engine and its workers before
+running `make migrate`. Back up the database before the upgrade and restart with
+the current engine and SDK. Short leases require an SDK that renews. Migration 4
+preserves existing attempts and dispatches. See
 [ADR 0015](docs/decisions/0015-durable-execution-lifecycle.md).
+
+## Register dynamic task definitions
+
+D0.2 Phase 1 exposes a PostgreSQL-backed registry through
+`POST /v1/task-definitions`. List logical names, discover available versions and
+retrieve the exact version to obtain its input/output schemas and resolved
+execution policy. The [API and Go client guide](api/task-definitions-v1.md)
+includes examples.
+
+Stop the old engine before applying migration 5 with `make migrate`, then
+restart with the current engine. Migration 5 preserves the legacy catalog, job,
+task, attempt and outbox data. No volume or queue reset is needed. The
+new registry starts empty. The job API and worker protocol continue using the
+startup catalog until standalone task execution in Phase 2.
 
 ## Verification
 
@@ -117,8 +133,9 @@ restart. It uses the configured integration broker and its own generated queue.
 
 ## Current status
 
-Phase 4 adds renewable ownership, durable retries, expired-attempt recovery,
-stranded-dispatch reconciliation and bounded worker drain. The
+D0.2 Phase 1 adds the dynamic task definition registry alongside durable job
+execution, including renewable ownership, retries, recovery, reconciliation
+and bounded worker drain. The
 [implementation phases](docs/implementation.md) track verification evidence.
 
 ## Product scope
@@ -144,6 +161,8 @@ deployment security, per-job overrides and DAGs are outside D0.1.
 - [Plan](docs/plan.md): scope, roadmap and D0.1 acceptance criteria.
 - [Implementation phases](docs/implementation.md): phase boundaries and evidence.
 - [Architecture](docs/architecture.md): dependency direction and responsibilities.
+- [Task definitions API and Go SDK](api/task-definitions-v1.md) covers registry usage.
+- [ADR 0016](docs/decisions/0016-dynamic-task-definitions.md) records registry versioning and the workflow node decision.
 - [Agent guidelines](AGENTS.md): engineering and readability standards.
 - [ADR 0001](docs/decisions/0001-module-and-toolchain.md): module identity and Go baseline.
 - [ADR 0002](docs/decisions/0002-service-and-consumer-boundary.md): product boundary.
@@ -153,5 +172,5 @@ deployment security, per-job overrides and DAGs are outside D0.1.
 - [ADR 0015](docs/decisions/0015-durable-execution-lifecycle.md) records Phase 4 leases, retries, recovery and reconciliation.
 
 The module is `github.com/vsinghania/workflow-engine`; the root package is named
-`workflow` and exports the Go worker SDK. Dependencies are pinned in
+`workflow` and exports the Go client and worker SDK. Dependencies are pinned in
 `go.mod` and `go.sum`; no sibling repositories or local path replacements are used.

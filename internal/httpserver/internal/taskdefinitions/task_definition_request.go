@@ -1,0 +1,162 @@
+package taskdefinitions
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"math"
+	"mime"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"time"
+
+	"github.com/vsinghania/workflow-engine/internal/platform/jsondocument"
+	"github.com/vsinghania/workflow-engine/internal/task"
+	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
+)
+
+const maxBodyBytes = 256 * 1024
+
+var (
+	errBodyTooLarge = errors.New("task definition request exceeded size limit")
+	errMediaType    = errors.New("unsupported task definition request media type")
+)
+
+type registrationBody struct {
+	Name         string          `json:"name"`
+	InputSchema  json.RawMessage `json:"input_schema"`
+	OutputSchema json.RawMessage `json:"output_schema"`
+	Policy       json.RawMessage `json:"default_execution_policy"`
+}
+
+type policyRequest struct {
+	MaxAttempts      *int   `json:"max_attempts"`
+	AttemptTimeoutMS *int64 `json:"attempt_timeout_ms"`
+	RetryBaseMS      *int64 `json:"retry_base_ms"`
+	RetryCapMS       *int64 `json:"retry_cap_ms"`
+}
+
+func (policy policyRequest) overrides() (taskdefinition.PolicyOverrides, error) {
+	overrides := taskdefinition.PolicyOverrides{MaxAttempts: policy.MaxAttempts}
+	for _, field := range []struct {
+		source *int64
+		target **time.Duration
+	}{
+		{policy.AttemptTimeoutMS, &overrides.AttemptTimeout},
+		{policy.RetryBaseMS, &overrides.RetryBase},
+		{policy.RetryCapMS, &overrides.RetryCap},
+	} {
+		if field.source == nil {
+			continue
+		}
+		if *field.source < 0 || *field.source > math.MaxInt64/int64(time.Millisecond) {
+			return taskdefinition.PolicyOverrides{}, task.ErrInvalidPolicy
+		}
+		duration := time.Duration(*field.source) * time.Millisecond
+		*field.target = &duration
+	}
+	return overrides, nil
+}
+
+func decodeRegistration(writer http.ResponseWriter, request *http.Request) (taskdefinition.RegisterRequest, error) {
+	mediaType, _, err := mime.ParseMediaType(request.Header.Get("Content-Type"))
+	if err != nil || mediaType != "application/json" {
+		return taskdefinition.RegisterRequest{}, errMediaType
+	}
+	keys := request.Header.Values("Idempotency-Key")
+	if len(keys) != 1 {
+		return taskdefinition.RegisterRequest{}, taskdefinition.ErrInvalidRequest
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(writer, request.Body, maxBodyBytes))
+	if err != nil {
+		var limit *http.MaxBytesError
+		if errors.As(err, &limit) {
+			return taskdefinition.RegisterRequest{}, errBodyTooLarge
+		}
+		return taskdefinition.RegisterRequest{}, taskdefinition.ErrInvalidRequest
+	}
+	document, err := jsondocument.Decode(raw)
+	fields, object := document.(map[string]any)
+	if err != nil || !object || !onlyFields(fields, "name", "input_schema", "output_schema", "default_execution_policy") {
+		return taskdefinition.RegisterRequest{}, taskdefinition.ErrInvalidRequest
+	}
+	var body registrationBody
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return taskdefinition.RegisterRequest{}, taskdefinition.ErrInvalidRequest
+	}
+	policy, err := decodePolicy(fields, body.Policy)
+	if err != nil {
+		return taskdefinition.RegisterRequest{}, err
+	}
+	return taskdefinition.RegisterRequest{
+		Key:          keys[0],
+		Name:         body.Name,
+		InputSchema:  body.InputSchema,
+		OutputSchema: body.OutputSchema,
+		Policy:       policy,
+	}, nil
+}
+
+func decodePolicy(document map[string]any, raw json.RawMessage) (taskdefinition.PolicyOverrides, error) {
+	if len(raw) == 0 {
+		return taskdefinition.PolicyOverrides{}, nil
+	}
+	fields, object := document["default_execution_policy"].(map[string]any)
+	if !object || !onlyFields(fields, "max_attempts", "attempt_timeout_ms", "retry_base_ms", "retry_cap_ms") {
+		return taskdefinition.PolicyOverrides{}, task.ErrInvalidPolicy
+	}
+	var policy policyRequest
+	if err := json.Unmarshal(raw, &policy); err != nil {
+		return taskdefinition.PolicyOverrides{}, task.ErrInvalidPolicy
+	}
+	return policy.overrides()
+}
+
+func onlyFields(fields map[string]any, allowed ...string) bool {
+	for key, value := range fields {
+		if value == nil || !slices.Contains(allowed, key) {
+			return false
+		}
+	}
+	return true
+}
+
+func readPageQuery(request *http.Request, cursorField string) (url.Values, int, error) {
+	query, err := url.ParseQuery(request.URL.RawQuery)
+	if err != nil {
+		return nil, 0, taskdefinition.ErrInvalidRequest
+	}
+	for field, values := range query {
+		if (field != "limit" && field != cursorField) || len(values) != 1 || values[0] == "" {
+			return nil, 0, taskdefinition.ErrInvalidRequest
+		}
+	}
+	if !query.Has("limit") {
+		return query, 0, nil
+	}
+	limit, err := parsePositiveInteger(query.Get("limit"), strconv.IntSize)
+	return query, int(limit), err
+}
+
+func parsePositiveInteger(value string, bits int) (int64, error) {
+	// Signed paths and cursors are invalid even when their numeric value is positive.
+	parsed, err := strconv.ParseUint(value, 10, bits-1)
+	if err != nil || parsed == 0 {
+		return 0, taskdefinition.ErrInvalidRequest
+	}
+	return int64(parsed), nil
+}
+
+func pathValue(request *http.Request, parameter string) (string, error) {
+	value := request.PathValue(parameter)
+	if request.URL.RawPath == "" {
+		return value, nil
+	}
+	decoded, err := url.PathUnescape(value)
+	if err != nil {
+		return "", taskdefinition.ErrInvalidRequest
+	}
+	return decoded, nil
+}

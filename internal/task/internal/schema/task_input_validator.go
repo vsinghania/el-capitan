@@ -8,6 +8,7 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/vsinghania/workflow-engine/internal/job"
 	"github.com/vsinghania/workflow-engine/internal/platform/jsondocument"
+	platformschema "github.com/vsinghania/workflow-engine/internal/platform/jsonschema"
 	"github.com/vsinghania/workflow-engine/internal/task"
 )
 
@@ -55,12 +56,5 @@ func compileSchema(schemaJSON []byte) (*jsonschema.Schema, error) {
 	if err != nil {
 		return nil, err
 	}
-	compiler := jsonschema.NewCompiler()
-	compiler.DefaultDraft(jsonschema.Draft2020)
-	compiler.UseLoader(externalResourcesDisabled{})
-	const schemaResource = "urn:workflow:input-schema"
-	if err := compiler.AddResource(schemaResource, schemaDocument); err != nil {
-		return nil, err
-	}
-	return compiler.Compile(schemaResource)
+	return platformschema.Compile(schemaDocument, "urn:workflow:input-schema")
 }

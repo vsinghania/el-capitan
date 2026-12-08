@@ -1,0 +1,31 @@
+info:
+  name: Replay registration
+  type: http
+  seq: 2
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/task-definitions"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: Idempotency-Key
+      value: "{{definitionKey}}"
+  body:
+    type: json
+    data: |-
+      {
+        "output_schema": {"type":"object"},
+        "name": "{{definitionName}}",
+        "default_execution_policy": {"max_attempts":2},
+        "input_schema": {"properties":{"artifact":{"type":"string"}},"type":"object"}
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Reordered JSON replay returned the original version", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().id).to.equal(bru.getVar("definitionVersionId"));
+        });

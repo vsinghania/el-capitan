@@ -1,0 +1,19 @@
+info:
+  name: List definitions
+  type: http
+  seq: 4
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/task-definitions?limit=1&after_name={{definitionPrefix}}"
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Discovery returns the definition and its latest version", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().items).to.have.lengthOf(1);
+          expect(res.getBody().items[0].name).to.equal(bru.getVar("definitionName"));
+          expect(res.getBody().items[0].latest_version).to.equal(1);
+        });

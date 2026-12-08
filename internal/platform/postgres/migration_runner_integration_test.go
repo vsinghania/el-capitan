@@ -245,6 +245,7 @@ func TestLifecycleMigrationPreservesPhaseThreeWork(t *testing.T) {
 	err = orm.Raw(`
 		SELECT count(*) FROM jobs j JOIN tasks t ON t.job_id = j.id
 		JOIN outbox o ON o.task_id = t.id AND o.id = t.current_dispatch_id
+		JOIN legacy_task_definitions d ON d.type = t.type AND d.type = o.task_type
 		LEFT JOIN attempts a ON a.task_id = t.id
 		WHERE t.status = j.status AND j.submission_key = 'key-' || j.status
 		  AND t.input = '{"value":1}'::jsonb AND t.max_attempts = 3 AND t.next_eligible_at IS NULL
@@ -259,6 +260,10 @@ func TestLifecycleMigrationPreservesPhaseThreeWork(t *testing.T) {
 	`).Row().Scan(&preserved)
 	if err != nil || preserved != 4 {
 		t.Fatalf("migration preserved %d Phase 3 rows, want 4: %v", preserved, err)
+	}
+	var dynamicDefinitions int
+	if err := orm.Raw("SELECT count(*) FROM task_definitions").Row().Scan(&dynamicDefinitions); err != nil || dynamicDefinitions != 0 {
+		t.Fatalf("legacy migration seeded the dynamic registry: %d, %v", dynamicDefinitions, err)
 	}
 	if err := orm.Exec("UPDATE tasks SET current_dispatch_id = 'dispatch-running' WHERE id = 'task-queued'").Error; err == nil {
 		t.Fatal("migration allowed a dispatch belonging to a different task")

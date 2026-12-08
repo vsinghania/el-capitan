@@ -21,6 +21,7 @@ import (
 	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
 	taskDefinitionServiceFactory "github.com/vsinghania/workflow-engine/internal/taskdefinition/factory"
 	"github.com/vsinghania/workflow-engine/internal/taskdefinition/internal/postgres"
+	"github.com/vsinghania/workflow-engine/internal/tenant"
 )
 
 func TestRegistryVersionsPersistAndReplayAcrossServiceRestart(t *testing.T) {
@@ -60,7 +61,7 @@ func TestRegistryVersionsPersistAndReplayAcrossServiceRestart(t *testing.T) {
 	limits.MaxRetryCap = 25 * time.Second
 	service = openRegistry(t, reopened, defaults, limits)
 
-	replayed, created, err := service.Register(t.Context(), firstRequest)
+	replayed, created, err := service.Register(t.Context(), tenant.TenantContext{TenantID: tenant.MigrationID}, firstRequest)
 	if err != nil || created || !reflect.DeepEqual(replayed, first) {
 		t.Fatalf("original did not replay after changed defaults and limits: %+v, %t, %v", replayed, created, err)
 	}
@@ -68,7 +69,7 @@ func TestRegistryVersionsPersistAndReplayAcrossServiceRestart(t *testing.T) {
 	if third.Policy != defaults || third.ContentHash == first.ContentHash {
 		t.Fatalf("new registration did not use current defaults: %+v", third)
 	}
-	persisted, err := service.GetVersion(t.Context(), first.Name, 1)
+	persisted, err := service.GetVersion(t.Context(), tenant.TenantContext{TenantID: tenant.MigrationID}, taskdefinition.VersionReference{Name: first.Name, Version: 1})
 	if err != nil || !reflect.DeepEqual(persisted, first) {
 		t.Fatalf("exact contract changed on reload: %+v, %v", persisted, err)
 	}
@@ -109,7 +110,7 @@ func TestConcurrentFirstRegistrationsAllocateContiguousVersions(t *testing.T) {
 	results := make(chan outcome, count)
 	for index := range count {
 		go func() {
-			version, created, err := services[index%len(services)].Register(t.Context(), registration("repository.parse", fmt.Sprintf("key-%d", index)))
+			version, created, err := services[index%len(services)].Register(t.Context(), tenant.TenantContext{TenantID: tenant.MigrationID}, registration("repository.parse", fmt.Sprintf("key-%d", index)))
 			results <- outcome{version: version, created: created, err: err}
 		}()
 	}
@@ -136,7 +137,7 @@ func TestConcurrentFirstRegistrationsAllocateContiguousVersions(t *testing.T) {
 			t.Fatalf("versions are not contiguous: %v", versions)
 		}
 	}
-	page, err := services[0].ListDefinitions(t.Context(), taskdefinition.DefinitionQuery{})
+	page, err := services[0].ListDefinitions(t.Context(), tenant.TenantContext{TenantID: tenant.MigrationID}, taskdefinition.DefinitionQuery{})
 	if err != nil || len(page.Items) != 1 || page.Items[0].LatestVersion != count {
 		t.Fatalf("unexpected logical registry state: %+v, %v", page, err)
 	}
@@ -173,7 +174,7 @@ func TestConcurrentRegistrationKeyRaceRollsBackLoser(t *testing.T) {
 			for index, request := range []taskdefinition.RegisterRequest{test.first, test.second} {
 				service := openRegistryAtBarrier(t, []*platformpostgres.Database{database, otherDatabase}[index], barrier)
 				go func() {
-					version, created, err := service.Register(t.Context(), request)
+					version, created, err := service.Register(t.Context(), tenant.TenantContext{TenantID: tenant.MigrationID}, request)
 					results <- outcome{version: version, created: created, err: err}
 				}()
 			}
@@ -192,7 +193,7 @@ func TestConcurrentRegistrationKeyRaceRollsBackLoser(t *testing.T) {
 				t.Fatalf("mismatching loser must conflict: %v", loser.err)
 			}
 			service := openRegistry(t, database, task.DefaultPolicy(), task.DefaultPolicyLimits())
-			page, err := service.ListDefinitions(t.Context(), taskdefinition.DefinitionQuery{})
+			page, err := service.ListDefinitions(t.Context(), tenant.TenantContext{TenantID: tenant.MigrationID}, taskdefinition.DefinitionQuery{})
 			if err != nil || len(page.Items) != 1 || page.Items[0].LatestVersion != 1 {
 				t.Fatalf("loser left allocated state: %+v, %v", page, err)
 			}
@@ -213,11 +214,11 @@ func TestFailedVersionInsertRollsBackIdentityAndCounter(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"repository.clone", "repository.parse"} {
-		if _, created, err := service.Register(t.Context(), registration(name, "failing")); err == nil || created {
+		if _, created, err := service.Register(t.Context(), tenant.TenantContext{TenantID: tenant.MigrationID}, registration(name, "failing")); err == nil || created {
 			t.Fatalf("test constraint did not fail registration for %s: %v", name, err)
 		}
 	}
-	page, err := service.ListDefinitions(t.Context(), taskdefinition.DefinitionQuery{})
+	page, err := service.ListDefinitions(t.Context(), tenant.TenantContext{TenantID: tenant.MigrationID}, taskdefinition.DefinitionQuery{})
 	if err != nil || len(page.Items) != 1 || page.Items[0].LatestVersion != 1 {
 		t.Fatalf("failed transactions left state: %+v, %v", page, err)
 	}
@@ -238,18 +239,18 @@ func TestRegistrationUsesIndependentLogicalRowLocks(t *testing.T) {
 	}
 	defer lock.Rollback()
 	var id string
-	if err := lock.Raw("SELECT id FROM task_definitions WHERE name = 'repository.parse' FOR UPDATE").Row().Scan(&id); err != nil {
+	if err := lock.Raw("SELECT id FROM task_definitions WHERE tenant_id = 'phase1a' AND name = 'repository.parse' FOR UPDATE").Row().Scan(&id); err != nil {
 		t.Fatal(err)
 	}
 	blockedCtx, stop := context.WithTimeout(ctx, 300*time.Millisecond)
 	defer stop()
 	blocked := make(chan error, 1)
 	go func() {
-		_, _, err := service.Register(blockedCtx, registration("repository.parse", "blocked"))
+		_, _, err := service.Register(blockedCtx, tenant.TenantContext{TenantID: tenant.MigrationID}, registration("repository.parse", "blocked"))
 		blocked <- err
 	}()
 
-	independent, created, err := service.Register(ctx, registration("repository.clone", "independent"))
+	independent, created, err := service.Register(ctx, tenant.TenantContext{TenantID: tenant.MigrationID}, registration("repository.clone", "independent"))
 	if err != nil || !created || independent.Version != 1 {
 		t.Fatalf("registration for another name waited on the locked row: %+v, %t, %v", independent, created, err)
 	}
@@ -270,15 +271,15 @@ func TestRegistryPagesAreBoundedAndSorted(t *testing.T) {
 		registerVersion(t, service, registration(name, name), 1)
 	}
 	registerVersion(t, service, registration("Repository.26", "uppercase"), 1)
-	first, err := service.ListDefinitions(t.Context(), taskdefinition.DefinitionQuery{})
+	first, err := service.ListDefinitions(t.Context(), tenant.TenantContext{TenantID: tenant.MigrationID}, taskdefinition.DefinitionQuery{})
 	if err != nil || len(first.Items) != 25 || first.Items[0].Name != "Repository.26" || first.NextAfterName != "repository.24" {
 		t.Fatalf("unexpected default page: %+v, %v", first, err)
 	}
-	next, err := service.ListDefinitions(t.Context(), taskdefinition.DefinitionQuery{Limit: 100, AfterName: first.NextAfterName})
+	next, err := service.ListDefinitions(t.Context(), tenant.TenantContext{TenantID: tenant.MigrationID}, taskdefinition.DefinitionQuery{Limit: 100, AfterName: first.NextAfterName})
 	if err != nil || len(next.Items) != 2 || next.Items[0].Name != "repository.25" || next.Items[1].Name != "repository.26" || next.NextAfterName != "" {
 		t.Fatalf("unexpected continuation: %+v, %v", next, err)
 	}
-	if _, err := service.ListDefinitions(t.Context(), taskdefinition.DefinitionQuery{Limit: 101}); !errors.Is(err, taskdefinition.ErrInvalidRequest) {
+	if _, err := service.ListDefinitions(t.Context(), tenant.TenantContext{TenantID: tenant.MigrationID}, taskdefinition.DefinitionQuery{Limit: 101}); !errors.Is(err, taskdefinition.ErrInvalidRequest) {
 		t.Fatalf("unbounded request was not rejected: %v", err)
 	}
 }
@@ -294,7 +295,7 @@ func openRegistry(t *testing.T, database *platformpostgres.Database, defaults ta
 
 func registerVersion(t *testing.T, service taskdefinition.IService, request taskdefinition.RegisterRequest, expected int64) taskdefinition.Version {
 	t.Helper()
-	version, created, err := service.Register(t.Context(), request)
+	version, created, err := service.Register(t.Context(), tenant.TenantContext{TenantID: tenant.MigrationID}, request)
 	if err != nil || !created || version.Version != expected {
 		t.Fatalf("register %s: version=%+v, created=%v, expected=%d, err=%v", request.Name, version, created, expected, err)
 	}
@@ -336,11 +337,11 @@ type waitingRepository struct {
 	barrier *writeBarrier
 }
 
-func (repository waitingRepository) Register(ctx context.Context, registration taskdefinition.Registration) (taskdefinition.Version, error) {
+func (repository waitingRepository) Register(ctx context.Context, owner tenant.TenantContext, registration taskdefinition.Registration) (taskdefinition.Version, error) {
 	if err := repository.barrier.wait(ctx); err != nil {
 		return taskdefinition.Version{}, err
 	}
-	return repository.IDefinitionRepository.Register(ctx, registration)
+	return repository.IDefinitionRepository.Register(ctx, owner, registration)
 }
 
 func openRegistryAtBarrier(t *testing.T, database *platformpostgres.Database, barrier *writeBarrier) taskdefinition.IService {

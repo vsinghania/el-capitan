@@ -306,3 +306,77 @@ Future workflow nodes can pin task or child workflow definition versions.
 Runtime orchestration state belongs to the workflow node independently of its
 executable task or child workflow run. Workflow persistence and execution are
 later phases.
+
+## D0.2 Phase 1B — Multi-tenancy foundation
+
+Phase 1B starts from merged PR #3 and keeps Phase 1A’s schema validation,
+content hashes, registration fingerprints, transactional allocation and cursor
+semantics. Migration 6 introduces `tenants`, `api_keys` and
+`operator_api_keys`. It backfills existing registry ownership to `phase1a`
+and adds per-tenant uniqueness and a composite ownership foreign key. The
+`system` tenant owns global definitions and cannot have tenant credentials.
+The engine still ships its explicit, forward-only migration command.
+
+The `tenant` and `authentication` services are shared by the operator CLI and
+HTTP adapters. Credential plaintext appears in the creation response. Storage
+holds only the secret hash and key metadata. PostgreSQL checks expiration and
+revocation on every lookup. A scoped registry request carries an authenticated
+`TenantContext` to the service and then an explicit resource owner to the
+repository. Operator identity stays separate. The SDK accepts credentials and
+an explicit scope for reads. The `stdlib` package supplies the pinned
+`data.sha256` v1 manifest and a reusable handler.
+
+Default startup requires PostgreSQL and exposes the registry and administration.
+`ENABLE_LEGACY_EXECUTION=true` enables loopback-only development routes and
+legacy background processing. Phase 2 removes that switch, the startup
+catalogue and the legacy execution tables, then consolidates the migration
+baseline.
+
+[Administration and upgrade guide](../api/administration-v1.md) ·
+[Registry and Go SDK](../api/task-definitions-v1.md)
+
+### Phase 1B acceptance
+
+| Criteria | Result | Evidence |
+| --- | --- | --- |
+| P1B.1 | Passed | Applied migration 6 over a seeded version 5 schema. Verified retained definition/version IDs, numeric schema tokens, timestamps, policies, hashes and fingerprints, legacy rows and a replay under the migration tenant. |
+| P1B.2–P1B.4 | Passed | CLI and HTTP provisioned and looked up tenants and managed tenant keys. CLI bootstrap, listing and revocation worked for operator keys. The HTTP operator-key path returned 404. |
+| P1B.5–P1B.7 | Passed | Cross-class requests returned 401. Both tables stored the expected SHA-256 hash of a 256-bit secret. Metadata omitted secrets. Expired keys failed, and repeat revocation took effect on a second engine instance. Both authentication paths failed closed when PostgreSQL disconnected. |
+| P1B.8–P1B.12 | Passed | Scoped service and repository contracts passed architecture checks. Two tenants registered the same name and key concurrently and received independent version 1 records. Their replays and private reads stayed isolated. PostgreSQL rejected a cross-tenant foreign key. Caller-supplied ownership did not override authentication. |
+| P1B.13–P1B.15 | Passed | Operator HTTP and CLI registered global versions. Both tenants discovered them with explicit scope and paginated results. A same-name private version remained the default, and ordinary credentials could not write to the global registry. |
+| P1B.16–P1B.17 | Passed | The built-in installer replayed the expected version and rejected an incompatible occupant. Handler output matched the schema and known digests. The Go client authenticated, selected scope, preserved HTTP errors and refused redirects. |
+| P1B.18–P1B.20 | Passed | The default binary started with a missing legacy catalogue and invalid RabbitMQ settings. Legacy routes were absent and registry and administration still worked. Explicit development-mode worker tests and existing migrations, execution, and architecture regressions passed. |
+| P1B.21 | Passed | Updated OpenAPI, Bruno, operator and SDK guides, roadmap, configuration and the four tenancy ADRs. |
+
+### Phase 1B checks run
+
+- `go fmt ./...`, `make check`, `go vet -tags=integration ./...` and
+  `go test -race ./...` passed.
+- `make test-integration` passed against local PostgreSQL 18.7 and RabbitMQ
+  4.4.1. `make test-phase4-restart` passed with a disposable PostgreSQL
+  container and retained retry state.
+- The compiled engine and CLI ran against an isolated database with an
+  unusable broker URL and no legacy catalogue. The Go guide example passed.
+  All six registry and eight administrative Bruno requests passed.
+- The OpenAPI JSON and all local references validated. Bruno YAML parsing
+  and `git diff --check` passed. GitHub Actions for Phase 1B is unverified.
+
+### Operational scope and Phase 2 review
+
+The system uses shared-schema application isolation supported by PostgreSQL
+ownership constraints. RLS, per-tenant resource governance and worker or
+RabbitMQ tenancy are future work. Tenant management is flat and operator keys
+share administrative access. Direct deployment uses TLS, or HTTPS terminates at
+a trusted proxy in front of a loopback-bound engine. A once-issued credential
+whose response was lost can be revoked and replaced through metadata tooling.
+
+Design choices within the specification include reserving `phase1a` as the
+migration tenant, using an exclusive ID cursor for administrative listings,
+and requiring an explicit manifest installation command. The Go definition
+client now takes `ClientOptions` with endpoint and API key.
+
+Before Phase 2, review the database model for the allowed exception between a
+task’s execution owner and a system-owned global definition. Carry that
+ownership through attempts, dispatch, worker fencing and retry processing.
+Keep the legacy execution tests until the tenant-owned path exercises the same
+durability guarantees.

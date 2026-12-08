@@ -1,0 +1,33 @@
+info:
+  name: Issue tenant key
+  type: http
+  seq: 3
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/admin/tenants/{{adminTenantId}}/api-keys"
+  headers:
+    - name: Authorization
+      value: "Bearer {{operatorApiKey}}"
+    - name: Content-Type
+      value: application/json
+  body:
+    type: json
+    data: |-
+      {"name":"bruno-temporary-key"}
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 201) {
+          bru.setVar("adminKeyId", res.getBody().id);
+          bru.setVar("issuedTenantKey", res.getBody().api_key);
+        }
+    - type: tests
+      code: |-
+        test("The issue response contains the one-time tenant token", function () {
+          expect(res.getStatus()).to.equal(201);
+          expect(res.getBody().api_key).to.match(/^wfe_tnt_/);
+          expect(res.getBody()).to.not.have.property("secret_hash");
+        });

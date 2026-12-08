@@ -14,6 +14,9 @@ import (
 
 type Server struct {
 	Address         string
+	LegacyExecution bool
+	TLSCertFile     string
+	TLSKeyFile      string
 	BrokerURL       string
 	RequestTimeout  time.Duration
 	ShutdownTimeout time.Duration
@@ -21,10 +24,12 @@ type Server struct {
 }
 
 // LoadServer is separate so migrate/check do not require broker credentials.
-func LoadServer() (Server, error) {
+func LoadServer(legacyExecution bool) (Server, error) {
 	configuration := Server{
 		Address:         "127.0.0.1:8080",
-		BrokerURL:       os.Getenv("BROKER_URL"),
+		LegacyExecution: legacyExecution,
+		TLSCertFile:     os.Getenv("HTTP_TLS_CERT_FILE"),
+		TLSKeyFile:      os.Getenv("HTTP_TLS_KEY_FILE"),
 		RequestTimeout:  5 * time.Second,
 		ShutdownTimeout: 30 * time.Second,
 	}
@@ -34,15 +39,40 @@ func LoadServer() (Server, error) {
 	if err := validateHTTPAddress(configuration.Address); err != nil {
 		return Server{}, err
 	}
-	if err := validateBrokerURL(configuration.BrokerURL); err != nil {
+	if err := configuration.validateTransport(); err != nil {
 		return Server{}, err
 	}
 	if err := configuration.loadTimeoutOverrides(); err != nil {
 		return Server{}, err
 	}
+	if !legacyExecution {
+		return configuration, nil
+	}
+	configuration.BrokerURL = os.Getenv("BROKER_URL")
+	if err := validateBrokerURL(configuration.BrokerURL); err != nil {
+		return Server{}, err
+	}
 	var err error
 	configuration.Lifecycle, err = loadLifecycleOptions()
 	return configuration, err
+}
+
+func (configuration Server) validateTransport() error {
+	host, _, _ := net.SplitHostPort(configuration.Address)
+	loopback := net.ParseIP(host).IsLoopback()
+	if host == "localhost" {
+		loopback = true
+	}
+	if configuration.LegacyExecution && !loopback {
+		return errors.New("legacy execution requires a loopback HTTP_ADDRESS")
+	}
+	if (configuration.TLSCertFile == "") != (configuration.TLSKeyFile == "") {
+		return errors.New("HTTP_TLS_CERT_FILE and HTTP_TLS_KEY_FILE must be configured together")
+	}
+	if !loopback && configuration.TLSCertFile == "" {
+		return errors.New("a non-loopback HTTP_ADDRESS requires TLS")
+	}
+	return nil
 }
 
 func validateHTTPAddress(address string) error {

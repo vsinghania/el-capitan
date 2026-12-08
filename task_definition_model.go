@@ -21,10 +21,18 @@ type RegisterTaskDefinitionRequest struct {
 	DefaultExecutionPolicy *TaskDefinitionPolicyOverrides `json:"default_execution_policy,omitempty"`
 }
 
+type DefinitionScope string
+
+const (
+	TenantScope DefinitionScope = "tenant"
+	GlobalScope DefinitionScope = "global"
+)
+
 type TaskDefinition struct {
-	ID            string `json:"id"`
-	Name          string `json:"name"`
-	LatestVersion int64  `json:"latest_version"`
+	Scope         DefinitionScope `json:"scope"`
+	ID            string          `json:"id"`
+	Name          string          `json:"name"`
+	LatestVersion int64           `json:"latest_version"`
 }
 
 type TaskDefinitionPolicy struct {
@@ -35,6 +43,7 @@ type TaskDefinitionPolicy struct {
 }
 
 type TaskDefinitionVersionSummary struct {
+	Scope                  DefinitionScope      `json:"scope"`
 	ID                     string               `json:"id"`
 	TaskDefinitionID       string               `json:"task_definition_id"`
 	Name                   string               `json:"name"`
@@ -51,13 +60,19 @@ type TaskDefinitionVersion struct {
 }
 
 type ListTaskDefinitionsOptions struct {
+	Scope     DefinitionScope
 	Limit     int
 	AfterName string
 }
 
 type ListTaskDefinitionVersionsOptions struct {
+	Scope        DefinitionScope
 	Limit        int
 	AfterVersion int64
+}
+
+type GetTaskDefinitionVersionOptions struct {
+	Scope DefinitionScope
 }
 
 type TaskDefinitionPage struct {

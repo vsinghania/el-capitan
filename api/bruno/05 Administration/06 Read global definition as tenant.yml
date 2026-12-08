@@ -1,0 +1,20 @@
+info:
+  name: Read global definition as tenant
+  type: http
+  seq: 6
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/task-definitions/{{adminTenantName}}.echo/versions/1?scope=global"
+  headers:
+    - name: Authorization
+      value: "Bearer {{issuedTenantKey}}"
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("An authenticated tenant can read the global contract", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().scope).to.equal("global");
+        });

@@ -1,0 +1,211 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"io"
+	"log/slog"
+	"os"
+	"time"
+
+	"github.com/vsinghania/workflow-engine/internal/authentication"
+	authenticationServiceFactory "github.com/vsinghania/workflow-engine/internal/authentication/factory"
+	"github.com/vsinghania/workflow-engine/internal/config"
+	"github.com/vsinghania/workflow-engine/internal/platform/postgres"
+	"github.com/vsinghania/workflow-engine/internal/task"
+	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
+	taskDefinitionServiceFactory "github.com/vsinghania/workflow-engine/internal/taskdefinition/factory"
+	"github.com/vsinghania/workflow-engine/internal/tenant"
+	tenantServiceFactory "github.com/vsinghania/workflow-engine/internal/tenant/factory"
+)
+
+type adminCommand struct {
+	resource       string
+	action         string
+	id             string
+	name           string
+	keyID          string
+	expiresAt      *time.Time
+	limit          int
+	after          string
+	afterVersion   int64
+	version        int64
+	file           string
+	idempotencyKey string
+}
+
+const usage = "usage: workflow-engine migrate|check|serve|tenant|api-key|operator-key|global-definition|builtin"
+
+func parseAdminCommand(arguments []string) (adminCommand, error) {
+	if len(arguments) < 2 {
+		return adminCommand{}, errors.New(usage)
+	}
+
+	command := adminCommand{resource: arguments[0], action: arguments[1]}
+	flags := flag.NewFlagSet(command.resource+" "+command.action, flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	var expiration string
+	switch command.resource + " " + command.action {
+	case "tenant create", "operator-key create", "api-key create":
+		flags.StringVar(&command.name, "name", "", "")
+		if command.resource != "tenant" {
+			flags.StringVar(&expiration, "expires-at", "", "")
+		}
+		if command.resource == "api-key" {
+			flags.StringVar(&command.id, "tenant-id", "", "")
+		}
+	case "tenant list", "operator-key list", "api-key list":
+		flags.IntVar(&command.limit, "limit", 0, "")
+		flags.StringVar(&command.after, "after", "", "")
+		if command.resource == "api-key" {
+			flags.StringVar(&command.id, "tenant-id", "", "")
+		}
+	case "tenant get":
+		flags.StringVar(&command.id, "tenant-id", "", "")
+	case "api-key revoke", "operator-key revoke":
+		flags.StringVar(&command.keyID, "key-id", "", "")
+	case "global-definition register":
+		flags.StringVar(&command.file, "file", "", "")
+		flags.StringVar(&command.idempotencyKey, "idempotency-key", "", "")
+	case "global-definition list":
+		flags.IntVar(&command.limit, "limit", 0, "")
+		flags.StringVar(&command.after, "after-name", "", "")
+	case "global-definition versions":
+		flags.StringVar(&command.name, "name", "", "")
+		flags.IntVar(&command.limit, "limit", 0, "")
+		flags.Int64Var(&command.afterVersion, "after-version", 0, "")
+	case "global-definition get":
+		flags.StringVar(&command.name, "name", "", "")
+		flags.Int64Var(&command.version, "version", 0, "")
+	case "builtin install":
+	default:
+		return adminCommand{}, errors.New(usage)
+	}
+	if err := flags.Parse(arguments[2:]); err != nil || flags.NArg() != 0 {
+		return adminCommand{}, errors.New("usage: invalid administrative command flags")
+	}
+	if expiration != "" {
+		expiresAt, err := time.Parse(time.RFC3339Nano, expiration)
+		if err != nil {
+			return adminCommand{}, errors.New("expires-at must be an RFC3339 timestamp")
+		}
+		command.expiresAt = &expiresAt
+	}
+	return command, nil
+}
+
+func runAdministration(ctx context.Context, configuration config.Config, command adminCommand, output io.Writer) error {
+	operation, cancel := context.WithTimeout(ctx, configuration.DatabaseTimeout)
+	defer cancel()
+	database, err := openReadyDatabase(operation, databaseOptions(configuration))
+	if err != nil {
+		return err
+	}
+	defer database.Close()
+	result, err := command.execute(operation, database, configuration)
+	if err != nil {
+		return safeAdministrationError(err)
+	}
+	if result != nil {
+		if err := json.NewEncoder(output).Encode(result); err != nil {
+			return &commandError{message: "administrative response could not be written", cause: err}
+		}
+	}
+	slog.InfoContext(ctx, "administrative command completed", "resource", command.resource, "operation", command.action)
+	return nil
+}
+
+func (command adminCommand) execute(ctx context.Context, database *postgres.Database, configuration config.Config) (any, error) {
+	switch command.resource {
+	case "tenant":
+		service, err := tenantServiceFactory.NewPostgresService(database)
+		if err != nil {
+			return nil, err
+		}
+		return command.manageTenants(ctx, service)
+	case "api-key", "operator-key":
+		service, err := authenticationServiceFactory.NewPostgresService(database)
+		if err != nil {
+			return nil, err
+		}
+		return command.manageCredentials(ctx, service)
+	default:
+		service, err := taskDefinitionServiceFactory.NewPostgresService(database, taskdefinition.Options{
+			Defaults: configuration.DefinitionPolicyDefaults, Limits: configuration.PolicyLimits,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return manageGlobalDefinitions(ctx, command, service)
+	}
+}
+
+func (command adminCommand) manageTenants(ctx context.Context, service tenant.IService) (any, error) {
+	switch command.action {
+	case "create":
+		value, err := service.Create(ctx, command.name)
+		return cliTenant(value), err
+	case "get":
+		value, err := service.Get(ctx, tenant.TenantID(command.id))
+		return cliTenant(value), err
+	default:
+		page, err := service.List(ctx, tenant.Query{After: tenant.TenantID(command.after), Limit: command.limit})
+		items := make([]cliTenant, 0, len(page.Items))
+		for _, item := range page.Items {
+			items = append(items, cliTenant(item))
+		}
+		return cliPage[cliTenant]{Items: items, NextAfter: string(page.NextAfter)}, err
+	}
+}
+
+func (command adminCommand) manageCredentials(ctx context.Context, service *authentication.Service) (any, error) {
+	request := authentication.CreateKeyRequest{Name: command.name, ExpiresAt: command.expiresAt}
+	query := authentication.KeyQuery{After: command.after, Limit: command.limit}
+	switch command.resource + " " + command.action {
+	case "api-key create":
+		issued, err := service.CreateTenantKey(ctx, tenant.TenantID(command.id), request)
+		return cliIssuedKey{cliKey: cliKey(issued.Metadata), APIKey: issued.Token}, err
+	case "operator-key create":
+		issued, err := service.CreateOperatorKey(ctx, request)
+		return cliIssuedKey{cliKey: cliKey(issued.Metadata), APIKey: issued.Token}, err
+	case "api-key list":
+		page, err := service.ListTenantKeys(ctx, tenant.TenantID(command.id), query)
+		return cliKeys(page), err
+	case "operator-key list":
+		page, err := service.ListOperatorKeys(ctx, query)
+		return cliKeys(page), err
+	case "api-key revoke":
+		return nil, service.RevokeTenantKeyByID(ctx, tenant.APIKeyID(command.keyID))
+	default:
+		return nil, service.RevokeOperatorKey(ctx, authentication.OperatorKeyID(command.keyID))
+	}
+}
+
+func safeAdministrationError(err error) error {
+	for _, public := range []error{
+		tenant.ErrInvalid, tenant.ErrNotFound, tenant.ErrNameTaken, tenant.ErrUnavailable,
+		authentication.ErrInvalid, authentication.ErrNotFound, authentication.ErrUnavailable,
+		taskdefinition.ErrInvalidRequest, taskdefinition.ErrInvalidSchema, taskdefinition.ErrSchemaTooLarge,
+		taskdefinition.ErrNotFound, taskdefinition.ErrRegistrationConflict, taskdefinition.ErrUnexpectedVersion, taskdefinition.ErrUnavailable,
+		errInvalidDefinitionFile, task.ErrInvalidPolicy,
+	} {
+		if errors.Is(err, public) {
+			return &commandError{message: public.Error(), cause: err}
+		}
+	}
+	return &commandError{message: "administrative command failed", cause: err}
+}
+
+func runAdminCLI(ctx context.Context, arguments []string) error {
+	command, err := parseAdminCommand(arguments)
+	if err != nil {
+		return err
+	}
+	configuration, err := config.Load()
+	if err != nil {
+		return &commandError{message: err.Error(), cause: err}
+	}
+	return runAdministration(ctx, configuration, command, os.Stdout)
+}

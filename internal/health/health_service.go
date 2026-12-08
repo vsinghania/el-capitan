@@ -15,14 +15,14 @@ type Service struct {
 }
 
 func NewService(database IDatabaseAvailability, broker IBrokerAvailability) (*Service, error) {
-	if database == nil || broker == nil {
-		return nil, errors.New("readiness requires database and broker dependencies")
+	if database == nil {
+		return nil, errors.New("readiness requires a database dependency")
 	}
 	return &Service{database: database, broker: broker}, nil
 }
 
 func (checker *Service) Check(ctx context.Context) error {
-	if !checker.broker.Ready() {
+	if checker.broker != nil && !checker.broker.Ready() {
 		return ErrNotReady
 	}
 	if err := checker.database.Ping(ctx); err != nil {

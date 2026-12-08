@@ -39,8 +39,10 @@ jobs:
         with:
           go-version: '1.27.x'
           cache: false
-      - name: Start dependencies and verify migrations and catalog
-        run: make env infra-up migrate startup-check
+      - name: Start dependencies and verify the registry and legacy catalog
+        run: |
+          make env infra-up migrate startup-check
+          ENABLE_LEGACY_EXECUTION=true make startup-check
       - name: Run persistence, broker and HTTP lifecycle tests with race detector
         run: make test-integration
       - name: Verify retained retry state across PostgreSQL restart

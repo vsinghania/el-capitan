@@ -3,6 +3,8 @@ package main
 import (
 	"net/http"
 
+	authenticationServiceFactory "github.com/vsinghania/workflow-engine/internal/authentication/factory"
+
 	"github.com/vsinghania/workflow-engine/internal/config"
 	executionServiceFactory "github.com/vsinghania/workflow-engine/internal/execution/factory"
 	"github.com/vsinghania/workflow-engine/internal/health"
@@ -16,6 +18,7 @@ import (
 	taskServiceFactory "github.com/vsinghania/workflow-engine/internal/task/factory"
 	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
 	taskDefinitionServiceFactory "github.com/vsinghania/workflow-engine/internal/taskdefinition/factory"
+	tenantServiceFactory "github.com/vsinghania/workflow-engine/internal/tenant/factory"
 )
 
 type serverOptions struct {
@@ -26,14 +29,6 @@ type serverOptions struct {
 }
 
 func buildHandler(database *postgres.Database, publicationReadiness job.IBrokerAvailability, options serverOptions, metrics *telemetry.Metrics) (http.Handler, error) {
-	jobService, err := buildJobService(database, publicationReadiness, metrics, options)
-	if err != nil {
-		return nil, err
-	}
-	executionService, err := executionServiceFactory.NewPostgresService(database, taskServiceFactory.NewResultValidator(), options.Runtime.Lifecycle.Lease, metrics)
-	if err != nil {
-		return nil, err
-	}
 	definitionService, err := taskDefinitionServiceFactory.NewPostgresService(database, taskdefinition.Options{
 		Defaults: options.DefinitionPolicyDefaults,
 		Limits:   options.PolicyLimits,
@@ -45,20 +40,39 @@ func buildHandler(database *postgres.Database, publicationReadiness job.IBrokerA
 	if err != nil {
 		return nil, err
 	}
+	tenants, err := tenantServiceFactory.NewPostgresService(database)
+	if err != nil {
+		return nil, err
+	}
+	credentials, err := authenticationServiceFactory.NewPostgresService(database)
+	if err != nil {
+		return nil, err
+	}
 	handlerFactory := httpHandlerFactory.HandlerFactory{
-		Jobs: httpHandlerFactory.JobHandlerDependencies{
-			JobService:     jobService,
-			AttemptHistory: executionService,
-		},
-		Workers: httpHandlerFactory.WorkerHandlerDependencies{ExecutionService: executionService},
 		TaskDefinitions: httpHandlerFactory.TaskDefinitionHandlerDependencies{
 			Service: definitionService, RegistrationObserver: metrics,
 		},
-		Readiness: readiness,
+		Administration: httpHandlerFactory.AdministrationHandlerDependencies{
+			TenantService: tenants, KeyService: credentials, Observer: metrics,
+		},
+		Authentication: httpHandlerFactory.AuthenticationDependencies{Service: credentials, Observer: metrics},
+		Readiness:      readiness,
 		Options: httpserver.Options{
 			RequestTimeout: options.Runtime.RequestTimeout,
 			Metrics:        metrics,
 		},
+	}
+	if options.Runtime.LegacyExecution {
+		jobService, err := buildJobService(database, publicationReadiness, metrics, options)
+		if err != nil {
+			return nil, err
+		}
+		executionService, err := executionServiceFactory.NewPostgresService(database, taskServiceFactory.NewResultValidator(), options.Runtime.Lifecycle.Lease, metrics)
+		if err != nil {
+			return nil, err
+		}
+		handlerFactory.Jobs = httpHandlerFactory.JobHandlerDependencies{JobService: jobService, AttemptHistory: executionService}
+		handlerFactory.Workers = httpHandlerFactory.WorkerHandlerDependencies{ExecutionService: executionService}
 	}
 	return handlerFactory.Build()
 }

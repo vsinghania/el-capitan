@@ -16,3 +16,11 @@ variables:
     value: "1"
   - name: definitionVersionId
     value: replace-with-a-definition-version-id
+  - name: tenantApiKey
+    value: ""
+  - name: operatorApiKey
+    value: ""
+  - name: adminTenantId
+    value: replace-with-a-tenant-id
+  - name: adminKeyId
+    value: replace-with-a-key-id

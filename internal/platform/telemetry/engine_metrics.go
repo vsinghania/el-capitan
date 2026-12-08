@@ -16,6 +16,8 @@ import (
 
 type Metrics struct {
 	registry                    *prometheus.Registry
+	authentication              *prometheus.CounterVec
+	administration              *prometheus.CounterVec
 	submissions                 *prometheus.CounterVec
 	taskDefinitionRegistrations *prometheus.CounterVec
 	requests                    *prometheus.CounterVec
@@ -37,6 +39,14 @@ func New() *Metrics {
 		Name: "workflow_task_definition_registrations_total",
 		Help: "Task definition registration requests by outcome.",
 	}, []string{"outcome"})
+	authentication := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "workflow_api_authentication_total",
+		Help: "Completed credential checks by class and outcome.",
+	}, []string{"credential_class", "outcome"})
+	administration := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "workflow_administration_total",
+		Help: "Completed administrative operations by outcome.",
+	}, []string{"operation", "outcome"})
 	requests := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "workflow_http_requests_total",
 		Help: "Completed HTTP requests by bounded route and status labels.",
@@ -66,9 +76,11 @@ func New() *Metrics {
 		Name: "workflow_pending_publications",
 		Help: "Unpublished outbox rows, capped at 1000.",
 	})
-	registry.MustRegister(submissions, registrations, requests, durations, events, scanErrors, scanLag, queuedAge, pending)
+	registry.MustRegister(submissions, registrations, authentication, administration, requests, durations, events, scanErrors, scanLag, queuedAge, pending)
 	return &Metrics{
 		registry:                    registry,
+		authentication:              authentication,
+		administration:              administration,
 		submissions:                 submissions,
 		taskDefinitionRegistrations: registrations,
 		requests:                    requests,
@@ -139,4 +151,12 @@ func (metrics *Metrics) ObserveExecutionSweep(kind execution.SweepKind, result e
 		metrics.queuedAge.Set(result.QueuedAge.Seconds())
 		metrics.pendingPublications.Set(float64(result.PendingPublications))
 	}
+}
+
+func (metrics *Metrics) ObserveAuthentication(class, outcome string) {
+	metrics.authentication.WithLabelValues(class, outcome).Inc()
+}
+
+func (metrics *Metrics) ObserveAdministration(operation, outcome string) {
+	metrics.administration.WithLabelValues(operation, outcome).Inc()
 }

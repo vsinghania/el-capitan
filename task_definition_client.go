@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -20,18 +21,32 @@ const taskDefinitionsPath = "/v1/task-definitions"
 // Client manages definitions through the engine's HTTP API.
 type Client struct {
 	baseURL    string
+	apiKey     string
 	httpClient *http.Client
 }
 
-func NewClient(serviceURL string) (*Client, error) {
-	parsed, err := url.Parse(serviceURL)
+type ClientOptions struct {
+	Endpoint string
+	APIKey   string
+}
+
+func NewClient(options ClientOptions) (*Client, error) {
+	parsed, err := url.Parse(options.Endpoint)
 	if err != nil || parsed.Hostname() == "" || parsed.User != nil ||
 		parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" ||
 		(parsed.Scheme != "http" && parsed.Scheme != "https") {
 		return nil, errors.New("service URL must be an HTTP or HTTPS base URL")
 	}
+	host := parsed.Hostname()
+	if parsed.Scheme == "http" && !strings.EqualFold(host, "localhost") && !net.ParseIP(host).IsLoopback() {
+		return nil, errors.New("a non-loopback engine endpoint requires HTTPS")
+	}
+	if !printableAPIKey(options.APIKey) {
+		return nil, errors.New("a valid API key is required")
+	}
 	return &Client{
 		baseURL: strings.TrimRight(parsed.String(), "/"),
+		apiKey:  options.APIKey,
 		httpClient: &http.Client{
 			Timeout:       5 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -58,7 +73,7 @@ func (client *Client) RegisterTaskDefinition(ctx context.Context, request Regist
 }
 
 func (client *Client) ListTaskDefinitions(ctx context.Context, options ListTaskDefinitionsOptions) (TaskDefinitionPage, error) {
-	query := pageParameters(options.Limit)
+	query := pageParameters(options.Scope, options.Limit)
 	if options.AfterName != "" {
 		query.Set("after_name", options.AfterName)
 	}
@@ -68,7 +83,7 @@ func (client *Client) ListTaskDefinitions(ctx context.Context, options ListTaskD
 }
 
 func (client *Client) ListTaskDefinitionVersions(ctx context.Context, name string, options ListTaskDefinitionVersionsOptions) (TaskDefinitionVersionPage, error) {
-	query := pageParameters(options.Limit)
+	query := pageParameters(options.Scope, options.Limit)
 	if options.AfterVersion != 0 {
 		query.Set("after_version", strconv.FormatInt(options.AfterVersion, 10))
 	}
@@ -77,15 +92,18 @@ func (client *Client) ListTaskDefinitionVersions(ctx context.Context, name strin
 	return page, err
 }
 
-func (client *Client) GetTaskDefinitionVersion(ctx context.Context, name string, version int64) (TaskDefinitionVersion, error) {
+func (client *Client) GetTaskDefinitionVersion(ctx context.Context, name string, version int64, options GetTaskDefinitionVersionOptions) (TaskDefinitionVersion, error) {
 	path := taskDefinitionsPath + "/" + url.PathEscape(name) + "/versions/" + strconv.FormatInt(version, 10)
 	var contract TaskDefinitionVersion
-	err := client.get(ctx, path, nil, &contract)
+	err := client.get(ctx, path, pageParameters(options.Scope, 0), &contract)
 	return contract, err
 }
 
-func pageParameters(limit int) url.Values {
+func pageParameters(scope DefinitionScope, limit int) url.Values {
 	query := make(url.Values)
+	if scope != "" {
+		query.Set("scope", string(scope))
+	}
 	if limit != 0 {
 		query.Set("limit", strconv.Itoa(limit))
 	}
@@ -104,19 +122,20 @@ func (client *Client) get(ctx context.Context, path string, query url.Values, ta
 
 func (client *Client) send(request *http.Request, target any, successStatuses ...int) (int, error) {
 	request.Header.Set("Accept", "application/json")
+	request.Header.Set("Authorization", "Bearer "+client.apiKey)
 	response, err := client.httpClient.Do(request)
 	if err != nil {
-		return 0, fmt.Errorf("task definition request: %w", err)
+		return 0, client.requestError("request task definition", err)
 	}
 	defer response.Body.Close()
 
 	const maxResponseBytes = 1 << 20
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes+1))
 	if !slices.Contains(successStatuses, response.StatusCode) {
-		return response.StatusCode, readAPIError(response.StatusCode, body)
+		return response.StatusCode, client.readAPIError(response.StatusCode, body)
 	}
 	if err != nil {
-		return response.StatusCode, fmt.Errorf("read task definition response: %w", err)
+		return response.StatusCode, client.requestError("read task definition response", err)
 	}
 	if len(body) > maxResponseBytes {
 		return response.StatusCode, errors.New("task definition response exceeded 1 MiB")
@@ -141,7 +160,7 @@ func (err *APIError) Error() string {
 	return fmt.Sprintf("engine API returned HTTP %d (%s): %s", err.StatusCode, err.Code, err.Message)
 }
 
-func readAPIError(status int, body []byte) *APIError {
+func (client *Client) readAPIError(status int, body []byte) *APIError {
 	var response struct {
 		Error struct {
 			Code    string `json:"code"`
@@ -150,8 +169,27 @@ func readAPIError(status int, body []byte) *APIError {
 	}
 	result := &APIError{StatusCode: status}
 	if json.Unmarshal(body, &response) == nil {
-		result.Code = response.Error.Code
-		result.Message = response.Error.Message
+		result.Code = strings.ReplaceAll(response.Error.Code, client.apiKey, "[redacted]")
+		result.Message = strings.ReplaceAll(response.Error.Message, client.apiKey, "[redacted]")
 	}
 	return result
+}
+
+func printableAPIKey(key string) bool {
+	if key == "" || len(key) > 256 {
+		return false
+	}
+	for _, character := range key {
+		if character < 0x21 || character > 0x7e {
+			return false
+		}
+	}
+	return true
+}
+
+func (client *Client) requestError(operation string, err error) error {
+	if strings.Contains(err.Error(), client.apiKey) {
+		return fmt.Errorf("%s: %s", operation, strings.ReplaceAll(err.Error(), client.apiKey, "[redacted]"))
+	}
+	return fmt.Errorf("%s: %w", operation, err)
 }

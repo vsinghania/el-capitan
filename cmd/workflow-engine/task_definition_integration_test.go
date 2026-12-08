@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/vsinghania/workflow-engine"
+	"github.com/vsinghania/workflow-engine/internal/authentication"
+	authenticationServiceFactory "github.com/vsinghania/workflow-engine/internal/authentication/factory"
 	"github.com/vsinghania/workflow-engine/internal/config"
 	dispatchPublisherFactory "github.com/vsinghania/workflow-engine/internal/dispatch/factory"
 	"github.com/vsinghania/workflow-engine/internal/execution"
@@ -23,6 +25,7 @@ import (
 	"github.com/vsinghania/workflow-engine/internal/platform/telemetry"
 	"github.com/vsinghania/workflow-engine/internal/task"
 	taskServiceFactory "github.com/vsinghania/workflow-engine/internal/task/factory"
+	"github.com/vsinghania/workflow-engine/internal/tenant"
 )
 
 func TestTaskDefinitionAPIAndSDKDuringDependencyOutages(t *testing.T) {
@@ -61,7 +64,7 @@ func TestTaskDefinitionAPIAndSDKDuringDependencyOutages(t *testing.T) {
 		awaitCleanupSignal(t, publisherDone)
 	}()
 	options := serverOptions{
-		Runtime:                  config.Server{RequestTimeout: 2 * time.Second, Lifecycle: execution.DefaultLifecycleOptions()},
+		Runtime:                  config.Server{LegacyExecution: true, RequestTimeout: 2 * time.Second, Lifecycle: execution.DefaultLifecycleOptions()},
 		Definitions:              []task.Definition{legacy},
 		PolicyLimits:             task.DefaultPolicyLimits(),
 		DefinitionPolicyDefaults: task.DefaultPolicy(),
@@ -72,12 +75,24 @@ func TestTaskDefinitionAPIAndSDKDuringDependencyOutages(t *testing.T) {
 	}
 	server := httptest.NewServer(handler)
 	defer server.Close()
-	client, err := workflow.NewClient(server.URL)
+	credentials, err := authenticationServiceFactory.NewPostgresService(admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := credentials.CreateTenantKey(t.Context(), tenant.MigrationID, authentication.CreateKeyRequest{Name: "registry integration"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	operator, err := credentials.CreateOperatorKey(t.Context(), authentication.CreateKeyRequest{Name: "registry outage operator"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := workflow.NewClient(workflow.ClientOptions{Endpoint: server.URL, APIKey: key.Token})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	body, _ := registryHTTP(t, server.URL, http.MethodGet, "/readyz", "", "", http.StatusServiceUnavailable)
+	body, _ := registryHTTP(t, server.URL, http.MethodGet, "/readyz", "", "", "", http.StatusServiceUnavailable)
 	if !strings.Contains(body, "not_ready") {
 		t.Fatalf("unexpected readiness response: %s", body)
 	}
@@ -109,7 +124,7 @@ func TestTaskDefinitionAPIAndSDKDuringDependencyOutages(t *testing.T) {
 		t.Fatalf("second version: %+v, %t, %v", second, created, err)
 	}
 	const cloneName = "repository.clone"
-	_, headers := registryHTTP(t, server.URL, http.MethodPost, "/v1/task-definitions", "clone-first",
+	_, headers := registryHTTP(t, server.URL, http.MethodPost, "/v1/task-definitions", key.Token, "clone-first",
 		`{"name":"repository.clone","input_schema":true,"output_schema":true}`, http.StatusCreated)
 	if headers.Get("Location") != "/v1/task-definitions/repository.clone/versions/1" {
 		t.Fatalf("unexpected exact-version location: %q", headers.Get("Location"))
@@ -132,12 +147,12 @@ func TestTaskDefinitionAPIAndSDKDuringDependencyOutages(t *testing.T) {
 		t.Fatalf("wrong version continuation: %+v, %v", versions, err)
 	}
 
-	exact, err := client.GetTaskDefinitionVersion(t.Context(), first.Name, 1)
+	exact, err := client.GetTaskDefinitionVersion(t.Context(), first.Name, 1, workflow.GetTaskDefinitionVersionOptions{})
 	if err != nil || exact.TaskDefinitionVersionSummary != first ||
 		string(exact.InputSchema) != string(firstRequest.InputSchema) || string(exact.OutputSchema) != "true" {
 		t.Fatalf("cannot retrieve the original version during broker outage: %+v, %v", exact, err)
 	}
-	_, err = client.GetTaskDefinitionVersion(t.Context(), first.Name, 3)
+	_, err = client.GetTaskDefinitionVersion(t.Context(), first.Name, 3, workflow.GetTaskDefinitionVersionOptions{})
 	checkRegistryError(t, err, http.StatusNotFound, "not_found")
 	_, err = client.ListTaskDefinitionVersions(t.Context(), "missing", workflow.ListTaskDefinitionVersionsOptions{})
 	checkRegistryError(t, err, http.StatusNotFound, "not_found")
@@ -154,7 +169,7 @@ func TestTaskDefinitionAPIAndSDKDuringDependencyOutages(t *testing.T) {
 	_, _, err = client.RegisterTaskDefinition(t.Context(), invalid)
 	checkRegistryError(t, err, http.StatusBadRequest, "invalid_policy")
 
-	body, _ = registryHTTP(t, server.URL, http.MethodGet, "/metrics", "", "", http.StatusOK)
+	body, _ = registryHTTP(t, server.URL, http.MethodGet, "/metrics", "", "", "", http.StatusOK)
 	for _, signal := range []string{
 		`workflow_task_definition_registrations_total{outcome="created"} 3`,
 		`workflow_task_definition_registrations_total{outcome="replayed"} 1`,
@@ -169,26 +184,33 @@ func TestTaskDefinitionAPIAndSDKDuringDependencyOutages(t *testing.T) {
 	}
 
 	databaseProxy.setOnline(false)
-	_, err = client.GetTaskDefinitionVersion(t.Context(), first.Name, 1)
+	registryHTTP(t, server.URL, http.MethodGet, "/v1/admin/tenants", operator.Token, "", "", http.StatusServiceUnavailable)
+	_, err = client.GetTaskDefinitionVersion(t.Context(), first.Name, 1, workflow.GetTaskDefinitionVersionOptions{})
 	checkRegistryError(t, err, http.StatusServiceUnavailable, "temporarily_unavailable")
 	_, _, err = client.RegisterTaskDefinition(t.Context(), firstRequest)
 	checkRegistryError(t, err, http.StatusServiceUnavailable, "temporarily_unavailable")
 
 	databaseProxy.setOnline(true)
+	registryHTTP(t, server.URL, http.MethodGet, "/v1/admin/tenants", operator.Token, "", "", http.StatusOK)
 	replayed, created, err = client.RegisterTaskDefinition(t.Context(), firstRequest)
 	if err != nil || created || !reflect.DeepEqual(replayed, first) {
 		t.Fatalf("registration did not recover after PostgreSQL returned: %+v, %t, %v", replayed, created, err)
 	}
 }
 
-func registryHTTP(t *testing.T, endpoint, method, path, key, body string, status int) (string, http.Header) {
+func registryHTTP(t *testing.T, endpoint, method, path, token, key, body string, status int) (string, http.Header) {
 	t.Helper()
 	request, err := http.NewRequestWithContext(t.Context(), method, endpoint+path, strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if key != "" {
+	if token != "" {
+		request.Header.Set("Authorization", "Bearer "+token)
+	}
+	if body != "" {
 		request.Header.Set("Content-Type", "application/json")
+	}
+	if key != "" {
 		request.Header.Set("Idempotency-Key", key)
 	}
 	response, err := http.DefaultClient.Do(request)
@@ -198,7 +220,7 @@ func registryHTTP(t *testing.T, endpoint, method, path, key, body string, status
 	defer response.Body.Close()
 	raw, err := io.ReadAll(response.Body)
 	if err != nil || response.StatusCode != status {
-		t.Fatalf("%s %s: got HTTP %d (%s), want %d: %v", method, path, response.StatusCode, raw, status, err)
+		t.Fatalf("%s %s: got HTTP %d, want %d: %v", method, path, response.StatusCode, status, err)
 	}
 	return string(raw), response.Header
 }

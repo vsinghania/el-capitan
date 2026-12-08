@@ -21,26 +21,37 @@ type engineRuntime struct {
 // initializeEngine returns ownership of the database only after startup succeeds.
 // Each command closes it after its work, including the complete HTTP drain.
 func initializeEngine(ctx context.Context, configuration config.Config) (*engineRuntime, error) {
-	startedAt := time.Now()
-	definitions, err := readCatalog(configuration.CatalogPath)
-	if err != nil {
-		return nil, &commandError{message: "task catalog could not be read", cause: err}
-	}
 	operationCtx, cancel := context.WithTimeout(ctx, configuration.DatabaseTimeout)
 	defer cancel()
 	database, err := openReadyDatabase(operationCtx, databaseOptions(configuration))
 	if err != nil {
 		return nil, err
 	}
-	if err := registerCatalog(operationCtx, database, definitions, configuration.PolicyLimits); err != nil {
+	if !configuration.LegacyExecution {
+		return &engineRuntime{database: database}, nil
+	}
+	definitions, err := initializeLegacyCatalog(operationCtx, database, configuration)
+	if err != nil {
 		_ = database.Close()
 		return nil, err
 	}
-	slog.InfoContext(ctx, "task catalog registered",
+	return &engineRuntime{database: database, definitions: definitions}, nil
+}
+
+func initializeLegacyCatalog(ctx context.Context, database *postgres.Database, configuration config.Config) ([]task.Definition, error) {
+	startedAt := time.Now()
+	definitions, err := readCatalog(configuration.CatalogPath)
+	if err != nil {
+		return nil, &commandError{message: "task catalog could not be read", cause: err}
+	}
+	if err := registerCatalog(ctx, database, definitions, configuration.PolicyLimits); err != nil {
+		return nil, err
+	}
+	slog.InfoContext(ctx, "legacy task catalog registered",
 		"task_type_count", len(definitions),
 		"duration_ms", time.Since(startedAt).Milliseconds(),
 	)
-	return &engineRuntime{database: database, definitions: definitions}, nil
+	return definitions, nil
 }
 
 func openReadyDatabase(ctx context.Context, options postgres.Options) (*postgres.Database, error) {

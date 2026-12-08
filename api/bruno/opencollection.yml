@@ -11,9 +11,9 @@ request:
 
 docs:
   content: |-
-    Workflow Engine job admission and dynamic task definition registry.
-    Select Local and run each folder in order to chain keys and identifiers.
-    Runtime values are scoped to the collection run.
+    Workflow Engine authenticated registry and operator API.
+    Use private environment values for the API keys.
+    Jobs and validation folders require trusted-development legacy mode.
   type: text/markdown
 bundled: false
 extensions:

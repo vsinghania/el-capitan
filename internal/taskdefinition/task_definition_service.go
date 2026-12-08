@@ -9,6 +9,7 @@ import (
 	"fmt"
 
 	"github.com/vsinghania/workflow-engine/internal/task"
+	"github.com/vsinghania/workflow-engine/internal/tenant"
 )
 
 type Options struct {
@@ -38,7 +39,14 @@ func NewService(dependencies Dependencies, options Options) (IService, error) {
 }
 
 // Register resolves an existing key before compilation or applying current policy.
-func (service *definitionService) Register(ctx context.Context, request RegisterRequest) (Version, bool, error) {
+func (service *definitionService) Register(ctx context.Context, owner tenant.TenantContext, request RegisterRequest) (Version, bool, error) {
+	return service.register(ctx, owner, request, 0)
+}
+
+func (service *definitionService) register(ctx context.Context, owner tenant.TenantContext, request RegisterRequest, expectedVersion int64) (Version, bool, error) {
+	if !owner.Valid() {
+		return Version{}, false, ErrInvalidRequest
+	}
 	version, err := registrationVersion(request)
 	if err != nil {
 		return Version{}, false, err
@@ -48,26 +56,28 @@ func (service *definitionService) Register(ctx context.Context, request Register
 		return Version{}, false, fmt.Errorf("encode registration policy: %w", err)
 	}
 	fingerprint := hashContract(version, explicitPolicy)
-	existing, found, err := service.findReplay(ctx, request.Key, fingerprint)
+	existing, found, err := service.findReplay(ctx, owner, request.Key, fingerprint)
 	if err != nil || found {
 		return existing, false, err
 	}
 
+	version.Owner = owner.TenantID
 	version, err = service.resolveContract(ctx, version, request.Policy)
 	if err != nil {
 		return Version{}, false, err
 	}
 	version.ID = service.dependencies.NewID()
-	registered, err := service.dependencies.Repository.Register(ctx, Registration{
-		DefinitionID: service.dependencies.NewID(),
-		Version:      version,
-		Key:          request.Key,
-		Fingerprint:  fingerprint,
+	registered, err := service.dependencies.Repository.Register(ctx, owner, Registration{
+		ExpectedVersion: expectedVersion,
+		DefinitionID:    service.dependencies.NewID(),
+		Version:         version,
+		Key:             request.Key,
+		Fingerprint:     fingerprint,
 	})
 	if errors.Is(err, ErrRegistrationConflict) {
 		// The repository rolled back the losing transaction. The winning key
 		// is committed and visible to this new query.
-		existing, found, err := service.findReplay(ctx, request.Key, fingerprint)
+		existing, found, err := service.findReplay(ctx, owner, request.Key, fingerprint)
 		if err == nil && !found {
 			err = errors.New("committed task definition registration could not be found")
 		}
@@ -79,8 +89,8 @@ func (service *definitionService) Register(ctx context.Context, request Register
 	return registered, true, nil
 }
 
-func (service *definitionService) findReplay(ctx context.Context, key, fingerprint string) (Version, bool, error) {
-	existing, found, err := service.dependencies.Repository.FindRegistration(ctx, key)
+func (service *definitionService) findReplay(ctx context.Context, owner tenant.TenantContext, key, fingerprint string) (Version, bool, error) {
+	existing, found, err := service.dependencies.Repository.FindRegistration(ctx, owner, key)
 	if err != nil || !found {
 		return Version{}, false, err
 	}
@@ -119,13 +129,17 @@ func hashContract(version Version, encodedPolicy []byte) string {
 	return hex.EncodeToString(hash.Sum(nil))
 }
 
-func (service *definitionService) ListDefinitions(ctx context.Context, query DefinitionQuery) (DefinitionPage, error) {
+func (service *definitionService) ListDefinitions(ctx context.Context, actor tenant.TenantContext, query DefinitionQuery) (DefinitionPage, error) {
+	owner, err := readOwner(actor, query.Scope)
+	if err != nil {
+		return DefinitionPage{}, err
+	}
 	limit, err := pageSize(query.Limit)
 	if err != nil || query.AfterName != "" && !validName(query.AfterName) {
 		return DefinitionPage{}, ErrInvalidRequest
 	}
 	query.Limit = limit + 1
-	items, err := service.dependencies.Repository.ListDefinitions(ctx, query)
+	items, err := service.dependencies.Repository.ListDefinitions(ctx, owner, query)
 	if err != nil {
 		return DefinitionPage{}, err
 	}
@@ -137,13 +151,17 @@ func (service *definitionService) ListDefinitions(ctx context.Context, query Def
 	return page, nil
 }
 
-func (service *definitionService) ListVersions(ctx context.Context, query VersionQuery) (VersionPage, error) {
+func (service *definitionService) ListVersions(ctx context.Context, actor tenant.TenantContext, query VersionQuery) (VersionPage, error) {
+	owner, err := readOwner(actor, query.Scope)
+	if err != nil {
+		return VersionPage{}, err
+	}
 	limit, err := pageSize(query.Limit)
 	if err != nil || !validName(query.Name) || query.AfterVersion < 0 {
 		return VersionPage{}, ErrInvalidRequest
 	}
 	query.Limit = limit + 1
-	items, err := service.dependencies.Repository.ListVersions(ctx, query)
+	items, err := service.dependencies.Repository.ListVersions(ctx, owner, query)
 	if err != nil {
 		return VersionPage{}, err
 	}
@@ -155,9 +173,70 @@ func (service *definitionService) ListVersions(ctx context.Context, query Versio
 	return page, nil
 }
 
-func (service *definitionService) GetVersion(ctx context.Context, name string, version int64) (Version, error) {
-	if !validName(name) || version < 1 {
+func (service *definitionService) GetVersion(ctx context.Context, actor tenant.TenantContext, reference VersionReference) (Version, error) {
+	owner, err := readOwner(actor, reference.Scope)
+	if err != nil || !validName(reference.Name) || reference.Version < 1 {
 		return Version{}, ErrInvalidRequest
 	}
-	return service.dependencies.Repository.GetVersion(ctx, name, version)
+	return service.dependencies.Repository.GetVersion(ctx, owner, reference.Name, reference.Version)
+}
+
+func readOwner(actor tenant.TenantContext, scope Scope) (tenant.TenantContext, error) {
+	if !actor.Valid() {
+		return tenant.TenantContext{}, ErrInvalidRequest
+	}
+	switch scope {
+	case "", TenantScope:
+		return actor, nil
+	case GlobalScope:
+		return tenant.TenantContext{TenantID: tenant.SystemID}, nil
+	default:
+		return tenant.TenantContext{}, ErrInvalidRequest
+	}
+}
+
+// InstallGlobal verifies or installs a manifest's exact, immutable version.
+// The expected allocation is checked under the logical row lock.
+func (service *definitionService) InstallGlobal(ctx context.Context, request RegisterRequest, expectedVersion int64) (Version, bool, error) {
+	contract, err := registrationVersion(request)
+	if err != nil || expectedVersion < 1 || request.Policy.MaxAttempts == nil ||
+		request.Policy.AttemptTimeout == nil || request.Policy.RetryBase == nil || request.Policy.RetryCap == nil {
+		return Version{}, false, ErrInvalidRequest
+	}
+	policy := resolvePolicy(task.Policy{}, request.Policy)
+	encoded, err := json.Marshal(policy)
+	if err != nil {
+		return Version{}, false, fmt.Errorf("encode expected policy: %w", err)
+	}
+	expectedHash := hashContract(contract, encoded)
+	system := tenant.TenantContext{TenantID: tenant.SystemID}
+	existing, err := service.dependencies.Repository.GetVersion(ctx, system, request.Name, expectedVersion)
+	if err == nil {
+		return verifiedManifestVersion(existing, expectedVersion, expectedHash, false)
+	}
+	if !errors.Is(err, ErrNotFound) {
+		return Version{}, false, err
+	}
+	registered, created, err := service.register(ctx, system, request, expectedVersion)
+	if errors.Is(err, ErrUnexpectedVersion) {
+		// A concurrent writer may have installed this exact contract with a different key.
+		existing, lookupErr := service.dependencies.Repository.GetVersion(ctx, system, request.Name, expectedVersion)
+		if lookupErr == nil {
+			return verifiedManifestVersion(existing, expectedVersion, expectedHash, false)
+		}
+		if !errors.Is(lookupErr, ErrNotFound) {
+			return Version{}, false, lookupErr
+		}
+	}
+	if err != nil {
+		return Version{}, false, err
+	}
+	return verifiedManifestVersion(registered, expectedVersion, expectedHash, created)
+}
+
+func verifiedManifestVersion(version Version, expectedVersion int64, expectedHash string, created bool) (Version, bool, error) {
+	if version.Version != expectedVersion || version.ContentHash != expectedHash {
+		return Version{}, false, ErrUnexpectedVersion
+	}
+	return version, created, nil
 }

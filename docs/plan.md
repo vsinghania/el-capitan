@@ -245,7 +245,8 @@ Publishing a useful development release does not imply production readiness. Ide
 
 | Phase | Status | Scope |
 | --- | --- | --- |
-| 1 — Foundation | Implemented | PostgreSQL-backed logical task names and immutable versions, idempotent registration, bounded discovery, exact retrieval, and the Go management client. The original job execution path continues during this phase. |
+| 1A — Foundation | Implemented | PostgreSQL-backed logical task names and immutable versions, idempotent registration, bounded discovery, exact retrieval, and the Go management client. The original job execution path continues during this phase. |
+| 1B — Multi-tenancy foundation | Implemented | Flat tenants, tenant-scoped registry, separate tenant/operator API keys, administration and an explicitly installed global capability. Legacy execution becomes development-only. |
 | 2 — Standalone task execution | Planned | Pin exact definition versions at admission and snapshot effective policies. Replace job admission and the startup catalog, and consolidate the clean-slate migration baseline. |
 | Later — Workflow definitions and DAG execution | Planned | Register immutable workflow definitions, pin referenced definitions, and persist runs, runtime nodes, and atomic dependency readiness. |
 | Workflow composition | Deferred | A node may reference a task definition version or a workflow definition version. Child workflow execution and its runtime lifecycle are deferred beyond Phase 1. |
@@ -253,6 +254,29 @@ Publishing a useful development release does not imply production readiness. Ide
 [ADR 0016](decisions/0016-dynamic-task-definitions.md) records the registry and
 workflow composition decisions. [Implementation evidence](implementation.md#d02-phase-1--dynamic-task-definitions)
 tracks Phase 1 verification.
+
+### Tenancy requirements for subsequent phases
+
+Phase 2 assigns execution ownership to standalone tasks, attempts and dispatch
+records. Admission pins a private definition from the execution tenant, or a
+global definition from the system tenant. Model the execution owner and
+definition owner explicitly and enforce the permitted references in PostgreSQL.
+Workers belong to one tenant and authenticate with its API key. Claims,
+heartbeats and completion check that ownership. A shared RabbitMQ virtual host
+uses tenant-specific queues, broker permissions and separately managed broker
+credentials. Provisioning remains independently retryable. Global capabilities
+execute through the consuming tenant’s workers and queues. Shared background
+processors discover work across tenants and process each resource in its
+`TenantContext`. Phase 2 removes legacy execution and consolidates migrations.
+
+Phases 3–5 keep workflow definitions tenant-private. Workflow runs, runtime
+nodes and orchestration events carry tenant ownership. Dependency edges stay
+within the same tenant and run. A node may reference a private or global task
+definition. Child workflows inherit the parent’s tenant. Definition and
+submission idempotency are tenant-scoped.
+
+Resource quotas, fair scheduling, billing, RLS, RBAC and OAuth remain
+deferred. [Phase 1B ownership decisions](decisions/0017-tenant-ownership.md)
 
 ## Open architecture and later decisions
 

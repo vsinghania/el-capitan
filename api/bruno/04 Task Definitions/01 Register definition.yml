@@ -7,6 +7,8 @@ http:
   method: POST
   url: "{{baseUrl}}/v1/task-definitions"
   headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
     - name: Content-Type
       value: application/json
     - name: Idempotency-Key

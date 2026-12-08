@@ -1,0 +1,20 @@
+info:
+  name: Reject revoked tenant key
+  type: http
+  seq: 8
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/task-definitions"
+  headers:
+    - name: Authorization
+      value: "Bearer {{issuedTenantKey}}"
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The revoked key receives the generic authorization error", function () {
+          expect(res.getStatus()).to.equal(401);
+          expect(res.getBody().error.code).to.equal("unauthorized");
+        });

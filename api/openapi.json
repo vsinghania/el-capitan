@@ -3,7 +3,7 @@
   "info": {
     "title": "Workflow Engine v1 API",
     "version": "0.1.0-dev",
-    "description": "Register and discover immutable task definitions. Submit and inspect durable jobs. Workers claim dispatches, renew leases and commit outcomes. The service targets a trusted local deployment."
+    "description": "Manage authenticated tenant and global task definition registries. Legacy jobs and worker operations require explicitly enabled trusted-development mode."
   },
   "externalDocs": {"description": "Worker protocol v1", "url": "worker-v1.md"},
   "servers": [{"url": "http://127.0.0.1:8080"}],
@@ -11,7 +11,7 @@
     "/v1/task-definitions": {
       "post": {
         "operationId": "registerTaskDefinition",
-        "description": "Create an immutable version. A matching deployment-scoped registration key replays its original version before current policy limits and defaults are applied. A new key creates a version even when the resolved content hash matches. This operation requires PostgreSQL.",
+        "description": "Create an immutable version. A matching registration key in the caller’s tenant replays its original version before current policy limits and defaults are applied. A new key creates a version even when the resolved content hash matches. This operation requires PostgreSQL.",
         "externalDocs": {"url": "task-definitions-v1.md"},
         "parameters": [{"$ref": "#/components/parameters/TaskDefinitionRegistrationKey"}],
         "requestBody": {
@@ -27,22 +27,35 @@
           "413": {"$ref": "#/components/responses/TaskDefinitionTooLarge"},
           "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
           "503": {"$ref": "#/components/responses/TaskDefinitionUnavailable"},
-          "500": {"$ref": "#/components/responses/InternalError"}
-        }
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "401": {"$ref": "#/components/responses/Unauthorized"}
+        },
+        "security": [{"TenantBearer": []}]
       },
       "get": {
         "operationId": "listTaskDefinitions",
         "description": "List logical identities and latest version numbers in case-sensitive ASCII name order.",
         "parameters": [
           {"$ref": "#/components/parameters/TaskDefinitionPageLimit"},
-          {"name": "after_name", "in": "query", "description": "Exclusive cursor. Use next_after_name from the previous page.", "schema": {"$ref": "#/components/schemas/TaskDefinitionName"}}
+          {
+            "name": "after_name",
+            "in": "query",
+            "description": "Exclusive cursor. Use next_after_name from the previous page.",
+            "schema": {"$ref": "#/components/schemas/TaskDefinitionName"}
+          },
+          {"$ref": "#/components/parameters/TaskDefinitionScope"}
         ],
         "responses": {
-          "200": {"description": "A page of logical definitions.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TaskDefinitionPage"}}}},
+          "200": {
+            "description": "A page of logical definitions.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TaskDefinitionPage"}}}
+          },
           "400": {"$ref": "#/components/responses/InvalidTaskDefinition"},
           "503": {"$ref": "#/components/responses/TaskDefinitionUnavailable"},
-          "500": {"$ref": "#/components/responses/InternalError"}
-        }
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "401": {"$ref": "#/components/responses/Unauthorized"}
+        },
+        "security": [{"TenantBearer": []}]
       }
     },
     "/v1/task-definitions/{name}/versions": {
@@ -52,31 +65,303 @@
         "description": "List version metadata in ascending version order.",
         "parameters": [
           {"$ref": "#/components/parameters/TaskDefinitionPageLimit"},
-          {"name": "after_version", "in": "query", "description": "Exclusive cursor. Use next_after_version from the previous page.", "schema": {"$ref": "#/components/schemas/TaskDefinitionVersionNumber"}}
+          {
+            "name": "after_version",
+            "in": "query",
+            "description": "Exclusive cursor. Use next_after_version from the previous page.",
+            "schema": {"$ref": "#/components/schemas/TaskDefinitionVersionNumber"}
+          },
+          {"$ref": "#/components/parameters/TaskDefinitionScope"}
         ],
         "responses": {
-          "200": {"description": "A page of version summaries.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TaskDefinitionVersionPage"}}}},
+          "200": {
+            "description": "A page of version summaries.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TaskDefinitionVersionPage"}}}
+          },
           "400": {"$ref": "#/components/responses/InvalidTaskDefinition"},
           "404": {"$ref": "#/components/responses/TaskDefinitionNotFound"},
           "503": {"$ref": "#/components/responses/TaskDefinitionUnavailable"},
-          "500": {"$ref": "#/components/responses/InternalError"}
-        }
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "401": {"$ref": "#/components/responses/Unauthorized"}
+        },
+        "security": [{"TenantBearer": []}]
       }
     },
     "/v1/task-definitions/{name}/versions/{version}": {
       "parameters": [
         {"$ref": "#/components/parameters/TaskDefinitionName"},
-        {"name": "version", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/TaskDefinitionVersionNumber"}}
+        {
+          "name": "version",
+          "in": "path",
+          "required": true,
+          "schema": {"$ref": "#/components/schemas/TaskDefinitionVersionNumber"}
+        }
       ],
       "get": {
         "operationId": "getTaskDefinitionVersion",
         "description": "Read the complete executable contract for an exact immutable version.",
         "responses": {
-          "200": {"description": "Exact task definition version.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TaskDefinitionVersion"}}}},
+          "200": {
+            "description": "Exact task definition version.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TaskDefinitionVersion"}}}
+          },
           "400": {"$ref": "#/components/responses/InvalidTaskDefinition"},
           "404": {"$ref": "#/components/responses/TaskDefinitionNotFound"},
           "503": {"$ref": "#/components/responses/TaskDefinitionUnavailable"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "401": {"$ref": "#/components/responses/Unauthorized"}
+        },
+        "security": [{"TenantBearer": []}],
+        "parameters": [{"$ref": "#/components/parameters/TaskDefinitionScope"}]
+      }
+    },
+    "/v1/admin/task-definitions": {
+      "post": {
+        "operationId": "registerGlobalTaskDefinition",
+        "description": "Operator-only global registry. Create an immutable version. A matching registration key in the system tenant replays its original version before current policy limits and defaults are applied. A new key creates a version even when the resolved content hash matches. This operation requires PostgreSQL.",
+        "externalDocs": {"url": "task-definitions-v1.md"},
+        "parameters": [{"$ref": "#/components/parameters/TaskDefinitionRegistrationKey"}],
+        "requestBody": {
+          "required": true,
+          "description": "One JSON document, at most 256 KiB. Both Draft 2020-12 schemas are required and each is at most 64 KiB before and after canonicalization. External schema resources are disabled. Duplicate and unknown request fields are rejected.",
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TaskDefinitionRegistration"}}}
+        },
+        "responses": {
+          "201": {"$ref": "#/components/responses/TaskDefinitionRegistered"},
+          "200": {"$ref": "#/components/responses/TaskDefinitionReplayed"},
+          "400": {"$ref": "#/components/responses/InvalidTaskDefinition"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "413": {"$ref": "#/components/responses/TaskDefinitionTooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "503": {"$ref": "#/components/responses/TaskDefinitionUnavailable"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "401": {"$ref": "#/components/responses/Unauthorized"}
+        },
+        "security": [{"OperatorBearer": []}]
+      },
+      "get": {
+        "operationId": "listGlobalTaskDefinitions",
+        "description": "Operator-only global registry. List logical identities and latest version numbers in case-sensitive ASCII name order.",
+        "parameters": [
+          {"$ref": "#/components/parameters/TaskDefinitionPageLimit"},
+          {
+            "name": "after_name",
+            "in": "query",
+            "description": "Exclusive cursor. Use next_after_name from the previous page.",
+            "schema": {"$ref": "#/components/schemas/TaskDefinitionName"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of logical definitions.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TaskDefinitionPage"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidTaskDefinition"},
+          "503": {"$ref": "#/components/responses/TaskDefinitionUnavailable"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "401": {"$ref": "#/components/responses/Unauthorized"}
+        },
+        "security": [{"OperatorBearer": []}]
+      }
+    },
+    "/v1/admin/task-definitions/{name}/versions": {
+      "parameters": [{"$ref": "#/components/parameters/TaskDefinitionName"}],
+      "get": {
+        "operationId": "listGlobalTaskDefinitionVersions",
+        "description": "Operator-only global registry. List version metadata in ascending version order.",
+        "parameters": [
+          {"$ref": "#/components/parameters/TaskDefinitionPageLimit"},
+          {
+            "name": "after_version",
+            "in": "query",
+            "description": "Exclusive cursor. Use next_after_version from the previous page.",
+            "schema": {"$ref": "#/components/schemas/TaskDefinitionVersionNumber"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of version summaries.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TaskDefinitionVersionPage"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidTaskDefinition"},
+          "404": {"$ref": "#/components/responses/TaskDefinitionNotFound"},
+          "503": {"$ref": "#/components/responses/TaskDefinitionUnavailable"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "401": {"$ref": "#/components/responses/Unauthorized"}
+        },
+        "security": [{"OperatorBearer": []}]
+      }
+    },
+    "/v1/admin/task-definitions/{name}/versions/{version}": {
+      "parameters": [
+        {"$ref": "#/components/parameters/TaskDefinitionName"},
+        {
+          "name": "version",
+          "in": "path",
+          "required": true,
+          "schema": {"$ref": "#/components/schemas/TaskDefinitionVersionNumber"}
+        }
+      ],
+      "get": {
+        "operationId": "getGlobalTaskDefinitionVersion",
+        "description": "Operator-only global registry. Read the complete executable contract for an exact immutable version.",
+        "responses": {
+          "200": {
+            "description": "Exact task definition version.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TaskDefinitionVersion"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidTaskDefinition"},
+          "404": {"$ref": "#/components/responses/TaskDefinitionNotFound"},
+          "503": {"$ref": "#/components/responses/TaskDefinitionUnavailable"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "401": {"$ref": "#/components/responses/Unauthorized"}
+        },
+        "security": [{"OperatorBearer": []}]
+      }
+    },
+    "/v1/admin/tenants": {
+      "post": {
+        "operationId": "createTenant",
+        "description": "Create a tenant. System and migration tenant names are reserved.",
+        "security": [{"OperatorBearer": []}],
+        "responses": {
+          "201": {
+            "description": "Create a tenant. System and migration tenant names are reserved.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Tenant"}}},
+            "headers": {"Location": {"schema": {"type": "string", "format": "uri-reference"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidAdministration"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "503": {"$ref": "#/components/responses/TaskDefinitionUnavailable"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "409": {"$ref": "#/components/responses/TenantNameConflict"},
+          "413": {"$ref": "#/components/responses/AdministrationTooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"}
+        },
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TenantCreation"}}}
+        }
+      },
+      "get": {
+        "operationId": "listTenants",
+        "description": "List tenants by ID.",
+        "security": [{"OperatorBearer": []}],
+        "responses": {
+          "200": {
+            "description": "List tenants by ID.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TenantPage"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidAdministration"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "503": {"$ref": "#/components/responses/TaskDefinitionUnavailable"},
           "500": {"$ref": "#/components/responses/InternalError"}
+        },
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 25}
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Exclusive cursor returned in next_after.",
+            "schema": {"$ref": "#/components/schemas/ID"}
+          }
+        ]
+      }
+    },
+    "/v1/admin/tenants/{id}": {
+      "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/ID"}}],
+      "get": {
+        "operationId": "getTenant",
+        "description": "Retrieve a tenant by ID.",
+        "security": [{"OperatorBearer": []}],
+        "responses": {
+          "200": {
+            "description": "Retrieve a tenant by ID.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Tenant"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidAdministration"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "503": {"$ref": "#/components/responses/TaskDefinitionUnavailable"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "404": {"$ref": "#/components/responses/AdministrationNotFound"}
+        }
+      }
+    },
+    "/v1/admin/tenants/{id}/api-keys": {
+      "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/ID"}}],
+      "post": {
+        "operationId": "createTenantKey",
+        "description": "Issue a credential. This is the only response that contains its plaintext token.",
+        "security": [{"OperatorBearer": []}],
+        "responses": {
+          "201": {
+            "description": "Issue a credential. This is the only response that contains its plaintext token.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/IssuedTenantApiKey"}}},
+            "headers": {"Cache-Control": {"schema": {"type": "string", "const": "no-store"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidAdministration"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "503": {"$ref": "#/components/responses/TaskDefinitionUnavailable"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "404": {"$ref": "#/components/responses/AdministrationNotFound"},
+          "413": {"$ref": "#/components/responses/AdministrationTooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"}
+        },
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TenantApiKeyCreation"}}}
+        }
+      },
+      "get": {
+        "operationId": "listTenantKeys",
+        "description": "List tenant credential metadata by ID.",
+        "security": [{"OperatorBearer": []}],
+        "responses": {
+          "200": {
+            "description": "List tenant credential metadata by ID.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TenantApiKeyPage"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidAdministration"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "503": {"$ref": "#/components/responses/TaskDefinitionUnavailable"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "404": {"$ref": "#/components/responses/AdministrationNotFound"}
+        },
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 25}
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Exclusive cursor returned in next_after.",
+            "schema": {"$ref": "#/components/schemas/ID"}
+          }
+        ]
+      }
+    },
+    "/v1/admin/tenants/{id}/api-keys/{key_id}": {
+      "parameters": [
+        {"name": "id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/ID"}},
+        {"name": "key_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/ID"}}
+      ],
+      "delete": {
+        "operationId": "revokeTenantKey",
+        "description": "Revoke the credential under this tenant. Repeated revocation returns 204.",
+        "security": [{"OperatorBearer": []}],
+        "responses": {
+          "204": {"description": "Revoke the credential under this tenant. Repeated revocation returns 204."},
+          "400": {"$ref": "#/components/responses/InvalidAdministration"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "503": {"$ref": "#/components/responses/TaskDefinitionUnavailable"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "404": {"$ref": "#/components/responses/AdministrationNotFound"}
         }
       }
     },
@@ -350,7 +635,24 @@
     }
   },
   "components": {
+    "securitySchemes": {
+      "TenantBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "wfe_tnt_<id>.<secret>"
+      },
+      "OperatorBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "wfe_adm_<id>.<secret>"
+      }
+    },
     "parameters": {
+      "TaskDefinitionScope": {
+        "name": "scope", "in": "query",
+        "description": "Select private or global definitions. Use the same scope on every page.",
+        "schema": {"type": "string", "enum": ["tenant", "global"], "default": "tenant"}
+      },
       "TaskDefinitionRegistrationKey": {
         "name": "Idempotency-Key", "in": "header", "required": true,
         "schema": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[!-~]+$"}
@@ -363,6 +665,79 @@
       }
     },
     "schemas": {
+      "TaskDefinitionScope": {"type": "string", "enum": ["tenant", "global"]},
+      "TenantCreation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name"],
+        "properties": {
+          "name": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$"}
+        }
+      },
+      "Tenant": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "name", "created_at"],
+        "properties": {
+          "id": {"$ref": "#/components/schemas/ID"},
+          "name": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$"},
+          "created_at": {"type": "string", "format": "date-time"}
+        }
+      },
+      "TenantPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["items"],
+        "properties": {
+          "items": {"type": "array", "maxItems": 100, "items": {"$ref": "#/components/schemas/Tenant"}},
+          "next_after": {"$ref": "#/components/schemas/ID"}
+        }
+      },
+      "TenantApiKeyCreation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name"],
+        "properties": {
+          "name": {"type": "string", "minLength": 1, "maxLength": 128},
+          "expires_at": {"type": ["string", "null"], "format": "date-time"}
+        }
+      },
+      "TenantApiKey": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "tenant_id", "name", "created_at", "expires_at", "revoked_at"],
+        "properties": {
+          "id": {"$ref": "#/components/schemas/ID"},
+          "tenant_id": {"$ref": "#/components/schemas/ID"},
+          "name": {"type": "string", "minLength": 1, "maxLength": 128},
+          "created_at": {"type": "string", "format": "date-time"},
+          "expires_at": {"type": ["string", "null"], "format": "date-time"},
+          "revoked_at": {"type": ["string", "null"], "format": "date-time"}
+        }
+      },
+      "IssuedTenantApiKey": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "tenant_id", "name", "created_at", "expires_at", "revoked_at", "api_key"],
+        "properties": {
+          "id": {"$ref": "#/components/schemas/ID"},
+          "tenant_id": {"$ref": "#/components/schemas/ID"},
+          "name": {"type": "string", "minLength": 1, "maxLength": 128},
+          "created_at": {"type": "string", "format": "date-time"},
+          "expires_at": {"type": ["string", "null"], "format": "date-time"},
+          "revoked_at": {"type": ["string", "null"], "format": "date-time"},
+          "api_key": {"type": "string", "description": "Returned once. Store securely."}
+        }
+      },
+      "TenantApiKeyPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["items"],
+        "properties": {
+          "items": {"type": "array", "maxItems": 100, "items": {"$ref": "#/components/schemas/TenantApiKey"}},
+          "next_after": {"$ref": "#/components/schemas/ID"}
+        }
+      },
       "TaskDefinitionName": {
         "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
         "not": {"pattern": "\\.[vV][0-9]+$"}, "examples": ["repository.parse"]
@@ -397,10 +772,11 @@
       "TaskDefinition": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "name", "latest_version"],
+        "required": ["id", "name", "latest_version", "scope"],
         "properties": {
           "id": {"$ref": "#/components/schemas/ID"},
           "name": {"$ref": "#/components/schemas/TaskDefinitionName"},
+          "scope": {"$ref": "#/components/schemas/TaskDefinitionScope"},
           "latest_version": {"$ref": "#/components/schemas/TaskDefinitionVersionNumber"}
         }
       },
@@ -415,11 +791,12 @@
       },
       "TaskDefinitionVersionSummary": {
         "type": "object",
-        "required": ["id", "task_definition_id", "name", "version", "content_hash", "default_execution_policy", "created_at"],
+        "required": ["id", "task_definition_id", "name", "version", "content_hash", "default_execution_policy", "created_at", "scope"],
         "properties": {
           "id": {"$ref": "#/components/schemas/ID"},
           "task_definition_id": {"$ref": "#/components/schemas/ID"},
           "name": {"$ref": "#/components/schemas/TaskDefinitionName"},
+          "scope": {"$ref": "#/components/schemas/TaskDefinitionScope"},
           "version": {"$ref": "#/components/schemas/TaskDefinitionVersionNumber"},
           "content_hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
           "default_execution_policy": {"$ref": "#/components/schemas/Policy"},
@@ -598,6 +975,27 @@
       }
     },
     "responses": {
+      "Unauthorized": {
+        "description": "Missing, malformed, invalid, expired or revoked credentials.",
+        "headers": {"WWW-Authenticate": {"schema": {"type": "string", "const": "Bearer"}}},
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+      },
+      "InvalidAdministration": {
+        "description": "Invalid administrative request.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+      },
+      "AdministrationNotFound": {
+        "description": "Tenant or credential not found under the specified owner.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+      },
+      "AdministrationTooLarge": {
+        "description": "The administrative request exceeded 4 KiB.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+      },
+      "TenantNameConflict": {
+        "description": "The tenant name is already registered.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+      },
       "TaskDefinitionRegistered": {
         "description": "New immutable version created.",
         "headers": {"Location": {"schema": {"type": "string", "format": "uri-reference"}}},

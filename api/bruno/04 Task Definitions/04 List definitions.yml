@@ -6,6 +6,9 @@ info:
 http:
   method: GET
   url: "{{baseUrl}}/v1/task-definitions?limit=1&after_name={{definitionPrefix}}"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
 
 runtime:
   scripts:

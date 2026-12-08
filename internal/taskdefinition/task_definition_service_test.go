@@ -9,6 +9,7 @@ import (
 
 	"github.com/vsinghania/workflow-engine/internal/platform/jsonschema"
 	"github.com/vsinghania/workflow-engine/internal/task"
+	"github.com/vsinghania/workflow-engine/internal/tenant"
 )
 
 func TestRegistrationIdentityValidation(t *testing.T) {
@@ -26,13 +27,13 @@ func TestRegistrationIdentityValidation(t *testing.T) {
 	for _, key := range []string{"", "two words", "a\tb", "clé", strings.Repeat("a", 129)} {
 		request := definitionRequest()
 		request.Key = key
-		if _, _, err := service.Register(t.Context(), request); !errors.Is(err, ErrInvalidRequest) {
+		if _, _, err := service.Register(t.Context(), tenant.TenantContext{TenantID: "test-owner"}, request); !errors.Is(err, ErrInvalidRequest) {
 			t.Errorf("accepted invalid key %q: %v", key, err)
 		}
 	}
 	request := definitionRequest()
 	request.Key = strings.Repeat("!", 128)
-	if _, created, err := service.Register(t.Context(), request); err != nil || !created {
+	if _, created, err := service.Register(t.Context(), tenant.TenantContext{TenantID: "test-owner"}, request); err != nil || !created {
 		t.Fatalf("rejected valid key: created=%v, err=%v", created, err)
 	}
 }
@@ -62,7 +63,7 @@ func TestRegistrationValidatesSchemasAndResolvedPolicy(t *testing.T) {
 			request := definitionRequest()
 			request.InputSchema, request.OutputSchema = []byte(test.input), []byte(test.output)
 			request.Policy = test.policy
-			if _, _, err := service.Register(t.Context(), request); !errors.Is(err, test.err) || len(store.entries) != 0 {
+			if _, _, err := service.Register(t.Context(), tenant.TenantContext{TenantID: "test-owner"}, request); !errors.Is(err, test.err) || len(store.entries) != 0 {
 				t.Fatalf("expected %v before persistence, got %v (%d writes)", test.err, err, len(store.entries))
 			}
 		})
@@ -70,7 +71,7 @@ func TestRegistrationValidatesSchemasAndResolvedPolicy(t *testing.T) {
 	service := definitionTestService(t, &registrationStore{})
 	request := definitionRequest()
 	request.Policy = PolicyOverrides{RetryBase: new(2 * time.Second)}
-	version, _, err := service.Register(t.Context(), request)
+	version, _, err := service.Register(t.Context(), tenant.TenantContext{TenantID: "test-owner"}, request)
 	expected := task.DefaultPolicy()
 	expected.RetryBase = 2 * time.Second
 	if err != nil || version.Policy != expected {
@@ -82,13 +83,13 @@ func TestRequestFingerprintAndContentHash(t *testing.T) {
 	store := &registrationStore{}
 	service := definitionTestService(t, store)
 	first := definitionRequest()
-	version, created, err := service.Register(t.Context(), first)
+	version, created, err := service.Register(t.Context(), tenant.TenantContext{TenantID: "test-owner"}, first)
 	if err != nil || !created || len(version.ContentHash) != 64 {
 		t.Fatalf("initial registration: %+v, %t, %v", version, created, err)
 	}
 	formatted := first
 	formatted.InputSchema = []byte(`{ "const": 9223372036854775807 , "type":"integer" }`)
-	replay, created, err := service.Register(t.Context(), formatted)
+	replay, created, err := service.Register(t.Context(), tenant.TenantContext{TenantID: "test-owner"}, formatted)
 	if err != nil || created || replay.ContentHash != version.ContentHash || replay.ID != version.ID {
 		t.Fatalf("canonical registration did not replay: %+v, %t, %v", replay, created, err)
 	}
@@ -96,11 +97,11 @@ func TestRequestFingerprintAndContentHash(t *testing.T) {
 		t.Fatal("canonical schema lost numeric precision")
 	}
 	formatted.Policy.MaxAttempts = new(task.DefaultPolicy().MaxAttempts)
-	if _, _, err := service.Register(t.Context(), formatted); !errors.Is(err, ErrRegistrationConflict) {
+	if _, _, err := service.Register(t.Context(), tenant.TenantContext{TenantID: "test-owner"}, formatted); !errors.Is(err, ErrRegistrationConflict) {
 		t.Fatalf("explicit policy default changed request identity: %v", err)
 	}
 	formatted.Key = "new-key"
-	sameContent, _, err := service.Register(t.Context(), formatted)
+	sameContent, _, err := service.Register(t.Context(), tenant.TenantContext{TenantID: "test-owner"}, formatted)
 	if err != nil || sameContent.ContentHash != version.ContentHash {
 		t.Fatalf("same effective contract changed content hash: %+v, %v", sameContent, err)
 	}
@@ -111,7 +112,7 @@ func TestRequestFingerprintAndContentHash(t *testing.T) {
 		{Key: "different-output", Name: first.Name, InputSchema: first.InputSchema, OutputSchema: []byte("false")},
 		{Key: "different-policy", Name: first.Name, InputSchema: first.InputSchema, OutputSchema: first.OutputSchema, Policy: PolicyOverrides{MaxAttempts: new(2)}},
 	} {
-		changed, _, err := service.Register(t.Context(), request)
+		changed, _, err := service.Register(t.Context(), tenant.TenantContext{TenantID: "test-owner"}, request)
 		if err != nil || changed.ContentHash == version.ContentHash {
 			t.Errorf("%s did not affect content hash: %+v, %v", request.Key, changed, err)
 		}
@@ -119,7 +120,7 @@ func TestRequestFingerprintAndContentHash(t *testing.T) {
 	formatted.Key = first.Key
 	formatted.Policy = PolicyOverrides{}
 	formatted.InputSchema = []byte(`{"type":"integer","const":9223372036854775807.0}`)
-	if _, _, err := service.Register(t.Context(), formatted); !errors.Is(err, ErrRegistrationConflict) {
+	if _, _, err := service.Register(t.Context(), tenant.TenantContext{TenantID: "test-owner"}, formatted); !errors.Is(err, ErrRegistrationConflict) {
 		t.Fatalf("number token change did not conflict: %v", err)
 	}
 }
@@ -128,7 +129,7 @@ func TestRegistrationPersistsCanonicalSchemaIndependentOfRequestBuffer(t *testin
 	store := &registrationStore{}
 	service := definitionTestService(t, store)
 	request := definitionRequest()
-	first, _, err := service.Register(t.Context(), request)
+	first, _, err := service.Register(t.Context(), tenant.TenantContext{TenantID: "test-owner"}, request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,10 +137,10 @@ func TestRegistrationPersistsCanonicalSchemaIndependentOfRequestBuffer(t *testin
 	second := definitionRequest()
 	second.Key = "second"
 	second.InputSchema = []byte("false")
-	if _, _, err := service.Register(t.Context(), second); err != nil {
+	if _, _, err := service.Register(t.Context(), tenant.TenantContext{TenantID: "test-owner"}, second); err != nil {
 		t.Fatal(err)
 	}
-	original, _, err := service.Register(t.Context(), definitionRequest())
+	original, _, err := service.Register(t.Context(), tenant.TenantContext{TenantID: "test-owner"}, definitionRequest())
 	if err != nil || string(original.InputSchema) != string(first.InputSchema) || original.ContentHash != first.ContentHash {
 		t.Fatalf("original version changed: %+v, %v", original, err)
 	}
@@ -176,12 +177,12 @@ type registrationStore struct {
 	entries map[string]RegisteredVersion
 }
 
-func (store *registrationStore) FindRegistration(_ context.Context, key string) (RegisteredVersion, bool, error) {
+func (store *registrationStore) FindRegistration(_ context.Context, _ tenant.TenantContext, key string) (RegisteredVersion, bool, error) {
 	entry, found := store.entries[key]
 	return entry, found, nil
 }
 
-func (store *registrationStore) Register(_ context.Context, registration Registration) (Version, error) {
+func (store *registrationStore) Register(_ context.Context, _ tenant.TenantContext, registration Registration) (Version, error) {
 	if store.entries == nil {
 		store.entries = make(map[string]RegisteredVersion)
 	}

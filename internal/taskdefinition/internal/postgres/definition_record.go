@@ -5,6 +5,7 @@ import (
 
 	"github.com/vsinghania/workflow-engine/internal/task"
 	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
+	"github.com/vsinghania/workflow-engine/internal/tenant"
 )
 
 type definitionRecord struct {
@@ -16,6 +17,7 @@ type definitionRecord struct {
 func (definitionRecord) TableName() string { return "task_definitions" }
 
 type versionRecord struct {
+	TenantID                string
 	ID                      string `gorm:"primaryKey"`
 	TaskDefinitionID        string
 	Version                 int64
@@ -35,6 +37,7 @@ func (versionRecord) TableName() string { return "task_definition_versions" }
 
 func (record versionRecord) summary(name string) taskdefinition.VersionSummary {
 	return taskdefinition.VersionSummary{
+		Owner:            tenant.TenantID(record.TenantID),
 		ID:               record.ID,
 		TaskDefinitionID: record.TaskDefinitionID,
 		Name:             name,
@@ -58,9 +61,10 @@ func (record versionRecord) contract(name string) taskdefinition.Version {
 	}
 }
 
-func newVersionRecord(registration taskdefinition.Registration) versionRecord {
+func newVersionRecord(owner tenant.TenantID, registration taskdefinition.Registration) versionRecord {
 	version := registration.Version
 	return versionRecord{
+		TenantID:                string(owner),
 		ID:                      version.ID,
 		InputSchema:             string(version.InputSchema),
 		OutputSchema:            string(version.OutputSchema),

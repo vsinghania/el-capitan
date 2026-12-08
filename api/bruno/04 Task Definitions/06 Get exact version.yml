@@ -6,6 +6,9 @@ info:
 http:
   method: GET
   url: "{{baseUrl}}/v1/task-definitions/{{definitionName}}/versions/{{definitionVersion}}"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
 
 runtime:
   scripts:

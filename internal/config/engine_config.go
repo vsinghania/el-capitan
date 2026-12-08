@@ -14,6 +14,7 @@ import (
 
 type Config struct {
 	DatabaseURL              string
+	LegacyExecution          bool
 	CatalogPath              string
 	DatabaseTimeout          time.Duration
 	MigrationTimeout         time.Duration
@@ -34,6 +35,16 @@ func Load() (Config, error) {
 		MaxIdleConns:             4,
 		PolicyLimits:             task.DefaultPolicyLimits(),
 		DefinitionPolicyDefaults: task.DefaultPolicy(),
+	}
+
+	if enabled := os.Getenv("ENABLE_LEGACY_EXECUTION"); enabled != "" {
+		switch enabled {
+		case "true":
+			configuration.LegacyExecution = true
+		case "false":
+		default:
+			return Config{}, errors.New("ENABLE_LEGACY_EXECUTION must be true or false")
+		}
 	}
 
 	if err := validateDatabaseURL(configuration.DatabaseURL); err != nil {

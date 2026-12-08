@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"log/slog"
 	"net"
@@ -12,41 +13,81 @@ import (
 	"github.com/vsinghania/workflow-engine/internal/config"
 	dispatchPublisherFactory "github.com/vsinghania/workflow-engine/internal/dispatch/factory"
 	executionServiceFactory "github.com/vsinghania/workflow-engine/internal/execution/factory"
+	"github.com/vsinghania/workflow-engine/internal/job"
 	"github.com/vsinghania/workflow-engine/internal/platform/postgres"
 	"github.com/vsinghania/workflow-engine/internal/platform/telemetry"
 )
 
 func serve(ctx context.Context, database *postgres.Database, options serverOptions) error {
-	dispatchPublisher, err := dispatchPublisherFactory.NewRabbitMQPublisher(database, options.Runtime.BrokerURL)
-	if err != nil {
-		return err
-	}
 	metrics := telemetry.New()
-	maintenance, err := executionServiceFactory.NewPostgresMaintenance(database, options.Runtime.Lifecycle, metrics)
+	var readiness job.IBrokerAvailability
+	var legacyProcesses []func(context.Context)
+	if options.Runtime.LegacyExecution {
+		var err error
+		readiness, legacyProcesses, err = assembleLegacyProcesses(database, options, metrics)
+		if err != nil {
+			return err
+		}
+	}
+	handler, err := buildHandler(database, readiness, options, metrics)
 	if err != nil {
 		return err
 	}
-	handler, err := buildHandler(database, dispatchPublisher, options, metrics)
+	listener, err := openListener(options.Runtime)
 	if err != nil {
 		return err
 	}
-	listener, err := net.Listen("tcp", options.Runtime.Address)
-	if err != nil {
-		return &commandError{message: "HTTP listener could not be opened", cause: err}
-	}
+	defer listener.Close()
 	server := newHTTPServer(handler, options.Runtime)
 	defer server.Close()
 
 	backgroundCtx, stopBackground := context.WithCancel(ctx)
 	var background sync.WaitGroup
-	background.Go(func() { dispatchPublisher.Run(backgroundCtx) })
-	background.Go(func() { maintenance.Run(backgroundCtx) })
+	if options.Runtime.LegacyExecution {
+		slog.WarnContext(ctx, "trusted-development legacy execution enabled")
+	}
+	for _, process := range legacyProcesses {
+		background.Go(func() { process(backgroundCtx) })
+	}
 	defer func() {
 		stopBackground()
 		background.Wait()
 	}()
 
 	return serveHTTP(ctx, server, listener, options.Runtime.ShutdownTimeout)
+}
+
+func assembleLegacyProcesses(database *postgres.Database, options serverOptions, metrics *telemetry.Metrics) (job.IBrokerAvailability, []func(context.Context), error) {
+	dispatchPublisher, err := dispatchPublisherFactory.NewRabbitMQPublisher(database, options.Runtime.BrokerURL)
+	if err != nil {
+		return nil, nil, err
+	}
+	maintenance, err := executionServiceFactory.NewPostgresMaintenance(database, options.Runtime.Lifecycle, metrics)
+	if err != nil {
+		return nil, nil, err
+	}
+	return dispatchPublisher, []func(context.Context){dispatchPublisher.Run, maintenance.Run}, nil
+}
+
+func openListener(configuration config.Server) (net.Listener, error) {
+	if configuration.TLSCertFile != "" {
+		certificate, err := tls.LoadX509KeyPair(configuration.TLSCertFile, configuration.TLSKeyFile)
+		if err != nil {
+			return nil, &commandError{message: "HTTP TLS certificate or key could not be loaded", cause: err}
+		}
+		listener, err := tls.Listen("tcp", configuration.Address, &tls.Config{
+			Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12,
+		})
+		if err != nil {
+			return nil, &commandError{message: "HTTPS listener could not be opened", cause: err}
+		}
+		return listener, nil
+	}
+	listener, err := net.Listen("tcp", configuration.Address)
+	if err != nil {
+		return nil, &commandError{message: "HTTP listener could not be opened", cause: err}
+	}
+	return listener, nil
 }
 
 func newHTTPServer(handler http.Handler, configuration config.Server) *http.Server {

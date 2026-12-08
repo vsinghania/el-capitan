@@ -16,6 +16,7 @@ var (
 	ErrInvalidSchema        = errors.New("invalid task definition schema")
 	ErrSchemaTooLarge       = errors.New("task definition schema exceeded size limit")
 	ErrRegistrationConflict = errors.New("task definition registration key already has different content")
+	ErrUnexpectedVersion    = errors.New("global version is occupied or cannot be allocated")
 	ErrNotFound             = errors.New("task definition or version not found")
 	ErrUnavailable          = errors.New("task definition storage is unavailable")
 

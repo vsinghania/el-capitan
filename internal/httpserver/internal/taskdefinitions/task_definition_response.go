@@ -9,9 +9,10 @@ import (
 )
 
 type definitionResponse struct {
-	ID            string `json:"id"`
-	Name          string `json:"name"`
-	LatestVersion int64  `json:"latest_version"`
+	Scope         taskdefinition.Scope `json:"scope"`
+	ID            string               `json:"id"`
+	Name          string               `json:"name"`
+	LatestVersion int64                `json:"latest_version"`
 }
 
 type definitionPageResponse struct {
@@ -27,13 +28,14 @@ type policyResponse struct {
 }
 
 type versionSummaryResponse struct {
-	ID               string         `json:"id"`
-	TaskDefinitionID string         `json:"task_definition_id"`
-	Name             string         `json:"name"`
-	Version          int64          `json:"version"`
-	ContentHash      string         `json:"content_hash"`
-	Policy           policyResponse `json:"default_execution_policy"`
-	CreatedAt        time.Time      `json:"created_at"`
+	Scope            taskdefinition.Scope `json:"scope"`
+	ID               string               `json:"id"`
+	TaskDefinitionID string               `json:"task_definition_id"`
+	Name             string               `json:"name"`
+	Version          int64                `json:"version"`
+	ContentHash      string               `json:"content_hash"`
+	Policy           policyResponse       `json:"default_execution_policy"`
+	CreatedAt        time.Time            `json:"created_at"`
 }
 
 type versionResponse struct {
@@ -49,6 +51,7 @@ type versionPageResponse struct {
 
 func toVersionSummary(version taskdefinition.VersionSummary) versionSummaryResponse {
 	return versionSummaryResponse{
+		Scope:            taskdefinition.ScopeOf(version.Owner),
 		ID:               version.ID,
 		TaskDefinitionID: version.TaskDefinitionID,
 		Name:             version.Name,

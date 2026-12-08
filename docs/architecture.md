@@ -1,7 +1,11 @@
 # Architecture boundaries
 
-D0.2 Phase 1 adds the dynamic task definition registry described in
-[ADR 0016](decisions/0016-dynamic-task-definitions.md). D0.1 phases 1–4
+D0.2 Phase 1B adds tenant ownership, tenant and operator API keys, and global
+definitions to the Phase 1A registry. The current decisions are recorded in
+[ADR 0017](decisions/0017-tenant-ownership.md), [ADR 0018](decisions/0018-api-key-authentication.md),
+[ADR 0019](decisions/0019-global-task-definitions.md), and
+[ADR 0020](decisions/0020-tenant-migration-and-legacy-execution.md).
+D0.1 phases 1–4
 provide the running job execution path described in ADRs 0003–0004. [ADR 0013](decisions/0013-worker-dispatch-and-ownership.md)
 defines dispatch and worker ownership. [ADR 0015](decisions/0015-durable-execution-lifecycle.md)
 extends ownership with leases, retries, recovery and stranded-dispatch reconciliation.
@@ -23,9 +27,16 @@ adapters; core services and persistence contracts are independent of the router.
 ```text
 cmd/workflow-engine/          dependency wiring, connections and process lifecycle
 workflow (root package)       public Go definition client and worker SDK
-examples/sum-worker/          consumer using the public Go SDK
+stdlib/                       versioned reusable manifests and SDK handlers
+examples/sum-worker/          development consumer using the public Go SDK
 internal/
-  taskdefinition/             dynamic registry, versioning, idempotency and discovery
+  tenant/                     tenant identity, provisioning and pagination
+    internal/postgres/        tenant persistence
+    factory/                  tenant service composition
+  authentication/             tenant and operator authentication and credentials
+    internal/postgres/        credential lookups, hashing metadata and revocation
+    factory/                  credential service composition
+  taskdefinition/             tenant and global registry, versioning and discovery
     internal/postgres/        logical definition locks and immutable version storage
     factory/                  registry service composition
   task/                       execution policy and temporary startup catalog
@@ -51,7 +62,9 @@ internal/
     internal/
       jobs/                   submission, inspection and attempt history
       workers/                worker HTTP protocol and error translation
-      taskdefinitions/        registry requests, discovery and exact version retrieval
+      taskdefinitions/        registry registration and scoped discovery
+      authentication/         Bearer verification middleware and HTTP identity
+      administration/         operator-only tenant and credential routes
     factory/                  root HTTP handler with feature controllers
   config/                     startup configuration and catalog file parsing
   platform/
@@ -161,6 +174,16 @@ and wiring expose services and shared contracts within the engine.
 
 ## Responsibilities
 
+**Authenticated registry:** the HTTP middleware uses PostgreSQL-backed
+credential services to construct tenant or operator identities. The registry
+controller passes the authenticated `TenantContext` explicitly through service
+calls. Scope selection derives the resource owner for reads. Ordinary writes
+use the authenticated tenant, and administrative global writes target the
+reserved system tenant. The repositories include ownership in all registry
+queries and joins. PostgreSQL enforces tenant-consistent parent references with
+composite foreign keys. The CLI and HTTP administration use the same
+provisioning services.
+
 **Legacy task catalog:** versioned task identity, definition bounds, policy validation and
 atomic catalog registration. Registration validates every definition and schema
 before invoking one repository operation. Its PostgreSQL adapter owns immutable
@@ -220,7 +243,7 @@ Command dispatch, bounded startup and catalog setup, and HTTP lifecycle live in
 focused files under `cmd/workflow-engine`. Startup
 returns database ownership only on success; commands close it after their work.
 The startup context is released before serving. The executable starts the
-dispatch publisher and execution maintenance after constructing the HTTP server.
+dispatch publisher and execution maintenance only in trusted-development mode.
 The dispatch factory assembles the PostgreSQL outbox and private RabbitMQ
 transport. Shutdown drains HTTP and joins the publisher and maintenance before
 closing the database. Each RabbitMQ session owns its
@@ -262,7 +285,8 @@ execution ownership.
 
 ## Runtime ownership
 
-Job admission readiness requires PostgreSQL and an active publishing session
+Registry readiness requires PostgreSQL. In trusted-development legacy mode,
+job admission readiness also requires an active publishing session
 that can accept messages. Registry operations need PostgreSQL and remain
 available during a broker outage. The publisher continues to provision only
 types from the legacy startup catalog. Heartbeats, completion and the maintenance loops depend

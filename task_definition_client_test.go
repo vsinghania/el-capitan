@@ -89,16 +89,16 @@ func TestDefinitionClientPathsQueriesAndErrors(t *testing.T) {
 	if err != nil || len(versions.Items) != 1 || versions.Items[0].Version != 4 || versions.NextAfterVersion != 4 {
 		t.Fatalf("unexpected versions response: %+v, %v", versions, err)
 	}
-	version, err := client.GetTaskDefinitionVersion(t.Context(), "repo.parse", 4)
+	version, err := client.GetTaskDefinitionVersion(t.Context(), "repo.parse", 4, GetTaskDefinitionVersionOptions{})
 	if err != nil || version.ID != "version-4" || string(version.InputSchema) != `{"const":9223372036854775807}` || string(version.OutputSchema) != "false" {
 		t.Fatalf("unexpected contract response: %+v, %v", version, err)
 	}
-	_, err = client.GetTaskDefinitionVersion(t.Context(), "not/a name", 4)
+	_, err = client.GetTaskDefinitionVersion(t.Context(), "not/a name", 4, GetTaskDefinitionVersionOptions{})
 	var apiError *APIError
 	if !errors.As(err, &apiError) || apiError.StatusCode != 400 || apiError.Code != "invalid_input" || apiError.Message != "invalid name" {
 		t.Fatalf("API error details were lost: %v", err)
 	}
-	if _, err := client.GetTaskDefinitionVersion(t.Context(), "repo.parse", 5); err == nil {
+	if _, err := client.GetTaskDefinitionVersion(t.Context(), "repo.parse", 5, GetTaskDefinitionVersionOptions{}); err == nil {
 		t.Fatal("malformed JSON response was accepted")
 	}
 }
@@ -124,7 +124,7 @@ func (transport definitionRoundTripper) RoundTrip(request *http.Request) (*http.
 
 func newDefinitionTestClient(t *testing.T) *Client {
 	t.Helper()
-	client, err := NewClient("https://localhost/api/")
+	client, err := NewClient(ClientOptions{Endpoint: "https://localhost/api/", APIKey: "tenant-test-key"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,4 +133,34 @@ func newDefinitionTestClient(t *testing.T) *Client {
 
 func definitionTestResponse(status int, body string) *http.Response {
 	return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}
+}
+
+func TestDefinitionClientAuthenticatesAndDoesNotForwardRedirects(t *testing.T) {
+	client := newDefinitionTestClient(t)
+	const secret = "tenant-test-key"
+	var attempts int
+	client.httpClient.Transport = definitionRoundTripper(func(request *http.Request) (*http.Response, error) {
+		attempts++
+		if request.Header.Get("Authorization") != "Bearer "+secret || request.URL.Query().Get("scope") != "global" {
+			t.Fatal("authenticated scoped request was not constructed correctly")
+		}
+		if attempts == 1 {
+			response := definitionTestResponse(http.StatusFound, `{}`)
+			response.Header = http.Header{"Location": []string{"https://different.invalid/"}}
+			return response, nil
+		}
+		return definitionTestResponse(http.StatusUnauthorized, `{"error":{"code":"unauthorized","message":"rejected tenant-test-key"}}`), nil
+	})
+	_, err := client.ListTaskDefinitions(t.Context(), ListTaskDefinitionsOptions{Scope: GlobalScope})
+	var apiError *APIError
+	if !errors.As(err, &apiError) || apiError.StatusCode != 302 || attempts != 1 {
+		t.Fatalf("unexpected redirect outcome: %v", err)
+	}
+	_, err = client.ListTaskDefinitions(t.Context(), ListTaskDefinitionsOptions{Scope: GlobalScope})
+	if !errors.As(err, &apiError) || apiError.Code != "unauthorized" || strings.Contains(err.Error(), secret) {
+		t.Fatal("authentication error leaked a credential or lost its API code")
+	}
+	if _, err := NewClient(ClientOptions{Endpoint: "http://example.invalid", APIKey: secret}); err == nil {
+		t.Fatal("client allowed a non-loopback plaintext endpoint")
+	}
 }

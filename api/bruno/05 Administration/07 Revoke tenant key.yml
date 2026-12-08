@@ -1,0 +1,19 @@
+info:
+  name: Revoke tenant key
+  type: http
+  seq: 7
+
+http:
+  method: DELETE
+  url: "{{baseUrl}}/v1/admin/tenants/{{adminTenantId}}/api-keys/{{adminKeyId}}"
+  headers:
+    - name: Authorization
+      value: "Bearer {{operatorApiKey}}"
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The operator revoked the key under its owner", function () {
+          expect(res.getStatus()).to.equal(204);
+        });

@@ -70,7 +70,7 @@ func TestDispatchThroughTwoWorkersWithLostResponses(t *testing.T) {
 
 	handler, err := buildHandler(database, dispatchPublisher, serverOptions{
 		DefinitionPolicyDefaults: task.DefaultPolicy(),
-		Runtime:                  config.Server{RequestTimeout: 3 * time.Second, Lifecycle: execution.DefaultLifecycleOptions()},
+		Runtime:                  config.Server{LegacyExecution: true, RequestTimeout: 3 * time.Second, Lifecycle: execution.DefaultLifecycleOptions()},
 		Definitions:              definitions, PolicyLimits: task.DefaultPolicyLimits(),
 	}, telemetry.New())
 	if err != nil {

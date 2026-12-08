@@ -11,6 +11,12 @@ import (
 )
 
 func run(ctx context.Context, arguments []string) error {
+	if len(arguments) > 0 {
+		switch arguments[0] {
+		case "tenant", "api-key", "operator-key", "global-definition", "builtin":
+			return runAdminCLI(ctx, arguments)
+		}
+	}
 	command, err := parseCommand(arguments)
 	if err != nil {
 		return err
@@ -27,18 +33,18 @@ func run(ctx context.Context, arguments []string) error {
 	case "serve":
 		return serveEngine(ctx, configuration)
 	}
-	return errors.New("usage: workflow-engine migrate|check|serve")
+	return errors.New(usage)
 }
 
 func parseCommand(arguments []string) (string, error) {
 	if len(arguments) != 1 {
-		return "", errors.New("usage: workflow-engine migrate|check|serve")
+		return "", errors.New(usage)
 	}
 	switch arguments[0] {
 	case "migrate", "check", "serve":
 		return arguments[0], nil
 	default:
-		return "", errors.New("usage: workflow-engine migrate|check|serve")
+		return "", errors.New(usage)
 	}
 }
 
@@ -61,7 +67,7 @@ func checkStartup(ctx context.Context, configuration config.Config) error {
 }
 
 func serveEngine(ctx context.Context, configuration config.Config) error {
-	server, err := config.LoadServer()
+	server, err := config.LoadServer(configuration.LegacyExecution)
 	if err != nil {
 		return &commandError{message: err.Error(), cause: err}
 	}

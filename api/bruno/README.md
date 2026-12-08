@@ -1,55 +1,28 @@
 # Workflow Engine Bruno collection
 
-Open this directory as a collection in Bruno and select **Local**. The collection
-uses native OpenCollection YAML: `opencollection.yml`, folder and request `.yml`
-files, and `environments/Local.yml`. The environment uses
-`http://127.0.0.1:8080` and contains no credentials.
+Open this directory in Bruno and select **Local**. Start the default registry
+with `make env db-up migrate serve`. Follow the
+[administration guide](../administration-v1.md) to provision credentials. Copy
+the environment to a private local workspace and set `tenantApiKey` and
+`operatorApiKey` there. The checked-in environment contains empty credential
+values. Keep credential-bearing request and response history private.
 
-Start the service from the repository root:
-
-```sh
-make env
-make infra-up
-make migrate
-make serve
-```
-
-Run the complete collection, or run the **Jobs** or **Task Definitions**
-folder in order. The collection has 20 requests with response assertions.
-
-| Folder | Requests |
+| Folder | Required setup |
 | --- | --- |
-| Service | Liveness, admission readiness, Prometheus metrics. |
-| Jobs | Submit, inspect, replay the same submission, reject conflicting content, inspect attempts. |
-| Validation | Missing key, invalid task input, unknown task type, unsupported media type, unknown job, duplicate JSON keys. |
-| Task Definitions | Register a definition, replay the key, reject a conflict, list definitions and versions, and retrieve the exact contract. |
+| Service | Run against a healthy default registry. |
+| Task Definitions | Set `tenantApiKey`. Run in order to register, replay, check a conflict, page definitions and read the exact version. |
+| Administration | Set `operatorApiKey`. Run in order to create a tenant, mint a temporary tenant key, register and discover a global definition, and verify revocation. |
+| Jobs and Validation | Start the engine with `ENABLE_LEGACY_EXECUTION=true` and RabbitMQ. The job folder generates a submission key and captures `jobId` for later requests. |
 
-**Submit job** generates a new idempotency key and captures `jobId` as runtime
-variables. Replays and conflict checks use those values. Runtime values are not
-written into the checked-in environment. For individual requests outside a
-collection run, set `Local.jobId` and `Local.idempotencyKey` to an existing job/key
-when needed. The replay example expects a job created by Submit job.
-
-**Register definition** generates a logical task name and registration key.
-The chained checks reuse those values and the returned version ID. The entire
-**Task Definitions** folder runs while the service is connected to PostgreSQL
-and RabbitMQ is unavailable.
-
-Every request has a seven-second timeout. The normal run expects healthy
-PostgreSQL and RabbitMQ. During a known broker outage, readiness and new admission
-return 503, while matching duplicates and inspection remain available. The healthy
-readiness assertion intentionally fails in that situation.
-
-The collection also runs with no worker online. The attempts request accepts an
-empty array while work is queued. Execution is covered by the integration suite.
-
-Using an installed Bruno CLI, run from this directory:
+Each registry and administration run creates durable resources. Administration
+revokes its generated tenant key at the end. To run the folders with the Bruno
+CLI from the collection directory, use your private environment values.
 
 ```sh
-bru run --env Local -r
+bru run "04 Task Definitions" --env Local
+bru run "05 Administration" --env Local
 ```
 
-Override `baseUrl` in Local to target another trusted development instance. Each
-full run creates one durable job and one dynamic task definition version.
-The collection uses Bruno's safe JavaScript APIs and requires no external script
-libraries or developer-mode sandbox permissions.
+The administrative creation response contains a one-time key. Run without
+verbose output or exported response reports when using real credentials.
+[OpenAPI contract](../openapi.json)

@@ -1,8 +1,11 @@
 # Task definitions API
 
+Send `Authorization: Bearer <tenant_api_key>` on registry requests. Provision
+keys through the [administrative CLI or API](administration-v1.md).
+
 Register an executable contract while the service is running. Each case-sensitive
-name has a separate, monotonically increasing sequence starting at version
-`1`. Names contain 1–128 ASCII characters, start with a letter or digit,
+name within the owning tenant has a separate, monotonically increasing
+sequence starting at version `1`. Names contain 1–128 ASCII characters, start with a letter or digit,
 and continue with letters, digits, underscores, hyphens or dots. Trailing
 `.v` or `.V` followed by digits is reserved for legacy task types. A logical
 name such as `repository.parse` goes in the request and the service assigns
@@ -12,6 +15,7 @@ the version.
 
 ```sh
 curl -i http://127.0.0.1:8080/v1/task-definitions \
+  -H "Authorization: Bearer ${WORKFLOW_TENANT_API_KEY}" \
   -H 'Content-Type: application/json' \
   -H 'Idempotency-Key: register-repository-parse-001' \
   -d '{
@@ -36,7 +40,7 @@ A new version returns `201` with its version metadata and a `Location` pointing
 to its exact contract. A matching replay returns the same metadata and location
 with `200`, even if newer versions exist. Reusing the key with changed
 registration content returns `409`. Keys are 1–128 visible ASCII characters and
-belong to the definition registration endpoint. Use a new key to intentionally
+belong to the authenticated tenant’s definition registration namespace. Use a new key to intentionally
 create another version, including for identical content.
 
 Registration accepts one JSON object of at most 256 KiB. Unknown envelope and
@@ -63,9 +67,16 @@ contract and may be shared by multiple versions.
 
 | Request | Result |
 | --- | --- |
-| `GET /v1/task-definitions?limit=25&after_name=repository.clone` | Definitions ordered by case-sensitive ASCII name. Each item has `id`, `name` and `latest_version`. Use the returned `next_after_name` for the next page. |
+| `GET /v1/task-definitions?limit=25&after_name=repository.clone` | Definitions ordered by case-sensitive ASCII name. Each item has `id`, `name`, `scope` and `latest_version`. Use the returned `next_after_name` for the next page. |
 | `GET /v1/task-definitions/repository.parse/versions?limit=25&after_version=1` | Version metadata in ascending version order, after the given version. Use the returned `next_after_version` for the next page. |
 | `GET /v1/task-definitions/repository.parse/versions/1` | Exact contract with both schemas, both IDs, name, version, content hash, resolved policy and creation timestamp. |
+
+Reads default to `scope=tenant`. Add `scope=global` to any discovery or exact
+retrieval endpoint to read the system-owned registry. Keep the same scope
+on subsequent pages. A private and global definition may have the same name,
+and a missing private lookup returns 404 even when a global definition exists.
+Responses include the selected `scope`. Tenant registration creates private
+definitions. Global registration belongs to the operator API and CLI.
 
 Page sizes default to 25 and accept integers from 1 to 100. Omit the cursor for
 the first page. Cursors are exclusive, and the continuation field is absent
@@ -75,10 +86,10 @@ on the final page. A known collection with no further results returns
 Malformed or invalid parameters return `400`; validation codes include
 `invalid_input`, `invalid_schema` and `invalid_policy`. Oversized bodies or
 schemas return `413` and unsupported media types return `415`.
-PostgreSQL unavailability returns `503`. Registry operations continue through
-RabbitMQ outages, including when job readiness reports `503`. During Phase 1
-the job and worker APIs still use the startup catalog. Dynamic definitions become
-executable through the planned standalone task admission API in Phase 2.
+Invalid, missing, expired and revoked credentials return a generic `401`.
+PostgreSQL unavailability returns `503`. Registry operations continue without
+RabbitMQ. Dynamic definitions become executable through standalone task admission
+in Phase 2.
 
 ## Go client
 
@@ -89,6 +100,7 @@ import (
 	"context"
 	"encoding/json"
 	"log"
+	"os"
 	"time"
 
 	"github.com/vsinghania/workflow-engine"
@@ -97,7 +109,10 @@ import (
 func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	client, err := workflow.NewClient("http://127.0.0.1:8080")
+	client, err := workflow.NewClient(workflow.ClientOptions{
+		Endpoint: "http://127.0.0.1:8080",
+		APIKey:   os.Getenv("WORKFLOW_TENANT_API_KEY"),
+	})
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -110,7 +125,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	contract, err := client.GetTaskDefinitionVersion(ctx, version.Name, version.Version)
+	contract, err := client.GetTaskDefinitionVersion(ctx, version.Name, version.Version, workflow.GetTaskDefinitionVersionOptions{})
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -118,6 +133,7 @@ func main() {
 }
 ```
 
+Set `Scope: workflow.GlobalScope` in the read options to select the global registry.
 Use `ListTaskDefinitions` with `ListTaskDefinitionsOptions.AfterName` and
 `ListTaskDefinitionVersions` with `ListTaskDefinitionVersionsOptions.AfterVersion`
 to advance through pages. HTTP failures are available as `*workflow.APIError`

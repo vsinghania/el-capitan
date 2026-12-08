@@ -1,0 +1,29 @@
+info:
+  name: Register global definition
+  type: http
+  seq: 5
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/admin/task-definitions"
+  headers:
+    - name: Authorization
+      value: "Bearer {{operatorApiKey}}"
+    - name: Content-Type
+      value: application/json
+    - name: Idempotency-Key
+      value: "{{globalRegistrationKey}}"
+  body:
+    type: json
+    data: |-
+      {"name":"{{adminTenantName}}.echo","input_schema":true,"output_schema":true}
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The operator registered a global version", function () {
+          expect(res.getStatus()).to.equal(201);
+          expect(res.getBody().scope).to.equal("global");
+          expect(res.getBody().version).to.equal(1);
+        });

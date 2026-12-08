@@ -61,6 +61,9 @@ func (policy policyRequest) overrides() (taskdefinition.PolicyOverrides, error) 
 }
 
 func decodeRegistration(writer http.ResponseWriter, request *http.Request) (taskdefinition.RegisterRequest, error) {
+	if request.URL.RawQuery != "" {
+		return taskdefinition.RegisterRequest{}, taskdefinition.ErrInvalidRequest
+	}
 	mediaType, _, err := mime.ParseMediaType(request.Header.Get("Content-Type"))
 	if err != nil || mediaType != "application/json" {
 		return taskdefinition.RegisterRequest{}, errMediaType
@@ -124,20 +127,25 @@ func onlyFields(fields map[string]any, allowed ...string) bool {
 }
 
 func readPageQuery(request *http.Request, cursorField string) (url.Values, int, error) {
-	query, err := url.ParseQuery(request.URL.RawQuery)
-	if err != nil {
-		return nil, 0, taskdefinition.ErrInvalidRequest
-	}
-	for field, values := range query {
-		if (field != "limit" && field != cursorField) || len(values) != 1 || values[0] == "" {
-			return nil, 0, taskdefinition.ErrInvalidRequest
-		}
-	}
-	if !query.Has("limit") {
-		return query, 0, nil
+	query, err := readQuery(request, "limit", cursorField, "scope")
+	if err != nil || !query.Has("limit") {
+		return query, 0, err
 	}
 	limit, err := parsePositiveInteger(query.Get("limit"), strconv.IntSize)
 	return query, int(limit), err
+}
+
+func readQuery(request *http.Request, allowed ...string) (url.Values, error) {
+	query, err := url.ParseQuery(request.URL.RawQuery)
+	if err != nil {
+		return nil, taskdefinition.ErrInvalidRequest
+	}
+	for field, values := range query {
+		if !slices.Contains(allowed, field) || len(values) != 1 || values[0] == "" {
+			return nil, taskdefinition.ErrInvalidRequest
+		}
+	}
+	return query, nil
 }
 
 func parsePositiveInteger(value string, bits int) (int64, error) {

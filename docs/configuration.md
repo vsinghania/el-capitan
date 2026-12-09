@@ -15,6 +15,12 @@ ignored `.env`. See [the template](../.env.example) for defaults and units.
 | `DEFAULT_MAX_ATTEMPTS`, `DEFAULT_MAX_SUSPENSIONS`, `DEFAULT_ATTEMPT_TIMEOUT`, `DEFAULT_RETRY_BASE`, `DEFAULT_RETRY_CAP` | Defaults for new definition registrations. Persisted definitions supply admission defaults. |
 | `MAX_ATTEMPTS`, `MAX_SUSPENSIONS`, `MAX_ATTEMPT_TIMEOUT`, `MAX_RETRY_CAP` | Hard limits for new version registrations and task admissions. Existing submission replays use their original snapshot. |
 | `EXECUTION_LEASE`, `EXECUTION_HEARTBEAT_INTERVAL` | Ownership lease and suggested worker heartbeat. Heartbeats cannot exceed one third of the lease interval. |
+| `ORCHESTRATION_POLL_INTERVAL_MS` | Delay after each event discovery pass, including an unsuccessful pass. Default 250 ms. |
+| `ORCHESTRATION_BATCH_SIZE` | Maximum candidates discovered per pass. Default 100, range 1–1,000. |
+| `ORCHESTRATION_RETRY_BASE_MS`, `ORCHESTRATION_RETRY_CAP_MS` | Base and cap for exponential retry with full jitter. Defaults 250 ms and 60,000 ms. The cap must be at least the base. |
+| `ORCHESTRATION_DISCOVERY_TIMEOUT_MS` | Deadline for one event discovery pass, including the backlog sample. Default 5,000 ms. |
+| `ORCHESTRATION_EVENT_TIMEOUT_MS` | Deadline for one event processing transaction, including lock waits and commit. Default 10,000 ms. |
+| `ORCHESTRATION_RETRY_WRITE_TIMEOUT_MS` | Deadline for recording failure and retry eligibility after an event transaction fails. Default 5,000 ms. |
 | `EXECUTION_RECOVERY_INTERVAL`, `EXECUTION_RETRY_INTERVAL`, `EXECUTION_RECONCILE_INTERVAL`, `EXECUTION_RECONCILE_STALE_AGE`, `EXECUTION_BATCH_SIZE` | Shared bounded lifecycle scan intervals, eligibility age and batch size. |
 
 Each worker uses the tenant's API key and restricted AMQP credentials.
@@ -22,13 +28,26 @@ The examples read `WORKFLOW_API_KEY`, `BROKER_URL`, `WORKFLOW_SERVICE_URL`
 and `WORKER_ID`. Set worker credentials separately from the engine's
 `.env`. Use HTTPS and AMQPS for remote deployments.
 
-## Upgrade to workflow run admission
+Orchestration settings with the `_MS` suffix accept whole milliseconds from
+1 to 86,400,000. The processor runs with `serve` and uses the same connection
+pool as the API. Each engine replica can run its processor against the same
+PostgreSQL database.
+
+A processing timeout rolls back uncommitted changes and schedules a retry
+under a fresh deadline. A retry write timeout leaves the event pending for
+later discovery. The processor logs deadline failures as `operation_timeout`.
+Service shutdown cancels in-flight operations and leaves unacknowledged
+events available for recovery.
+
+## Upgrade to durable workflow orchestration
 
 Stop the engine and workers, then run `make migrate startup-check` before
-restarting them. Schema 9 upgrades to schema 10 in place and retains registry
-contracts, task execution history, checkpoints, suspensions, outbox rows and
-credentials. Migration 10 introduces workflow runs and pending terminal
-events. It preserves task definition hashes and the Phase 3B worker protocol.
+restarting them. Migration 11 extends schema 10 in place. It retains admitted
+runs, snapshots, task histories, dispatches and pending events. The processor
+can act on pending Phase 4 events as soon as the new engine starts. Schema 9
+can apply migrations 10 and 11 in order. Contract hashes and the worker
+protocol are preserved. Downgrade requires restoring a pre-upgrade backup to a
+database suitable for the older binary.
 
 Earlier development databases still follow the Phase 3B compatibility rule.
 The migration command checks schema 7 or 8 for existing task definition versions

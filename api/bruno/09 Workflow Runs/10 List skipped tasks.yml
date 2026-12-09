@@ -1,0 +1,24 @@
+info:
+  name: List skipped tasks
+  type: http
+  seq: 10
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/tasks?status=skipped&limit=100"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("List skipped tasks", function () {
+          expect(res.getStatus()).to.equal(200);
+          for (const task of res.getBody().items) {
+            expect(task.status).to.equal("skipped");
+            expect(task.error_code).to.equal("dependency_failed");
+            expect(task.attempt_count).to.equal(0);
+          }
+        });

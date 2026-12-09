@@ -253,7 +253,7 @@ Publishing a useful development release does not imply production readiness. Ide
 | 3A — Workflow definition management | Implemented | Tenant-private versioned DAGs, pinned task definitions, explicit policy overrides and declarative JSON mappings. [ADR 0022](decisions/0022-workflow-definition-management.md) |
 | 3B — Durable task suspension | Implemented | Fenced checkpoints, worker suspension outcomes, exact external resumption, acknowledgement, history, expiration and termination. [ADR 0023](decisions/0023-durable-task-suspension.md) |
 | 4 — Workflow run admission | Implemented | Submit exact registered or inline workflows, snapshot the entire DAG, dispatch valid roots and persist terminal task events. [ADR 0024](decisions/0024-workflow-run-admission.md) [Verification](implementation.md#d02-phase-4--workflow-run-admission) |
-| 5 — Workflow orchestration | Planned | Process terminal events, resolve dependent inputs, propagate branch failures and compute workflow results and terminal state. |
+| 5 — Workflow orchestration | Implemented | Process durable terminal events, resolve dependent inputs, propagate branch failures, and finalize workflow runs. [ADR 0025](decisions/0025-durable-workflow-orchestration.md) [Verification](implementation.md#d02-phase-5--durable-workflow-orchestration) |
 | Workflow composition | Deferred | A future node kind will reference an exact child workflow version and own its runtime lifecycle. Phase 4 supports task-kind nodes. |
 
 [ADR 0016](decisions/0016-dynamic-task-definitions.md) records the registry and
@@ -291,8 +291,7 @@ deferred. [Phase 1B ownership decisions](decisions/0017-tenant-ownership.md)
 ## Open architecture and later decisions
 
 - Remaining D0.1 release work covers packaging and final observability and acceptance verification. ADR 0003 records persistence, catalog and dispatch. ADR 0015 records the durable execution lifecycle.
-- D0.2 workflow execution: dependency failure policy, runtime node transitions
-  and child workflow lifecycle details.
+- D0.2 child workflow lifecycle and composition.
 - Cross-language SDK packaging and worker compatibility testing. Extend
   capability negotiation where consumer use cases require it.
 - D0.4: timezone/missed-run rules, trigger deduplication and external event contracts. Public event publication can build on the D0.1 outbox but requires stable public event IDs and consumer deduplication; notifications cannot be the only durable record of work.

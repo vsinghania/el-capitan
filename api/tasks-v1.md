@@ -131,7 +131,9 @@ and `TerminateTaskSuspension`. [Two-interaction example](../examples/planning-wo
 ## Workflow ownership
 
 Workflow-owned tasks include `workflow_run_id` in inspection. The task list
-accepts `status=blocked`. Blocked nodes have zero attempts and unresolved
-input, so the task detail omits `input`. A resolved JSON null remains
-`"input": null`. Failed roots may have zero attempts with
-`input_mapping_failed` or `invalid_task_input`. [Workflow run API](workflow-runs-v1.md)
+accepts `status=blocked` and `status=skipped`. Blocked and skipped tasks have
+zero attempts and omit unresolved input. A resolved JSON null appears as
+`"input": null`. A skipped task has no dispatch or execution lease and reports
+`dependency_failed`. A task that fails during input preparation has zero
+attempts and reports `input_mapping_failed` or `invalid_task_input`.
+[Workflow run API](workflow-runs-v1.md)

@@ -1,0 +1,51 @@
+info:
+  name: Submit failed branch
+  type: http
+  seq: 8
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workflow-runs"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
+    - name: Content-Type
+      value: application/json
+    - name: Idempotency-Key
+      value: "{{failedRunKey}}"
+  body:
+    type: json
+    data: |-
+      {
+        "inline_definition": {
+          "nodes": [
+            {
+              "key": "root",
+              "kind": "task",
+              "definition": {"scope":"global","name":"data.sha256","version":1},
+              "input": {"$ref":{"source":"workflow_input","pointer":"/absent"}}
+            },
+            {
+              "key": "dependent",
+              "kind": "task",
+              "definition": {"scope":"global","name":"data.sha256","version":1},
+              "depends_on": ["root"],
+              "input": {"value":"blocked by root failure"}
+            }
+          ],
+          "output": null
+        },
+        "input": {}
+      }
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        bru.setVar("failedRunKey", "bruno.run.failed." + Date.now().toString(36));
+    - type: tests
+      code: |-
+        test("Submit failed branch", function () {
+          expect(res.getStatus()).to.equal(202);
+          bru.setVar("failedRunId", res.getBody().id);
+        });

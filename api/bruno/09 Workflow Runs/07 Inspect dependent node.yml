@@ -1,5 +1,5 @@
 info:
-  name: Inspect blocked node
+  name: Inspect dependent node
   type: http
   seq: 7
 
@@ -14,9 +14,9 @@ runtime:
   scripts:
     - type: tests
       code: |-
-        test("Inspect blocked node", function () {
+        test("Inspect dependent node", function () {
           expect(res.getStatus()).to.equal(200);
-          expect(res.getBody().status).to.equal("blocked");
+          expect(["blocked", "queued", "running", "retry_wait", "succeeded"]).to.include(res.getBody().status);
           expect(res.getBody().depends_on).to.deep.equal(["digest"]);
           bru.setVar("taskId", res.getBody().task_id);
         });

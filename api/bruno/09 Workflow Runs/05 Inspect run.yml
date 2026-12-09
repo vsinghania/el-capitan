@@ -16,5 +16,10 @@ runtime:
       code: |-
         test("Inspect run", function () {
           expect(res.getStatus()).to.equal(200);
-          expect(res.getBody().status).to.equal("running");
+          const run = res.getBody();
+          expect(["running", "succeeded"]).to.include(run.status);
+          if (run.status === "succeeded") {
+            expect(run.finished_at).to.be.a("string");
+            expect(run.result.sha256).to.match(/^[0-9a-f]{64}$/);
+          }
         });

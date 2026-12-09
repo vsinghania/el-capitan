@@ -13,13 +13,14 @@ import (
 	"github.com/vsinghania/workflow-engine/internal/config"
 	dispatchPublisherFactory "github.com/vsinghania/workflow-engine/internal/dispatch/factory"
 	executionServiceFactory "github.com/vsinghania/workflow-engine/internal/execution/factory"
+	orchestrationServiceFactory "github.com/vsinghania/workflow-engine/internal/orchestration/factory"
 	"github.com/vsinghania/workflow-engine/internal/platform/postgres"
 	"github.com/vsinghania/workflow-engine/internal/platform/telemetry"
 )
 
 func serve(ctx context.Context, database *postgres.Database, options serverOptions) error {
 	metrics := telemetry.New()
-	processes, err := assembleExecutionProcesses(database, options, metrics)
+	processes, err := assembleBackgroundProcesses(database, options, metrics)
 	if err != nil {
 		return err
 	}
@@ -48,7 +49,7 @@ func serve(ctx context.Context, database *postgres.Database, options serverOptio
 	return serveHTTP(ctx, server, listener, options.Runtime.ShutdownTimeout)
 }
 
-func assembleExecutionProcesses(database *postgres.Database, options serverOptions, metrics *telemetry.Metrics) ([]func(context.Context), error) {
+func assembleBackgroundProcesses(database *postgres.Database, options serverOptions, metrics *telemetry.Metrics) ([]func(context.Context), error) {
 	dispatchPublisher, err := dispatchPublisherFactory.NewRabbitMQPublisher(database, options.Runtime.BrokerURL)
 	if err != nil {
 		return nil, err
@@ -57,8 +58,12 @@ func assembleExecutionProcesses(database *postgres.Database, options serverOptio
 	if err != nil {
 		return nil, err
 	}
+	orchestrationService, err := orchestrationServiceFactory.NewPostgresService(database, metrics, options.Runtime.Orchestration)
+	if err != nil {
+		return nil, err
+	}
 	metrics.ObservePublisherReadiness(dispatchPublisher.Ready)
-	return []func(context.Context){dispatchPublisher.Run, maintenance.Run}, nil
+	return []func(context.Context){dispatchPublisher.Run, maintenance.Run, orchestrationService.Run}, nil
 }
 
 func openListener(configuration config.Server) (net.Listener, error) {

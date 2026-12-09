@@ -7,6 +7,17 @@ import (
 
 const tasksPath = "/v1/tasks"
 
+const (
+	TaskStatusBlocked   = "blocked"
+	TaskStatusQueued    = "queued"
+	TaskStatusRunning   = "running"
+	TaskStatusRetryWait = "retry_wait"
+	TaskStatusSuspended = "suspended"
+	TaskStatusSucceeded = "succeeded"
+	TaskStatusFailed    = "failed"
+	TaskStatusSkipped   = "skipped"
+)
+
 type DefinitionReference struct {
 	Scope   DefinitionScope `json:"scope,omitempty"`
 	Name    string          `json:"name"`

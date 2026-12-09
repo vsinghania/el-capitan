@@ -17,7 +17,9 @@ import (
 
 	workflow "github.com/vsinghania/workflow-engine"
 	"github.com/vsinghania/workflow-engine/internal/execution"
+	"github.com/vsinghania/workflow-engine/internal/orchestration"
 	"github.com/vsinghania/workflow-engine/internal/platform/postgres"
+	"github.com/vsinghania/workflow-engine/internal/platform/telemetry"
 )
 
 func TestRetrySurvivesIsolatedPostgresServiceAndWorkerRestart(t *testing.T) {
@@ -72,8 +74,11 @@ func TestRetrySurvivesIsolatedPostgresServiceAndWorkerRestart(t *testing.T) {
 	workflowRun, created, err := beforeClient.SubmitWorkflow(before.ctx, workflow.SubmitWorkflowRequest{
 		IdempotencyKey: "workflow-across-restart", Input: json.RawMessage("{}"),
 		InlineDefinition: &workflow.InlineWorkflowDefinition{
-			Nodes: []workflow.WorkflowNode{runTestNode("root", workflow.DefinitionReference{Name: before.taskName, Version: 1},
-				`{"$ref":{"source":"workflow_input","pointer":"/missing"}}`)},
+			Nodes: []workflow.WorkflowNode{
+				runTestNode("root", workflow.DefinitionReference{Name: before.taskName, Version: 1},
+					`{"$ref":{"source":"workflow_input","pointer":"/missing"}}`),
+				runTestNode("dependent", workflow.DefinitionReference{Name: before.taskName, Version: 1}, "{}", "root"),
+			},
 			Output: json.RawMessage("null"),
 		},
 	})
@@ -85,6 +90,14 @@ func TestRetrySurvivesIsolatedPostgresServiceAndWorkerRestart(t *testing.T) {
 		t.Fatalf("root preparation before restart: %+v, %v", failedNode, err)
 	}
 	assertWorkflowEventCount(t, database, workflowRun.ID, failedNode.ID, failedNode.TaskID, 1)
+	runTestSQL(t, database, "ALTER TABLE workflow_events ADD CONSTRAINT reject_ack CHECK (processed_at IS NULL) NOT VALID")
+	newWorkflowOrchestration(t, database, telemetry.New(), orchestration.DefaultOptions()).Poll(t.Context())
+	runTestSQL(t, database, "ALTER TABLE workflow_events DROP CONSTRAINT reject_ack")
+	orchestrationRetry := readEvent(t, database, failedNode.TaskID)
+	if orchestrationRetry.ProcessedAt != nil || orchestrationRetry.ProcessingAttemptCount != 1 ||
+		orchestrationRetry.LastProcessingError != "persistence_error" {
+		t.Fatalf("workflow orchestration retry was not persisted: %+v", orchestrationRetry)
+	}
 	before.stop()
 	if err := database.Close(); err != nil {
 		t.Fatal(err)
@@ -105,7 +118,13 @@ func TestRetrySurvivesIsolatedPostgresServiceAndWorkerRestart(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = reopened.Close() })
 
-	assertWorkflowEventCount(t, reopened, workflowRun.ID, failedNode.ID, failedNode.TaskID, 1)
+	retainedEvent := readEvent(t, reopened, failedNode.TaskID)
+	if retainedEvent.ID != orchestrationRetry.ID || retainedEvent.ProcessedAt != nil ||
+		retainedEvent.ProcessingAttemptCount != orchestrationRetry.ProcessingAttemptCount ||
+		retainedEvent.LastProcessingError != orchestrationRetry.LastProcessingError ||
+		!retainedEvent.NextEligibleAt.Equal(orchestrationRetry.NextEligibleAt) {
+		t.Fatalf("orchestration obligation did not survive PostgreSQL restart: %+v", retainedEvent)
+	}
 	var persisted time.Time
 	if err := reopened.ORM().Raw("SELECT next_eligible_at FROM tasks WHERE id = ?", accepted.ID).Row().Scan(&persisted); err != nil ||
 		!persisted.Equal(*waiting.NextEligibleAt) {
@@ -132,6 +151,24 @@ func TestRetrySurvivesIsolatedPostgresServiceAndWorkerRestart(t *testing.T) {
 	client, err := workflow.NewClient(workflow.ClientOptions{Endpoint: after.endpoint, APIKey: actor.key})
 	if err != nil {
 		t.Fatal(err)
+	}
+	startWorkflowOrchestration(t, after.ctx, reopened)
+	awaitWorkerCondition(t, after.ctx, "workflow finalized after database restart", func() bool {
+		run, err := client.GetWorkflowRun(after.ctx, workflowRun.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if run.Status == workflow.WorkflowRunRunning {
+			return false
+		}
+		if run.Status != workflow.WorkflowRunFailed || run.ErrorCode != orchestration.TaskFailed || run.FinishedAt == nil {
+			t.Fatalf("incorrect workflow outcome after database restart: %+v", run)
+		}
+		return true
+	})
+	skipped, err := client.GetWorkflowNode(after.ctx, workflowRun.ID, "dependent")
+	if err != nil || skipped.Status != workflow.TaskStatusSkipped {
+		t.Fatalf("dependency propagation did not recover after PostgreSQL restart: %+v, %v", skipped, err)
 	}
 	afterNode, err := client.GetWorkflowNode(after.ctx, workflowRun.ID, "root")
 	if err != nil || afterNode.ID != failedNode.ID || afterNode.TaskID != failedNode.TaskID || afterNode.Status != "failed" {

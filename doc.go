@@ -1,3 +1,6 @@
 // Package workflow supplies the Go client and worker SDK for the workflow engine.
-// Consumers use the client for task definition management, task submission and inspection and the worker to run handlers.
+// Consumers use the client to manage definitions and submit or inspect standalone
+// tasks and workflow runs. The same SDK worker runs handlers for either kind of
+// task. Workflow runs converge asynchronously as the engine processes terminal
+// task events. Inspect WorkflowRun.Status, Result and FinishedAt for the outcome.
 package workflow

@@ -6,7 +6,6 @@ import (
 )
 
 type IService interface {
-	ListRegisteredTaskTypes(ctx context.Context) ([]string, error)
 	ReserveNextPublication(ctx context.Context) (*Publication, error)
 	MarkPublished(ctx context.Context, publication Publication) error
 }
@@ -15,15 +14,13 @@ type IService interface {
 // expired reservation is available to another publisher. MarkPublished is fenced by
 // reservation ID and leaves a newer reservation untouched.
 type IPublicationRepository interface {
-	ListRegisteredTaskTypes(ctx context.Context) ([]string, error)
 	ReserveNextPublication(ctx context.Context, reservationID string, reservationDuration time.Duration) (*Publication, error)
 	MarkPublished(ctx context.Context, publication Publication) error
 }
 
-// IPublishingTransport opens a session ready to publish to the registered task
-// types. The context bounds opening. The caller owns the returned session.
+// IPublishingTransport opens a session ready to publish tenant dispatches. The context bounds opening. The caller owns the returned session.
 type IPublishingTransport interface {
-	OpenPublisher(ctx context.Context, registeredTaskTypes []string) (IPublishingSession, error)
+	OpenPublisher(ctx context.Context) (IPublishingSession, error)
 }
 
 // IPublishingSession is one connection to a publishing transport. Ready is a

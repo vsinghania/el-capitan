@@ -29,7 +29,7 @@ func NewTransport(connectionURL string) (*Transport, error) {
 	return &Transport{connectionURL: connectionURL}, nil
 }
 
-func (transport *Transport) OpenPublisher(ctx context.Context, registeredTaskTypes []string) (dispatch.IPublishingSession, error) {
+func (transport *Transport) OpenPublisher(ctx context.Context) (dispatch.IPublishingSession, error) {
 	connection, err := platformRabbitMQ.Open(ctx, transport.connectionURL)
 	if err != nil {
 		return nil, err
@@ -37,7 +37,7 @@ func (transport *Transport) OpenPublisher(ctx context.Context, registeredTaskTyp
 
 	setupCtx, cancelSetup := context.WithTimeout(ctx, 5*time.Second)
 	defer cancelSetup()
-	session, err := newPublishingSession(setupCtx, connection, registeredTaskTypes)
+	session, err := newPublishingSession(setupCtx, connection)
 	if err != nil {
 		connection.Close()
 		return nil, err
@@ -50,7 +50,7 @@ type publishingSession struct {
 	channel              *amqp.Channel
 	returnedMessages     <-chan amqp.Return
 	publishConfirmations <-chan amqp.Confirmation
-	declaredTaskQueues   map[string]struct{}
+	topology             *platformRabbitMQ.TaskTopology
 
 	ready         atomic.Bool
 	cancelWatcher context.CancelFunc
@@ -59,7 +59,7 @@ type publishingSession struct {
 
 var _ dispatch.IPublishingSession = (*publishingSession)(nil)
 
-func newPublishingSession(ctx context.Context, connection *platformRabbitMQ.Connection, taskTypes []string) (*publishingSession, error) {
+func newPublishingSession(ctx context.Context, connection *platformRabbitMQ.Connection) (*publishingSession, error) {
 	stopSetupTimeout := context.AfterFunc(ctx, connection.Close)
 	defer stopSetupTimeout()
 	connectionClosed := connection.NotifyClose()
@@ -67,10 +67,6 @@ func newPublishingSession(ctx context.Context, connection *platformRabbitMQ.Conn
 
 	channel, err := platformRabbitMQ.OpenChannel(ctx, connection)
 	if err != nil {
-		return nil, err
-	}
-	if _, err := channel.QueueDeclare(workerwire.QuarantineQueue, true, false, false, false,
-		amqp.Table{"x-queue-type": "quorum"}); err != nil {
 		return nil, err
 	}
 	if err := channel.Confirm(false); err != nil {
@@ -82,13 +78,8 @@ func newPublishingSession(ctx context.Context, connection *platformRabbitMQ.Conn
 		channel:              channel,
 		returnedMessages:     channel.NotifyReturn(make(chan amqp.Return, 1)),
 		publishConfirmations: channel.NotifyPublish(make(chan amqp.Confirmation, 1)),
-		declaredTaskQueues:   make(map[string]struct{}, len(taskTypes)),
+		topology:             platformRabbitMQ.NewTaskTopology(channel),
 		watcherDone:          make(chan struct{}),
-	}
-	for _, taskType := range taskTypes {
-		if err := session.declareReadyQueue(taskType); err != nil {
-			return nil, err
-		}
 	}
 	if !stopSetupTimeout() {
 		return nil, ctx.Err()
@@ -143,41 +134,23 @@ func (session *publishingSession) watchConnection(
 	}
 }
 
-func (session *publishingSession) declareReadyQueue(taskType string) error {
-	if _, exists := session.declaredTaskQueues[taskType]; exists {
-		return nil
-	}
-	_, err := session.channel.QueueDeclare(workerwire.ReadyQueue(taskType), true, false, false, false, amqp.Table{
-		"x-queue-type":              "quorum",
-		"x-delivery-limit":          int32(20),
-		"x-dead-letter-exchange":    "",
-		"x-dead-letter-routing-key": workerwire.QuarantineQueue,
-		"x-overflow":                "reject-publish",
-		"x-dead-letter-strategy":    "at-least-once",
-	})
-	if err == nil {
-		session.declaredTaskQueues[taskType] = struct{}{}
-	}
-	return err
-}
-
 func (session *publishingSession) Publish(ctx context.Context, notification dispatch.TaskReadyNotification) error {
 	stopPublishTimeout := context.AfterFunc(ctx, session.connection.Close)
 	defer stopPublishTimeout()
-	// Another service instance can register a type after this connection starts.
-	if err := session.declareReadyQueue(notification.TaskType); err != nil {
+	queue := workerwire.ReadyQueue(string(notification.TenantID), notification.DefinitionVersionID)
+	if err := session.topology.Declare(string(notification.TenantID), queue); err != nil {
 		return err
 	}
 	notificationBody, err := json.Marshal(workerwire.Notification{
 		Version:    1,
 		DispatchID: notification.DispatchID,
 		TaskID:     notification.TaskID,
-		Type:       notification.TaskType,
+		TenantID:   string(notification.TenantID), DefinitionVersionID: notification.DefinitionVersionID,
 	})
 	if err != nil {
 		return err
 	}
-	err = session.channel.PublishWithContext(ctx, "", workerwire.ReadyQueue(notification.TaskType), true, false, amqp.Publishing{
+	err = session.channel.PublishWithContext(ctx, "", queue, true, false, amqp.Publishing{
 		ContentType:  "application/json",
 		DeliveryMode: amqp.Persistent,
 		MessageId:    notification.DispatchID,

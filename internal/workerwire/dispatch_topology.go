@@ -1,10 +1,15 @@
 package workerwire
 
-const (
-	QuarantineQueue      = "workflow.v1.quarantine"
-	MaxNotificationBytes = 1024
-)
+const MaxNotificationBytes = 1024
 
-func ReadyQueue(taskType string) string {
-	return "workflow.v1.ready." + taskType
+func ReadyQueue(tenantID, definitionVersionID string) string {
+	return "workflow.v1.ready." + tenantID + "." + definitionVersionID
+}
+
+func QuarantineQueue(tenantID string) string {
+	return "workflow.v1.quarantine." + tenantID
+}
+
+func DeadLetterExchange(tenantID string) string {
+	return "workflow.v1.dlx." + tenantID
 }

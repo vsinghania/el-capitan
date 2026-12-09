@@ -61,8 +61,8 @@ func TestWorkerCancelsAtLeaseWhenRenewalDelayedOrUnavailable(t *testing.T) {
 				var completions atomic.Int32
 				start := time.Now()
 				worker := &Worker{
-					options: WorkerOptions{WorkerID: "worker", Handlers: map[string]Handler{
-						"test.v1": func(ctx context.Context, _ Task) (json.RawMessage, error) {
+					options: WorkerOptions{WorkerID: "worker", Handlers: map[DefinitionReference]HandlerRegistration{
+						{Scope: TenantScope, Name: "test", Version: 1}: {Handler: func(ctx context.Context, _ Task) (json.RawMessage, error) {
 							<-ctx.Done()
 							expected := start.Add(600 * time.Millisecond)
 							if test.name == "stale" {
@@ -72,7 +72,7 @@ func TestWorkerCancelsAtLeaseWhenRenewalDelayedOrUnavailable(t *testing.T) {
 								t.Errorf("handler cancelled at %v, want %v", time.Since(start), expected.Sub(start))
 							}
 							return json.RawMessage(`{"late":true}`), nil
-						},
+						}},
 					}},
 					apiClient: workerAPIClient{baseURL: "http://worker.test", httpClient: &http.Client{
 						Transport: workerTestTransport(func(request *http.Request) (*http.Response, error) {
@@ -86,7 +86,7 @@ func TestWorkerCancelsAtLeaseWhenRenewalDelayedOrUnavailable(t *testing.T) {
 					}},
 				}
 				worker.executeAssignment(t.Context(), claimedAssignment{
-					wire:              workerwire.Assignment{Type: "test.v1"},
+					definition:        DefinitionReference{Scope: TenantScope, Name: "test", Version: 1},
 					window:            ownershipWindow{leaseUntil: start.Add(600 * time.Millisecond), deadline: start.Add(5 * time.Second)},
 					heartbeatInterval: 100 * time.Millisecond,
 				})
@@ -128,13 +128,13 @@ func TestWorkerKeepsSlotAfterOwnershipLossUntilHandlerReturns(t *testing.T) {
 		wasCancelled := make(chan struct{})
 		release := make(chan struct{})
 		worker := &Worker{
-			options: WorkerOptions{WorkerID: "worker", Handlers: map[string]Handler{
-				"test.v1": func(ctx context.Context, _ Task) (json.RawMessage, error) {
+			options: WorkerOptions{WorkerID: "worker", Handlers: map[DefinitionReference]HandlerRegistration{
+				{Scope: TenantScope, Name: "test", Version: 1}: {Handler: func(ctx context.Context, _ Task) (json.RawMessage, error) {
 					<-ctx.Done()
 					close(wasCancelled)
 					<-release
 					return json.RawMessage(`{"late":true}`), nil
-				},
+				}},
 			}},
 			apiClient: workerAPIClient{baseURL: "http://worker.test", httpClient: &http.Client{
 				Transport: workerTestTransport(func(_ *http.Request) (*http.Response, error) {
@@ -146,7 +146,7 @@ func TestWorkerKeepsSlotAfterOwnershipLossUntilHandlerReturns(t *testing.T) {
 		go func() {
 			defer close(slotFreed)
 			worker.executeAssignment(t.Context(), claimedAssignment{
-				wire:              workerwire.Assignment{Type: "test.v1"},
+				definition:        DefinitionReference{Scope: TenantScope, Name: "test", Version: 1},
 				window:            ownershipWindow{leaseUntil: start.Add(time.Second), deadline: start.Add(time.Second)},
 				heartbeatInterval: 100 * time.Millisecond,
 			})
@@ -169,10 +169,10 @@ func TestWorkerRenewsWhileRetryingAnUncertainCompletion(t *testing.T) {
 		var completions []string
 		start := time.Now()
 		worker := &Worker{
-			options: WorkerOptions{WorkerID: "worker", Handlers: map[string]Handler{
-				"test.v1": func(context.Context, Task) (json.RawMessage, error) {
+			options: WorkerOptions{WorkerID: "worker", Handlers: map[DefinitionReference]HandlerRegistration{
+				{Scope: TenantScope, Name: "test", Version: 1}: {Handler: func(context.Context, Task) (json.RawMessage, error) {
 					return json.RawMessage(`{"sum":6}`), nil
-				},
+				}},
 			}},
 			apiClient: workerAPIClient{baseURL: "http://worker.test", httpClient: &http.Client{
 				Transport: workerTestTransport(func(request *http.Request) (*http.Response, error) {
@@ -200,12 +200,57 @@ func TestWorkerRenewsWhileRetryingAnUncertainCompletion(t *testing.T) {
 			}},
 		}
 		worker.executeAssignment(t.Context(), claimedAssignment{
-			wire:              workerwire.Assignment{Type: "test.v1"},
+			definition:        DefinitionReference{Scope: TenantScope, Name: "test", Version: 1},
 			window:            ownershipWindow{leaseUntil: start.Add(500 * time.Millisecond), deadline: start.Add(5 * time.Second)},
 			heartbeatInterval: 50 * time.Millisecond,
 		})
 		if heartbeats.Load() == 0 || len(completions) != 2 || completions[0] != completions[1] {
 			t.Fatalf("completion retries did not keep the same outcome under renewal: renewals=%d, attempts=%d", heartbeats.Load(), len(completions))
+		}
+	})
+}
+
+func TestWorkerReplaysCommittedCompletionAfterHeartbeatRejection(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		committed := make(chan struct{})
+		heartbeatRejected := make(chan struct{})
+		reference := DefinitionReference{Scope: TenantScope, Name: "test", Version: 1}
+		var deliveries []string
+		worker := &Worker{
+			options: WorkerOptions{WorkerID: "worker", Handlers: map[DefinitionReference]HandlerRegistration{
+				reference: {Handler: func(context.Context, Task) (json.RawMessage, error) {
+					return json.RawMessage(`{"sum":6}`), nil
+				}},
+			}},
+			apiClient: workerAPIClient{baseURL: "http://worker.test", httpClient: &http.Client{
+				Transport: workerTestTransport(func(request *http.Request) (*http.Response, error) {
+					if request.URL.Path == workerwire.HeartbeatPath {
+						<-committed
+						close(heartbeatRejected)
+						return &http.Response{StatusCode: http.StatusConflict, Body: http.NoBody}, nil
+					}
+					body, err := io.ReadAll(request.Body)
+					if err != nil {
+						return nil, err
+					}
+					deliveries = append(deliveries, string(body))
+					if len(deliveries) == 1 {
+						close(committed)
+						<-heartbeatRejected
+						return nil, io.ErrUnexpectedEOF
+					}
+					return &http.Response{StatusCode: http.StatusNoContent, Body: http.NoBody}, nil
+				}),
+			}},
+		}
+		worker.executeAssignment(t.Context(), claimedAssignment{
+			definition:        reference,
+			window:            ownershipWindow{leaseUntil: start.Add(time.Second), deadline: start.Add(2 * time.Second)},
+			heartbeatInterval: 20 * time.Millisecond,
+		})
+		if len(deliveries) != 2 || deliveries[0] != deliveries[1] {
+			t.Fatalf("expected replay of one identical committed outcome, got %d deliveries", len(deliveries))
 		}
 	})
 }

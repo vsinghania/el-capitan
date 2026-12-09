@@ -21,10 +21,6 @@ func NewService(publicationRepository IPublicationRepository, newReservationID f
 	return &Service{publicationRepository: publicationRepository, newReservationID: newReservationID}, nil
 }
 
-func (dispatchService *Service) ListRegisteredTaskTypes(ctx context.Context) ([]string, error) {
-	return dispatchService.publicationRepository.ListRegisteredTaskTypes(ctx)
-}
-
 func (dispatchService *Service) ReserveNextPublication(ctx context.Context) (*Publication, error) {
 	publication, err := dispatchService.publicationRepository.ReserveNextPublication(ctx, dispatchService.newReservationID(), reservationDuration)
 	if err != nil {

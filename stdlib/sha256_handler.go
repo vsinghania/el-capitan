@@ -48,3 +48,9 @@ func SHA256(ctx context.Context, task workflow.Task) (json.RawMessage, error) {
 		SHA256 string `json:"sha256"`
 	}{SHA256: hex.EncodeToString(digest[:])})
 }
+
+// SHA256Registration pins the built-in handler to the complete v1 manifest.
+func SHA256Registration() (workflow.DefinitionReference, workflow.HandlerRegistration) {
+	return workflow.DefinitionReference{Scope: workflow.GlobalScope, Name: "data.sha256", Version: 1},
+		workflow.HandlerRegistration{Handler: SHA256, ExpectedContentHash: "e8a6266853b8ca8cf30cabd51d873d209ecfd0d4a07f0d4ed0225a1e0688f778"}
+}

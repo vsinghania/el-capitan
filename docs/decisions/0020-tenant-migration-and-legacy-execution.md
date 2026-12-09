@@ -1,6 +1,6 @@
 # ADR 0020 — Incremental tenancy migration and legacy execution isolation
 
-Status accepted for D0.2 Phase 1B.
+Historical decision for D0.2 Phase 1B. [ADR 0021](0021-tenant-standalone-execution.md) supersedes it for Phase 2.
 
 Migration 6 creates the reserved system tenant, the `phase1a` migration
 tenant and the credential tables. It backfills all Phase 1A definitions and

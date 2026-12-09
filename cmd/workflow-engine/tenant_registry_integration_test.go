@@ -22,12 +22,14 @@ import (
 
 	"github.com/vsinghania/workflow-engine"
 	"github.com/vsinghania/workflow-engine/internal/config"
+	"github.com/vsinghania/workflow-engine/internal/execution"
 	"github.com/vsinghania/workflow-engine/internal/platform/postgres"
 	"github.com/vsinghania/workflow-engine/internal/platform/postgres/postgrestest"
 	"github.com/vsinghania/workflow-engine/internal/platform/telemetry"
-	"github.com/vsinghania/workflow-engine/internal/task"
+	"github.com/vsinghania/workflow-engine/internal/task/taskpolicy"
 	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
 	"github.com/vsinghania/workflow-engine/internal/tenant"
+	"github.com/vsinghania/workflow-engine/stdlib"
 )
 
 func TestTenantIsolationAndGlobalDiscovery(t *testing.T) {
@@ -296,10 +298,25 @@ func TestBuiltinInstallationPinsVersionAndRejectsIncompatibleContract(t *testing
 			t.Fatalf("incompatible identity was not rejected: %v", err)
 		}
 		registryHTTP(t, server.URL, http.MethodGet, "/v1/admin/task-definitions/data.sha256/versions/2", operator.APIKey, "", "", http.StatusNotFound)
+		actor := newIntegrationActor(t, database, "incompatible-builtin")
+		reference, registration := stdlib.SHA256Registration()
+		worker, err := workflow.NewWorker(workflow.WorkerOptions{
+			ServiceURL: server.URL, APIKey: actor.key, BrokerURL: "amqp://127.0.0.1:1/", WorkerID: "builtin-worker",
+			Handlers: map[workflow.DefinitionReference]workflow.HandlerRegistration{reference: registration},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		if err := worker.Run(ctx); err == nil || !strings.Contains(err.Error(), "registered definition content does not match") {
+			t.Fatalf("worker accepted incompatible built-in definition: %v", err)
+		}
+
 	})
 }
 
-func TestDefaultServerStartsWithoutCatalogOrBroker(t *testing.T) {
+func TestServerStartsDuringBrokerOutage(t *testing.T) {
 	const (
 		requestTimeout  = 5 * time.Second
 		shutdownTimeout = 2 * time.Second
@@ -316,10 +333,10 @@ func TestDefaultServerStartsWithoutCatalogOrBroker(t *testing.T) {
 	t.Setenv("HTTP_TLS_KEY_FILE", "")
 	t.Setenv("HTTP_REQUEST_TIMEOUT", requestTimeout.String())
 	t.Setenv("HTTP_SHUTDOWN_TIMEOUT", shutdownTimeout.String())
-	t.Setenv("BROKER_URL", "invalid")
-	t.Setenv("EXECUTION_LEASE", "invalid")
+	broker := newTCPPartition(t, "amqp://127.0.0.1:5672/", "5672")
+	broker.setOnline(false)
+	t.Setenv("BROKER_URL", broker.url)
 	configuration := registryCLIConfig(database)
-	configuration.CatalogPath = "/missing/legacy/catalog.json"
 	// All probes share one test-owned connection pool so an unused dial
 	// cannot outlive the client and keep the server waiting for headers.
 	transport := &http.Transport{
@@ -364,7 +381,7 @@ func TestDefaultServerStartsWithoutCatalogOrBroker(t *testing.T) {
 	cancelStartup()
 
 	registryHTTPWithClient(t, client, endpoint, http.MethodPost, "/v1/jobs", "", "", "{}", http.StatusNotFound)
-	registryHTTPWithClient(t, client, endpoint, http.MethodPost, "/v1/workers/register", "", "", "{}", http.StatusNotFound)
+	registryHTTPWithClient(t, client, endpoint, http.MethodPost, "/v1/workers/register", "", "", "{}", http.StatusUnauthorized)
 	operator := runRegistryCLI[cliIssuedKey](t, database, "operator-key", "create", "--name", "default-owner")
 	registryHTTPWithClient(t, client, endpoint, http.MethodPost, "/v1/admin/tenants",
 		operator.APIKey, "", `{"name":"default-tenant"}`, http.StatusCreated)
@@ -372,9 +389,9 @@ func TestDefaultServerStartsWithoutCatalogOrBroker(t *testing.T) {
 
 func registryTestServer(t *testing.T, database *postgres.Database) *httptest.Server {
 	t.Helper()
-	handler, err := buildHandler(database, nil, serverOptions{
-		Runtime:                  config.Server{RequestTimeout: 2 * time.Second},
-		DefinitionPolicyDefaults: task.DefaultPolicy(), PolicyLimits: task.DefaultPolicyLimits(),
+	handler, err := buildHandler(database, serverOptions{
+		Runtime:                  config.Server{RequestTimeout: 2 * time.Second, Lifecycle: execution.DefaultLifecycleOptions()},
+		DefinitionPolicyDefaults: taskpolicy.DefaultPolicy(), PolicyLimits: taskpolicy.DefaultPolicyLimits(),
 	}, telemetry.New())
 	if err != nil {
 		t.Fatal(err)
@@ -423,7 +440,7 @@ func registryCLIConfig(options postgres.Options) config.Config {
 	return config.Config{
 		DatabaseURL: options.URL, DatabaseTimeout: options.ConnectTimeout,
 		MaxOpenConns: options.MaxOpenConns, MaxIdleConns: options.MaxIdleConns,
-		PolicyLimits: task.DefaultPolicyLimits(), DefinitionPolicyDefaults: task.DefaultPolicy(),
+		PolicyLimits: taskpolicy.DefaultPolicyLimits(), DefinitionPolicyDefaults: taskpolicy.DefaultPolicy(),
 	}
 }
 

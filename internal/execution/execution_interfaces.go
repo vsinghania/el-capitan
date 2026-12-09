@@ -2,33 +2,36 @@ package execution
 
 import (
 	"context"
+	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
+	"github.com/vsinghania/workflow-engine/internal/tenant"
 	"time"
 )
 
 type IService interface {
-	RegisterWorker(ctx context.Context, registration Registration) error
-	ClaimDispatch(ctx context.Context, claimRequest Claim) (*Assignment, error)
-	RenewLease(ctx context.Context, owner Ownership) (LeaseTiming, error)
-	CompleteAttempt(ctx context.Context, completion Completion) error
-	ListJobAttempts(ctx context.Context, jobID string) ([]Attempt, error)
+	RegisterWorker(ctx context.Context, scope tenant.TenantContext, registration Registration) ([]taskdefinition.VersionSummary, error)
+	ClaimDispatch(ctx context.Context, scope tenant.TenantContext, claimRequest Claim) (*Assignment, error)
+	RenewLease(ctx context.Context, scope tenant.TenantContext, owner Ownership) (LeaseTiming, error)
+	CompleteAttempt(ctx context.Context, scope tenant.TenantContext, completion Completion) error
+	ListTaskAttempts(ctx context.Context, scope tenant.TenantContext, taskID string, query AttemptQuery) (AttemptPage, error)
 }
 
 // IExecutionRepository serializes ownership changes on the named task.
 // A nil assignment denotes an obsolete dispatch. ClaimDispatch and FinalizeAttempt replay
 // committed requests and check deadlines using the authoritative store's clock.
 type IExecutionRepository interface {
-	CountRegisteredTaskTypes(ctx context.Context, taskTypes []string) (int, error)
-	ClaimDispatch(ctx context.Context, claimRequest Claim, attemptID string) (*Assignment, error)
-	GetTaskOutputSchema(ctx context.Context, taskID string) ([]byte, error)
-	CheckAttemptOwnership(ctx context.Context, owner Ownership) error
-	RenewLease(ctx context.Context, owner Ownership) (LeaseTiming, error)
-	FinalizeAttempt(ctx context.Context, completion Completion, completionFingerprint string) (Transition, error)
-	ListJobAttempts(ctx context.Context, jobID string) ([]Attempt, error)
+	ClaimDispatch(ctx context.Context, scope tenant.TenantContext, claimRequest Claim, attemptID string) (*Assignment, error)
+	GetTaskOutputSchema(ctx context.Context, scope tenant.TenantContext, taskID string) ([]byte, error)
+	CheckAttemptOwnership(ctx context.Context, scope tenant.TenantContext, owner Ownership) error
+	RenewLease(ctx context.Context, scope tenant.TenantContext, owner Ownership) (LeaseTiming, error)
+	FinalizeAttempt(ctx context.Context, scope tenant.TenantContext, completion Completion, completionFingerprint string) (Transition, error)
+	ListTaskAttempts(ctx context.Context, scope tenant.TenantContext, taskID string, query AttemptQuery) ([]Attempt, error)
 }
 
-// IResultValidator validates and canonicalizes a JSON result with the stored schema.
-type IResultValidator interface {
-	ValidateResult(ctx context.Context, outputSchemaJSON, resultJSON []byte) ([]byte, error)
+// ResultValidator validates and canonicalizes a JSON result with the stored schema.
+type ResultValidator func(ctx context.Context, outputSchemaJSON, resultJSON []byte) ([]byte, error)
+
+type IDefinitionResolver interface {
+	GetVersion(context.Context, tenant.TenantContext, taskdefinition.VersionReference) (taskdefinition.Version, error)
 }
 
 // ILifecycleRepository runs bounded sweeps, committing related state and outbox

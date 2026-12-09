@@ -17,7 +17,7 @@ import (
 	"github.com/vsinghania/workflow-engine/internal/platform/jsonschema"
 	platformpostgres "github.com/vsinghania/workflow-engine/internal/platform/postgres"
 	"github.com/vsinghania/workflow-engine/internal/platform/postgres/postgrestest"
-	"github.com/vsinghania/workflow-engine/internal/task"
+	"github.com/vsinghania/workflow-engine/internal/task/taskpolicy"
 	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
 	taskDefinitionServiceFactory "github.com/vsinghania/workflow-engine/internal/taskdefinition/factory"
 	"github.com/vsinghania/workflow-engine/internal/taskdefinition/internal/postgres"
@@ -26,8 +26,8 @@ import (
 
 func TestRegistryVersionsPersistAndReplayAcrossServiceRestart(t *testing.T) {
 	database, databaseOptions := postgrestest.New(t, true)
-	defaults := task.DefaultPolicy()
-	limits := task.DefaultPolicyLimits()
+	defaults := taskpolicy.DefaultPolicy()
+	limits := taskpolicy.DefaultPolicyLimits()
 	service := openRegistry(t, database, defaults, limits)
 
 	firstRequest := registration("repository.parse", "first")
@@ -192,7 +192,7 @@ func TestConcurrentRegistrationKeyRaceRollsBackLoser(t *testing.T) {
 			} else if !errors.Is(loser.err, taskdefinition.ErrRegistrationConflict) {
 				t.Fatalf("mismatching loser must conflict: %v", loser.err)
 			}
-			service := openRegistry(t, database, task.DefaultPolicy(), task.DefaultPolicyLimits())
+			service := openRegistry(t, database, taskpolicy.DefaultPolicy(), taskpolicy.DefaultPolicyLimits())
 			page, err := service.ListDefinitions(t.Context(), tenant.TenantContext{TenantID: tenant.MigrationID}, taskdefinition.DefinitionQuery{})
 			if err != nil || len(page.Items) != 1 || page.Items[0].LatestVersion != 1 {
 				t.Fatalf("loser left allocated state: %+v, %v", page, err)
@@ -204,7 +204,7 @@ func TestConcurrentRegistrationKeyRaceRollsBackLoser(t *testing.T) {
 
 func TestFailedVersionInsertRollsBackIdentityAndCounter(t *testing.T) {
 	database, _ := postgrestest.New(t, true)
-	service := openRegistry(t, database, task.DefaultPolicy(), task.DefaultPolicyLimits())
+	service := openRegistry(t, database, taskpolicy.DefaultPolicy(), taskpolicy.DefaultPolicyLimits())
 	registerVersion(t, service, registration("repository.parse", "first"), 1)
 	orm := database.ORM().WithContext(t.Context())
 	if err := orm.Exec(`
@@ -228,7 +228,7 @@ func TestFailedVersionInsertRollsBackIdentityAndCounter(t *testing.T) {
 
 func TestRegistrationUsesIndependentLogicalRowLocks(t *testing.T) {
 	database, _ := postgrestest.New(t, true)
-	service := openRegistry(t, database, task.DefaultPolicy(), task.DefaultPolicyLimits())
+	service := openRegistry(t, database, taskpolicy.DefaultPolicy(), taskpolicy.DefaultPolicyLimits())
 	registerVersion(t, service, registration("repository.parse", "first"), 1)
 
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
@@ -265,7 +265,7 @@ func TestRegistrationUsesIndependentLogicalRowLocks(t *testing.T) {
 
 func TestRegistryPagesAreBoundedAndSorted(t *testing.T) {
 	database, _ := postgrestest.New(t, true)
-	service := openRegistry(t, database, task.DefaultPolicy(), task.DefaultPolicyLimits())
+	service := openRegistry(t, database, taskpolicy.DefaultPolicy(), taskpolicy.DefaultPolicyLimits())
 	for index := 26; index > 0; index-- {
 		name := fmt.Sprintf("repository.%02d", index)
 		registerVersion(t, service, registration(name, name), 1)
@@ -284,7 +284,7 @@ func TestRegistryPagesAreBoundedAndSorted(t *testing.T) {
 	}
 }
 
-func openRegistry(t *testing.T, database *platformpostgres.Database, defaults task.Policy, limits task.PolicyLimits) taskdefinition.IService {
+func openRegistry(t *testing.T, database *platformpostgres.Database, defaults taskpolicy.Policy, limits taskpolicy.PolicyLimits) taskdefinition.IService {
 	t.Helper()
 	service, err := taskDefinitionServiceFactory.NewPostgresService(database, taskdefinition.Options{Defaults: defaults, Limits: limits})
 	if err != nil {
@@ -353,7 +353,7 @@ func openRegistryAtBarrier(t *testing.T, database *platformpostgres.Database, ba
 			_, err := jsonschema.Validate(ctx, schema)
 			return err
 		},
-	}, taskdefinition.Options{Defaults: task.DefaultPolicy(), Limits: task.DefaultPolicyLimits()})
+	}, taskdefinition.Options{Defaults: taskpolicy.DefaultPolicy(), Limits: taskpolicy.DefaultPolicyLimits()})
 	if err != nil {
 		t.Fatal(err)
 	}

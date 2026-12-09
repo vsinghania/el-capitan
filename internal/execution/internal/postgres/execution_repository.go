@@ -10,6 +10,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/vsinghania/workflow-engine/internal/execution"
+	"github.com/vsinghania/workflow-engine/internal/task"
+	"github.com/vsinghania/workflow-engine/internal/tenant"
 	"gorm.io/gorm"
 )
 
@@ -22,38 +24,31 @@ func NewRepository(database *gorm.DB, lease execution.LeasePolicy) execution.IEx
 	return &repository{database: database, lease: lease}
 }
 
-func (repository *repository) CountRegisteredTaskTypes(ctx context.Context, taskTypes []string) (int, error) {
-	var registeredTaskTypeCount int64
-	err := repository.database.WithContext(ctx).Table("legacy_task_definitions").
-		Where("type IN ?", taskTypes).Count(&registeredTaskTypeCount).Error
-	return int(registeredTaskTypeCount), err
-}
-
-func (repository *repository) ClaimDispatch(ctx context.Context, claimRequest execution.Claim, attemptID string) (*execution.Assignment, error) {
+func (repository *repository) ClaimDispatch(ctx context.Context, scope tenant.TenantContext, claimRequest execution.Claim, attemptID string) (*execution.Assignment, error) {
 	var assignment *execution.Assignment
 	var attemptCreated bool
 	err := repository.database.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
 		var err error
-		assignment, attemptCreated, err = claimDispatch(transaction, claimRequest, attemptID, repository.lease)
+		assignment, attemptCreated, err = claimDispatch(transaction, scope, claimRequest, attemptID, repository.lease)
 		return err
 	})
 	if err != nil {
 		return nil, fmt.Errorf("claim dispatch: %w", err)
 	}
 	if attemptCreated {
-		slog.InfoContext(ctx, "task claimed", "job_id", assignment.JobID, "task_id", assignment.TaskID,
+		slog.InfoContext(ctx, "task claimed", "tenant_id", scope.TenantID, "task_id", assignment.TaskID,
 			"attempt_id", assignment.AttemptID, "worker_id", claimRequest.WorkerID,
 			"fencing_token", assignment.FencingToken, "correlation_id", assignment.CorrelationID)
 	}
 	return assignment, nil
 }
 
-func claimDispatch(transaction *gorm.DB, claimRequest execution.Claim, attemptID string, lease execution.LeasePolicy) (*execution.Assignment, bool, error) {
-	lockedTask, err := lockTask(transaction, claimRequest.TaskID, false)
+func claimDispatch(transaction *gorm.DB, scope tenant.TenantContext, claimRequest execution.Claim, attemptID string, lease execution.LeasePolicy) (*execution.Assignment, bool, error) {
+	lockedTask, err := lockTask(transaction, scope, claimRequest.TaskID, false)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, false, nil
 	}
-	if err != nil || lockedTask.Type != claimRequest.TaskType || lockedTask.CurrentDispatchID != claimRequest.DispatchID {
+	if err != nil || lockedTask.DefinitionVersionID != claimRequest.DefinitionVersionID || lockedTask.CurrentDispatchID != claimRequest.DispatchID {
 		return nil, false, err
 	}
 	if lockedTask.Status == "running" {
@@ -68,8 +63,8 @@ func claimDispatch(transaction *gorm.DB, claimRequest execution.Claim, attemptID
 	// takes the task lock. A committed claim can predate the publication marker.
 	marker := transaction.Exec(`
 		UPDATE outbox SET claimed_at = clock_timestamp()
-		WHERE task_id = ? AND id = ? AND task_type = ? AND claimed_at IS NULL
-	`, lockedTask.ID, claimRequest.DispatchID, lockedTask.Type)
+		WHERE tenant_id = ? AND task_id = ? AND id = ? AND definition_version_id = ? AND claimed_at IS NULL
+	`, scope.TenantID, lockedTask.ID, claimRequest.DispatchID, lockedTask.DefinitionVersionID)
 	if marker.Error != nil || marker.RowsAffected == 0 {
 		return nil, false, marker.Error
 	}
@@ -79,14 +74,14 @@ func claimDispatch(transaction *gorm.DB, claimRequest execution.Claim, attemptID
 	}
 	deadline := now.Add(time.Duration(lockedTask.AttemptTimeoutMS) * time.Millisecond)
 	newAttempt := attemptRecord{
-		ID: attemptID, TaskID: lockedTask.ID, DispatchID: claimRequest.DispatchID, WorkerID: claimRequest.WorkerID,
+		ID: attemptID, TenantID: scope.TenantID, TaskID: lockedTask.ID, DispatchID: claimRequest.DispatchID, WorkerID: claimRequest.WorkerID,
 		RequestID: claimRequest.RequestID, Number: lockedTask.AttemptCount + 1, FencingToken: int64(lockedTask.AttemptCount) + 1,
 		Status: "running", StartedAt: now, DeadlineAt: deadline, LeaseExpiresAt: minTime(deadline, now.Add(lease.Duration)),
 	}
 	if err := transaction.Omit("FinishedAt", "ErrorCode", "CompletionFingerprint").Create(&newAttempt).Error; err != nil {
 		return nil, false, err
 	}
-	if err := updateTaskAndJobStatus(transaction, lockedTask, "running", now, map[string]any{"attempt_count": newAttempt.Number}); err != nil {
+	if err := updateTaskStatus(transaction, lockedTask, "running", now, map[string]any{"attempt_count": newAttempt.Number}); err != nil {
 		return nil, false, err
 	}
 	return lockedTask.toAssignment(newAttempt, now, lease.Heartbeat), true, nil
@@ -94,7 +89,7 @@ func claimDispatch(transaction *gorm.DB, claimRequest execution.Claim, attemptID
 
 func replayClaim(transaction *gorm.DB, lockedTask taskSnapshot, claimRequest execution.Claim, heartbeat time.Duration) (*execution.Assignment, error) {
 	var attempt attemptRecord
-	err := transaction.Where("dispatch_id = ? AND task_id = ?", claimRequest.DispatchID, lockedTask.ID).Take(&attempt).Error
+	err := transaction.Where("tenant_id = ? AND dispatch_id = ? AND task_id = ?", lockedTask.TenantID, claimRequest.DispatchID, lockedTask.ID).Take(&attempt).Error
 	if err != nil {
 		return nil, err
 	}
@@ -108,22 +103,21 @@ func replayClaim(transaction *gorm.DB, lockedTask taskSnapshot, claimRequest exe
 
 // The task row is the serialization point. Sweepers skip busy rows and
 // revalidate mutable state with a fresh database clock after locking.
-func lockTask(transaction *gorm.DB, taskID string, skipLocked bool) (taskSnapshot, error) {
+func lockTask(transaction *gorm.DB, scope tenant.TenantContext, taskID string, skipLocked bool) (taskSnapshot, error) {
 	query := `
-		SELECT tasks.id, tasks.job_id, tasks.type, tasks.input, tasks.status,
+		SELECT tasks.id, tasks.tenant_id, tasks.definition_version_id, tasks.input, tasks.status,
 		       tasks.attempt_count, tasks.max_attempts, tasks.attempt_timeout_ms,
 		       tasks.current_dispatch_id, tasks.next_eligible_at, tasks.retry_base_ms,
-		       tasks.retry_cap_ms, jobs.correlation_id
+		       tasks.retry_cap_ms, tasks.correlation_id
 		FROM tasks
-		JOIN jobs ON jobs.id = tasks.job_id
-		WHERE tasks.id = ?
+		WHERE tasks.tenant_id = ? AND tasks.id = ?
 		FOR UPDATE OF tasks
 	`
 	if skipLocked {
 		query += " SKIP LOCKED"
 	}
 	var lockedTask taskSnapshot
-	taskQuery := transaction.Raw(query, taskID).Scan(&lockedTask)
+	taskQuery := transaction.Raw(query, scope.TenantID, taskID).Scan(&lockedTask)
 	if taskQuery.Error == nil && taskQuery.RowsAffected == 0 {
 		return lockedTask, gorm.ErrRecordNotFound
 	}
@@ -143,15 +137,15 @@ func minTime(first, second time.Time) time.Time {
 	return second
 }
 
-func (repository *repository) CheckAttemptOwnership(ctx context.Context, owner execution.Ownership) error {
+func (repository *repository) CheckAttemptOwnership(ctx context.Context, scope tenant.TenantContext, owner execution.Ownership) error {
 	return repository.database.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		_, _, err := activeAttempt(transaction, owner)
+		_, _, err := activeAttempt(transaction, scope, owner)
 		return err
 	})
 }
 
-func activeAttempt(transaction *gorm.DB, owner execution.Ownership) (attemptRecord, time.Time, error) {
-	task, attempt, err := lockOwnedAttempt(transaction, owner)
+func activeAttempt(transaction *gorm.DB, scope tenant.TenantContext, owner execution.Ownership) (attemptRecord, time.Time, error) {
+	task, attempt, err := lockOwnedAttempt(transaction, scope, owner)
 	if err != nil {
 		return attempt, time.Time{}, err
 	}
@@ -162,10 +156,10 @@ func activeAttempt(transaction *gorm.DB, owner execution.Ownership) (attemptReco
 	return attempt, now, err
 }
 
-func (repository *repository) RenewLease(ctx context.Context, owner execution.Ownership) (execution.LeaseTiming, error) {
+func (repository *repository) RenewLease(ctx context.Context, scope tenant.TenantContext, owner execution.Ownership) (execution.LeaseTiming, error) {
 	var timing execution.LeaseTiming
 	err := repository.database.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		ownedAttempt, now, err := activeAttempt(transaction, owner)
+		ownedAttempt, now, err := activeAttempt(transaction, scope, owner)
 		if err != nil {
 			return err
 		}
@@ -174,7 +168,7 @@ func (repository *repository) RenewLease(ctx context.Context, owner execution.Ow
 			ownedAttempt.LeaseExpiresAt = renewedExpiry
 		}
 		timing = ownedAttempt.timing(now)
-		return transaction.Model(&ownedAttempt).Updates(map[string]any{
+		return transaction.Model(&ownedAttempt).Where("tenant_id = ?", scope.TenantID).Updates(map[string]any{
 			"lease_expires_at": ownedAttempt.LeaseExpiresAt, "last_heartbeat_at": now,
 		}).Error
 	})
@@ -184,12 +178,12 @@ func (repository *repository) RenewLease(ctx context.Context, owner execution.Ow
 	return timing, nil
 }
 
-func lockOwnedAttempt(transaction *gorm.DB, owner execution.Ownership) (taskSnapshot, attemptRecord, error) {
+func lockOwnedAttempt(transaction *gorm.DB, scope tenant.TenantContext, owner execution.Ownership) (taskSnapshot, attemptRecord, error) {
 	var ownedAttempt attemptRecord
-	lockedTask, err := lockTask(transaction, owner.TaskID, false)
+	lockedTask, err := lockTask(transaction, scope, owner.TaskID, false)
 	if err == nil {
-		err = transaction.Where("id = ? AND task_id = ? AND worker_id = ? AND fencing_token = ?",
-			owner.AttemptID, owner.TaskID, owner.WorkerID, owner.FencingToken).Take(&ownedAttempt).Error
+		err = transaction.Where("tenant_id = ? AND id = ? AND task_id = ? AND worker_id = ? AND fencing_token = ?",
+			scope.TenantID, owner.AttemptID, owner.TaskID, owner.WorkerID, owner.FencingToken).Take(&ownedAttempt).Error
 	}
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		err = execution.ErrStaleOwner
@@ -197,28 +191,28 @@ func lockOwnedAttempt(transaction *gorm.DB, owner execution.Ownership) (taskSnap
 	return lockedTask, ownedAttempt, err
 }
 
-func (repository *repository) GetTaskOutputSchema(ctx context.Context, taskID string) ([]byte, error) {
+func (repository *repository) GetTaskOutputSchema(ctx context.Context, scope tenant.TenantContext, taskID string) ([]byte, error) {
 	var storedDefinition struct{ OutputSchema []byte }
-	err := repository.database.WithContext(ctx).Table("legacy_task_definitions").
-		Select("legacy_task_definitions.output_schema").
-		Joins("JOIN tasks ON tasks.type = legacy_task_definitions.type").
-		Where("tasks.id = ?", taskID).Take(&storedDefinition).Error
+	err := repository.database.WithContext(ctx).Table("tasks").
+		Select("v.output_schema").
+		Joins("JOIN task_definition_versions v ON (v.tenant_id, v.id) = (tasks.definition_owner_id, tasks.definition_version_id)").
+		Where("tasks.tenant_id = ? AND tasks.id = ?", scope.TenantID, taskID).Take(&storedDefinition).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, execution.ErrStaleOwner
 	}
 	return storedDefinition.OutputSchema, err
 }
 
-func (repository *repository) FinalizeAttempt(ctx context.Context, completion execution.Completion, fingerprint string) (execution.Transition, error) {
+func (repository *repository) FinalizeAttempt(ctx context.Context, scope tenant.TenantContext, completion execution.Completion, fingerprint string) (execution.Transition, error) {
 	var lockedTask taskSnapshot
 	var transition execution.Transition
 	err := repository.database.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
 		var err error
-		lockedTask, transition, err = finalizeAttempt(transaction, completion, fingerprint)
+		lockedTask, transition, err = finalizeAttempt(transaction, scope, completion, fingerprint)
 		return err
 	})
 	if errors.Is(err, execution.ErrStaleOwner) {
-		slog.InfoContext(ctx, "task completion rejected", "task_id", completion.TaskID, "attempt_id", completion.AttemptID,
+		slog.InfoContext(ctx, "task completion rejected", "tenant_id", scope.TenantID, "task_id", completion.TaskID, "attempt_id", completion.AttemptID,
 			"worker_id", completion.WorkerID, "fencing_token", completion.FencingToken)
 	}
 	if err != nil {
@@ -232,7 +226,7 @@ func (repository *repository) FinalizeAttempt(ctx context.Context, completion ex
 		return execution.Transition{}, fmt.Errorf("resolve attempt: %w", err)
 	}
 	if transition.Status != "" {
-		slog.InfoContext(ctx, "task attempt completed", "job_id", lockedTask.JobID, "task_id", completion.TaskID,
+		slog.InfoContext(ctx, "task attempt completed", "tenant_id", scope.TenantID, "task_id", completion.TaskID,
 			"attempt_id", completion.AttemptID, "worker_id", completion.WorkerID,
 			"fencing_token", completion.FencingToken, "correlation_id", lockedTask.CorrelationID,
 			"status", transition.Status, "error_code", transition.Reason, "attempt_error_code", completion.ErrorCode)
@@ -240,11 +234,11 @@ func (repository *repository) FinalizeAttempt(ctx context.Context, completion ex
 	return transition, nil
 }
 
-func finalizeAttempt(transaction *gorm.DB, completion execution.Completion, fingerprint string) (taskSnapshot, execution.Transition, error) {
+func finalizeAttempt(transaction *gorm.DB, scope tenant.TenantContext, completion execution.Completion, fingerprint string) (taskSnapshot, execution.Transition, error) {
 	owner := execution.Ownership{
 		TaskID: completion.TaskID, AttemptID: completion.AttemptID, WorkerID: completion.WorkerID, FencingToken: completion.FencingToken,
 	}
-	lockedTask, ownedAttempt, err := lockOwnedAttempt(transaction, owner)
+	lockedTask, ownedAttempt, err := lockOwnedAttempt(transaction, scope, owner)
 	if err != nil || ownedAttempt.CompletionFingerprint == fingerprint {
 		return lockedTask, execution.Transition{}, err
 	}
@@ -274,7 +268,7 @@ type attemptOutcome struct {
 	retryable   bool
 }
 
-// Both completion and expiry end the attempt and commit the same task/job
+// Both completion and expiry end the attempt and commit the same task
 // policy decision under the task lock. Only worker completions carry a fingerprint.
 func persistAttemptOutcome(transaction *gorm.DB, lockedTask taskSnapshot, attempt attemptRecord, outcome attemptOutcome, now time.Time) (execution.Transition, error) {
 	attemptChanges := map[string]any{"status": outcome.status, "finished_at": now}
@@ -289,10 +283,10 @@ func persistAttemptOutcome(transaction *gorm.DB, lockedTask taskSnapshot, attemp
 	} else {
 		taskChanges["result"] = gorm.Expr("CAST(? AS json)", string(outcome.result))
 	}
-	if err := transaction.Model(&attempt).Updates(attemptChanges).Error; err != nil {
+	if err := transaction.Model(&attempt).Where("tenant_id = ?", lockedTask.TenantID).Updates(attemptChanges).Error; err != nil {
 		return execution.Transition{}, err
 	}
-	return transition, updateTaskAndJobStatus(transaction, lockedTask, transition.Status, now, taskChanges)
+	return transition, updateTaskStatus(transaction, lockedTask, transition.Status, now, taskChanges)
 }
 
 func applyFailure(lockedTask taskSnapshot, attempt attemptRecord, outcome attemptOutcome, now time.Time, changes map[string]any) execution.Transition {
@@ -309,35 +303,31 @@ func applyFailure(lockedTask taskSnapshot, attempt attemptRecord, outcome attemp
 	return execution.Transition{Status: "failed", Reason: reason, AttemptReason: outcome.reason}
 }
 
-func updateTaskAndJobStatus(transaction *gorm.DB, lockedTask taskSnapshot, nextStatus string, databaseTime time.Time, taskChanges map[string]any) error {
+func updateTaskStatus(transaction *gorm.DB, lockedTask taskSnapshot, nextStatus string, databaseTime time.Time, taskChanges map[string]any) error {
 	taskChanges["status"] = nextStatus
-	if err := transaction.Table("tasks").Where("id = ?", lockedTask.ID).Updates(taskChanges).Error; err != nil {
-		return err
-	}
-	return transaction.Table("jobs").Where("id = ?", lockedTask.JobID).Updates(map[string]any{
-		"status": nextStatus, "updated_at": databaseTime,
-	}).Error
+	taskChanges["updated_at"] = databaseTime
+	return transaction.Table("tasks").Where("tenant_id = ? AND id = ?", lockedTask.TenantID, lockedTask.ID).Updates(taskChanges).Error
 }
 
-func (repository *repository) ListJobAttempts(ctx context.Context, jobID string) ([]execution.Attempt, error) {
+func (repository *repository) ListTaskAttempts(ctx context.Context, scope tenant.TenantContext, taskID string, query execution.AttemptQuery) ([]execution.Attempt, error) {
 	database := repository.database.WithContext(ctx)
-	var jobExists bool
-	if err := database.Raw("SELECT EXISTS (SELECT 1 FROM jobs WHERE id = ?)", jobID).Scan(&jobExists).Error; err != nil {
-		return nil, fmt.Errorf("find job for attempt history: %w", err)
+	var exists bool
+	if err := database.Raw("SELECT EXISTS (SELECT 1 FROM tasks WHERE tenant_id = ? AND id = ?)", scope.TenantID, taskID).Scan(&exists).Error; err != nil {
+		return nil, fmt.Errorf("find task for attempt history: %w", err)
 	}
-	if !jobExists {
-		return nil, execution.ErrJobNotFound
+	if !exists {
+		return nil, task.ErrNotFound
 	}
 
-	var attemptRecords []attemptRecord
-	err := database.Joins("JOIN tasks ON tasks.id = attempts.task_id").
-		Where("tasks.job_id = ?", jobID).Order("attempts.number").Find(&attemptRecords).Error
+	var records []attemptRecord
+	err := database.Where("tenant_id = ? AND task_id = ? AND number > ?", scope.TenantID, taskID, query.AfterNumber).
+		Order("number").Limit(query.Limit).Find(&records).Error
 	if err != nil {
 		return nil, fmt.Errorf("read attempt history: %w", err)
 	}
-	attempts := make([]execution.Attempt, 0, len(attemptRecords))
-	for _, storedAttempt := range attemptRecords {
-		attempts = append(attempts, storedAttempt.toDomain())
+	attempts := make([]execution.Attempt, 0, len(records))
+	for _, record := range records {
+		attempts = append(attempts, record.toDomain())
 	}
 	return attempts, nil
 }

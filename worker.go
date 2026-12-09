@@ -16,27 +16,34 @@ import (
 	"github.com/vsinghania/workflow-engine/internal/workerwire"
 )
 
-const claimWindow = 15 * time.Second
+const (
+	claimWindow      = 15 * time.Second
+	completionWindow = 15 * time.Second
+)
 
-// Worker subscribes to registered task types and runs handlers in a fixed pool.
+// Worker subscribes to exact definition versions and runs handlers in a fixed pool.
 type Worker struct {
-	options            WorkerOptions
-	supportedTaskTypes []string
-	apiClient          workerAPIClient
-	runStarted         atomic.Bool
+	options    WorkerOptions
+	references []DefinitionReference
+	apiClient  workerAPIClient
+	runStarted atomic.Bool
 }
 
 // NewWorker validates options and copies the handler registry without opening a
 // connection. Configure handlers before constructing the worker.
 func NewWorker(options WorkerOptions) (*Worker, error) {
-	validatedOptions, supportedTaskTypes, err := options.validate()
+	client, err := NewClient(ClientOptions{Endpoint: options.ServiceURL, APIKey: options.APIKey})
+	if err != nil {
+		return nil, err
+	}
+	validatedOptions, references, err := options.validate()
 	if err != nil {
 		return nil, err
 	}
 	return &Worker{
-		options:            validatedOptions,
-		supportedTaskTypes: supportedTaskTypes,
-		apiClient:          newWorkerAPIClient(validatedOptions.ServiceURL),
+		options:    validatedOptions,
+		references: references,
+		apiClient:  workerAPIClient{baseURL: client.baseURL, apiKey: client.apiKey, httpClient: client.httpClient},
 	}, nil
 }
 
@@ -48,7 +55,7 @@ func (worker *Worker) Run(ctx context.Context) error {
 	if !worker.runStarted.CompareAndSwap(false, true) {
 		return errors.New("worker has already been started")
 	}
-	err := worker.apiClient.registerWorker(ctx, workerwire.Registration{WorkerID: worker.options.WorkerID, Types: worker.supportedTaskTypes})
+	tenantID, subscriptions, err := worker.register(ctx)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil
@@ -64,7 +71,7 @@ func (worker *Worker) Run(ctx context.Context) error {
 		handlerSlots.Go(func() { worker.runSlot(ctx, handlerLifecycleCtx, pendingDeliveries) })
 	}
 	for ctx.Err() == nil {
-		err := worker.consumeSubscriptions(ctx, pendingDeliveries)
+		err := worker.consumeSubscriptions(ctx, tenantID, subscriptions, pendingDeliveries)
 		if err != nil && ctx.Err() == nil {
 			slog.WarnContext(ctx, "worker subscription interrupted", "worker_id", worker.options.WorkerID,
 				"error", "AMQP subscription unavailable")
@@ -88,7 +95,49 @@ func (worker *Worker) Run(ctx context.Context) error {
 	return nil
 }
 
-func (worker *Worker) consumeSubscriptions(ctx context.Context, pendingDeliveries chan<- workerDelivery) error {
+func (worker *Worker) register(ctx context.Context) (string, []workerwire.Subscription, error) {
+	capabilities := make([]workerwire.DefinitionReference, 0, len(worker.references))
+	for _, reference := range worker.references {
+		capabilities = append(capabilities, workerwire.DefinitionReference{
+			Scope: string(reference.Scope), Name: reference.Name, Version: reference.Version,
+		})
+	}
+	result, err := worker.apiClient.registerWorker(ctx, workerwire.Registration{
+		WorkerID: worker.options.WorkerID, Capabilities: capabilities,
+	})
+	if err != nil {
+		return "", nil, err
+	}
+	if !identity.ValidDurableIdentifier(result.TenantID) || result.TenantID == "system" ||
+		len(result.Subscriptions) != len(capabilities) {
+		return "", nil, errors.New("invalid worker subscription response")
+	}
+	seen := make(map[string]struct{}, len(result.Subscriptions))
+	for index, subscription := range result.Subscriptions {
+		reference := fromWireReference(subscription.Definition)
+		expected := worker.options.Handlers[reference].ExpectedContentHash
+		if reference != worker.references[index] ||
+			!identity.ValidDurableIdentifier(subscription.DefinitionVersionID) || len(subscription.DefinitionVersionID) > 100 ||
+			subscription.Queue != workerwire.ReadyQueue(result.TenantID, subscription.DefinitionVersionID) ||
+			!validContentHash(subscription.ContentHash) {
+			return "", nil, errors.New("invalid worker subscription response")
+		}
+		if expected != "" && expected != subscription.ContentHash {
+			return "", nil, errors.New("registered definition content does not match the worker handler")
+		}
+		if _, duplicate := seen[subscription.DefinitionVersionID]; duplicate {
+			return "", nil, errors.New("duplicate worker subscription")
+		}
+		seen[subscription.DefinitionVersionID] = struct{}{}
+	}
+	return result.TenantID, result.Subscriptions, nil
+}
+
+func fromWireReference(reference workerwire.DefinitionReference) DefinitionReference {
+	return DefinitionReference{Scope: DefinitionScope(reference.Scope), Name: reference.Name, Version: reference.Version}
+}
+
+func (worker *Worker) consumeSubscriptions(ctx context.Context, tenantID string, definitions []workerwire.Subscription, pendingDeliveries chan<- workerDelivery) error {
 	connection, err := rabbitmq.Open(ctx, worker.options.BrokerURL)
 	if err != nil {
 		return err
@@ -97,15 +146,15 @@ func (worker *Worker) consumeSubscriptions(ctx context.Context, pendingDeliverie
 	stopOnCancel := context.AfterFunc(ctx, connection.Close)
 	defer stopOnCancel()
 
-	subscriptions, err := openSubscriptions(ctx, connection, worker.supportedTaskTypes, worker.options.Concurrency)
+	subscriptions, err := openSubscriptions(ctx, connection, tenantID, definitions, worker.options.Concurrency)
 	if err != nil {
 		return err
 	}
 	sessionCtx, cancelSession := context.WithCancel(ctx)
 	var subscriptionReaders sync.WaitGroup
-	for taskType, deliveries := range subscriptions {
+	for subscription, deliveries := range subscriptions {
 		subscriptionReaders.Go(func() {
-			forwardDeliveries(sessionCtx, taskType, deliveries, pendingDeliveries)
+			forwardDeliveries(sessionCtx, tenantID, subscription, deliveries, pendingDeliveries)
 			// Reconnect the whole set if any subscription ends.
 			cancelSession()
 		})
@@ -136,7 +185,7 @@ func (worker *Worker) handleDelivery(claimCtx, handlerLifecycleCtx context.Conte
 	deliveryCtx, cancelClaim := context.WithTimeout(claimCtx, claimWindow)
 	assignment, invalidClaim, err := worker.apiClient.claimDispatch(deliveryCtx, workerwire.Claim{
 		WorkerID: worker.options.WorkerID, RequestID: identity.NewID(), DispatchID: notification.DispatchID,
-		TaskID: notification.TaskID, Type: notification.Type,
+		TaskID: notification.TaskID, DefinitionVersionID: notification.DefinitionVersionID,
 	})
 	cancelClaim()
 	if err != nil {
@@ -154,6 +203,7 @@ func (worker *Worker) handleDelivery(claimCtx, handlerLifecycleCtx context.Conte
 			"dispatch_id", notification.DispatchID, "error", "AMQP acknowledgement failed")
 	}
 	if assignment != nil {
+		assignment.definition = fromWireReference(delivery.subscription.Definition)
 		worker.executeAssignment(handlerLifecycleCtx, *assignment)
 	}
 }
@@ -192,14 +242,14 @@ func (worker *Worker) executeAssignment(ctx context.Context, assignment claimedA
 			handled <- handlerOutcome{err: err}
 			return
 		}
-		result, err := invokeHandler(attemptCtx, worker.options.Handlers[assignment.wire.Type], assignment.task())
+		result, err := invokeHandler(attemptCtx, worker.options.Handlers[assignment.definition].Handler, assignment.task())
 		handled <- handlerOutcome{result: result, err: err}
 	}()
 
 	select {
 	case outcome := <-handled:
 		if attemptCtx.Err() == nil {
-			worker.completeAssignment(attemptCtx, owner, outcome.result, outcome.err)
+			worker.completeAssignment(ctx, attemptCtx, owner, outcome.result, outcome.err)
 		}
 	case <-ctx.Done():
 	}
@@ -226,7 +276,7 @@ func (worker *Worker) renewOwnership(ctx context.Context, owner workerwire.Heart
 	}
 }
 
-func (worker *Worker) completeAssignment(ctx context.Context, owner workerwire.Heartbeat, result json.RawMessage, handlerErr error) {
+func (worker *Worker) completeAssignment(ctx, attemptCtx context.Context, owner workerwire.Heartbeat, result json.RawMessage, handlerErr error) {
 	completion := workerwire.Completion{
 		WorkerID: owner.WorkerID, TaskID: owner.TaskID, AttemptID: owner.AttemptID, FencingToken: owner.FencingToken,
 	}
@@ -238,12 +288,19 @@ func (worker *Worker) completeAssignment(ctx context.Context, owner workerwire.H
 	default:
 		completion.Result = result
 	}
-	status, err := worker.apiClient.postWithRetry(ctx, workerwire.CompletePath, completion, nil)
-	if err == nil && (status == http.StatusUnprocessableEntity || status == http.StatusBadRequest) && completion.ErrorCode == "" {
+	// Execution cancellation must not interrupt replay of a potentially
+	// committed response. The worker lifecycle still bounds reconciliation.
+	if attemptCtx.Err() != nil {
+		return
+	}
+	reconcileCtx, cancel := context.WithTimeout(ctx, completionWindow)
+	defer cancel()
+	status, err := worker.apiClient.postWithRetry(reconcileCtx, workerwire.CompletePath, completion, nil)
+	if err == nil && status == http.StatusUnprocessableEntity && completion.ErrorCode == "" && attemptCtx.Err() == nil {
 		// A definitive validation response means this result was not committed.
 		completion.Result = nil
 		completion.ErrorCode = workerwire.InvalidResult
-		status, err = worker.apiClient.postWithRetry(ctx, workerwire.CompletePath, completion, nil)
+		status, err = worker.apiClient.postWithRetry(reconcileCtx, workerwire.CompletePath, completion, nil)
 	}
 	if err != nil || status != http.StatusNoContent {
 		slog.WarnContext(ctx, "worker completion unresolved", "worker_id", owner.WorkerID,

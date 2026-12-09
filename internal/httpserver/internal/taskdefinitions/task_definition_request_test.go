@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/vsinghania/workflow-engine/internal/task"
+	"github.com/vsinghania/workflow-engine/internal/task/taskpolicy"
 	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
 )
 
@@ -25,12 +25,12 @@ func TestStrictRegistrationRequest(t *testing.T) {
 		{"duplicate name", required + `,"name":"other"}`, taskdefinition.ErrInvalidRequest},
 		{"duplicate schema key", `{"name":"one","input_schema":{"type":"object","type":"integer"},"output_schema":true}`, taskdefinition.ErrInvalidRequest},
 		{"case variant", required + `,"NAME":"other"}`, taskdefinition.ErrInvalidRequest},
-		{"unknown policy field", required + `,"default_execution_policy":{"timeout":1}}`, task.ErrInvalidPolicy},
+		{"unknown policy field", required + `,"default_execution_policy":{"timeout":1}}`, taskpolicy.ErrInvalidPolicy},
 		{"duplicate policy field", required + `,"default_execution_policy":{"max_attempts":1,"max_attempts":2}}`, taskdefinition.ErrInvalidRequest},
-		{"null policy field", required + `,"default_execution_policy":{"max_attempts":null}}`, task.ErrInvalidPolicy},
+		{"null policy field", required + `,"default_execution_policy":{"max_attempts":null}}`, taskpolicy.ErrInvalidPolicy},
 		{"null policy", required + `,"default_execution_policy":null}`, taskdefinition.ErrInvalidRequest},
-		{"fractional policy", required + `,"default_execution_policy":{"retry_base_ms":1.5}}`, task.ErrInvalidPolicy},
-		{"duration overflow", required + `,"default_execution_policy":{"attempt_timeout_ms":9223372036854775807}}`, task.ErrInvalidPolicy},
+		{"fractional policy", required + `,"default_execution_policy":{"retry_base_ms":1.5}}`, taskpolicy.ErrInvalidPolicy},
+		{"duration overflow", required + `,"default_execution_policy":{"attempt_timeout_ms":9223372036854775807}}`, taskpolicy.ErrInvalidPolicy},
 		{"too large", strings.Repeat(" ", maxBodyBytes) + `{}`, errBodyTooLarge},
 	}
 	for _, test := range tests {

@@ -1,19 +1,17 @@
 package config_test
 
 import (
-	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/vsinghania/workflow-engine/internal/config"
-	"github.com/vsinghania/workflow-engine/internal/task"
 )
 
 func clearEnvironment(t *testing.T) {
 	t.Helper()
 	for _, name := range []string{
-		"DATABASE_URL", "CATALOG_PATH", "DATABASE_TIMEOUT", "MIGRATION_TIMEOUT",
+		"DATABASE_URL", "DATABASE_TIMEOUT", "MIGRATION_TIMEOUT",
 		"MAX_ATTEMPT_TIMEOUT", "MAX_RETRY_CAP", "DATABASE_MAX_OPEN_CONNS",
 		"DATABASE_MAX_IDLE_CONNS", "MAX_ATTEMPTS", "DEFAULT_MAX_ATTEMPTS",
 		"DEFAULT_ATTEMPT_TIMEOUT", "DEFAULT_RETRY_BASE", "DEFAULT_RETRY_CAP",
@@ -72,37 +70,5 @@ func TestInvalidConfigurationDoesNotExposeSecrets(t *testing.T) {
 				t.Fatal("configuration error exposed credentials")
 			}
 		})
-	}
-}
-
-func TestCatalogDefaultsExplicitZeroAndOverflow(t *testing.T) {
-	const prefix = `{"tasks":[{"type":"demo.sum.v1","input_schema":true,"output_schema":true`
-
-	definitions, err := config.ReadCatalog(strings.NewReader(prefix + `}]}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if definitions[0].Policy != task.DefaultPolicy() {
-		t.Fatal("omitted policy fields did not use defaults")
-	}
-
-	definitions, err = config.ReadCatalog(strings.NewReader(prefix + `,"policy":{"max_attempts":0}}]}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = definitions[0].Policy.Validate(task.DefaultPolicyLimits())
-	if !errors.Is(err, task.ErrInvalidPolicy) {
-		t.Fatal("explicit zero was silently defaulted")
-	}
-
-	for _, document := range []string{
-		prefix + `,"policy":{"retry_cap_ms":9223372036854775807}}]}`,
-		prefix + `,"typo":1}]}`,
-		prefix + `,"type":"another.v1"}]}`,
-		`{"tasks":[]}`,
-	} {
-		if _, err := config.ReadCatalog(strings.NewReader(document)); err == nil {
-			t.Fatal("invalid catalog document accepted")
-		}
 	}
 }

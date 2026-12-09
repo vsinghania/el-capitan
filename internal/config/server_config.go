@@ -14,7 +14,6 @@ import (
 
 type Server struct {
 	Address         string
-	LegacyExecution bool
 	TLSCertFile     string
 	TLSKeyFile      string
 	BrokerURL       string
@@ -24,10 +23,9 @@ type Server struct {
 }
 
 // LoadServer is separate so migrate/check do not require broker credentials.
-func LoadServer(legacyExecution bool) (Server, error) {
+func LoadServer() (Server, error) {
 	configuration := Server{
 		Address:         "127.0.0.1:8080",
-		LegacyExecution: legacyExecution,
 		TLSCertFile:     os.Getenv("HTTP_TLS_CERT_FILE"),
 		TLSKeyFile:      os.Getenv("HTTP_TLS_KEY_FILE"),
 		RequestTimeout:  5 * time.Second,
@@ -45,9 +43,6 @@ func LoadServer(legacyExecution bool) (Server, error) {
 	if err := configuration.loadTimeoutOverrides(); err != nil {
 		return Server{}, err
 	}
-	if !legacyExecution {
-		return configuration, nil
-	}
 	configuration.BrokerURL = os.Getenv("BROKER_URL")
 	if err := validateBrokerURL(configuration.BrokerURL); err != nil {
 		return Server{}, err
@@ -62,9 +57,6 @@ func (configuration Server) validateTransport() error {
 	loopback := net.ParseIP(host).IsLoopback()
 	if host == "localhost" {
 		loopback = true
-	}
-	if configuration.LegacyExecution && !loopback {
-		return errors.New("legacy execution requires a loopback HTTP_ADDRESS")
 	}
 	if (configuration.TLSCertFile == "") != (configuration.TLSKeyFile == "") {
 		return errors.New("HTTP_TLS_CERT_FILE and HTTP_TLS_KEY_FILE must be configured together")

@@ -16,7 +16,6 @@ else
 POSTGRES_PASSWORD='$postgres_password'
 POSTGRES_PORT='$postgres_port'
 DATABASE_URL='postgres://workflow:$postgres_password@127.0.0.1:$postgres_port/workflow?sslmode=disable'
-CATALOG_PATH='config/tasks.json'
 EOF
 
     printf '%s\n' 'Created private .env with a generated local database password'

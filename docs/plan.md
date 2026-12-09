@@ -2,13 +2,15 @@
 
 ## Goal
 
-Build an independently deployed durable execution service in Go with a Go worker SDK, starting with a distributed job processor. A client should be able to submit background work, inspect its outcome and trust that accepted work can recover after a worker crash. Multi-task workflow orchestration is the intended next capability after durable jobs.
+Build an independently deployed durable execution service in Go with a Go worker SDK, starting with durable background execution. A client should be able to submit background work, inspect its outcome and trust that accepted work can recover after a worker crash. The current execution resource is a tenant-owned standalone task. Multi-task workflow orchestration follows it.
 
 This is an independent project. Other projects may use it through released public contracts, but its development, operation and publication must stand on their own. Consumer-specific workflows and handlers belong to their consumers.
 
 This document describes milestone scope, not a claim of implemented guarantees. Phase status and verification evidence live in [implementation phases](implementation.md). Engineering conventions live in [AGENTS.md](../AGENTS.md).
 
-## Decisions and proposals
+## D0.1 decisions and proposals
+
+This section and the D0.1 contract below record the original milestone. For current admission, execution and upgrade behavior, see [D0.2 Phase 2](#d02-phases) and [ADR 0021](decisions/0021-tenant-standalone-execution.md).
 
 | Area | Status | Position |
 | --- | --- | --- |
@@ -247,7 +249,7 @@ Publishing a useful development release does not imply production readiness. Ide
 | --- | --- | --- |
 | 1A — Foundation | Implemented | PostgreSQL-backed logical task names and immutable versions, idempotent registration, bounded discovery, exact retrieval, and the Go management client. The original job execution path continues during this phase. |
 | 1B — Multi-tenancy foundation | Implemented | Flat tenants, tenant-scoped registry, separate tenant/operator API keys, administration and an explicitly installed global capability. Legacy execution becomes development-only. |
-| 2 — Standalone task execution | Planned | Pin exact definition versions at admission and snapshot effective policies. Replace job admission and the startup catalog, and consolidate the clean-slate migration baseline. |
+| 2 — Standalone task execution | Implemented | Authenticate standalone task and worker operations, pin exact versions, snapshot policy, isolate tenant execution and queues, and consolidate the development schema. See [verification](implementation.md#d02-phase-2--tenant-aware-standalone-task-execution). |
 | Later — Workflow definitions and DAG execution | Planned | Register immutable workflow definitions, pin referenced definitions, and persist runs, runtime nodes, and atomic dependency readiness. |
 | Workflow composition | Deferred | A node may reference a task definition version or a workflow definition version. Child workflow execution and its runtime lifecycle are deferred beyond Phase 1. |
 
@@ -281,7 +283,6 @@ deferred. [Phase 1B ownership decisions](decisions/0017-tenant-ownership.md)
 ## Open architecture and later decisions
 
 - Remaining D0.1 release work covers packaging and final observability and acceptance verification. ADR 0003 records persistence, catalog and dispatch. ADR 0015 records the durable execution lifecycle.
-- Before shared deployment: authentication, worker authorization and caller isolation.
 - D0.2 workflow execution: dependency failure policy, runtime node transitions
   and child workflow lifecycle details.
 - Cross-language SDK packaging and worker compatibility testing. Extend

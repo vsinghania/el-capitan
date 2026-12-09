@@ -1,18 +1,8 @@
 # Tenant administration
 
-## Upgrade from Phase 1A
-
-Stop the old engine, back up PostgreSQL, and run `make migrate` with the
-existing database configuration. Migration 6 adds tenants and the two
-credential tables. Existing registry records now belong to the tenant with
-ID and name `phase1a`. Their IDs, versions, hashes, fingerprints, policies,
-schemas and timestamps are preserved. The legacy execution tables are still
-present. Start the updated engine with `make serve`. Upgrading requires no
-volume or queue reset.
-
-The reserved tenant `system` owns global definitions. An operator explicitly
-issues credentials for `phase1a` if clients need its migrated definitions.
-A replay from that tenant returns the original version.
+The reserved tenant `system` owns global definitions and cannot issue tenant
+credentials. The reserved `phase1a` tenant can retain earlier private
+definitions. [Initialization and carryover](../docs/configuration.md)
 
 ## Provision through the CLI
 
@@ -50,6 +40,46 @@ access, then run `api-key revoke --key-id ID` or
 `operator-key revoke --key-id ID`. If the creation response is lost, list
 metadata, revoke the uncertain key, and issue a replacement. If every
 operator credential is lost, trusted database CLI access can create another.
+
+## Provision RabbitMQ workers
+
+Create an untagged user per execution tenant on the broker and grant its
+permissions on the shared virtual host. A different broker account is used by
+the trusted engine publisher. The database API key authenticates the worker to
+the engine. Broker users authenticate with AMQP and receive no management tags.
+
+For the local Compose broker and the default virtual host, create the user
+with a password prompt, then pipe the provisioning script to the broker node.
+
+```sh
+docker compose exec rabbitmq rabbitmqctl add_user worker-a
+docker compose exec -T rabbitmq sh -s -- / worker-a '<tenant-a-id>' \
+  < scripts/tenant-broker-permissions.sh
+```
+
+Repeat with a unique username and password for every tenant. Compose exposes
+AMQP at `127.0.0.1:56729`. The worker broker URL uses the new user, not the
+engine publisher credentials. Percent-encode the username, password and
+virtual-host name where needed. For a non-default virtual host, pass that
+name to both the permission script and the AMQP URL.
+
+| Permission | Tenant namespace |
+| --- | --- |
+| Configure | Ready queues, quarantine queue, dead-letter exchange |
+| Write | Dead-letter exchange for queue declaration, quarantine queue for binding |
+| Read | Ready queues for consumption and DLX validation, dead-letter exchange for binding |
+
+Tenant IDs use a validated ASCII alphabet, and the script anchors and escapes
+the resource names. RabbitMQ maps the blank default-exchange name to
+`amq.default` for authorization. Worker write permissions exclude it. The
+trusted publisher needs write access to the default exchange and permissions
+to create, bind and use topology across all execution tenants.
+[RabbitMQ access control](https://www.rabbitmq.com/docs/access-control)
+[RabbitMQ dead-letter exchanges](https://www.rabbitmq.com/docs/dlx)
+
+Provisioning can be retried independently of the API. If RabbitMQ is offline,
+create the tenant and API key first. Pending tasks stay in PostgreSQL while
+worker access and dispatch recover.
 
 ## Operator HTTP API
 

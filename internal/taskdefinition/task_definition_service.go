@@ -8,13 +8,13 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/vsinghania/workflow-engine/internal/task"
+	"github.com/vsinghania/workflow-engine/internal/task/taskpolicy"
 	"github.com/vsinghania/workflow-engine/internal/tenant"
 )
 
 type Options struct {
-	Defaults task.Policy
-	Limits   task.PolicyLimits
+	Defaults taskpolicy.Policy
+	Limits   taskpolicy.PolicyLimits
 }
 
 type Dependencies struct {
@@ -32,7 +32,7 @@ func NewService(dependencies Dependencies, options Options) (IService, error) {
 	if dependencies.Repository == nil || dependencies.ValidateSchema == nil || dependencies.NewID == nil {
 		return nil, errors.New("task definition service requires a repository, schema validator and ID generator")
 	}
-	if err := validatePolicy(options.Defaults, options.Limits); err != nil {
+	if err := options.Defaults.Validate(options.Limits); err != nil {
 		return nil, fmt.Errorf("task definition policy defaults: %w", err)
 	}
 	return &definitionService{dependencies: dependencies, options: options}, nil
@@ -107,8 +107,8 @@ func (service *definitionService) resolveContract(ctx context.Context, version V
 	if err := service.dependencies.ValidateSchema(ctx, version.OutputSchema); err != nil {
 		return Version{}, fmt.Errorf("output schema: %w", err)
 	}
-	version.Policy = resolvePolicy(service.options.Defaults, overrides)
-	if err := validatePolicy(version.Policy, service.options.Limits); err != nil {
+	version.Policy = overrides.Apply(service.options.Defaults)
+	if err := version.Policy.Validate(service.options.Limits); err != nil {
 		return Version{}, err
 	}
 	resolvedPolicy, err := json.Marshal(version.Policy)
@@ -174,8 +174,12 @@ func (service *definitionService) ListVersions(ctx context.Context, actor tenant
 }
 
 func (service *definitionService) GetVersion(ctx context.Context, actor tenant.TenantContext, reference VersionReference) (Version, error) {
+	reference, err := reference.Normalize()
+	if err != nil {
+		return Version{}, err
+	}
 	owner, err := readOwner(actor, reference.Scope)
-	if err != nil || !validName(reference.Name) || reference.Version < 1 {
+	if err != nil {
 		return Version{}, ErrInvalidRequest
 	}
 	return service.dependencies.Repository.GetVersion(ctx, owner, reference.Name, reference.Version)
@@ -203,7 +207,7 @@ func (service *definitionService) InstallGlobal(ctx context.Context, request Reg
 		request.Policy.AttemptTimeout == nil || request.Policy.RetryBase == nil || request.Policy.RetryCap == nil {
 		return Version{}, false, ErrInvalidRequest
 	}
-	policy := resolvePolicy(task.Policy{}, request.Policy)
+	policy := request.Policy.Apply(taskpolicy.Policy{})
 	encoded, err := json.Marshal(policy)
 	if err != nil {
 		return Version{}, false, fmt.Errorf("encode expected policy: %w", err)

@@ -380,3 +380,60 @@ task’s execution owner and a system-owned global definition. Carry that
 ownership through attempts, dispatch, worker fencing and retry processing.
 Keep the legacy execution tests until the tenant-owned path exercises the same
 durability guarantees.
+
+## D0.2 Phase 2 — Tenant-aware standalone task execution
+
+Phase 2 replaces job submission, inspection, persistence and the startup
+catalog with authenticated standalone tasks. The engine resolves exact
+private or global versions and commits input, effective policy and an initial
+dispatch in one PostgreSQL transaction. The current contract and development
+baseline are recorded in [ADR 0021](decisions/0021-tenant-standalone-execution.md).
+
+### Acceptance evidence
+
+| ID | Result | Verification |
+| --- | --- | --- |
+| P2.1 | Passed | The job capability and startup catalog are gone. The server test checks the removed job route returns 404. |
+| P2.2 | Passed | Fresh schema initialization and idempotent migration ran on PostgreSQL 18.7. |
+| P2.3 | Passed | Admission persists exact version IDs and rejects unknown or inaccessible versions. |
+| P2.4 | Passed | Real PostgreSQL rejects cross-tenant task, definition, attempt, outbox, and current dispatch references. |
+| P2.5 | Passed | The two-tenant broker test executes global SHA-256 plus private versions 1 and 2. |
+| P2.6 | Passed | An injected outbox write failure rolls back the task insert. The deferred constraint rejects a missing current dispatch. |
+| P2.7 | Passed | Concurrent identical keys create one task. Concurrent different content produces one success and one conflict. The same key succeeds independently in two tenants. |
+| P2.8 | Passed | Admission tests verify override snapshots and replay after limits tighten. Lifecycle tests verify retry uses the task's persisted policy. |
+| P2.9 | Passed | Tasks submitted during a network outage and a broker application restart execute after connectivity returns. PostgreSQL readiness remains available. |
+| P2.10 | Passed | HTTP worker operations reject missing or revoked credentials. |
+| P2.11 | Passed | Workers resolve exact capabilities with scope and content hash. An incompatible built-in is rejected before subscribing. |
+| P2.12 | Passed | Foreign tenant inspection, claim, renewal and completion are rejected. Identical worker IDs run independently. |
+| P2.13 | Passed | Worker-first and publisher-first tenant topology both work, including after an application restart. |
+| P2.14 | Passed | RabbitMQ 4.4.1 returned 403 for foreign queue consume/declare/delete, quarantine read/bind, foreign subscription setup and publication through the default or a foreign DLX exchange. |
+| P2.15 | Passed | One shared recovery sweep handles two tenants and creates separate retry dispatches. Concurrent sweep and reconciliation tests preserve task and dispatch ownership. |
+| P2.16 | Passed | Concurrent claims, claim loss, hard deadlines, lease recovery, exhaustion, stale fences and worker SIGSTOP/SIGKILL pass under race testing. |
+| P2.17 | Passed | The real HTTP regression forces successful completion to commit, blocks its response until a heartbeat is rejected, then drops the response and verifies identical replay. A deterministic SDK test also covers the ordering. |
+| P2.18 | Passed | Public Go client registration, submission and pagination and the authenticated Go worker ran in integration tests. |
+| P2.19 | Passed | The integration suite and standalone CLI demonstration each execute the installed SHA-256 version for two restricted users through separate queues and attempt histories. |
+| P2.20 | Passed | Applicable registry and durable lifecycle tests run against the new execution model, including PostgreSQL and RabbitMQ restart, reservation recovery and graceful shutdown. |
+| P2.21 | Passed | API, operational and SDK guides, the OpenAPI document and Bruno collection were updated. OpenAPI references and Bruno YAML were checked structurally. |
+| P2.22 | Passed | Migration rejects the previous ledger without changing it. Initialization and the supported data carryover are documented. |
+| P2.23 | Passed | The normal server mounts authenticated task and worker routes and the legacy job routes return 404. |
+
+### Checks run
+
+`make check`, `go vet -tags=integration ./...`, `go test -race ./...`,
+`make test-integration`, `make test-phase4-restart` and
+`make test-phase2-broker` passed locally. The standalone engine, SHA-256
+worker and sum worker binaries also ran against disposable PostgreSQL 18.7
+and RabbitMQ 4.4.1. The demonstration verified two tenant-specific consumers,
+cross-tenant inspection rejection and both private sum versions. Bruno
+verification covered YAML parsing.
+
+### Review focus and boundaries
+
+Review tenant ownership predicates alongside their foreign keys, check that
+broker permissions match the resources declared by both adapters, and follow
+the completion replay window across worker shutdown. Registration is stateless
+and broker credential provisioning remains independent of PostgreSQL. The
+prerelease API and SDK must be upgraded together. Development environments
+initialize a fresh schema and can carry over selected registry and credential
+records. Legacy execution rows stay in their original database.
+[Configuration and carryover](configuration.md)

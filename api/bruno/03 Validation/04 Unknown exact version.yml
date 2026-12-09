@@ -1,0 +1,31 @@
+info:
+  name: Unknown exact version
+  type: http
+  seq: 4
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/tasks"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "validation-unknown-version"
+  body:
+    type: json
+    data: |-
+      {"definition":{"scope":"global","name":"data.sha256","version":99999},"input":{"value":"hello"}}
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Unknown exact version returns 404", function () {
+          expect(res.getStatus()).to.equal(404);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

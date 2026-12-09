@@ -1,0 +1,29 @@
+info:
+  name: Missing API key
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/tasks"
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "validation-missing-api-key"
+  body:
+    type: json
+    data: |-
+      {"definition":{"scope":"global","name":"data.sha256","version":1},"input":{"value":"hello"}}
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Missing API key returns 401", function () {
+          expect(res.getStatus()).to.equal(401);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

@@ -17,28 +17,22 @@ import (
 
 type workerAPIClient struct {
 	baseURL    string
+	apiKey     string
 	httpClient *http.Client
 }
 
-func newWorkerAPIClient(baseURL string) workerAPIClient {
-	return workerAPIClient{
-		baseURL: baseURL,
-		httpClient: &http.Client{
-			Timeout:       5 * time.Second,
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		},
-	}
-}
-
-func (client workerAPIClient) registerWorker(ctx context.Context, registration workerwire.Registration) error {
-	status, err := client.postWithRetry(ctx, workerwire.RegisterPath, registration, nil)
+func (client workerAPIClient) registerWorker(ctx context.Context, registration workerwire.Registration) (workerwire.RegistrationResult, error) {
+	var result workerwire.RegistrationResult
+	status, err := client.postWithRetry(ctx, workerwire.RegisterPath, registration, func(response []byte, _ time.Time) error {
+		return json.Unmarshal(response, &result)
+	})
 	if err != nil {
-		return err
+		return result, err
 	}
-	if status != http.StatusNoContent {
-		return fmt.Errorf("worker registration returned HTTP %d", status)
+	if status != http.StatusOK {
+		return result, fmt.Errorf("worker registration returned HTTP %d", status)
 	}
-	return nil
+	return result, nil
 }
 
 func (client workerAPIClient) claimDispatch(ctx context.Context, claimRequest workerwire.Claim) (*claimedAssignment, bool, error) {
@@ -48,8 +42,8 @@ func (client workerAPIClient) claimDispatch(ctx context.Context, claimRequest wo
 		if err := json.Unmarshal(responseBody, &wire); err != nil {
 			return err
 		}
-		if wire.TaskID != claimRequest.TaskID || wire.Type != claimRequest.Type ||
-			!identity.ValidDurableIdentifier(wire.AttemptID) || !identity.ValidDurableIdentifier(wire.JobID) ||
+		if wire.TaskID != claimRequest.TaskID || wire.DefinitionVersionID != claimRequest.DefinitionVersionID ||
+			!identity.ValidDurableIdentifier(wire.AttemptID) ||
 			wire.FencingToken < 1 || len(wire.Input) == 0 ||
 			wire.HeartbeatIntervalMS < 1 || wire.HeartbeatIntervalMS > time.Hour.Milliseconds() {
 			return errors.New("invalid worker assignment")
@@ -117,6 +111,7 @@ func (client workerAPIClient) sendRequest(ctx context.Context, path string, requ
 		return 0, false
 	}
 	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Authorization", "Bearer "+client.apiKey)
 	sentAt := time.Now()
 	response, err := client.httpClient.Do(request)
 	if err != nil {

@@ -4,7 +4,7 @@ package taskdefinition
 import (
 	"time"
 
-	"github.com/vsinghania/workflow-engine/internal/task"
+	"github.com/vsinghania/workflow-engine/internal/task/taskpolicy"
 	"github.com/vsinghania/workflow-engine/internal/tenant"
 )
 
@@ -36,7 +36,7 @@ type VersionSummary struct {
 	Name             string
 	Version          int64
 	ContentHash      string
-	Policy           task.Policy
+	Policy           taskpolicy.Policy
 	CreatedAt        time.Time
 }
 
@@ -46,13 +46,7 @@ type Version struct {
 	OutputSchema []byte
 }
 
-// PolicyOverrides records only the fields explicitly supplied by the consumer.
-type PolicyOverrides struct {
-	MaxAttempts    *int
-	AttemptTimeout *time.Duration
-	RetryBase      *time.Duration
-	RetryCap       *time.Duration
-}
+type PolicyOverrides = taskpolicy.Overrides
 
 type RegisterRequest struct {
 	Key          string
@@ -103,4 +97,14 @@ type Registration struct {
 type RegisteredVersion struct {
 	Version     Version
 	Fingerprint string
+}
+
+func (reference VersionReference) Normalize() (VersionReference, error) {
+	if reference.Scope == "" {
+		reference.Scope = TenantScope
+	}
+	if (reference.Scope != TenantScope && reference.Scope != GlobalScope) || !validName(reference.Name) || reference.Version < 1 {
+		return VersionReference{}, ErrInvalidRequest
+	}
+	return reference, nil
 }

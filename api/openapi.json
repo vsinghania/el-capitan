@@ -3,7 +3,7 @@
   "info": {
     "title": "Workflow Engine v1 API",
     "version": "0.1.0-dev",
-    "description": "Manage authenticated tenant and global task definition registries. Legacy jobs and worker operations require explicitly enabled trusted-development mode."
+    "description": "Manage task definitions and tenant-owned standalone task execution."
   },
   "externalDocs": {"description": "Worker protocol v1", "url": "worker-v1.md"},
   "servers": [{"url": "http://127.0.0.1:8080"}],
@@ -365,127 +365,205 @@
         }
       }
     },
-    "/v1/jobs": {
+    "/v1/tasks": {
       "post": {
-        "operationId": "submitJob",
-        "description": "Commit a job, task, policy snapshot and outbox record atomically. Keys are scoped to this deployment and retained for the lifetime of the job. Matching duplicates resolve before current-catalog and broker checks. Identity normalizes object order and whitespace but preserves array order and number tokens; 1 and 1.0 differ. Correlation metadata and policy do not participate in identity.",
+        "operationId": "submitTask",
+        "security": [{"TenantBearer": []}],
+        "externalDocs": {"url": "tasks-v1.md"},
+        "description": "Atomically create a standalone queued task and its outbox obligation. PostgreSQL gates admission. Matching replays in the authenticated tenant resolve before applying current policy limits.",
         "parameters": [
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[!-~]+$"}
-          },
+          {"$ref": "#/components/parameters/TaskDefinitionRegistrationKey"},
           {
             "name": "X-Correlation-ID",
             "in": "header",
-            "required": false,
-            "description": "Optional visible ASCII correlation identifier. An opaque value is generated if omitted. Duplicates retain the original value.",
-            "schema": {"type": "string", "maxLength": 128, "pattern": "^[!-~]*$"}
+            "schema": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[!-~]+$"}
           }
         ],
         "requestBody": {
           "required": true,
-          "description": "One JSON document, at most 256 KiB. Input is at most 64 KiB before and after canonicalization. Duplicate keys and unknown envelope fields are rejected.",
-          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Submission"}}}
+          "description": "Strict JSON up to 68 KiB. Input is limited to 64 KiB. Fingerprints include scope, name, exact version, canonical input and explicit policy overrides.",
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/Submission"}
+            }
+          }
         },
         "responses": {
-          "202": {"$ref": "#/components/responses/Job"},
-          "200": {"$ref": "#/components/responses/Job"},
+          "202": {
+            "description": "New task committed.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/TaskExecution"}
+              }
+            },
+            "headers": {
+              "Location": {
+                "schema": {"type": "string", "format": "uri-reference"}
+              },
+              "X-Correlation-ID": {
+                "schema": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[!-~]+$"}
+              }
+            }
+          },
+          "200": {
+            "description": "Task returned for an identical tenant submission.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/TaskExecution"}
+              }
+            },
+            "headers": {
+              "Location": {
+                "schema": {"type": "string", "format": "uri-reference"}
+              },
+              "X-Correlation-ID": {
+                "schema": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[!-~]+$"}
+              }
+            }
+          },
           "400": {"$ref": "#/components/responses/Invalid"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "503": {"$ref": "#/components/responses/Unavailable"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "404": {"$ref": "#/components/responses/TaskDefinitionNotFound"},
           "409": {"$ref": "#/components/responses/Conflict"},
           "413": {"$ref": "#/components/responses/TooLarge"},
           "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
-          "503": {"$ref": "#/components/responses/Unavailable"},
-          "500": {"$ref": "#/components/responses/InternalError"}
+          "422": {"$ref": "#/components/responses/InvalidTaskInputOrPolicy"}
         }
-      }
-    },
-    "/v1/jobs/{id}": {
+      },
       "get": {
-        "operationId": "getJob",
-        "description": "Read a durable snapshot. Input and submission key are not exposed. Terminal jobs include their result or public error code. Use the attempts endpoint for ordered history.",
-        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/ID"}}],
-        "responses": {
-          "200": {"$ref": "#/components/responses/Job"},
-          "400": {"$ref": "#/components/responses/Invalid"},
-          "404": {"$ref": "#/components/responses/NotFound"},
-          "503": {"$ref": "#/components/responses/Unavailable"},
-          "500": {"$ref": "#/components/responses/InternalError"}
-        }
-      }
-    },
-    "/v1/jobs/{id}/attempts": {
-      "get": {
-        "operationId": "listJobAttempts",
-        "description": "Read attempts in ascending attempt order. A known job without attempts returns an empty array.",
-        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/ID"}}],
+        "operationId": "listTasks",
+        "security": [{"TenantBearer": []}],
+        "externalDocs": {"url": "tasks-v1.md"},
+        "parameters": [
+          {"$ref": "#/components/parameters/TaskDefinitionPageLimit"},
+          {
+            "name": "after_id",
+            "in": "query",
+            "description": "Exclusive ID from next_after_id.",
+            "schema": {"$ref": "#/components/schemas/ID"}
+          }
+        ],
         "responses": {
           "200": {
-            "description": "Durable attempt history.",
-            "content": {"application/json": {"schema": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": ["attempts"],
-              "properties": {"attempts": {"type": "array", "items": {"$ref": "#/components/schemas/Attempt"}}}
-            }}}
+            "description": "Task summaries in ASCII ID order. The collection omits input and result.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/TaskPage"}
+              }
+            }
           },
           "400": {"$ref": "#/components/responses/Invalid"},
-          "404": {"$ref": "#/components/responses/NotFound"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
           "503": {"$ref": "#/components/responses/Unavailable"},
           "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/tasks/{task_id}": {
+      "parameters": [{"name": "task_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/ID"}}],
+      "get": {
+        "operationId": "getTask",
+        "security": [{"TenantBearer": []}],
+        "externalDocs": {"url": "tasks-v1.md"},
+        "responses": {
+          "200": {
+            "description": "Durable task snapshot.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/TaskExecution"}
+              }
+            },
+            "headers": {
+              "X-Correlation-ID": {
+                "schema": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[!-~]+$"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/Invalid"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "503": {"$ref": "#/components/responses/Unavailable"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "404": {"$ref": "#/components/responses/NotFound"}
+        }
+      }
+    },
+    "/v1/tasks/{task_id}/attempts": {
+      "parameters": [{"name": "task_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/ID"}}],
+      "get": {
+        "operationId": "listTaskAttempts",
+        "security": [{"TenantBearer": []}],
+        "externalDocs": {"url": "tasks-v1.md"},
+        "parameters": [
+          {"$ref": "#/components/parameters/TaskDefinitionPageLimit"},
+          {
+            "name": "after_number",
+            "in": "query",
+            "description": "Exclusive attempt number from next_after_number.",
+            "schema": {"type": "integer", "minimum": 1}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Attempts in increasing number order.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/TaskAttemptPage"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/Invalid"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "503": {"$ref": "#/components/responses/Unavailable"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "404": {"$ref": "#/components/responses/NotFound"}
         }
       }
     },
     "/v1/workers/register": {
       "post": {
         "operationId": "registerWorker",
-        "description": "Validate a worker ID and its registered task types.",
+        "description": "Resolve supported exact definition versions and their authenticated tenant subscriptions.",
         "requestBody": {
           "required": true,
           "description": "Strict JSON request, at most 96 KiB.",
           "content": {
             "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/WorkerRegistration"
-              }
+              "schema": {"$ref": "#/components/schemas/WorkerRegistration"}
             }
           }
         },
         "responses": {
-          "204": {
-            "description": "Registration validated."
+          "400": {"$ref": "#/components/responses/InvalidWorkerRequest"},
+          "413": {"$ref": "#/components/responses/TooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "503": {"$ref": "#/components/responses/WorkerUnavailable"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "200": {
+            "description": "Tenant identity and subscriptions in capability request order.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/WorkerRegistrationResult"}
+              }
+            }
           },
-          "400": {
-            "$ref": "#/components/responses/InvalidWorkerRequest"
-          },
-          "413": {
-            "$ref": "#/components/responses/TooLarge"
-          },
-          "415": {
-            "$ref": "#/components/responses/UnsupportedMediaType"
-          },
-          "503": {
-            "$ref": "#/components/responses/WorkerUnavailable"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          }
-        }
+          "404": {"$ref": "#/components/responses/TaskDefinitionNotFound"}
+        },
+        "security": [{"TenantBearer": []}]
       }
     },
     "/v1/workers/claim": {
       "post": {
         "operationId": "claimDispatch",
-        "description": "Claim the current dispatch or replay a still-valid claim with the original worker and request IDs.",
+        "description": "Claim a named current dispatch for the credential's tenant and exact definition version. A matching request can replay while ownership is valid.",
         "requestBody": {
           "required": true,
           "description": "Strict JSON request, at most 96 KiB.",
           "content": {
             "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/WorkerClaim"
-              }
+              "schema": {"$ref": "#/components/schemas/WorkerClaim"}
             }
           }
         },
@@ -494,31 +572,19 @@
             "description": "Assignment with server-relative lease and deadline timing.",
             "content": {
               "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WorkerAssignment"
-                }
+                "schema": {"$ref": "#/components/schemas/WorkerAssignment"}
               }
             }
           },
-          "204": {
-            "description": "Obsolete, incompatible, expired or already claimed dispatch."
-          },
-          "400": {
-            "$ref": "#/components/responses/InvalidWorkerRequest"
-          },
-          "413": {
-            "$ref": "#/components/responses/TooLarge"
-          },
-          "415": {
-            "$ref": "#/components/responses/UnsupportedMediaType"
-          },
-          "503": {
-            "$ref": "#/components/responses/WorkerUnavailable"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          }
-        }
+          "204": {"description": "Obsolete, incompatible, expired or already claimed dispatch."},
+          "400": {"$ref": "#/components/responses/InvalidWorkerRequest"},
+          "413": {"$ref": "#/components/responses/TooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "503": {"$ref": "#/components/responses/WorkerUnavailable"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "401": {"$ref": "#/components/responses/Unauthorized"}
+        },
+        "security": [{"TenantBearer": []}]
       }
     },
     "/v1/workers/heartbeat": {
@@ -530,9 +596,7 @@
           "description": "Strict JSON request, at most 96 KiB.",
           "content": {
             "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/WorkerOwner"
-              }
+              "schema": {"$ref": "#/components/schemas/WorkerOwner"}
             }
           }
         },
@@ -541,31 +605,19 @@
             "description": "Renewed lease timing.",
             "content": {
               "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WorkerLeaseTiming"
-                }
+                "schema": {"$ref": "#/components/schemas/WorkerLeaseTiming"}
               }
             }
           },
-          "400": {
-            "$ref": "#/components/responses/InvalidWorkerRequest"
-          },
-          "413": {
-            "$ref": "#/components/responses/TooLarge"
-          },
-          "415": {
-            "$ref": "#/components/responses/UnsupportedMediaType"
-          },
-          "503": {
-            "$ref": "#/components/responses/WorkerUnavailable"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          },
-          "409": {
-            "$ref": "#/components/responses/StaleOwner"
-          }
-        }
+          "400": {"$ref": "#/components/responses/InvalidWorkerRequest"},
+          "413": {"$ref": "#/components/responses/TooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "503": {"$ref": "#/components/responses/WorkerUnavailable"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "409": {"$ref": "#/components/responses/StaleOwner"},
+          "401": {"$ref": "#/components/responses/Unauthorized"}
+        },
+        "security": [{"TenantBearer": []}]
       }
     },
     "/v1/workers/complete": {
@@ -577,38 +629,22 @@
           "description": "Strict JSON request, at most 96 KiB.",
           "content": {
             "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/WorkerCompletion"
-              }
+              "schema": {"$ref": "#/components/schemas/WorkerCompletion"}
             }
           }
         },
         "responses": {
-          "204": {
-            "description": "Completion committed or matching committed outcome replayed."
-          },
-          "400": {
-            "$ref": "#/components/responses/InvalidWorkerRequest"
-          },
-          "413": {
-            "$ref": "#/components/responses/TooLarge"
-          },
-          "415": {
-            "$ref": "#/components/responses/UnsupportedMediaType"
-          },
-          "503": {
-            "$ref": "#/components/responses/WorkerUnavailable"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          },
-          "409": {
-            "$ref": "#/components/responses/StaleOwner"
-          },
-          "422": {
-            "$ref": "#/components/responses/InvalidWorkerResult"
-          }
-        }
+          "204": {"description": "Completion committed or matching committed outcome replayed."},
+          "400": {"$ref": "#/components/responses/InvalidWorkerRequest"},
+          "413": {"$ref": "#/components/responses/TooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "503": {"$ref": "#/components/responses/WorkerUnavailable"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "409": {"$ref": "#/components/responses/StaleOwner"},
+          "422": {"$ref": "#/components/responses/InvalidWorkerResult"},
+          "401": {"$ref": "#/components/responses/Unauthorized"}
+        },
+        "security": [{"TenantBearer": []}]
       }
     },
     "/healthz": {
@@ -620,7 +656,7 @@
     "/readyz": {
       "get": {
         "operationId": "admissionReadiness",
-        "description": "Requires PostgreSQL and an unblocked RabbitMQ publisher with declared topology. A known outage prevents new admissions; a failure racing commit leaves an accepted job with a pending outbox record.",
+        "description": "Requires PostgreSQL. The publisher can be offline while task admissions persist dispatch obligations.",
         "responses": {
           "200": {"description": "Ready for durable admission.", "content": {"application/json": {"schema": {"type": "object", "properties": {"status": {"const": "ready"}}, "required": ["status"]}}}},
           "503": {"$ref": "#/components/responses/Unavailable"}
@@ -630,7 +666,7 @@
     "/metrics": {
       "get": {
         "operationId": "metrics",
-        "responses": {"200": {"description": "Process-local Prometheus submission, execution, recovery, outbox and HTTP metrics. Labels do not contain job IDs or task payloads.", "content": {"text/plain": {"schema": {"type": "string"}}, "application/openmetrics-text": {"schema": {"type": "string"}}}}}
+        "responses": {"200": {"description": "Process-local Prometheus submission, execution, recovery, outbox and HTTP metrics. Includes publisher readiness and an unpublished outbox gauge.", "content": {"text/plain": {"schema": {"type": "string"}}, "application/openmetrics-text": {"schema": {"type": "string"}}}}}
       }
     }
   },
@@ -823,25 +859,66 @@
         }
       },
       "ID": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$"},
+      "DefinitionReference": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "version"],
+        "properties": {
+          "scope": {"$ref": "#/components/schemas/TaskDefinitionScope", "default": "tenant"},
+          "name": {"$ref": "#/components/schemas/TaskDefinitionName"},
+          "version": {"$ref": "#/components/schemas/TaskDefinitionVersionNumber"}
+        }
+      },
       "WorkerRegistration": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["worker_id", "types"],
+        "required": ["worker_id", "capabilities"],
         "properties": {
           "worker_id": {"$ref": "#/components/schemas/ID"},
-          "types": {"type": "array", "items": {"type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]*\\.v[1-9][0-9]*$"}, "uniqueItems": true, "minItems": 1, "maxItems": 32}
+          "capabilities": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/DefinitionReference"},
+            "uniqueItems": true,
+            "minItems": 1,
+            "maxItems": 32
+          }
+        }
+      },
+      "WorkerSubscription": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["definition", "definition_version_id", "content_hash", "queue"],
+        "properties": {
+          "definition": {"$ref": "#/components/schemas/DefinitionReference"},
+          "definition_version_id": {"type": "string", "minLength": 1, "maxLength": 100, "pattern": "^[A-Za-z0-9_-]+$"},
+          "content_hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "queue": {"type": "string"}
+        }
+      },
+      "WorkerRegistrationResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["tenant_id", "subscriptions"],
+        "properties": {
+          "tenant_id": {"$ref": "#/components/schemas/ID"},
+          "subscriptions": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/WorkerSubscription"},
+            "minItems": 1,
+            "maxItems": 32
+          }
         }
       },
       "WorkerClaim": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["worker_id", "request_id", "dispatch_id", "task_id", "type"],
+        "required": ["worker_id", "request_id", "dispatch_id", "task_id", "definition_version_id"],
         "properties": {
           "worker_id": {"$ref": "#/components/schemas/ID"},
           "request_id": {"$ref": "#/components/schemas/ID"},
           "dispatch_id": {"$ref": "#/components/schemas/ID"},
           "task_id": {"$ref": "#/components/schemas/ID"},
-          "type": {"type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]*\\.v[1-9][0-9]*$"}
+          "definition_version_id": {"type": "string", "minLength": 1, "maxLength": 100, "pattern": "^[A-Za-z0-9_-]+$"}
         }
       },
       "WorkerOwner": {
@@ -869,12 +946,22 @@
       "WorkerAssignment": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["job_id", "task_id", "attempt_id", "type", "input", "correlation_id", "fencing_token", "lease_expires_at", "deadline_at", "lease_remaining_ms", "deadline_remaining_ms", "heartbeat_interval_ms"],
+        "required": [
+          "task_id",
+          "attempt_id",
+          "definition_version_id",
+          "input",
+          "correlation_id",
+          "fencing_token",
+          "lease_expires_at",
+          "deadline_at",
+          "lease_remaining_ms",
+          "deadline_remaining_ms",
+          "heartbeat_interval_ms"
+        ],
         "properties": {
-          "job_id": {"$ref": "#/components/schemas/ID"},
           "task_id": {"$ref": "#/components/schemas/ID"},
           "attempt_id": {"$ref": "#/components/schemas/ID"},
-          "type": {"type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]*\\.v[1-9][0-9]*$"},
           "input": {},
           "correlation_id": {"type": "string"},
           "fencing_token": {"type": "integer", "minimum": 1},
@@ -882,7 +969,8 @@
           "deadline_at": {"type": "string", "format": "date-time"},
           "lease_remaining_ms": {"type": "integer", "minimum": 0},
           "deadline_remaining_ms": {"type": "integer", "minimum": 0},
-          "heartbeat_interval_ms": {"type": "integer", "minimum": 1}
+          "heartbeat_interval_ms": {"type": "integer", "minimum": 1},
+          "definition_version_id": {"type": "string", "minLength": 1, "maxLength": 100, "pattern": "^[A-Za-z0-9_-]+$"}
         }
       },
       "WorkerCompletion": {
@@ -902,12 +990,12 @@
       "Submission": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["type", "input"],
+        "required": ["definition", "input"],
         "properties": {
-          "type": {"type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]*\\.v[1-9][0-9]*$"},
-          "input": {}
-        },
-        "examples": [{"type": "demo.sum.v1", "input": {"numbers": [1, 2, 3]}}]
+          "definition": {"$ref": "#/components/schemas/DefinitionReference"},
+          "input": {},
+          "execution_policy": {"$ref": "#/components/schemas/TaskDefinitionPolicyOverrides"}
+        }
       },
       "Policy": {
         "type": "object",
@@ -920,23 +1008,65 @@
           "retry_cap_ms": {"type": "integer", "minimum": 1}
         }
       },
-      "Job": {
+      "TaskExecution": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "task_id", "type", "status", "attempt_count", "policy", "correlation_id", "created_at", "updated_at"],
+        "required": [
+          "id",
+          "definition",
+          "definition_version_id",
+          "status",
+          "attempt_count",
+          "execution_policy",
+          "correlation_id",
+          "created_at",
+          "updated_at"
+        ],
         "properties": {
           "id": {"$ref": "#/components/schemas/ID"},
-          "task_id": {"$ref": "#/components/schemas/ID"},
-          "type": {"type": "string"},
-          "status": {"type": "string", "enum": ["queued", "running", "retry_wait", "succeeded", "failed"]},
+          "status": {
+            "type": "string",
+            "enum": ["queued", "running", "retry_wait", "succeeded", "failed"]
+          },
           "attempt_count": {"type": "integer", "minimum": 0},
           "result": {},
-          "error_code": {"enum": ["handler_failed", "permanent_failure", "invalid_result", "handler_panicked", "attempts_exhausted"]},
+          "error_code": {
+            "enum": ["handler_failed", "permanent_failure", "invalid_result", "handler_panicked", "attempts_exhausted"]
+          },
           "next_eligible_at": {"type": "string", "format": "date-time"},
-          "policy": {"$ref": "#/components/schemas/Policy"},
           "correlation_id": {"type": "string", "minLength": 1, "maxLength": 128},
           "created_at": {"type": "string", "format": "date-time"},
-          "updated_at": {"type": "string", "format": "date-time"}
+          "updated_at": {"type": "string", "format": "date-time"},
+          "definition": {"$ref": "#/components/schemas/DefinitionReference"},
+          "definition_version_id": {"type": "string", "minLength": 1, "maxLength": 100, "pattern": "^[A-Za-z0-9_-]+$"},
+          "execution_policy": {"$ref": "#/components/schemas/Policy"},
+          "input": {}
+        }
+      },
+      "TaskPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["items"],
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {"$ref": "#/components/schemas/TaskExecution"}
+          },
+          "next_after_id": {"$ref": "#/components/schemas/ID"}
+        }
+      },
+      "TaskAttemptPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["items"],
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {"$ref": "#/components/schemas/Attempt"}
+          },
+          "next_after_number": {"type": "integer", "minimum": 1}
         }
       },
       "Attempt": {
@@ -1010,24 +1140,24 @@
       "TaskDefinitionNotFound": {"description": "Unknown logical definition or exact version.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
       "TaskDefinitionTooLarge": {"description": "The request body or schema exceeded its byte limit.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
       "TaskDefinitionUnavailable": {"description": "PostgreSQL unavailable or request interrupted. Retry an interrupted registration with the same key.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
-      "Job": {
-        "description": "Durable job snapshot: 202 for a new commit, 200 for a matching duplicate or inspection.",
-        "headers": {
-          "Location": {"description": "Inspection path, included on submission responses.", "schema": {"type": "string"}},
-          "X-Correlation-ID": {"schema": {"type": "string"}}
-        },
-        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Job"}}}
+      "InvalidTaskInputOrPolicy": {
+        "description": "Task input schema validation or execution policy validation failed.",
+        "content": {
+          "application/json": {
+            "schema": {"$ref": "#/components/schemas/Error"}
+          }
+        }
       },
-      "InvalidWorkerRequest": {"description": "Invalid worker identity, task type, ownership tuple or request body.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+      "InvalidWorkerRequest": {"description": "Invalid worker identity, exact definition reference, ownership tuple or request body.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
       "StaleOwner": {"description": "Expired, superseded or conflicting ownership operation.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
       "InvalidWorkerResult": {"description": "Result failed validation before commitment.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
       "WorkerUnavailable": {"description": "Worker operation interrupted or authoritative storage unavailable.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
-      "Invalid": {"description": "Malformed or invalid submission, key, schema input or identifier.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+      "Invalid": {"description": "Malformed or invalid submission, key, pagination or identifier.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
       "Conflict": {"description": "Key reused with different canonical content.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
       "TooLarge": {"description": "Body or input exceeds byte limits.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
       "UnsupportedMediaType": {"description": "Content-Type must be application/json; charset parameters are supported.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
-      "NotFound": {"description": "Unknown job or route.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
-      "Unavailable": {"description": "Known broker outage, dependency unavailable, deadline exceeded or cancellation. Retry submissions using the same key; an interrupted response may follow a committed acceptance.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+      "NotFound": {"description": "Unknown task or route, or task belonging to another tenant.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+      "Unavailable": {"description": "PostgreSQL unavailable, deadline exceeded or cancellation. Retry submissions using the same key; an interrupted response may follow a committed acceptance.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
       "InternalError": {"description": "Unexpected internal failure; diagnostics are not exposed.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
     }
   }

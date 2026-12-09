@@ -33,21 +33,21 @@ func TestRetrySurvivesIsolatedPostgresServiceAndWorkerRestart(t *testing.T) {
 	definition := integrationDefinition(integrationTaskType())
 	definition.Policy.RetryBase = 8 * time.Second
 	definition.Policy.RetryCap = 8 * time.Second
-	t.Cleanup(func() { removeOwnedQueues(t, brokerURL, definition.Type) })
+	actor := newIntegrationActor(t, database, "restart")
 
 	// Pause the scheduler by using a long first interval. The retry must
 	// remain durable until the restarted service owns its activation.
 	options := execution.DefaultLifecycleOptions()
 	options.RetryInterval = time.Hour
-	before := startLifecycleHTTPFixture(t, database, options, definition, brokerURL)
-	success := submitLifecycleJob(t, before, "finished-before-restart", 202)
+	before := startLifecycleHTTPFixture(t, database, actor, options, definition, brokerURL)
+	success := submitLifecycleTask(t, before, "finished-before-restart", 202)
 	fast, _ := startWorkerProcess(t, before, "before-worker", "fast")
-	before.awaitJobStatus(t, success.ID, "succeeded")
+	before.awaitTaskStatus(t, success.ID, "succeeded")
 	fast.kill(t)
 
-	accepted := submitLifecycleJob(t, before, "retry-across-restart", 202)
+	accepted := submitLifecycleTask(t, before, "retry-across-restart", 202)
 	failing, _ := startWorkerProcess(t, before, "before-retry-worker", "retry")
-	waiting := before.awaitJobStatus(t, accepted.ID, "retry_wait")
+	waiting := before.awaitTaskStatus(t, accepted.ID, "retry_wait")
 	if waiting.NextEligibleAt == nil || waiting.AttemptCount != 1 {
 		t.Fatalf("retry state before restart: %+v", waiting)
 	}
@@ -73,22 +73,22 @@ func TestRetrySurvivesIsolatedPostgresServiceAndWorkerRestart(t *testing.T) {
 	t.Cleanup(func() { _ = reopened.Close() })
 
 	var persisted time.Time
-	if err := reopened.ORM().Raw("SELECT next_eligible_at FROM tasks WHERE id = ?", accepted.TaskID).Row().Scan(&persisted); err != nil ||
+	if err := reopened.ORM().Raw("SELECT next_eligible_at FROM tasks WHERE id = ?", accepted.ID).Row().Scan(&persisted); err != nil ||
 		!persisted.Equal(*waiting.NextEligibleAt) {
 		t.Fatalf("retry time did not survive PostgreSQL restart: %v, %v", persisted, err)
 	}
 
 	options.RetryInterval = 20 * time.Millisecond
-	after := startLifecycleHTTPFixture(t, reopened, options, definition, brokerURL)
+	after := startLifecycleHTTPFixture(t, reopened, actor, options, definition, brokerURL)
 	_, assignment := startWorkerProcess(t, after, "after-worker", "fast")
-	finished := after.awaitJobStatus(t, accepted.ID, "succeeded")
+	finished := after.awaitTaskStatus(t, accepted.ID, "succeeded")
 	history := after.readHistory(t, accepted.ID)
-	terminal := after.awaitJobStatus(t, success.ID, "succeeded")
-	if assignment.JobID != accepted.ID || finished.AttemptCount != 2 || len(history) != 2 ||
+	terminal := after.awaitTaskStatus(t, success.ID, "succeeded")
+	if assignment.TaskID != accepted.ID || finished.AttemptCount != 2 || len(history) != 2 ||
 		history[0].ErrorCode != execution.RetryableFailure || history[1].Number != 2 ||
 		history[1].StartedAt.Before(persisted) || terminal.AttemptCount != 1 ||
 		len(after.readHistory(t, success.ID)) != 1 {
-		t.Fatalf("incorrect state after retained-data restart: job=%+v attempts=%+v original=%+v", finished, history, terminal)
+		t.Fatalf("incorrect state after retained-data restart: task=%+v attempts=%+v original=%+v", finished, history, terminal)
 	}
 }
 

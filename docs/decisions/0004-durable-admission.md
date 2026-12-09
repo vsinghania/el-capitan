@@ -1,5 +1,7 @@
 # ADR 0004: Durable admission and phase 2 HTTP contract
 
+Historical D0.1 admission contract. [ADR 0021](0021-tenant-standalone-execution.md) defines current standalone task admission.
+
 - Status: Accepted
 - Date: 2026-12-01
 

@@ -19,5 +19,4 @@ An operator runs `builtin install` to install this exact global version.
 Installation verifies the content hash at the pinned identity. If the
 definition is missing, the expected allocation is checked under the logical
 row lock. A matching installation replays and an incompatible occupant
-fails. The global contract is available for discovery in Phase 1B.
-Phase 2 connects global contracts to tenant-specific task execution.
+fails. Authenticated tenants execute global contracts through their own workers and queues. [ADR 0021](0021-tenant-standalone-execution.md) defines that execution boundary.

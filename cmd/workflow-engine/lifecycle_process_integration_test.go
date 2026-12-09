@@ -26,8 +26,7 @@ import (
 	"github.com/vsinghania/workflow-engine/internal/platform/postgres/postgrestest"
 	"github.com/vsinghania/workflow-engine/internal/platform/rabbitmq"
 	"github.com/vsinghania/workflow-engine/internal/platform/telemetry"
-	"github.com/vsinghania/workflow-engine/internal/task"
-	taskServiceFactory "github.com/vsinghania/workflow-engine/internal/task/factory"
+	"github.com/vsinghania/workflow-engine/internal/task/taskpolicy"
 	"github.com/vsinghania/workflow-engine/internal/workerwire"
 )
 
@@ -41,18 +40,18 @@ func TestWorkerProcessKilledAfterACKRecoversAndRenewsLease(t *testing.T) {
 	definition.Policy.RetryCap = 200 * time.Millisecond
 	fixture := newLifecycleHTTPFixture(t, options, definition, os.Getenv("TEST_BROKER_URL"))
 	channel := fixture.openBrokerChannel(t)
-	accepted := submitIntegrationJob(t, fixture.ctx, fixture.endpoint, definition.Type)
+	accepted := submitIntegrationTask(t, fixture.ctx, fixture.endpoint, fixture.actor.key, definition.Name)
 	fixture.awaitQueue(t, channel, func(queue amqp.Queue) bool { return queue.Messages == 1 })
 
 	deadWorker, oldAssignment := startWorkerProcess(t, fixture, "crash-worker", "block")
-	if oldAssignment.JobID != accepted.ID || oldAssignment.FencingToken != 1 {
+	if oldAssignment.TaskID != accepted.ID || oldAssignment.FencingToken != 1 {
 		t.Fatalf("unexpected first assignment: %+v", oldAssignment)
 	}
 	deadWorker.kill(t)
 	// After the connection is gone RabbitMQ would have requeued any delivery
 	// still unacknowledged. Reconciliation is configured well beyond this test.
 	fixture.awaitQueue(t, channel, func(queue amqp.Queue) bool { return queue.Consumers == 0 })
-	delivery, ready, err := channel.Get(workerwire.ReadyQueue(definition.Type), false)
+	delivery, ready, err := channel.Get(fixture.queue, false)
 	if ready {
 		_ = delivery.Nack(false, true)
 	}
@@ -70,19 +69,19 @@ func TestWorkerProcessKilledAfterACKRecoversAndRenewsLease(t *testing.T) {
 		WorkerID: "crash-worker", TaskID: oldAssignment.TaskID,
 		AttemptID: oldAssignment.AttemptID, FencingToken: oldAssignment.FencingToken,
 	}
-	workerHTTP(t, fixture.ctx, fixture.endpoint, http.MethodPost, workerwire.HeartbeatPath, oldHeartbeat, http.StatusConflict, nil)
-	workerHTTP(t, fixture.ctx, fixture.endpoint, http.MethodPost, workerwire.CompletePath, workerwire.Completion{
+	workerHTTP(t, fixture.ctx, fixture.endpoint, fixture.actor.key, http.MethodPost, workerwire.HeartbeatPath, oldHeartbeat, http.StatusConflict, nil)
+	workerHTTP(t, fixture.ctx, fixture.endpoint, fixture.actor.key, http.MethodPost, workerwire.CompletePath, workerwire.Completion{
 		WorkerID: oldHeartbeat.WorkerID, TaskID: oldHeartbeat.TaskID, AttemptID: oldHeartbeat.AttemptID,
 		FencingToken: oldHeartbeat.FencingToken, Result: json.RawMessage(`{"sum":99}`),
 	}, http.StatusConflict, nil)
 
-	finished := fixture.awaitJobStatus(t, accepted.ID, "succeeded")
+	finished := fixture.awaitTaskStatus(t, accepted.ID, "succeeded")
 	history := fixture.readHistory(t, accepted.ID)
 	if finished.AttemptCount != 2 || string(finished.Result) != `{"sum":6}` || len(history) != 2 ||
 		history[0].Status != execution.LeaseExpired || history[0].ErrorCode != execution.LeaseExpired ||
 		history[1].Status != "succeeded" || history[1].LastHeartbeatAt == nil || history[1].FinishedAt == nil ||
 		!history[1].FinishedAt.After(newAssignment.LeaseExpiresAt) || !history[1].DeadlineAt.Equal(newAssignment.DeadlineAt) {
-		t.Fatalf("crash recovery or healthy renewal failed: job=%+v attempts=%+v", finished, history)
+		t.Fatalf("crash recovery or healthy renewal failed: task=%+v attempts=%+v", finished, history)
 	}
 }
 
@@ -95,7 +94,7 @@ func TestPausedWorkerCannotResumeSupersededOwnership(t *testing.T) {
 	definition.Policy.RetryBase = 25 * time.Millisecond
 	definition.Policy.RetryCap = 25 * time.Millisecond
 	fixture := newLifecycleHTTPFixture(t, options, definition, os.Getenv("TEST_BROKER_URL"))
-	accepted := submitIntegrationJob(t, fixture.ctx, fixture.endpoint, definition.Type)
+	accepted := submitIntegrationTask(t, fixture.ctx, fixture.endpoint, fixture.actor.key, definition.Name)
 	paused, old := startWorkerProcess(t, fixture, "paused-worker", "pause")
 	if err := paused.command.Process.Signal(syscall.SIGSTOP); err != nil {
 		t.Fatal(err)
@@ -111,14 +110,14 @@ func TestPausedWorkerCannotResumeSupersededOwnership(t *testing.T) {
 	owner := workerwire.Heartbeat{
 		WorkerID: "paused-worker", TaskID: old.TaskID, AttemptID: old.AttemptID, FencingToken: old.FencingToken,
 	}
-	workerHTTP(t, fixture.ctx, fixture.endpoint, http.MethodPost, workerwire.HeartbeatPath, owner, http.StatusConflict, nil)
-	workerHTTP(t, fixture.ctx, fixture.endpoint, http.MethodPost, workerwire.CompletePath, workerwire.Completion{
+	workerHTTP(t, fixture.ctx, fixture.endpoint, fixture.actor.key, http.MethodPost, workerwire.HeartbeatPath, owner, http.StatusConflict, nil)
+	workerHTTP(t, fixture.ctx, fixture.endpoint, fixture.actor.key, http.MethodPost, workerwire.CompletePath, workerwire.Completion{
 		WorkerID: owner.WorkerID, TaskID: owner.TaskID, AttemptID: owner.AttemptID,
 		FencingToken: owner.FencingToken, Result: json.RawMessage(`{"sum":99}`),
 	}, http.StatusConflict, nil)
-	job := fixture.awaitJobStatus(t, accepted.ID, "succeeded")
-	if current.FencingToken != 2 || job.AttemptCount != 2 || string(job.Result) != `{"sum":6}` {
-		t.Fatalf("paused worker affected the current outcome: %+v %+v", current, job)
+	snapshot := fixture.awaitTaskStatus(t, accepted.ID, "succeeded")
+	if current.FencingToken != 2 || snapshot.AttemptCount != 2 || string(snapshot.Result) != `{"sum":6}` {
+		t.Fatalf("paused worker affected the current outcome: %+v %+v", current, snapshot)
 	}
 }
 
@@ -130,9 +129,9 @@ func TestActiveHeartbeatsStopAtAbsoluteDeadline(t *testing.T) {
 	definition.Policy.AttemptTimeout = 1200 * time.Millisecond
 	definition.Policy.MaxAttempts = 1
 	fixture := newLifecycleHTTPFixture(t, options, definition, os.Getenv("TEST_BROKER_URL"))
-	accepted := submitIntegrationJob(t, fixture.ctx, fixture.endpoint, definition.Type)
+	accepted := submitIntegrationTask(t, fixture.ctx, fixture.endpoint, fixture.actor.key, definition.Name)
 	_, assignment := startWorkerProcess(t, fixture, "timeout-worker", "block")
-	failed := fixture.awaitJobStatus(t, accepted.ID, "failed")
+	failed := fixture.awaitTaskStatus(t, accepted.ID, "failed")
 	history := fixture.readHistory(t, accepted.ID)
 	if failed.ErrorCode != execution.AttemptsExhausted || len(history) != 1 ||
 		history[0].Status != execution.TimedOut || history[0].LastHeartbeatAt == nil ||
@@ -140,7 +139,7 @@ func TestActiveHeartbeatsStopAtAbsoluteDeadline(t *testing.T) {
 		!history[0].DeadlineAt.Equal(assignment.DeadlineAt) || !history[0].LeaseExpiresAt.Equal(assignment.DeadlineAt) {
 		t.Fatalf("heartbeat extended the absolute deadline or timeout was misclassified: %+v, %+v", failed, history)
 	}
-	workerHTTP(t, fixture.ctx, fixture.endpoint, http.MethodPost, workerwire.HeartbeatPath, workerwire.Heartbeat{
+	workerHTTP(t, fixture.ctx, fixture.endpoint, fixture.actor.key, http.MethodPost, workerwire.HeartbeatPath, workerwire.Heartbeat{
 		WorkerID: "timeout-worker", TaskID: assignment.TaskID, AttemptID: assignment.AttemptID, FencingToken: assignment.FencingToken,
 	}, http.StatusConflict, nil)
 }
@@ -152,14 +151,14 @@ func TestQuarantinedValidDispatchIsReconciled(t *testing.T) {
 	definition := integrationDefinition(integrationTaskType())
 	fixture := newLifecycleHTTPFixture(t, options, definition, os.Getenv("TEST_BROKER_URL"))
 	channel := fixture.openBrokerChannel(t)
-	accepted := submitIntegrationJob(t, fixture.ctx, fixture.endpoint, definition.Type)
+	accepted := submitIntegrationTask(t, fixture.ctx, fixture.endpoint, fixture.actor.key, definition.Name)
 	fixture.awaitQueue(t, channel, func(queue amqp.Queue) bool { return queue.Messages == 1 })
-	delivery, ready, err := channel.Get(workerwire.ReadyQueue(definition.Type), false)
+	delivery, ready, err := channel.Get(fixture.queue, false)
 	if err != nil || !ready || delivery.MessageId == "" {
 		t.Fatalf("could not obtain valid confirmed notification: %v", err)
 	}
 
-	quarantine, err := channel.QueueInspect(workerwire.QuarantineQueue)
+	quarantine, err := channel.QueueInspect(workerwire.QuarantineQueue(string(fixture.actor.scope.TenantID)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +166,7 @@ func TestQuarantinedValidDispatchIsReconciled(t *testing.T) {
 		t.Fatal(err)
 	}
 	awaitWorkerCondition(t, fixture.ctx, "test dispatch in RabbitMQ quarantine", func() bool {
-		queue, err := channel.QueueInspect(workerwire.QuarantineQueue)
+		queue, err := channel.QueueInspect(workerwire.QuarantineQueue(string(fixture.actor.scope.TenantID)))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -176,7 +175,7 @@ func TestQuarantinedValidDispatchIsReconciled(t *testing.T) {
 	// When the test has sole use of quarantine, remove its evidence message.
 	// With other data present the passive count leaves all deliveries intact.
 	if quarantine.Messages == 0 {
-		deadLetter, ready, err := channel.Get(workerwire.QuarantineQueue, false)
+		deadLetter, ready, err := channel.Get(workerwire.QuarantineQueue(string(fixture.actor.scope.TenantID)), false)
 		if err != nil || !ready {
 			t.Fatalf("expected dead letter: %t, %v", ready, err)
 		}
@@ -192,7 +191,7 @@ func TestQuarantinedValidDispatchIsReconciled(t *testing.T) {
 	if history := fixture.readHistory(t, accepted.ID); len(history) != 0 {
 		t.Fatalf("reconciliation consumed the attempt budget: %+v", history)
 	}
-	replayed, ready, err := channel.Get(workerwire.ReadyQueue(definition.Type), false)
+	replayed, ready, err := channel.Get(fixture.queue, false)
 	if err != nil || !ready || replayed.MessageId != delivery.MessageId {
 		t.Fatalf("reconciliation did not republish the original dispatch: %v", err)
 	}
@@ -200,9 +199,9 @@ func TestQuarantinedValidDispatchIsReconciled(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, assignment := startWorkerProcess(t, fixture, "quarantine-worker", "fast")
-	finished := fixture.awaitJobStatus(t, accepted.ID, "succeeded")
+	finished := fixture.awaitTaskStatus(t, accepted.ID, "succeeded")
 	if assignment.FencingToken != 1 || finished.AttemptCount != 1 {
-		t.Fatalf("unexpected recovered job or attempt: %+v %+v", finished, assignment)
+		t.Fatalf("unexpected recovered task or attempt: %+v %+v", finished, assignment)
 	}
 }
 
@@ -211,19 +210,20 @@ type lifecycleHTTPFixture struct {
 	database  *postgres.Database
 	brokerURL string
 	endpoint  string
-	taskType  string
+	taskName  string
+	queue     string
+	actor     integrationActor
 	stop      func()
 }
 
-func newLifecycleHTTPFixture(t *testing.T, options execution.LifecycleOptions, definition task.Definition, publisherBrokerURL string) lifecycleHTTPFixture {
+func newLifecycleHTTPFixture(t *testing.T, options execution.LifecycleOptions, definition integrationContract, publisherBrokerURL string) lifecycleHTTPFixture {
 	t.Helper()
 	database, _ := postgrestest.New(t, true)
-	brokerURL := os.Getenv("TEST_BROKER_URL")
-	t.Cleanup(func() { removeOwnedQueues(t, brokerURL, definition.Type) })
-	return startLifecycleHTTPFixture(t, database, options, definition, publisherBrokerURL)
+	actor := newIntegrationActor(t, database, "lifecycle")
+	return startLifecycleHTTPFixture(t, database, actor, options, definition, publisherBrokerURL)
 }
 
-func startLifecycleHTTPFixture(t *testing.T, database *postgres.Database, options execution.LifecycleOptions, definition task.Definition, publisherBrokerURL string) lifecycleHTTPFixture {
+func startLifecycleHTTPFixture(t *testing.T, database *postgres.Database, actor integrationActor, options execution.LifecycleOptions, definition integrationContract, publisherBrokerURL string) lifecycleHTTPFixture {
 	t.Helper()
 	brokerURL := os.Getenv("TEST_BROKER_URL")
 	if brokerURL == "" {
@@ -231,27 +231,24 @@ func startLifecycleHTTPFixture(t *testing.T, database *postgres.Database, option
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 18*time.Second)
 	t.Cleanup(cancel)
-	limits := task.DefaultPolicyLimits()
-	catalog, err := taskServiceFactory.NewPostgresService(database, limits)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := catalog.RegisterCatalog(ctx, []task.Definition{definition}); err != nil {
-		t.Fatal(err)
-	}
+	limits := taskpolicy.DefaultPolicyLimits()
+	version := registerIntegrationDefinition(t, testDefinitionService(t, database), actor.scope, definition)
+	tenantID := string(actor.scope.TenantID)
+	t.Cleanup(func() { removeOwnedQueues(t, brokerURL, tenantID, version.ID) })
 	publisher, err := dispatchPublisherFactory.NewRabbitMQPublisher(database, publisherBrokerURL)
 	if err != nil {
 		t.Fatal(err)
 	}
 	metrics := telemetry.New()
+	metrics.ObservePublisherReadiness(publisher.Ready)
 	maintenance, err := executionServiceFactory.NewPostgresMaintenance(database, options, metrics)
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler, err := buildHandler(database, publisher, serverOptions{
-		DefinitionPolicyDefaults: task.DefaultPolicy(),
-		Runtime:                  config.Server{LegacyExecution: true, RequestTimeout: 2 * time.Second, Lifecycle: options},
-		PolicyLimits:             limits, Definitions: []task.Definition{definition},
+	handler, err := buildHandler(database, serverOptions{
+		DefinitionPolicyDefaults: taskpolicy.DefaultPolicy(),
+		Runtime:                  config.Server{RequestTimeout: 2 * time.Second, Lifecycle: options},
+		PolicyLimits:             limits,
 	}, metrics)
 	if err != nil {
 		t.Fatal(err)
@@ -268,7 +265,8 @@ func startLifecycleHTTPFixture(t *testing.T, database *postgres.Database, option
 	t.Cleanup(stop)
 	awaitWorkerCondition(t, ctx, "publisher readiness", publisher.Ready)
 	return lifecycleHTTPFixture{
-		ctx: ctx, database: database, brokerURL: brokerURL, endpoint: server.URL, taskType: definition.Type, stop: stop,
+		ctx: ctx, database: database, brokerURL: brokerURL, endpoint: server.URL, taskName: definition.Name, stop: stop,
+		actor: actor, queue: workerwire.ReadyQueue(tenantID, version.ID),
 	}
 }
 
@@ -288,8 +286,16 @@ func (fixture lifecycleHTTPFixture) openBrokerChannel(t *testing.T) *amqp.Channe
 
 func (fixture lifecycleHTTPFixture) awaitQueue(t *testing.T, channel *amqp.Channel, match func(amqp.Queue) bool) {
 	t.Helper()
+	awaitWorkerCondition(t, fixture.ctx, "first confirmed dispatch", func() bool {
+		var sent bool
+		err := fixture.database.ORM().Raw("SELECT EXISTS (SELECT 1 FROM outbox WHERE published_at IS NOT NULL)").Scan(&sent).Error
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sent
+	})
 	awaitWorkerCondition(t, fixture.ctx, "broker queue state", func() bool {
-		queue, err := channel.QueueInspect(workerwire.ReadyQueue(fixture.taskType))
+		queue, err := channel.QueueInspect(fixture.queue)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -297,21 +303,21 @@ func (fixture lifecycleHTTPFixture) awaitQueue(t *testing.T, channel *amqp.Chann
 	})
 }
 
-func (fixture lifecycleHTTPFixture) awaitJobStatus(t *testing.T, jobID, status string) integrationJob {
+func (fixture lifecycleHTTPFixture) awaitTaskStatus(t *testing.T, taskID, status string) integrationTask {
 	t.Helper()
-	var snapshot integrationJob
-	awaitWorkerCondition(t, fixture.ctx, "job "+status, func() bool {
-		workerHTTP(t, fixture.ctx, fixture.endpoint, http.MethodGet, "/v1/jobs/"+jobID, nil, http.StatusOK, &snapshot)
+	var snapshot integrationTask
+	awaitWorkerCondition(t, fixture.ctx, "task "+status, func() bool {
+		workerHTTP(t, fixture.ctx, fixture.endpoint, fixture.actor.key, http.MethodGet, "/v1/tasks/"+taskID, nil, http.StatusOK, &snapshot)
 		return snapshot.Status == status
 	})
 	return snapshot
 }
 
-func (fixture lifecycleHTTPFixture) readHistory(t *testing.T, jobID string) []integrationAttempt {
+func (fixture lifecycleHTTPFixture) readHistory(t *testing.T, taskID string) []integrationAttempt {
 	t.Helper()
 	var history integrationHistory
-	workerHTTP(t, fixture.ctx, fixture.endpoint, http.MethodGet, "/v1/jobs/"+jobID+"/attempts", nil, http.StatusOK, &history)
-	return history.Attempts
+	workerHTTP(t, fixture.ctx, fixture.endpoint, fixture.actor.key, http.MethodGet, "/v1/tasks/"+taskID+"/attempts", nil, http.StatusOK, &history)
+	return history.Items
 }
 
 type workerProcess struct {
@@ -329,8 +335,8 @@ func startWorkerProcess(t *testing.T, fixture lifecycleHTTPFixture, workerID, mo
 	marker := filepath.Join(t.TempDir(), "assignment.json")
 	command := exec.CommandContext(fixture.ctx, executable, "-test.run=^TestPhaseFourWorkerProcess$")
 	command.Env = append(os.Environ(),
-		"PHASE4_CHILD_MARKER="+marker, "PHASE4_CHILD_API="+fixture.endpoint, "PHASE4_CHILD_TYPE="+fixture.taskType,
-		"PHASE4_CHILD_WORKER="+workerID, "PHASE4_CHILD_MODE="+mode,
+		"PHASE4_CHILD_MARKER="+marker, "PHASE4_CHILD_API="+fixture.endpoint, "PHASE4_CHILD_TYPE="+fixture.taskName,
+		"PHASE4_CHILD_API_KEY="+fixture.actor.key, "PHASE4_CHILD_WORKER="+workerID, "PHASE4_CHILD_MODE="+mode,
 	)
 	command.Stdout, command.Stderr = os.Stdout, os.Stderr
 	if err := command.Start(); err != nil {
@@ -412,7 +418,8 @@ func TestPhaseFourWorkerProcess(t *testing.T) {
 	}
 	worker, err := workflow.NewWorker(workflow.WorkerOptions{
 		ServiceURL: os.Getenv("PHASE4_CHILD_API"), BrokerURL: os.Getenv("TEST_BROKER_URL"),
-		WorkerID: os.Getenv("PHASE4_CHILD_WORKER"), Handlers: map[string]workflow.Handler{os.Getenv("PHASE4_CHILD_TYPE"): handler},
+		WorkerID: os.Getenv("PHASE4_CHILD_WORKER"), APIKey: os.Getenv("PHASE4_CHILD_API_KEY"),
+		Handlers: map[workflow.DefinitionReference]workflow.HandlerRegistration{{Name: os.Getenv("PHASE4_CHILD_TYPE"), Version: 1}: {Handler: handler}},
 	})
 	if err != nil {
 		t.Fatal(err)

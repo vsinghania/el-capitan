@@ -1,28 +1,21 @@
 # Workflow Engine Bruno collection
 
-Open this directory in Bruno and select **Local**. Start the default registry
-with `make env db-up migrate serve`. Follow the
-[administration guide](../administration-v1.md) to provision credentials. Copy
-the environment to a private local workspace and set `tenantApiKey` and
-`operatorApiKey` there. The checked-in environment contains empty credential
-values. Keep credential-bearing request and response history private.
+Open the directory in Bruno and select **Local**. Start the service against a
+fresh Phase 2 database and run `go run ./cmd/workflow-engine builtin install`
+with the engine's database settings. [Quickstart](../../README.md)
 
-| Folder | Required setup |
+Copy the environment to a private local workspace. Set `tenantApiKey` and
+`operatorApiKey` with credentials from the [administration guide](../administration-v1.md).
+
+| Folder | Setup |
 | --- | --- |
-| Service | Run against a healthy default registry. |
-| Task Definitions | Set `tenantApiKey`. Run in order to register, replay, check a conflict, page definitions and read the exact version. |
-| Administration | Set `operatorApiKey`. Run in order to create a tenant, mint a temporary tenant key, register and discover a global definition, and verify revocation. |
-| Jobs and Validation | Start the engine with `ENABLE_LEGACY_EXECUTION=true` and RabbitMQ. The job folder generates a submission key and captures `jobId` for later requests. |
+| Service | PostgreSQL ready. Metrics show the publisher's separate state. |
+| Tasks | Tenant API key and global SHA-256 installed. Run in sequence to capture the task ID and exercise replay, inspection and listing. Start the SHA-256 worker if you want to observe completion. |
+| Validation | Same tenant key and global definition. Requests cover malformed submissions and inaccessible resources. |
+| Task Definitions | Tenant API key. Run in order to register, replay, check a conflict, page definitions and read the exact version. |
+| Administration | Operator API key. Run in order to create a tenant, mint a temporary key, manage a global definition, and verify revocation. |
+| Workers | Tenant API key and global SHA-256 installed. Resolve a subscription over HTTP and check the claim authentication boundary. |
 
-Each registry and administration run creates durable resources. Administration
-revokes its generated tenant key at the end. To run the folders with the Bruno
-CLI from the collection directory, use your private environment values.
-
-```sh
-bru run "04 Task Definitions" --env Local
-bru run "05 Administration" --env Local
-```
-
-The administrative creation response contains a one-time key. Run without
-verbose output or exported response reports when using real credentials.
+Tasks, registry registration and administration requests create durable rows.
+The administration sequence revokes its temporary tenant key.
 [OpenAPI contract](../openapi.json)

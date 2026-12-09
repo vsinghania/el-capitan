@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/vsinghania/workflow-engine/internal/platform/jsondocument"
-	"github.com/vsinghania/workflow-engine/internal/task"
+	"github.com/vsinghania/workflow-engine/internal/task/taskpolicy"
 	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
 )
 
@@ -52,7 +52,7 @@ func (policy policyRequest) overrides() (taskdefinition.PolicyOverrides, error) 
 			continue
 		}
 		if *field.source < 0 || *field.source > math.MaxInt64/int64(time.Millisecond) {
-			return taskdefinition.PolicyOverrides{}, task.ErrInvalidPolicy
+			return taskdefinition.PolicyOverrides{}, taskpolicy.ErrInvalidPolicy
 		}
 		duration := time.Duration(*field.source) * time.Millisecond
 		*field.target = &duration
@@ -108,11 +108,11 @@ func decodePolicy(document map[string]any, raw json.RawMessage) (taskdefinition.
 	}
 	fields, object := document["default_execution_policy"].(map[string]any)
 	if !object || !onlyFields(fields, "max_attempts", "attempt_timeout_ms", "retry_base_ms", "retry_cap_ms") {
-		return taskdefinition.PolicyOverrides{}, task.ErrInvalidPolicy
+		return taskdefinition.PolicyOverrides{}, taskpolicy.ErrInvalidPolicy
 	}
 	var policy policyRequest
 	if err := json.Unmarshal(raw, &policy); err != nil {
-		return taskdefinition.PolicyOverrides{}, task.ErrInvalidPolicy
+		return taskdefinition.PolicyOverrides{}, taskpolicy.ErrInvalidPolicy
 	}
 	return policy.overrides()
 }

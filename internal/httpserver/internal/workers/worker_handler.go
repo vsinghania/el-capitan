@@ -7,27 +7,25 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/vsinghania/workflow-engine/internal/execution"
+	httpauth "github.com/vsinghania/workflow-engine/internal/httpserver/internal/authentication"
+	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
 	"github.com/vsinghania/workflow-engine/internal/workerwire"
 )
 
 type Handler struct {
 	executionService execution.IService
+	auth             *httpauth.Middleware
 }
 
-func NewHandler(executionService execution.IService) (*Handler, error) {
-	if executionService == nil {
-		return nil, errors.New("worker HTTP handler requires an execution service")
+func NewHandler(executionService execution.IService, auth *httpauth.Middleware) (*Handler, error) {
+	if executionService == nil || auth == nil {
+		return nil, errors.New("worker HTTP handler requires an execution service and authentication")
 	}
-	return &Handler{executionService: executionService}, nil
+	return &Handler{executionService: executionService, auth: auth}, nil
 }
 
 func (handler *Handler) RegisterRoutes(router chi.Router) {
-	for _, path := range []string{workerwire.RegisterPath, workerwire.ClaimPath, workerwire.HeartbeatPath, workerwire.CompletePath} {
-		router.HandleFunc(path, func(writer http.ResponseWriter, _ *http.Request) {
-			writer.Header().Set("Allow", "POST")
-			writeError(writer, http.StatusMethodNotAllowed, "method_not_allowed", "use POST for worker operations")
-		})
-	}
+	router = router.With(handler.auth.Tenant)
 	router.Post(workerwire.RegisterPath, handler.registerWorker)
 	router.Post(workerwire.ClaimPath, handler.claimDispatch)
 	router.Post(workerwire.HeartbeatPath, handler.renewLease)
@@ -39,11 +37,30 @@ func (handler *Handler) registerWorker(writer http.ResponseWriter, request *http
 	if !decodeWorkerRequest(writer, request, &registrationRequest) {
 		return
 	}
-	err := handler.executionService.RegisterWorker(request.Context(), execution.Registration{
-		WorkerID:           registrationRequest.WorkerID,
-		SupportedTaskTypes: registrationRequest.Types,
+	ctx := request.Context()
+	scope := httpauth.TenantFrom(ctx)
+	capabilities := make([]taskdefinition.VersionReference, 0, len(registrationRequest.Capabilities))
+	for _, reference := range registrationRequest.Capabilities {
+		capabilities = append(capabilities, taskdefinition.VersionReference{
+			Scope: taskdefinition.Scope(reference.Scope), Name: reference.Name, Version: reference.Version,
+		})
+	}
+	versions, err := handler.executionService.RegisterWorker(ctx, scope, execution.Registration{
+		WorkerID: registrationRequest.WorkerID, Capabilities: capabilities,
 	})
-	writeWorkerOutcome(writer, request, err)
+	if err != nil {
+		writeWorkerOutcome(writer, request, err)
+		return
+	}
+	subscriptions := make([]workerwire.Subscription, 0, len(versions))
+	for _, version := range versions {
+		subscriptions = append(subscriptions, workerwire.Subscription{
+			Definition:          workerwire.DefinitionReference{Scope: string(taskdefinition.ScopeOf(version.Owner)), Name: version.Name, Version: version.Version},
+			DefinitionVersionID: version.ID, ContentHash: version.ContentHash,
+			Queue: workerwire.ReadyQueue(string(scope.TenantID), version.ID),
+		})
+	}
+	writeJSON(writer, http.StatusOK, workerwire.RegistrationResult{TenantID: string(scope.TenantID), Subscriptions: subscriptions})
 }
 
 func (handler *Handler) claimDispatch(writer http.ResponseWriter, request *http.Request) {
@@ -51,9 +68,9 @@ func (handler *Handler) claimDispatch(writer http.ResponseWriter, request *http.
 	if !decodeWorkerRequest(writer, request, &claimRequest) {
 		return
 	}
-	assignment, err := handler.executionService.ClaimDispatch(request.Context(), execution.Claim{
+	assignment, err := handler.executionService.ClaimDispatch(request.Context(), httpauth.TenantFrom(request.Context()), execution.Claim{
 		WorkerID: claimRequest.WorkerID, RequestID: claimRequest.RequestID,
-		DispatchID: claimRequest.DispatchID, TaskID: claimRequest.TaskID, TaskType: claimRequest.Type,
+		DispatchID: claimRequest.DispatchID, TaskID: claimRequest.TaskID, DefinitionVersionID: claimRequest.DefinitionVersionID,
 	})
 	if err != nil || assignment == nil {
 		writeWorkerOutcome(writer, request, err)
@@ -61,8 +78,8 @@ func (handler *Handler) claimDispatch(writer http.ResponseWriter, request *http.
 	}
 	writer.Header().Set("X-Correlation-ID", assignment.CorrelationID)
 	writeJSON(writer, http.StatusOK, workerwire.Assignment{
-		JobID: assignment.JobID, TaskID: assignment.TaskID, AttemptID: assignment.AttemptID,
-		Type: assignment.TaskType, Input: assignment.Input, CorrelationID: assignment.CorrelationID,
+		TaskID: assignment.TaskID, AttemptID: assignment.AttemptID,
+		DefinitionVersionID: assignment.DefinitionVersionID, Input: assignment.Input, CorrelationID: assignment.CorrelationID,
 		FencingToken: assignment.FencingToken, LeaseTiming: toLeaseTiming(assignment.LeaseTiming),
 		HeartbeatIntervalMS: assignment.HeartbeatInterval.Milliseconds(),
 	})
@@ -73,7 +90,7 @@ func (handler *Handler) renewLease(writer http.ResponseWriter, request *http.Req
 	if !decodeWorkerRequest(writer, request, &heartbeatRequest) {
 		return
 	}
-	timing, err := handler.executionService.RenewLease(request.Context(), execution.Ownership{
+	timing, err := handler.executionService.RenewLease(request.Context(), httpauth.TenantFrom(request.Context()), execution.Ownership{
 		WorkerID: heartbeatRequest.WorkerID, TaskID: heartbeatRequest.TaskID, AttemptID: heartbeatRequest.AttemptID,
 		FencingToken: heartbeatRequest.FencingToken,
 	})
@@ -89,7 +106,7 @@ func (handler *Handler) completeAttempt(writer http.ResponseWriter, request *htt
 	if !decodeWorkerRequest(writer, request, &completionRequest) {
 		return
 	}
-	err := handler.executionService.CompleteAttempt(request.Context(), execution.Completion{
+	err := handler.executionService.CompleteAttempt(request.Context(), httpauth.TenantFrom(request.Context()), execution.Completion{
 		WorkerID: completionRequest.WorkerID, TaskID: completionRequest.TaskID, AttemptID: completionRequest.AttemptID,
 		FencingToken: completionRequest.FencingToken, Result: completionRequest.Result, ErrorCode: completionRequest.ErrorCode,
 	})

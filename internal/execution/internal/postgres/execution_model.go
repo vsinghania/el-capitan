@@ -4,11 +4,13 @@ import (
 	"time"
 
 	"github.com/vsinghania/workflow-engine/internal/execution"
+	"github.com/vsinghania/workflow-engine/internal/tenant"
 )
 
 type attemptRecord struct {
 	ID                    string
 	TaskID                string
+	TenantID              tenant.TenantID
 	DispatchID            string
 	WorkerID              string
 	RequestID             string
@@ -37,24 +39,24 @@ func (attempt attemptRecord) toDomain() execution.Attempt {
 }
 
 type taskSnapshot struct {
-	ID                string
-	JobID             string
-	Type              string
-	Input             []byte
-	Status            string
-	AttemptCount      int
-	MaxAttempts       int
-	AttemptTimeoutMS  int64
-	RetryBaseMS       int64
-	RetryCapMS        int64
-	CurrentDispatchID string
-	NextEligibleAt    *time.Time
-	CorrelationID     string
+	ID                  string
+	TenantID            tenant.TenantID
+	DefinitionVersionID string
+	Input               []byte
+	Status              string
+	AttemptCount        int
+	MaxAttempts         int
+	AttemptTimeoutMS    int64
+	RetryBaseMS         int64
+	RetryCapMS          int64
+	CurrentDispatchID   string
+	NextEligibleAt      *time.Time
+	CorrelationID       string
 }
 
 func (lockedTask taskSnapshot) toAssignment(attempt attemptRecord, now time.Time, heartbeat time.Duration) *execution.Assignment {
 	return &execution.Assignment{
-		JobID: lockedTask.JobID, TaskID: lockedTask.ID, AttemptID: attempt.ID, TaskType: lockedTask.Type,
+		TaskID: lockedTask.ID, AttemptID: attempt.ID, DefinitionVersionID: lockedTask.DefinitionVersionID,
 		Input: lockedTask.Input, CorrelationID: lockedTask.CorrelationID, FencingToken: attempt.FencingToken,
 		LeaseTiming: attempt.timing(now), HeartbeatInterval: heartbeat,
 	}

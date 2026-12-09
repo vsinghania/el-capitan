@@ -1,0 +1,30 @@
+info:
+  name: Resolve worker subscriptions
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workers/register"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {"worker_id":"bruno-worker","capabilities":[{"scope":"global","name":"data.sha256","version":1}]}
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Resolve worker subscriptions returns 200", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().subscriptions[0].queue).to.include(res.getBody().tenant_id);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

@@ -1,115 +1,96 @@
 # Workflow Engine
 
-A durable execution service with a Go client and worker SDK, developed and published independently of its consumers. Start with durable background jobs, then grow into multi-task workflows.
+A Go service for durable, tenant-owned background tasks. Clients register task
+contracts and submit work against exact versions. Consumer-owned Go workers
+execute handlers while the engine manages attempts, leases, retries and recovery.
 
-## Start the registry
+## Start a fresh development environment
 
 Install Go 1.27, Make, OpenSSL and Docker with Compose.
 
 ```sh
 make env
-make db-up
+make infra-up
 make migrate
 make serve
 ```
 
-`make env` creates a private, ignored `.env`. PostgreSQL 18 listens on
-loopback port `54329`. The API defaults to `127.0.0.1:8080`. It requires
-PostgreSQL and an up-to-date schema. `GET /healthz` reports liveness,
-`GET /readyz` checks PostgreSQL, and `GET /metrics` exposes Prometheus metrics
-for HTTP, credential checks, administration and registry outcomes.
+The defaults use PostgreSQL 18.7 and RabbitMQ 4.4.1 on loopback ports
+`54329` and `56729`. The HTTP server listens on `127.0.0.1:8080`.
+For an existing development database, use a new database and follow the
+carryover procedure before running `migrate`. [Configuration and initialization](docs/configuration.md)
 
-D0.2 Phase 1B adds authenticated tenant-private and global task definitions.
-Migration 6 preserves Phase 1A records under the `phase1a` tenant. The
-migration applies in place after the previous engine stops. An operator
-provisions credentials before clients access the registry.
+`GET /healthz` checks process liveness. `GET /readyz` checks PostgreSQL.
+Task admission continues during broker outages. The publisher retries from
+the outbox and exposes its state in `workflow_publisher_ready` and
+`workflow_pending_publications` on `/metrics`.
 
-- [Administration and upgrade guide](api/administration-v1.md)
-- [Registry API and Go examples](api/task-definitions-v1.md)
-- [OpenAPI contract](api/openapi.json)
-- [Bruno collection](api/bruno/README.md)
+## Run the global SHA-256 task for two tenants
 
-## Run legacy jobs in development
+1. Load the local environment in an operator terminal and install the built-in
+   definition. Create two tenants, then issue each tenant an API key using the
+   IDs returned by the create commands.
 
-To exercise the D0.1 jobs and workers on loopback, explicitly enable the
-legacy path. Use this mode only in a trusted development environment.
+   ```sh
+   set -a
+   . ./.env
+   set +a
+   go run ./cmd/workflow-engine builtin install
+   go run ./cmd/workflow-engine tenant create --name demo-a
+   go run ./cmd/workflow-engine tenant create --name demo-b
+   go run ./cmd/workflow-engine api-key create --tenant-id '<tenant-a-id>' --name demo-worker
+   go run ./cmd/workflow-engine api-key create --tenant-id '<tenant-b-id>' --name demo-worker
+   ```
 
-```sh
-make infra-up
-ENABLE_LEGACY_EXECUTION=true make serve
-```
+2. Create one untagged RabbitMQ user per tenant on the shared virtual host.
+   Grant its namespace permissions using the tenant ID from step 1. Save the
+   independent API key and broker URL for each worker. [Broker provisioning](api/administration-v1.md#provision-rabbitmq-workers)
 
-The startup warning identifies this mode. Startup loads the configured
-`CATALOG_PATH` and starts the RabbitMQ publisher and execution maintenance.
-Job readiness requires RabbitMQ here. The tenant registry and administrative
-APIs still depend only on PostgreSQL. Configuration, including direct TLS,
-is listed in [.env.example](.env.example).
+3. In separate terminals, set `WORKFLOW_API_KEY` and `BROKER_URL` to that
+   tenant's worker credentials, then run the same example for each tenant.
+   Both processes can use the same worker ID.
 
-In another terminal, export settings from the local environment and run
-the sum worker.
+   ```sh
+   WORKER_ID=sha256-1 go run ./examples/sha256-worker
+   ```
 
-```sh
-set -a
-. ./.env
-set +a
-WORKER_ID=sum-1 go run ./examples/sum-worker
-```
+4. Submit the following request with each tenant's API key. Using the same
+   idempotency key in both tenants yields two distinct tasks. Both run on a
+   queue named `workflow.v1.ready.<tenant_id>.<definition_version_id>`.
 
-```sh
-curl -i http://127.0.0.1:8080/v1/jobs \
-  -H 'Content-Type: application/json' \
-  -H 'Idempotency-Key: quickstart-sum-1' \
-  -d '{"type":"demo.sum.v1","input":{"numbers":[1,2,3]}}'
-```
+   ```sh
+   curl -sS -i http://127.0.0.1:8080/v1/tasks \
+     -H "Authorization: Bearer $WORKFLOW_API_KEY" \
+     -H 'Content-Type: application/json' \
+     -H 'Idempotency-Key: sha256-demo' \
+     -d '{"definition":{"scope":"global","name":"data.sha256","version":1},"input":{"value":"hello"}}'
+   ```
 
-A new request returns 202. Use the returned `Location` to inspect the
-job and append `/attempts` for its history. The worker produces
-`{"sum":6}`. Phase 2 replaces these development routes with tenant-aware
-standalone task execution. [D0.1 worker protocol](api/worker-v1.md)
+5. Inspect the returned `Location` and its `/attempts` subresource with the
+   submitting tenant's key. Both tasks should succeed with the SHA-256
+   digest of `hello`. Swapping tenant keys returns 404. The list endpoint
+   shows the caller's own tasks. [Task API and Go client examples](api/tasks-v1.md)
 
-## Verification
+The [sum worker example](examples/sum-worker/README.md) demonstrates private
+task definitions and exact version handlers. See the
+[worker protocol](api/worker-v1.md) and [OpenAPI contract](api/openapi.json) for
+transport details, or import the [Bruno collection](api/bruno/README.md).
+
+## Verify the phase
 
 ```sh
 make check
-go test -race -timeout=60s ./...
+go test -race ./...
 make test-integration
 make test-phase4-restart
+make test-phase2-broker
 ```
 
-`make check` checks formatting, vets, tests and builds all packages without running
-dependencies. `make test-integration` runs race-enabled PostgreSQL, HTTP and AMQP
-tests. PostgreSQL tests use isolated generated schemas. Settings come from `.env`,
-or exported `TEST_DATABASE_URL` and `TEST_BROKER_URL` for separate dependencies.
-No destructive reset is required. Integration tests have a 60-second suite timeout.
+Integration tests create generated PostgreSQL schemas and RabbitMQ queues. The
+restart targets each start their own disposable container and restart only that
+instance. `TEST_DATABASE_URL` and `TEST_BROKER_URL` can select other dependencies.
+[Acceptance evidence](docs/implementation.md#d02-phase-2--tenant-aware-standalone-task-execution)
 
-The integration suite starts independent SDK worker processes, kills an owner
-after RabbitMQ ACK, and verifies autonomous retry and stale-owner rejection.
-`make test-phase4-restart` provisions a disposable PostgreSQL container, restarts
-it with retained data, and checks retry eligibility after service and worker
-restart. It uses the configured integration broker and its own generated queue.
-
-## Current status
-
-Phase 1B covers the authenticated registry, administration and the reusable
-`data.sha256` contract and handler. Phase 2 connects those definitions to
-tenant-owned task execution. Workflow orchestration and resource governance
-come later. [Implementation evidence](docs/implementation.md#d02-phase-1b--multi-tenancy-foundation)
-
-## Project documents
-
-- [Plan](docs/plan.md): scope, roadmap and D0.1 acceptance criteria.
-- [Implementation phases](docs/implementation.md): phase boundaries and evidence.
-- [Architecture](docs/architecture.md): dependency direction and responsibilities.
-- [Task definitions API and Go SDK](api/task-definitions-v1.md) covers registry usage.
-- [ADR 0016](docs/decisions/0016-dynamic-task-definitions.md) records registry versioning and the workflow node decision.
-- [Agent guidelines](AGENTS.md): engineering and readability standards.
-- [ADR 0001](docs/decisions/0001-module-and-toolchain.md): module identity and Go baseline.
-- [ADR 0002](docs/decisions/0002-service-and-consumer-boundary.md): product boundary.
-- [ADR 0003](docs/decisions/0003-persistence-and-dispatch.md): GORM, PostgreSQL, catalog and broker decisions.
-- [ADR 0004](docs/decisions/0004-durable-admission.md): phase 2 admission and idempotency contract.
-- [ADR 0013](docs/decisions/0013-worker-dispatch-and-ownership.md) records Phase 3 dispatch and ownership.
-- [ADR 0015](docs/decisions/0015-durable-execution-lifecycle.md) records Phase 4 leases, retries, recovery and reconciliation.
-
-The module is `github.com/vsinghania/workflow-engine`; the root package is named
-`workflow` and exports the Go client and worker SDK. Dependencies are pinned in
-`go.mod` and `go.sum`; no sibling repositories or local path replacements are used.
+The module is `github.com/vsinghania/workflow-engine` and the public Go package
+is `workflow`. See the [architecture](docs/architecture.md) and
+[project plan](docs/plan.md) for the Phase 2 boundaries and later workflow work.

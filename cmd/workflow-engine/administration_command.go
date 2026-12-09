@@ -14,7 +14,7 @@ import (
 	authenticationServiceFactory "github.com/vsinghania/workflow-engine/internal/authentication/factory"
 	"github.com/vsinghania/workflow-engine/internal/config"
 	"github.com/vsinghania/workflow-engine/internal/platform/postgres"
-	"github.com/vsinghania/workflow-engine/internal/task"
+	"github.com/vsinghania/workflow-engine/internal/task/taskpolicy"
 	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
 	taskDefinitionServiceFactory "github.com/vsinghania/workflow-engine/internal/taskdefinition/factory"
 	"github.com/vsinghania/workflow-engine/internal/tenant"
@@ -189,7 +189,7 @@ func safeAdministrationError(err error) error {
 		authentication.ErrInvalid, authentication.ErrNotFound, authentication.ErrUnavailable,
 		taskdefinition.ErrInvalidRequest, taskdefinition.ErrInvalidSchema, taskdefinition.ErrSchemaTooLarge,
 		taskdefinition.ErrNotFound, taskdefinition.ErrRegistrationConflict, taskdefinition.ErrUnexpectedVersion, taskdefinition.ErrUnavailable,
-		errInvalidDefinitionFile, task.ErrInvalidPolicy,
+		errInvalidDefinitionFile, taskpolicy.ErrInvalidPolicy,
 	} {
 		if errors.Is(err, public) {
 			return &commandError{message: public.Error(), cause: err}

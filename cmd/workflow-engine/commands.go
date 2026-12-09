@@ -51,34 +51,37 @@ func parseCommand(arguments []string) (string, error) {
 func migrateDatabase(ctx context.Context, configuration config.Config) error {
 	startedAt := time.Now()
 	if err := postgres.Migrate(ctx, databaseOptions(configuration), configuration.MigrationTimeout); err != nil {
-		return &commandError{message: "database migration failed", cause: err}
+		message := "database migration failed"
+		if errors.Is(err, postgres.ErrSchemaVersion) {
+			message = "database schema version is incompatible or dirty; see the development initialization guide"
+		}
+		return &commandError{message: message, cause: err}
 	}
 	slog.InfoContext(ctx, "database migrations applied", "duration_ms", time.Since(startedAt).Milliseconds())
 	return nil
 }
 
 func checkStartup(ctx context.Context, configuration config.Config) error {
-	engine, err := initializeEngine(ctx, configuration)
+	database, err := openEngineDatabase(ctx, configuration)
 	if err != nil {
 		return err
 	}
-	defer engine.database.Close()
+	defer database.Close()
 	return nil
 }
 
 func serveEngine(ctx context.Context, configuration config.Config) error {
-	server, err := config.LoadServer(configuration.LegacyExecution)
+	server, err := config.LoadServer()
 	if err != nil {
 		return &commandError{message: err.Error(), cause: err}
 	}
-	engine, err := initializeEngine(ctx, configuration)
+	database, err := openEngineDatabase(ctx, configuration)
 	if err != nil {
 		return err
 	}
-	defer engine.database.Close()
-	return serve(ctx, engine.database, serverOptions{
+	defer database.Close()
+	return serve(ctx, database, serverOptions{
 		Runtime:                  server,
-		Definitions:              engine.definitions,
 		PolicyLimits:             configuration.PolicyLimits,
 		DefinitionPolicyDefaults: configuration.DefinitionPolicyDefaults,
 	})

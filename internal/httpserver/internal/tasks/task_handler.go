@@ -1,0 +1,153 @@
+package tasks
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/vsinghania/workflow-engine/internal/execution"
+	httpauth "github.com/vsinghania/workflow-engine/internal/httpserver/internal/authentication"
+	"github.com/vsinghania/workflow-engine/internal/task"
+	"github.com/vsinghania/workflow-engine/internal/task/taskpolicy"
+	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
+	"github.com/vsinghania/workflow-engine/internal/tenant"
+)
+
+type IAttemptHistory interface {
+	ListTaskAttempts(context.Context, tenant.TenantContext, string, execution.AttemptQuery) (execution.AttemptPage, error)
+}
+
+type Handler struct {
+	service task.IService
+	history IAttemptHistory
+	auth    *httpauth.Middleware
+}
+
+func NewHandler(service task.IService, history IAttemptHistory, auth *httpauth.Middleware) (*Handler, error) {
+	if service == nil || history == nil || auth == nil {
+		return nil, errors.New("task HTTP handler requires admission, attempt history and authentication")
+	}
+	return &Handler{service: service, history: history, auth: auth}, nil
+}
+
+func (handler *Handler) RegisterRoutes(router chi.Router) {
+	protected := router.With(handler.auth.Tenant)
+	protected.Post("/v1/tasks", handler.submit)
+	protected.Get("/v1/tasks", handler.list)
+	protected.Get("/v1/tasks/{task_id}", handler.get)
+	protected.Get("/v1/tasks/{task_id}/attempts", handler.listAttempts)
+}
+
+func (handler *Handler) submit(writer http.ResponseWriter, request *http.Request) {
+	submission, err := decodeSubmission(writer, request)
+	if err != nil {
+		writeError(writer, request, err)
+		return
+	}
+	ctx := request.Context()
+	accepted, created, err := handler.service.Submit(ctx, httpauth.TenantFrom(ctx), submission)
+	if err != nil {
+		writeError(writer, request, err)
+		return
+	}
+	writer.Header().Set("Location", "/v1/tasks/"+accepted.ID)
+	writer.Header().Set("X-Correlation-ID", accepted.CorrelationID)
+	status := http.StatusOK
+	if created {
+		status = http.StatusAccepted
+	}
+	writeJSON(writer, status, toTaskResponse(accepted))
+}
+
+func (handler *Handler) get(writer http.ResponseWriter, request *http.Request) {
+	if request.URL.RawQuery != "" {
+		writeError(writer, request, task.ErrInvalidRequest)
+		return
+	}
+	ctx := request.Context()
+	found, err := handler.service.GetTask(ctx, httpauth.TenantFrom(ctx), chi.URLParam(request, "task_id"))
+	if err != nil {
+		writeError(writer, request, err)
+		return
+	}
+	writer.Header().Set("X-Correlation-ID", found.CorrelationID)
+	writeJSON(writer, http.StatusOK, toTaskResponse(found))
+}
+
+func (handler *Handler) list(writer http.ResponseWriter, request *http.Request) {
+	query, limit, err := readPageQuery(request, "after_id")
+	if err != nil {
+		writeError(writer, request, err)
+		return
+	}
+	ctx := request.Context()
+	page, err := handler.service.ListTasks(ctx, httpauth.TenantFrom(ctx), task.Query{AfterID: query.Get("after_id"), Limit: limit})
+	if err != nil {
+		writeError(writer, request, err)
+		return
+	}
+	items := make([]taskResponse, 0, len(page.Items))
+	for _, item := range page.Items {
+		items = append(items, toTaskResponse(item))
+	}
+	writeJSON(writer, http.StatusOK, taskPageResponse{Items: items, NextAfterID: page.NextAfterID})
+}
+
+func (handler *Handler) listAttempts(writer http.ResponseWriter, request *http.Request) {
+	query, limit, err := readPageQuery(request, "after_number")
+	if err != nil {
+		writeError(writer, request, err)
+		return
+	}
+	after, err := positiveField(query, "after_number")
+	if err != nil {
+		writeError(writer, request, err)
+		return
+	}
+	ctx := request.Context()
+	page, err := handler.history.ListTaskAttempts(ctx, httpauth.TenantFrom(ctx), chi.URLParam(request, "task_id"), execution.AttemptQuery{AfterNumber: after, Limit: limit})
+	if err != nil {
+		writeError(writer, request, err)
+		return
+	}
+	items := make([]attemptResponse, 0, len(page.Items))
+	for _, item := range page.Items {
+		items = append(items, toAttemptResponse(item))
+	}
+	writeJSON(writer, http.StatusOK, attemptPageResponse{Items: items, NextAfterNumber: page.NextAfterNumber})
+}
+
+func writeError(writer http.ResponseWriter, request *http.Request, err error) {
+	status, code, message := http.StatusBadRequest, "invalid_request", "invalid task request"
+	switch {
+	case errors.Is(err, errMediaType):
+		status, code, message = http.StatusUnsupportedMediaType, "unsupported_media_type", "use application/json"
+	case errors.Is(err, task.ErrPayloadTooLarge):
+		status, code, message = http.StatusRequestEntityTooLarge, "payload_too_large", "task input exceeded size limit"
+	case errors.Is(err, task.ErrNotFound), errors.Is(err, taskdefinition.ErrNotFound):
+		status, code, message = http.StatusNotFound, "not_found", "task or definition version not found"
+	case errors.Is(err, task.ErrConflict):
+		status, code, message = http.StatusConflict, "idempotency_conflict", "submission key already has different content"
+	case errors.Is(err, task.ErrInvalidInput):
+		status, code, message = http.StatusUnprocessableEntity, "invalid_input", "task input does not match the definition"
+	case errors.Is(err, taskpolicy.ErrInvalidPolicy):
+		status, code, message = http.StatusUnprocessableEntity, "invalid_policy", "execution policy exceeded limits or is invalid"
+	case errors.Is(err, task.ErrInvalidRequest), errors.Is(err, execution.ErrInvalidRequest), errors.Is(err, taskdefinition.ErrInvalidRequest):
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled), errors.Is(err, taskdefinition.ErrUnavailable), errors.Is(err, task.ErrUnavailable):
+		status, code, message = http.StatusServiceUnavailable, "temporarily_unavailable", "task storage temporarily unavailable"
+	default:
+		status, code, message = http.StatusInternalServerError, "internal_error", "task operation failed"
+		slog.ErrorContext(request.Context(), "task operation failed", "operation", request.Method, "error", "task storage or contract failure")
+	}
+	writeJSON(writer, status, map[string]map[string]string{"error": {"code": code, "message": message}})
+}
+
+func writeJSON(writer http.ResponseWriter, status int, value any) {
+	writer.Header().Set("Content-Type", "application/json")
+	writer.Header().Set("Cache-Control", "no-store")
+	writer.WriteHeader(status)
+	_ = json.NewEncoder(writer).Encode(value)
+}

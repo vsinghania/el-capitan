@@ -71,15 +71,9 @@ func (publisher *Publisher) setActiveSession(session IPublishingSession) {
 }
 
 func (publisher *Publisher) openSession(ctx context.Context) (IPublishingSession, error) {
-	catalogCtx, cancelCatalog := context.WithTimeout(ctx, outboxOperationTimeout)
-	taskTypes, err := publisher.dispatchService.ListRegisteredTaskTypes(catalogCtx)
-	cancelCatalog()
-	if err != nil {
-		return nil, err
-	}
 	openCtx, cancelOpen := context.WithTimeout(ctx, transportOpenTimeout)
 	defer cancelOpen()
-	return publisher.transport.OpenPublisher(openCtx, taskTypes)
+	return publisher.transport.OpenPublisher(openCtx)
 }
 
 func (publisher *Publisher) publishSession(ctx context.Context, session IPublishingSession) error {
@@ -114,14 +108,14 @@ func (publisher *Publisher) publishNext(ctx context.Context, session IPublishing
 
 	confirmCtx, cancelConfirm := context.WithTimeout(ctx, deliveryConfirmTimeout)
 	err = session.Publish(confirmCtx, TaskReadyNotification{
-		DispatchID: reservedPublication.DispatchID,
-		TaskID:     reservedPublication.TaskID,
-		TaskType:   reservedPublication.TaskType,
+		DispatchID:          reservedPublication.DispatchID,
+		TaskID:              reservedPublication.TaskID,
+		DefinitionVersionID: reservedPublication.DefinitionVersionID, TenantID: reservedPublication.TenantID,
 	})
 	cancelConfirm()
 	if err != nil {
 		slog.WarnContext(ctx, "dispatch publication deferred", "dispatch_id", reservedPublication.DispatchID,
-			"task_id", reservedPublication.TaskID, "error", "delivery not confirmed")
+			"tenant_id", reservedPublication.TenantID, "task_id", reservedPublication.TaskID, "error", "delivery not confirmed")
 		return false, err
 	}
 

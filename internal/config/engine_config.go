@@ -9,50 +9,33 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/vsinghania/workflow-engine/internal/task"
+	"github.com/vsinghania/workflow-engine/internal/task/taskpolicy"
 )
 
 type Config struct {
 	DatabaseURL              string
-	LegacyExecution          bool
-	CatalogPath              string
 	DatabaseTimeout          time.Duration
 	MigrationTimeout         time.Duration
 	MaxOpenConns             int
 	MaxIdleConns             int
-	PolicyLimits             task.PolicyLimits
-	DefinitionPolicyDefaults task.Policy
+	PolicyLimits             taskpolicy.PolicyLimits
+	DefinitionPolicyDefaults taskpolicy.Policy
 }
 
 // Load reports configuration field names without echoing connection strings.
 func Load() (Config, error) {
 	configuration := Config{
 		DatabaseURL:              os.Getenv("DATABASE_URL"),
-		CatalogPath:              "config/tasks.json",
 		DatabaseTimeout:          5 * time.Second,
 		MigrationTimeout:         30 * time.Second,
 		MaxOpenConns:             16,
 		MaxIdleConns:             4,
-		PolicyLimits:             task.DefaultPolicyLimits(),
-		DefinitionPolicyDefaults: task.DefaultPolicy(),
-	}
-
-	if enabled := os.Getenv("ENABLE_LEGACY_EXECUTION"); enabled != "" {
-		switch enabled {
-		case "true":
-			configuration.LegacyExecution = true
-		case "false":
-		default:
-			return Config{}, errors.New("ENABLE_LEGACY_EXECUTION must be true or false")
-		}
+		PolicyLimits:             taskpolicy.DefaultPolicyLimits(),
+		DefinitionPolicyDefaults: taskpolicy.DefaultPolicy(),
 	}
 
 	if err := validateDatabaseURL(configuration.DatabaseURL); err != nil {
 		return Config{}, err
-	}
-
-	if path := os.Getenv("CATALOG_PATH"); path != "" {
-		configuration.CatalogPath = path
 	}
 
 	if err := configuration.loadDurationOverrides(); err != nil {

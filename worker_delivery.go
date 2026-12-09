@@ -13,7 +13,8 @@ import (
 )
 
 type workerDelivery struct {
-	taskType       string
+	tenantID       string
+	subscription   workerwire.Subscription
 	brokerDelivery amqp.Delivery
 }
 
@@ -22,16 +23,16 @@ func (delivery workerDelivery) decodeNotification() (workerwire.Notification, er
 	if len(delivery.brokerDelivery.Body) > workerwire.MaxNotificationBytes ||
 		delivery.brokerDelivery.ContentType != "application/json" ||
 		json.Unmarshal(delivery.brokerDelivery.Body, &notification, json.RejectUnknownMembers(true)) != nil ||
-		notification.Version != 1 || notification.Type != delivery.taskType ||
+		notification.Version != 1 || notification.TenantID != delivery.tenantID || notification.DefinitionVersionID != delivery.subscription.DefinitionVersionID ||
 		!identity.ValidDurableIdentifier(notification.DispatchID) || !identity.ValidDurableIdentifier(notification.TaskID) ||
 		delivery.brokerDelivery.MessageId != notification.DispatchID ||
-		delivery.brokerDelivery.RoutingKey != workerwire.ReadyQueue(delivery.taskType) {
+		delivery.brokerDelivery.RoutingKey != delivery.subscription.Queue {
 		return notification, errors.New("invalid task notification")
 	}
 	return notification, nil
 }
 
-func openSubscriptions(ctx context.Context, connection *rabbitmq.Connection, taskTypes []string, prefetchPerConsumer int) (map[string]<-chan amqp.Delivery, error) {
+func openSubscriptions(ctx context.Context, connection *rabbitmq.Connection, tenantID string, definitions []workerwire.Subscription, prefetchPerConsumer int) (map[workerwire.Subscription]<-chan amqp.Delivery, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	stopTimeout := context.AfterFunc(ctx, connection.Close)
@@ -45,18 +46,22 @@ func openSubscriptions(ctx context.Context, connection *rabbitmq.Connection, tas
 	if err := channel.Qos(prefetchPerConsumer, 0, false); err != nil {
 		return nil, err
 	}
-	subscriptions := make(map[string]<-chan amqp.Delivery, len(taskTypes))
-	for _, taskType := range taskTypes {
-		deliveries, err := channel.Consume(workerwire.ReadyQueue(taskType), "", false, false, false, false, nil)
+	subscriptions := make(map[workerwire.Subscription]<-chan amqp.Delivery, len(definitions))
+	topology := rabbitmq.NewTaskTopology(channel)
+	for _, subscription := range definitions {
+		if err := topology.Declare(tenantID, subscription.Queue); err != nil {
+			return nil, err
+		}
+		deliveries, err := channel.Consume(subscription.Queue, "", false, false, false, false, nil)
 		if err != nil {
 			return nil, err
 		}
-		subscriptions[taskType] = deliveries
+		subscriptions[subscription] = deliveries
 	}
 	return subscriptions, nil
 }
 
-func forwardDeliveries(ctx context.Context, taskType string, deliveries <-chan amqp.Delivery, pendingDeliveries chan<- workerDelivery) {
+func forwardDeliveries(ctx context.Context, tenantID string, subscription workerwire.Subscription, deliveries <-chan amqp.Delivery, pendingDeliveries chan<- workerDelivery) {
 	for {
 		select {
 		case <-ctx.Done():
@@ -68,7 +73,7 @@ func forwardDeliveries(ctx context.Context, taskType string, deliveries <-chan a
 			select {
 			case <-ctx.Done():
 				return
-			case pendingDeliveries <- workerDelivery{taskType: taskType, brokerDelivery: delivery}:
+			case pendingDeliveries <- workerDelivery{tenantID: tenantID, subscription: subscription, brokerDelivery: delivery}:
 			}
 		}
 	}

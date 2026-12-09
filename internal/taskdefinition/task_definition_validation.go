@@ -4,11 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"time"
 
 	"github.com/vsinghania/workflow-engine/internal/platform/identity"
 	"github.com/vsinghania/workflow-engine/internal/platform/jsondocument"
-	"github.com/vsinghania/workflow-engine/internal/task"
 )
 
 var (
@@ -25,6 +23,7 @@ var (
 )
 
 const (
+	MaxSchemaBytes  = 64 * 1024
 	defaultPageSize = 25
 	maxPageSize     = 100
 )
@@ -53,41 +52,17 @@ func registrationVersion(request RegisterRequest) (Version, error) {
 }
 
 func canonicalSchema(raw []byte) ([]byte, error) {
-	if len(raw) > task.MaxSchemaBytes {
+	if len(raw) > MaxSchemaBytes {
 		return nil, ErrSchemaTooLarge
 	}
 	canonical, err := jsondocument.Canonicalize(raw)
 	if err != nil {
 		return nil, ErrInvalidSchema
 	}
-	if len(canonical) > task.MaxSchemaBytes {
+	if len(canonical) > MaxSchemaBytes {
 		return nil, ErrSchemaTooLarge
 	}
 	return canonical, nil
-}
-
-func validatePolicy(policy task.Policy, limits task.PolicyLimits) error {
-	if policy.AttemptTimeout%time.Millisecond != 0 || policy.RetryBase%time.Millisecond != 0 ||
-		policy.RetryCap%time.Millisecond != 0 {
-		return fmt.Errorf("policy durations must use whole milliseconds: %w", task.ErrInvalidPolicy)
-	}
-	return policy.Validate(limits)
-}
-
-func resolvePolicy(defaults task.Policy, overrides PolicyOverrides) task.Policy {
-	if overrides.MaxAttempts != nil {
-		defaults.MaxAttempts = *overrides.MaxAttempts
-	}
-	if overrides.AttemptTimeout != nil {
-		defaults.AttemptTimeout = *overrides.AttemptTimeout
-	}
-	if overrides.RetryBase != nil {
-		defaults.RetryBase = *overrides.RetryBase
-	}
-	if overrides.RetryCap != nil {
-		defaults.RetryCap = *overrides.RetryCap
-	}
-	return defaults
 }
 
 func pageSize(limit int) (int, error) {

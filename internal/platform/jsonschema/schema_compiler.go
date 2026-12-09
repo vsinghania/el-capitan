@@ -54,3 +54,29 @@ func Compile(document any, resource string) (*jsonschema.Schema, error) {
 	}
 	return compiler.Compile(resource)
 }
+
+var ErrInvalidValue = errors.New("value does not match JSON Schema")
+
+// ValidateValue validates one value against a persisted contract and returns
+// canonical JSON. Compilation failures indicate a stored contract problem.
+func ValidateValue(ctx context.Context, schemaJSON, valueJSON []byte) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	schemaDocument, err := jsondocument.Decode(schemaJSON)
+	if err != nil {
+		return nil, fmt.Errorf("decode stored schema: %w", err)
+	}
+	schema, err := Compile(schemaDocument, "urn:workflow:task-schema")
+	if err != nil {
+		return nil, fmt.Errorf("compile stored schema: %w", err)
+	}
+	document, err := jsondocument.Decode(valueJSON)
+	if err != nil || schema.Validate(document) != nil {
+		return nil, ErrInvalidValue
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return json.Marshal(document)
+}

@@ -1,0 +1,32 @@
+info:
+  name: Conflicting task submission
+  type: http
+  seq: 3
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/tasks"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{idempotencyKey}}"
+  body:
+    type: json
+    data: |-
+      {"definition":{"scope":"global","name":"data.sha256","version":1},"input":{"value":"different"}}
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Conflicting task submission returns 409", function () {
+          expect(res.getStatus()).to.equal(409);
+          expect(res.getBody().error.code).to.equal("idempotency_conflict");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

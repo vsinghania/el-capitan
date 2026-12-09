@@ -3,9 +3,9 @@ variables:
   - name: baseUrl
     value: http://127.0.0.1:8080
   - name: idempotencyKey
-    value: bruno-manual-sum
-  - name: jobId
-    value: replace-with-a-job-id
+    value: bruno-manual-sha256
+  - name: taskId
+    value: replace-with-a-task-id
   - name: definitionName
     value: repository.parse
   - name: definitionPrefix

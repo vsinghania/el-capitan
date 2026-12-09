@@ -11,7 +11,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/vsinghania/workflow-engine/internal/execution"
-	"github.com/vsinghania/workflow-engine/internal/job"
+	"github.com/vsinghania/workflow-engine/internal/task"
 )
 
 type Metrics struct {
@@ -93,17 +93,29 @@ func New() *Metrics {
 	}
 }
 
-func (metrics *Metrics) Accepted(ctx context.Context, accepted job.Job, created bool) {
+func (metrics *Metrics) Accepted(ctx context.Context, accepted task.Task, created bool) {
 	outcome := "reused"
 	if created {
 		outcome = "created"
-		slog.InfoContext(ctx, "job accepted",
-			"job_id", accepted.ID,
-			"task_id", accepted.TaskID,
+		slog.InfoContext(ctx, "task accepted",
+			"tenant_id", accepted.TenantID,
+			"task_id", accepted.ID,
 			"correlation_id", accepted.CorrelationID,
 		)
 	}
 	metrics.submissions.WithLabelValues(outcome).Inc()
+}
+
+func (metrics *Metrics) ObservePublisherReadiness(ready func() bool) {
+	metrics.registry.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+		Name: "workflow_publisher_ready",
+		Help: "Whether the dispatch publisher has an active, unblocked broker session.",
+	}, func() float64 {
+		if ready() {
+			return 1
+		}
+		return 0
+	}))
 }
 
 func (metrics *Metrics) ObserveTaskDefinitionRegistration(outcome string) {

@@ -10,18 +10,18 @@ import (
 	"github.com/vsinghania/workflow-engine/internal/httpserver"
 	"github.com/vsinghania/workflow-engine/internal/httpserver/internal/administration"
 	httpauth "github.com/vsinghania/workflow-engine/internal/httpserver/internal/authentication"
-	"github.com/vsinghania/workflow-engine/internal/httpserver/internal/jobs"
 	"github.com/vsinghania/workflow-engine/internal/httpserver/internal/taskdefinitions"
+	"github.com/vsinghania/workflow-engine/internal/httpserver/internal/tasks"
 	"github.com/vsinghania/workflow-engine/internal/httpserver/internal/workers"
-	"github.com/vsinghania/workflow-engine/internal/job"
+	"github.com/vsinghania/workflow-engine/internal/task"
 	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
 	"github.com/vsinghania/workflow-engine/internal/tenant"
 )
 
-// JobHandlerDependencies supplies the dependencies used by the job controller.
-type JobHandlerDependencies struct {
-	JobService     job.IService
-	AttemptHistory jobs.IAttemptHistory
+// TaskHandlerDependencies supplies the dependencies used by the task controller.
+type TaskHandlerDependencies struct {
+	TaskService    task.IService
+	AttemptHistory tasks.IAttemptHistory
 }
 
 type WorkerHandlerDependencies struct {
@@ -46,7 +46,7 @@ type AuthenticationDependencies struct {
 
 // HandlerFactory assembles feature controllers and the shared HTTP router.
 type HandlerFactory struct {
-	Jobs            JobHandlerDependencies
+	Tasks           TaskHandlerDependencies
 	Workers         WorkerHandlerDependencies
 	TaskDefinitions TaskDefinitionHandlerDependencies
 	Administration  AdministrationHandlerDependencies
@@ -57,27 +57,9 @@ type HandlerFactory struct {
 
 // Build creates the root handler for the caller's HTTP server.
 func (factory HandlerFactory) Build() (http.Handler, error) {
-	var routes []httpserver.IRoutes
-	if factory.Jobs.JobService != nil {
-		jobHandler, err := jobs.NewHandler(factory.Jobs.JobService, factory.Jobs.AttemptHistory)
-		if err != nil {
-			return nil, err
-		}
-		routes = append(routes, jobHandler)
-	}
-	if factory.Workers.ExecutionService != nil {
-		workerHandler, err := workers.NewHandler(factory.Workers.ExecutionService)
-		if err != nil {
-			return nil, err
-		}
-		routes = append(routes, workerHandler)
-	}
-	if factory.TaskDefinitions.Service != nil || factory.Administration.TenantService != nil {
-		protectedRoutes, err := factory.buildProtectedRoutes()
-		if err != nil {
-			return nil, err
-		}
-		routes = append(routes, protectedRoutes...)
+	routes, err := factory.buildProtectedRoutes()
+	if err != nil {
+		return nil, err
 	}
 	return httpserver.NewHandler(factory.Readiness, factory.Options, routes...)
 }
@@ -88,6 +70,20 @@ func (factory HandlerFactory) buildProtectedRoutes() ([]httpserver.IRoutes, erro
 		return nil, err
 	}
 	var routes []httpserver.IRoutes
+	if factory.Tasks.TaskService != nil {
+		handler, err := tasks.NewHandler(factory.Tasks.TaskService, factory.Tasks.AttemptHistory, middleware)
+		if err != nil {
+			return nil, err
+		}
+		routes = append(routes, handler)
+	}
+	if factory.Workers.ExecutionService != nil {
+		handler, err := workers.NewHandler(factory.Workers.ExecutionService, middleware)
+		if err != nil {
+			return nil, err
+		}
+		routes = append(routes, handler)
+	}
 	if factory.TaskDefinitions.Service != nil {
 		definitions, err := taskdefinitions.NewHandler(factory.TaskDefinitions.Service, factory.TaskDefinitions.RegistrationObserver, middleware)
 		if err != nil {

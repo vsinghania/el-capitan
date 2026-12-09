@@ -402,7 +402,7 @@ baseline are recorded in [ADR 0021](decisions/0021-tenant-standalone-execution.m
 | P2.7 | Passed | Concurrent identical keys create one task. Concurrent different content produces one success and one conflict. The same key succeeds independently in two tenants. |
 | P2.8 | Passed | Admission tests verify override snapshots and replay after limits tighten. Lifecycle tests verify retry uses the task's persisted policy. |
 | P2.9 | Passed | Tasks submitted during a network outage and a broker application restart execute after connectivity returns. PostgreSQL readiness remains available. |
-| P2.10 | Passed | HTTP worker operations reject missing or revoked credentials. |
+| P2.10 | Passed | HTTP worker operations reject missing or revoked credentials. SDK tests cover a terminal 401 at each operation. A RabbitMQ 4.4.1 regression revokes one of two same-tenant keys and verifies that the healthy worker completes the returned task at the quorum delivery limit. |
 | P2.11 | Passed | Workers resolve exact capabilities with scope and content hash. An incompatible built-in is rejected before subscribing. |
 | P2.12 | Passed | Foreign tenant inspection, claim, renewal and completion are rejected. Identical worker IDs run independently. |
 | P2.13 | Passed | Worker-first and publisher-first tenant topology both work, including after an application restart. |

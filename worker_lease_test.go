@@ -89,7 +89,7 @@ func TestWorkerCancelsAtLeaseWhenRenewalDelayedOrUnavailable(t *testing.T) {
 					definition:        DefinitionReference{Scope: TenantScope, Name: "test", Version: 1},
 					window:            ownershipWindow{leaseUntil: start.Add(600 * time.Millisecond), deadline: start.Add(5 * time.Second)},
 					heartbeatInterval: 100 * time.Millisecond,
-				})
+				}, func() { t.Error("unexpected authentication rejection") })
 				if heartbeatCount.Load() == 0 || completions.Load() != 0 {
 					t.Fatalf("heartbeats = %d, completions = %d", heartbeatCount.Load(), completions.Load())
 				}
@@ -149,7 +149,7 @@ func TestWorkerKeepsSlotAfterOwnershipLossUntilHandlerReturns(t *testing.T) {
 				definition:        DefinitionReference{Scope: TenantScope, Name: "test", Version: 1},
 				window:            ownershipWindow{leaseUntil: start.Add(time.Second), deadline: start.Add(time.Second)},
 				heartbeatInterval: 100 * time.Millisecond,
-			})
+			}, func() { t.Error("unexpected authentication rejection") })
 		}()
 		<-wasCancelled
 		synctest.Wait()
@@ -203,7 +203,7 @@ func TestWorkerRenewsWhileRetryingAnUncertainCompletion(t *testing.T) {
 			definition:        DefinitionReference{Scope: TenantScope, Name: "test", Version: 1},
 			window:            ownershipWindow{leaseUntil: start.Add(500 * time.Millisecond), deadline: start.Add(5 * time.Second)},
 			heartbeatInterval: 50 * time.Millisecond,
-		})
+		}, func() { t.Error("unexpected authentication rejection") })
 		if heartbeats.Load() == 0 || len(completions) != 2 || completions[0] != completions[1] {
 			t.Fatalf("completion retries did not keep the same outcome under renewal: renewals=%d, attempts=%d", heartbeats.Load(), len(completions))
 		}
@@ -248,7 +248,7 @@ func TestWorkerReplaysCommittedCompletionAfterHeartbeatRejection(t *testing.T) {
 			definition:        reference,
 			window:            ownershipWindow{leaseUntil: start.Add(time.Second), deadline: start.Add(2 * time.Second)},
 			heartbeatInterval: 20 * time.Millisecond,
-		})
+		}, func() { t.Error("unexpected authentication rejection") })
 		if len(deliveries) != 2 || deliveries[0] != deliveries[1] {
 			t.Fatalf("expected replay of one identical committed outcome, got %d deliveries", len(deliveries))
 		}

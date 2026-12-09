@@ -105,7 +105,20 @@ owner able to report a definitive failure. Use one of these sanitized codes:
 | `handler_panicked` | Terminal failure when the SDK recovers a panic. |
 | `handler_failed` | Terminal failure for existing protocol clients that classify errors generically. |
 
-Expired and revoked tenant API keys receive 401 on subsequent requests.
+Expired and revoked tenant API keys receive 401 on subsequent requests. A
+401 from registration, claim, heartbeat or completion ends the SDK worker
+with `workflow.ErrWorkerAuthentication`. The SDK stops intake, cancels its
+handler contexts, and closes its broker subscriptions within the configured
+shutdown bound. It cancels the broker consumers and returns outstanding
+deliveries for healthy workers. With RabbitMQ 4.4, returning these deliveries
+with a requeued nack preserves their quorum delivery budget. If the broker
+cannot complete that exchange within the bound, closing the connection
+returns unacknowledged deliveries under the broker's normal delivery-limit
+rules. Previously claimed work retains its existing lease and recovery
+rules. Start a new worker with a replacement key after resolving the
+credential failure.
+[RabbitMQ quorum delivery counts](https://www.rabbitmq.com/docs/quorum-queues#when-is-delivery-count-incremented)
+
 Operational failures use the shared error envelope with sanitized messages.
 [OpenAPI](openapi.json) · [Task and attempt inspection](tasks-v1.md)
 

@@ -32,6 +32,14 @@ can declare and consume their own ready queues and establish their own
 dead-letter topology. Provisioning is an operator action with broker tooling
 and does not participate in the database tenant transaction. [Provisioning](../../api/administration-v1.md#provision-rabbitmq-workers)
 
+A definitive HTTP 401 ends a Go worker's API session. The SDK stops claims
+and cancels active handlers. With RabbitMQ available, it cancels its
+consumers and returns outstanding deliveries without using their quorum
+delivery budget. Broker cleanup has the worker's configured shutdown bound.
+Previously claimed attempts still follow the existing lease and recovery
+rules. Worker credentials can manage their own RabbitMQ topology, and
+capacity remains shared across tenants. [Worker protocol](../../api/worker-v1.md)
+
 When completion begins with valid local ownership, the SDK retries the exact
 payload for up to 15 seconds, capped by the worker shutdown drain. Heartbeat
 rejection still cancels handler authority immediately. The server returns

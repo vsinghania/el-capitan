@@ -15,6 +15,9 @@ import (
 	"github.com/vsinghania/workflow-engine/internal/workerwire"
 )
 
+// ErrWorkerAuthentication indicates that the engine rejected the worker API key.
+var ErrWorkerAuthentication = errors.New("worker API key rejected (HTTP 401)")
+
 type workerAPIClient struct {
 	baseURL    string
 	apiKey     string
@@ -96,6 +99,9 @@ func (client workerAPIClient) postWithRetry(ctx context.Context, path string, re
 	retryDelay := 200 * time.Millisecond
 	for ctx.Err() == nil {
 		status, retry := client.sendRequest(ctx, path, requestBody.Bytes(), decodeResponse)
+		if status == http.StatusUnauthorized {
+			return status, ErrWorkerAuthentication
+		}
 		if !retry {
 			return status, nil
 		}
@@ -118,6 +124,10 @@ func (client workerAPIClient) sendRequest(ctx context.Context, path string, requ
 		return 0, true
 	}
 	defer response.Body.Close()
+	// The status is conclusive even if a proxy sends a broken or stalled body.
+	if response.StatusCode == http.StatusUnauthorized {
+		return response.StatusCode, false
+	}
 	responseBody, err := io.ReadAll(io.LimitReader(response.Body, 1024*1024+1))
 	if err != nil || response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= 500 {
 		return response.StatusCode, true

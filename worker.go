@@ -49,33 +49,45 @@ func NewWorker(options WorkerOptions) (*Worker, error) {
 
 // Run registers and consumes until ctx is cancelled. It may be called once per
 // Worker. Cancellation stops new claims and allows the configured drain period before
-// cancelling the remaining handler contexts. A handler that ignores cancellation
-// may keep running, so consumers must make external effects safe to repeat.
+// cancelling remaining handler contexts. An authentication rejection stops
+// claims and cancels handlers immediately, and Run returns ErrWorkerAuthentication.
+// A handler that ignores cancellation may keep running, so consumers must make
+// external effects safe to repeat.
 func (worker *Worker) Run(ctx context.Context) error {
 	if !worker.runStarted.CompareAndSwap(false, true) {
 		return errors.New("worker has already been started")
 	}
 	tenantID, subscriptions, err := worker.register(ctx)
 	if err != nil {
-		if ctx.Err() != nil {
+		if ctx.Err() != nil && !errors.Is(err, ErrWorkerAuthentication) {
 			return nil
 		}
 		return err
 	}
 
+	claimCtx, stopClaims := context.WithCancelCause(ctx)
+	defer stopClaims(nil)
 	handlerLifecycleCtx, cancelHandlerLifecycle := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancelHandlerLifecycle()
+	var authenticationRejected atomic.Bool
+	stopForAuthenticationFailure := func() {
+		// Authentication can also fail during the normal shutdown drain, after
+		// the caller's cancellation has already ended the claim context.
+		authenticationRejected.Store(true)
+		stopClaims(ErrWorkerAuthentication)
+		cancelHandlerLifecycle()
+	}
 	pendingDeliveries := make(chan workerDelivery)
 	var handlerSlots sync.WaitGroup
 	for range worker.options.Concurrency {
-		handlerSlots.Go(func() { worker.runSlot(ctx, handlerLifecycleCtx, pendingDeliveries) })
+		handlerSlots.Go(func() { worker.runSlot(claimCtx, handlerLifecycleCtx, pendingDeliveries, stopForAuthenticationFailure) })
 	}
-	for ctx.Err() == nil {
-		err := worker.consumeSubscriptions(ctx, tenantID, subscriptions, pendingDeliveries)
-		if err != nil && ctx.Err() == nil {
-			slog.WarnContext(ctx, "worker subscription interrupted", "worker_id", worker.options.WorkerID,
+	for claimCtx.Err() == nil {
+		err := worker.consumeSubscriptions(claimCtx, tenantID, subscriptions, pendingDeliveries)
+		if err != nil && claimCtx.Err() == nil {
+			slog.WarnContext(claimCtx, "worker subscription interrupted", "worker_id", worker.options.WorkerID,
 				"error", "AMQP subscription unavailable")
-			pause(ctx, time.Second)
+			pause(claimCtx, time.Second)
 		}
 	}
 	close(pendingDeliveries)
@@ -91,6 +103,9 @@ func (worker *Worker) Run(ctx context.Context) error {
 	case <-drainTimer.C:
 		cancelHandlerLifecycle()
 		<-handlersDrained
+	}
+	if authenticationRejected.Load() {
+		return ErrWorkerAuthentication
 	}
 	return nil
 }
@@ -143,8 +158,6 @@ func (worker *Worker) consumeSubscriptions(ctx context.Context, tenantID string,
 		return err
 	}
 	defer connection.Close()
-	stopOnCancel := context.AfterFunc(ctx, connection.Close)
-	defer stopOnCancel()
 
 	subscriptions, err := openSubscriptions(ctx, connection, tenantID, definitions, worker.options.Concurrency)
 	if err != nil {
@@ -152,9 +165,9 @@ func (worker *Worker) consumeSubscriptions(ctx context.Context, tenantID string,
 	}
 	sessionCtx, cancelSession := context.WithCancel(ctx)
 	var subscriptionReaders sync.WaitGroup
-	for subscription, deliveries := range subscriptions {
+	for subscription, deliveries := range subscriptions.deliveries {
 		subscriptionReaders.Go(func() {
-			forwardDeliveries(sessionCtx, tenantID, subscription, deliveries, pendingDeliveries)
+			subscriptions.forwardDeliveries(sessionCtx, tenantID, subscription, deliveries, pendingDeliveries)
 			// Reconnect the whole set if any subscription ends.
 			cancelSession()
 		})
@@ -162,24 +175,32 @@ func (worker *Worker) consumeSubscriptions(ctx context.Context, tenantID string,
 	<-sessionCtx.Done()
 	cancelSession()
 	subscriptionReaders.Wait()
+	if errors.Is(context.Cause(ctx), ErrWorkerAuthentication) {
+		releaseCtx, cancelRelease := context.WithTimeout(context.WithoutCancel(ctx), worker.options.ShutdownDrain)
+		defer cancelRelease()
+		if err := subscriptions.returnPending(releaseCtx, connection); err != nil {
+			slog.WarnContext(ctx, "worker delivery return interrupted", "worker_id", worker.options.WorkerID,
+				"error", "AMQP subscription shutdown interrupted")
+		}
+	}
 	return errors.New("broker subscriptions closed")
 }
 
-func (worker *Worker) runSlot(claimCtx, handlerLifecycleCtx context.Context, pendingDeliveries <-chan workerDelivery) {
+func (worker *Worker) runSlot(claimCtx, handlerLifecycleCtx context.Context, pendingDeliveries <-chan workerDelivery, stopForAuthenticationFailure func()) {
 	for delivery := range pendingDeliveries {
 		if claimCtx.Err() != nil {
 			return
 		}
-		worker.handleDelivery(claimCtx, handlerLifecycleCtx, delivery)
+		worker.handleDelivery(claimCtx, handlerLifecycleCtx, delivery, stopForAuthenticationFailure)
 	}
 }
 
-func (worker *Worker) handleDelivery(claimCtx, handlerLifecycleCtx context.Context, delivery workerDelivery) {
+func (worker *Worker) handleDelivery(claimCtx, handlerLifecycleCtx context.Context, delivery workerDelivery, stopForAuthenticationFailure func()) {
 	notification, err := delivery.decodeNotification()
 	if err != nil {
 		slog.WarnContext(claimCtx, "worker delivery quarantined", "worker_id", worker.options.WorkerID,
 			"error", "invalid dispatch notification")
-		_ = delivery.brokerDelivery.Reject(false)
+		_ = delivery.reject(false)
 		return
 	}
 	deliveryCtx, cancelClaim := context.WithTimeout(claimCtx, claimWindow)
@@ -188,27 +209,32 @@ func (worker *Worker) handleDelivery(claimCtx, handlerLifecycleCtx context.Conte
 		TaskID: notification.TaskID, DefinitionVersionID: notification.DefinitionVersionID,
 	})
 	cancelClaim()
+	if errors.Is(err, ErrWorkerAuthentication) {
+		// Keep the delivery unacknowledged for the subscription shutdown to return.
+		stopForAuthenticationFailure()
+		return
+	}
 	if err != nil {
 		if claimCtx.Err() == nil {
 			slog.WarnContext(claimCtx, "worker claim deferred", "worker_id", worker.options.WorkerID,
 				"dispatch_id", notification.DispatchID, "error", err.Error())
-			_ = delivery.brokerDelivery.Reject(!invalidClaim)
+			_ = delivery.reject(!invalidClaim)
 		}
 		return
 	}
 	// A failed acknowledgement can redeliver the notification. The committed
 	// attempt still owns execution, and a different claim ID receives obsolete.
-	if err := delivery.brokerDelivery.Ack(false); err != nil {
+	if err := delivery.acknowledge(); err != nil {
 		slog.WarnContext(claimCtx, "worker acknowledgement interrupted", "worker_id", worker.options.WorkerID,
 			"dispatch_id", notification.DispatchID, "error", "AMQP acknowledgement failed")
 	}
 	if assignment != nil {
 		assignment.definition = fromWireReference(delivery.subscription.Definition)
-		worker.executeAssignment(handlerLifecycleCtx, *assignment)
+		worker.executeAssignment(handlerLifecycleCtx, *assignment, stopForAuthenticationFailure)
 	}
 }
 
-func (worker *Worker) executeAssignment(ctx context.Context, assignment claimedAssignment) {
+func (worker *Worker) executeAssignment(ctx context.Context, assignment claimedAssignment, stopForAuthenticationFailure func()) {
 	attemptCtx, cancelAttempt := context.WithDeadline(ctx, assignment.window.deadline)
 	if attemptCtx.Err() != nil || !time.Now().Before(assignment.window.leaseUntil) {
 		cancelAttempt()
@@ -222,7 +248,9 @@ func (worker *Worker) executeAssignment(ctx context.Context, assignment claimedA
 	go func() {
 		defer close(heartbeatDone)
 		defer cancelAttempt()
-		worker.renewOwnership(attemptCtx, owner, assignment)
+		if err := worker.renewOwnership(attemptCtx, owner, assignment); errors.Is(err, ErrWorkerAuthentication) {
+			stopForAuthenticationFailure()
+		}
 	}()
 	defer func() {
 		cancelAttempt()
@@ -249,18 +277,20 @@ func (worker *Worker) executeAssignment(ctx context.Context, assignment claimedA
 	select {
 	case outcome := <-handled:
 		if attemptCtx.Err() == nil {
-			worker.completeAssignment(ctx, attemptCtx, owner, outcome.result, outcome.err)
+			if err := worker.completeAssignment(ctx, attemptCtx, owner, outcome.result, outcome.err); errors.Is(err, ErrWorkerAuthentication) {
+				stopForAuthenticationFailure()
+			}
 		}
 	case <-ctx.Done():
 	}
 }
 
-func (worker *Worker) renewOwnership(ctx context.Context, owner workerwire.Heartbeat, assignment claimedAssignment) {
+func (worker *Worker) renewOwnership(ctx context.Context, owner workerwire.Heartbeat, assignment claimedAssignment) error {
 	window := assignment.window
 	for ctx.Err() == nil {
 		remaining := time.Until(window.leaseUntil)
 		if remaining <= 0 {
-			return
+			return nil
 		}
 		// An attempt with a short deadline or a slow claim response may have
 		// less time left than the normal cadence.
@@ -270,13 +300,14 @@ func (worker *Worker) renewOwnership(ctx context.Context, owner workerwire.Heart
 		now := time.Now()
 		cancelRenewal()
 		if err != nil || !now.Before(window.leaseUntil) || !now.Before(renewed.leaseUntil) {
-			return
+			return err
 		}
 		window = window.afterRenewal(renewed)
 	}
+	return ctx.Err()
 }
 
-func (worker *Worker) completeAssignment(ctx, attemptCtx context.Context, owner workerwire.Heartbeat, result json.RawMessage, handlerErr error) {
+func (worker *Worker) completeAssignment(ctx, attemptCtx context.Context, owner workerwire.Heartbeat, result json.RawMessage, handlerErr error) error {
 	completion := workerwire.Completion{
 		WorkerID: owner.WorkerID, TaskID: owner.TaskID, AttemptID: owner.AttemptID, FencingToken: owner.FencingToken,
 	}
@@ -291,7 +322,7 @@ func (worker *Worker) completeAssignment(ctx, attemptCtx context.Context, owner 
 	// Execution cancellation must not interrupt replay of a potentially
 	// committed response. The worker lifecycle still bounds reconciliation.
 	if attemptCtx.Err() != nil {
-		return
+		return nil
 	}
 	reconcileCtx, cancel := context.WithTimeout(ctx, completionWindow)
 	defer cancel()
@@ -302,11 +333,15 @@ func (worker *Worker) completeAssignment(ctx, attemptCtx context.Context, owner 
 		completion.ErrorCode = workerwire.InvalidResult
 		status, err = worker.apiClient.postWithRetry(reconcileCtx, workerwire.CompletePath, completion, nil)
 	}
+	if errors.Is(err, ErrWorkerAuthentication) {
+		return err
+	}
 	if err != nil || status != http.StatusNoContent {
 		slog.WarnContext(ctx, "worker completion unresolved", "worker_id", owner.WorkerID,
 			"task_id", owner.TaskID, "attempt_id", owner.AttemptID,
 			"status", status, "error", "completion was not accepted")
 	}
+	return nil
 }
 
 func validHandlerResult(result json.RawMessage) bool {

@@ -77,9 +77,15 @@ to create, bind and use topology across all execution tenants.
 [RabbitMQ access control](https://www.rabbitmq.com/docs/access-control)
 [RabbitMQ dead-letter exchanges](https://www.rabbitmq.com/docs/dlx)
 
+Worker credentials allow workers to manage their tenant's topology, including
+deleting their own queues and dead-letter exchange and purging their own ready
+queues. These permissions isolate access to resource names. Broker CPU,
+memory, disk, and connection capacity remain shared across tenants.
+
 Provisioning can be retried independently of the API. If RabbitMQ is offline,
 create the tenant and API key first. Pending tasks stay in PostgreSQL while
-worker access and dispatch recover.
+worker access and dispatch recover. The Go worker closes its subscriptions
+when the API rejects its key. Manage RabbitMQ credential revocation separately.
 
 ## Operator HTTP API
 

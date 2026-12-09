@@ -67,15 +67,15 @@ func (options LifecycleOptions) Validate() error {
 
 // RetryDelay applies whole-millisecond full jitter to the capped exponential
 // delay. The supplied sampler draws a uniform integer in [0, upperExclusive).
-func RetryDelay(baseMS, capMS int64, attemptNumber int, sample func(upperExclusive int64) int64) time.Duration {
+func RetryDelay(baseMS, capMS int64, failureCount int, sample func(upperExclusive int64) int64) time.Duration {
 	nominalMS := baseMS
-	for attemptNumber > 1 && nominalMS < capMS {
+	for failureCount > 1 && nominalMS < capMS {
 		if nominalMS > capMS/2 {
 			nominalMS = capMS
 			break
 		}
 		nominalMS *= 2
-		attemptNumber--
+		failureCount--
 	}
 	return time.Duration(sample(nominalMS+1)) * time.Millisecond
 }
@@ -86,6 +86,7 @@ const (
 	RecoverExpired      SweepKind = "recover_expired"
 	ActivateRetries     SweepKind = "activate_retries"
 	ReconcileDispatches SweepKind = "reconcile_dispatches"
+	ExpireSuspensions   SweepKind = "expire_suspensions"
 )
 
 type Transition struct {

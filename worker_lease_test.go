@@ -62,7 +62,7 @@ func TestWorkerCancelsAtLeaseWhenRenewalDelayedOrUnavailable(t *testing.T) {
 				start := time.Now()
 				worker := &Worker{
 					options: WorkerOptions{WorkerID: "worker", Handlers: map[DefinitionReference]HandlerRegistration{
-						{Scope: TenantScope, Name: "test", Version: 1}: {Handler: func(ctx context.Context, _ Task) (json.RawMessage, error) {
+						{Scope: TenantScope, Name: "test", Version: 1}: {Handler: func(ctx context.Context, _ Task) (HandlerResult, error) {
 							<-ctx.Done()
 							expected := start.Add(600 * time.Millisecond)
 							if test.name == "stale" {
@@ -71,7 +71,7 @@ func TestWorkerCancelsAtLeaseWhenRenewalDelayedOrUnavailable(t *testing.T) {
 							if !time.Now().Equal(expected) {
 								t.Errorf("handler cancelled at %v, want %v", time.Since(start), expected.Sub(start))
 							}
-							return json.RawMessage(`{"late":true}`), nil
+							return Success(json.RawMessage(`{"late":true}`)), nil
 						}},
 					}},
 					apiClient: workerAPIClient{baseURL: "http://worker.test", httpClient: &http.Client{
@@ -129,11 +129,11 @@ func TestWorkerKeepsSlotAfterOwnershipLossUntilHandlerReturns(t *testing.T) {
 		release := make(chan struct{})
 		worker := &Worker{
 			options: WorkerOptions{WorkerID: "worker", Handlers: map[DefinitionReference]HandlerRegistration{
-				{Scope: TenantScope, Name: "test", Version: 1}: {Handler: func(ctx context.Context, _ Task) (json.RawMessage, error) {
+				{Scope: TenantScope, Name: "test", Version: 1}: {Handler: func(ctx context.Context, _ Task) (HandlerResult, error) {
 					<-ctx.Done()
 					close(wasCancelled)
 					<-release
-					return json.RawMessage(`{"late":true}`), nil
+					return Success(json.RawMessage(`{"late":true}`)), nil
 				}},
 			}},
 			apiClient: workerAPIClient{baseURL: "http://worker.test", httpClient: &http.Client{
@@ -170,8 +170,8 @@ func TestWorkerRenewsWhileRetryingAnUncertainCompletion(t *testing.T) {
 		start := time.Now()
 		worker := &Worker{
 			options: WorkerOptions{WorkerID: "worker", Handlers: map[DefinitionReference]HandlerRegistration{
-				{Scope: TenantScope, Name: "test", Version: 1}: {Handler: func(context.Context, Task) (json.RawMessage, error) {
-					return json.RawMessage(`{"sum":6}`), nil
+				{Scope: TenantScope, Name: "test", Version: 1}: {Handler: func(context.Context, Task) (HandlerResult, error) {
+					return Success(json.RawMessage(`{"sum":6}`)), nil
 				}},
 			}},
 			apiClient: workerAPIClient{baseURL: "http://worker.test", httpClient: &http.Client{
@@ -219,8 +219,8 @@ func TestWorkerReplaysCommittedCompletionAfterHeartbeatRejection(t *testing.T) {
 		var deliveries []string
 		worker := &Worker{
 			options: WorkerOptions{WorkerID: "worker", Handlers: map[DefinitionReference]HandlerRegistration{
-				reference: {Handler: func(context.Context, Task) (json.RawMessage, error) {
-					return json.RawMessage(`{"sum":6}`), nil
+				reference: {Handler: func(context.Context, Task) (HandlerResult, error) {
+					return Success(json.RawMessage(`{"sum":6}`)), nil
 				}},
 			}},
 			apiClient: workerAPIClient{baseURL: "http://worker.test", httpClient: &http.Client{

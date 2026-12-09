@@ -156,8 +156,12 @@ func registerPrivateVersions(t *testing.T, client *workflow.Client) (workflow.De
 }
 
 func privateResult(value int) workflow.HandlerRegistration {
-	return workflow.HandlerRegistration{Handler: func(context.Context, workflow.Task) (json.RawMessage, error) {
-		return json.Marshal(value)
+	return workflow.HandlerRegistration{Handler: func(context.Context, workflow.Task) (workflow.HandlerResult, error) {
+		output, err := json.Marshal(value)
+		if err != nil {
+			return workflow.HandlerResult{}, err
+		}
+		return workflow.Success(output), nil
 	}}
 }
 

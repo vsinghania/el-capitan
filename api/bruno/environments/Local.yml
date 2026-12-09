@@ -24,3 +24,21 @@ variables:
     value: replace-with-a-tenant-id
   - name: adminKeyId
     value: replace-with-a-key-id
+  - name: suspensionId
+    value: replace-with-a-suspension-id
+  - name: workerId
+    value: replace-with-an-active-worker-id
+  - name: attemptId
+    value: replace-with-an-attempt-id
+  - name: fencingToken
+    value: "1"
+  - name: checkpointRevision
+    value: "0"
+  - name: checkpointOperationId
+    value: bruno-checkpoint-1
+  - name: suspensionOperationId
+    value: bruno-suspension-1
+  - name: resumeKey
+    value: bruno-resume-1
+  - name: terminateKey
+    value: bruno-terminate-1

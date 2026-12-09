@@ -19,3 +19,13 @@ Copy the environment to a private local workspace. Set `tenantApiKey` and
 Tasks, registry registration and administration requests create durable rows.
 The administration sequence revokes its temporary tenant key.
 [OpenAPI contract](../openapi.json)
+
+The **Workflow Definitions** folder uses the installed global `data.sha256`
+v1 definition. Run its registration request first to initialize the workflow
+name used by the version list and exact lookup.
+
+Use the **Suspensions** folder with a task from the planning example or a
+consumer handler. Set `taskId` and `suspensionId` from inspection. Resume and
+terminate are competing operations on a waiting suspension. Use distinct
+examples for each transition. The worker requests additionally need a live
+ownership tuple and the current checkpoint revision.

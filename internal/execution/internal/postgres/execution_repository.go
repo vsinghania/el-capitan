@@ -10,9 +10,12 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/vsinghania/workflow-engine/internal/execution"
+	platformpostgres "github.com/vsinghania/workflow-engine/internal/platform/postgres"
 	"github.com/vsinghania/workflow-engine/internal/task"
+	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
 	"github.com/vsinghania/workflow-engine/internal/tenant"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type repository struct {
@@ -55,7 +58,7 @@ func claimDispatch(transaction *gorm.DB, scope tenant.TenantContext, claimReques
 		assigned, err := replayClaim(transaction, lockedTask, claimRequest, lease.Heartbeat)
 		return assigned, false, err
 	}
-	if lockedTask.Status != "queued" || lockedTask.AttemptCount >= lockedTask.MaxAttempts {
+	if lockedTask.Status != "queued" || lockedTask.FailureCount >= lockedTask.MaxAttempts {
 		return nil, false, nil
 	}
 
@@ -78,13 +81,14 @@ func claimDispatch(transaction *gorm.DB, scope tenant.TenantContext, claimReques
 		RequestID: claimRequest.RequestID, Number: lockedTask.AttemptCount + 1, FencingToken: int64(lockedTask.AttemptCount) + 1,
 		Status: "running", StartedAt: now, DeadlineAt: deadline, LeaseExpiresAt: minTime(deadline, now.Add(lease.Duration)),
 	}
-	if err := transaction.Omit("FinishedAt", "ErrorCode", "CompletionFingerprint").Create(&newAttempt).Error; err != nil {
+	if err := transaction.Omit("FinishedAt", "ErrorCode", "CompletionFingerprint", "SuspensionOperationID", "SuspensionOperationFingerprint", "SuspensionOutcomeID").Create(&newAttempt).Error; err != nil {
 		return nil, false, err
 	}
 	if err := updateTaskStatus(transaction, lockedTask, "running", now, map[string]any{"attempt_count": newAttempt.Number}); err != nil {
 		return nil, false, err
 	}
-	return lockedTask.toAssignment(newAttempt, now, lease.Heartbeat), true, nil
+	assignment, err := assignmentWithResume(transaction, lockedTask, newAttempt, now, lease.Heartbeat)
+	return assignment, true, err
 }
 
 func replayClaim(transaction *gorm.DB, lockedTask taskSnapshot, claimRequest execution.Claim, heartbeat time.Duration) (*execution.Assignment, error) {
@@ -98,7 +102,7 @@ func replayClaim(transaction *gorm.DB, lockedTask taskSnapshot, claimRequest exe
 		!attempt.isCurrent(lockedTask) || attempt.expiredReason(now) != "" {
 		return nil, err
 	}
-	return lockedTask.toAssignment(attempt, now, heartbeat), nil
+	return assignmentWithResume(transaction, lockedTask, attempt, now, heartbeat)
 }
 
 // The task row is the serialization point. Sweepers skip busy rows and
@@ -108,7 +112,10 @@ func lockTask(transaction *gorm.DB, scope tenant.TenantContext, taskID string, s
 		SELECT tasks.id, tasks.tenant_id, tasks.definition_version_id, tasks.input, tasks.status,
 		       tasks.attempt_count, tasks.max_attempts, tasks.attempt_timeout_ms,
 		       tasks.current_dispatch_id, tasks.next_eligible_at, tasks.retry_base_ms,
-		       tasks.retry_cap_ms, tasks.correlation_id
+		       tasks.retry_cap_ms, tasks.correlation_id, tasks.failure_count, tasks.suspension_count,
+		       tasks.max_suspensions, tasks.checkpoint_revision,
+		       tasks.active_suspension_id, tasks.pending_resume_suspension_id, tasks.checkpoint_operation_id,
+		       tasks.checkpoint_operation_fingerprint, tasks.checkpoint_attempt_id
 		FROM tasks
 		WHERE tasks.tenant_id = ? AND tasks.id = ?
 		FOR UPDATE OF tasks
@@ -279,7 +286,7 @@ func persistAttemptOutcome(transaction *gorm.DB, lockedTask taskSnapshot, attemp
 	}
 	if outcome.reason != "" {
 		attemptChanges["error_code"] = outcome.reason
-		transition = applyFailure(lockedTask, attempt, outcome, now, taskChanges)
+		transition = applyFailure(lockedTask, outcome, now, taskChanges)
 	} else {
 		taskChanges["result"] = gorm.Expr("CAST(? AS json)", string(outcome.result))
 	}
@@ -289,11 +296,15 @@ func persistAttemptOutcome(transaction *gorm.DB, lockedTask taskSnapshot, attemp
 	return transition, updateTaskStatus(transaction, lockedTask, transition.Status, now, taskChanges)
 }
 
-func applyFailure(lockedTask taskSnapshot, attempt attemptRecord, outcome attemptOutcome, now time.Time, changes map[string]any) execution.Transition {
-	if outcome.retryable && lockedTask.AttemptCount < lockedTask.MaxAttempts {
-		delay := execution.RetryDelay(lockedTask.RetryBaseMS, lockedTask.RetryCapMS, attempt.Number, rand.Int64N)
-		changes["next_eligible_at"] = now.Add(delay)
-		return execution.Transition{Status: "retry_wait", Reason: outcome.reason, AttemptReason: outcome.reason}
+func applyFailure(lockedTask taskSnapshot, outcome attemptOutcome, now time.Time, changes map[string]any) execution.Transition {
+	if outcome.retryable {
+		failureCount := lockedTask.FailureCount + 1
+		changes["failure_count"] = failureCount
+		if failureCount < lockedTask.MaxAttempts {
+			delay := execution.RetryDelay(lockedTask.RetryBaseMS, lockedTask.RetryCapMS, failureCount, rand.Int64N)
+			changes["next_eligible_at"] = now.Add(delay)
+			return execution.Transition{Status: "retry_wait", Reason: outcome.reason, AttemptReason: outcome.reason}
+		}
 	}
 	reason := outcome.reason
 	if outcome.retryable {
@@ -311,12 +322,8 @@ func updateTaskStatus(transaction *gorm.DB, lockedTask taskSnapshot, nextStatus 
 
 func (repository *repository) ListTaskAttempts(ctx context.Context, scope tenant.TenantContext, taskID string, query execution.AttemptQuery) ([]execution.Attempt, error) {
 	database := repository.database.WithContext(ctx)
-	var exists bool
-	if err := database.Raw("SELECT EXISTS (SELECT 1 FROM tasks WHERE tenant_id = ? AND id = ?)", scope.TenantID, taskID).Scan(&exists).Error; err != nil {
+	if err := requireTask(database, scope, taskID); err != nil {
 		return nil, fmt.Errorf("find task for attempt history: %w", err)
-	}
-	if !exists {
-		return nil, task.ErrNotFound
 	}
 
 	var records []attemptRecord
@@ -330,4 +337,391 @@ func (repository *repository) ListTaskAttempts(ctx context.Context, scope tenant
 		attempts = append(attempts, record.toDomain())
 	}
 	return attempts, nil
+}
+
+func (repository *repository) GetInteractionSchemas(ctx context.Context, owner tenant.TenantContext, taskID string) (taskdefinition.InteractionSchemas, error) {
+	var schemas taskdefinition.InteractionSchemas
+	err := repository.database.WithContext(ctx).Table("tasks").
+		Select("v.checkpoint_schema, v.suspension_request_schema, v.resume_input_schema").
+		Joins("JOIN task_definition_versions v ON (v.tenant_id, v.id) = (tasks.definition_owner_id, tasks.definition_version_id)").
+		Where("tasks.tenant_id = ? AND tasks.id = ?", owner.TenantID, taskID).Take(&schemas).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return schemas, execution.ErrStaleOwner
+	}
+	return schemas, interactionStoreError(err)
+}
+
+func (repository *repository) Checkpoint(ctx context.Context, scope tenant.TenantContext, request execution.CheckpointOperation, fingerprint string, validPayload bool) (int64, error) {
+	var revision int64
+	err := repository.database.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		lockedTask, attempt, err := lockOwnedAttempt(tx, scope, request.Ownership)
+		if err != nil {
+			return err
+		}
+		if lockedTask.CheckpointOperationID == request.OperationID {
+			if lockedTask.CheckpointAttemptID != attempt.ID || lockedTask.CheckpointOperationFingerprint != fingerprint {
+				return execution.ErrInteractionConflict
+			}
+			revision = lockedTask.CheckpointRevision
+			return nil
+		}
+		now, err := databaseTime(tx)
+		if err != nil {
+			return err
+		}
+		if !attempt.isCurrent(lockedTask) || attempt.expiredReason(now) != "" {
+			return execution.ErrStaleOwner
+		}
+		if lockedTask.CheckpointRevision != request.ExpectedRevision {
+			return execution.ErrInteractionConflict
+		}
+		if !validPayload || request.ConsumeResumeInput && lockedTask.PendingResumeSuspensionID == "" {
+			return execution.ErrInvalidCheckpoint
+		}
+		if err := rejectUsedSuspensionOperation(tx, lockedTask, request.OperationID); err != nil {
+			return err
+		}
+
+		changes := checkpointChanges(lockedTask, request, fingerprint, now)
+		if request.ConsumeResumeInput {
+			if err := acknowledgeResume(tx, lockedTask, now, changes); err != nil {
+				return err
+			}
+		}
+		revision = lockedTask.CheckpointRevision + 1
+		return updateTaskStatus(tx, lockedTask, lockedTask.Status, now, changes)
+	})
+	return revision, interactionStoreError(err)
+}
+
+func (repository *repository) Suspend(ctx context.Context, scope tenant.TenantContext, request execution.SuspensionOperation, fingerprint, suspensionID string) (execution.SuspensionResult, bool, error) {
+	var result execution.SuspensionResult
+	committed := false
+	err := repository.database.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		lockedTask, attempt, err := lockOwnedAttempt(tx, scope, request.Ownership)
+		if err != nil {
+			return err
+		}
+		if attempt.SuspensionOperationID != "" {
+			if attempt.SuspensionOperationID != request.OperationID || attempt.SuspensionOperationFingerprint != fingerprint {
+				return execution.ErrInteractionConflict
+			}
+			result = execution.SuspensionResult{SuspensionID: attempt.SuspensionOutcomeID, ErrorCode: attempt.ErrorCode}
+			return nil
+		}
+		now, err := databaseTime(tx)
+		if err != nil {
+			return err
+		}
+		if !attempt.isCurrent(lockedTask) || attempt.expiredReason(now) != "" {
+			return execution.ErrStaleOwner
+		}
+		if lockedTask.CheckpointRevision != request.ExpectedRevision || lockedTask.CheckpointOperationID == request.OperationID {
+			return execution.ErrInteractionConflict
+		}
+		if err := rejectUsedSuspensionOperation(tx, lockedTask, request.OperationID); err != nil {
+			return err
+		}
+
+		outcomeErr := suspensionError(lockedTask, request)
+		attemptChanges := map[string]any{
+			"finished_at": now, "suspension_operation_id": request.OperationID, "suspension_operation_fingerprint": fingerprint,
+		}
+		committed = true
+		if outcomeErr != "" {
+			result.ErrorCode = outcomeErr
+			attemptChanges["status"], attemptChanges["error_code"] = "failed", outcomeErr
+			if err := tx.Model(&attempt).Where("tenant_id = ?", scope.TenantID).Updates(attemptChanges).Error; err != nil {
+				return err
+			}
+			return updateTaskStatus(tx, lockedTask, "failed", now, map[string]any{"error_code": outcomeErr})
+		}
+		if err := insertSuspension(tx, lockedTask, request, suspensionID, now); err != nil {
+			return err
+		}
+		attemptChanges["status"], attemptChanges["suspension_outcome_id"] = "suspended", suspensionID
+		if err := tx.Model(&attempt).Where("tenant_id = ?", scope.TenantID).Updates(attemptChanges).Error; err != nil {
+			return err
+		}
+		changes := checkpointChanges(lockedTask, request.CheckpointOperation, fingerprint, now)
+		if request.ConsumeResumeInput {
+			if err := acknowledgeResume(tx, lockedTask, now, changes); err != nil {
+				return err
+			}
+		}
+		changes["active_suspension_id"] = suspensionID
+		changes["suspension_count"] = lockedTask.SuspensionCount + 1
+		result.SuspensionID = suspensionID
+		return updateTaskStatus(tx, lockedTask, "suspended", now, changes)
+	})
+	return result, committed && err == nil, interactionStoreError(err)
+}
+
+func suspensionError(lockedTask taskSnapshot, request execution.SuspensionOperation) string {
+	if lockedTask.SuspensionCount >= lockedTask.MaxSuspensions {
+		return execution.SuspensionBudgetExhausted
+	}
+	if request.InvalidPayload || request.ConsumeResumeInput != (lockedTask.PendingResumeSuspensionID != "") {
+		return execution.InvalidSuspension
+	}
+	return ""
+}
+
+func checkpointChanges(task taskSnapshot, request execution.CheckpointOperation, fingerprint string, now time.Time) map[string]any {
+	return map[string]any{
+		"checkpoint_revision": task.CheckpointRevision + 1, "checkpoint_state": jsonValue(request.State),
+		"checkpoint_operation_id": request.OperationID, "checkpoint_operation_fingerprint": fingerprint,
+		"checkpoint_attempt_id": request.AttemptID, "checkpoint_updated_at": now,
+	}
+}
+
+func acknowledgeResume(tx *gorm.DB, task taskSnapshot, now time.Time, changes map[string]any) error {
+	result := tx.Table("task_suspensions").
+		Where("tenant_id = ? AND task_id = ? AND id = ? AND status = 'resumed' AND resume_input_acknowledged_at IS NULL",
+			task.TenantID, task.ID, task.PendingResumeSuspensionID).
+		Update("resume_input_acknowledged_at", now)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return errors.New("pending resume input is missing from suspension history")
+	}
+	changes["pending_resume_suspension_id"] = nil
+	return nil
+}
+
+func insertSuspension(tx *gorm.DB, task taskSnapshot, request execution.SuspensionOperation, suspensionID string, now time.Time) error {
+	var expiresAt *time.Time
+	if request.TimeoutMS != nil {
+		expiresAt = new(now.Add(time.Duration(*request.TimeoutMS) * time.Millisecond))
+	}
+	var resumeSchema any
+	if len(request.ResumeInputSchema) != 0 {
+		resumeSchema = string(request.ResumeInputSchema)
+	}
+	return tx.Exec(`
+		INSERT INTO task_suspensions (
+			id, tenant_id, task_id, attempt_id, suspension_number, checkpoint_revision, checkpoint_snapshot,
+			request, resume_input_schema, suspended_at, expires_at, status
+		)
+		VALUES (?, ?, ?, ?, ?, ?, CAST(? AS json), CAST(? AS json), CAST(? AS json), ?, ?, 'waiting')
+	`, suspensionID, task.TenantID, task.ID, request.AttemptID, task.SuspensionCount+1, task.CheckpointRevision+1,
+		string(request.State), string(request.Request), resumeSchema, now, expiresAt).Error
+}
+
+func rejectUsedSuspensionOperation(tx *gorm.DB, task taskSnapshot, operationID string) error {
+	var exists bool
+	err := tx.Raw(`
+		SELECT EXISTS (
+			SELECT 1 FROM attempts WHERE tenant_id = ? AND task_id = ? AND suspension_operation_id = ?
+		)
+	`, task.TenantID, task.ID, operationID).Scan(&exists).Error
+	if err == nil && exists {
+		return execution.ErrInteractionConflict
+	}
+	return err
+}
+
+func jsonValue(raw []byte) clause.Expr {
+	return gorm.Expr("CAST(? AS json)", string(raw))
+}
+
+func (repository *repository) GetSuspension(ctx context.Context, scope tenant.TenantContext, target execution.SuspensionTarget) (execution.SuspensionHistory, error) {
+	record, err := findSuspension(repository.database.WithContext(ctx), scope.TenantID, target)
+	return record.history(), interactionStoreError(err)
+}
+
+func findSuspension(database *gorm.DB, owner tenant.TenantID, target execution.SuspensionTarget) (suspensionRecord, error) {
+	var record suspensionRecord
+	err := database.Where("tenant_id = ? AND task_id = ? AND id = ?", owner, target.TaskID, target.SuspensionID).Take(&record).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		err = task.ErrNotFound
+	}
+	return record, err
+}
+
+func (repository *repository) ListSuspensions(ctx context.Context, scope tenant.TenantContext, taskID string, query execution.SuspensionQuery) ([]execution.SuspensionSummary, error) {
+	database := repository.database.WithContext(ctx)
+	if err := requireTask(database, scope, taskID); err != nil {
+		return nil, interactionStoreError(err)
+	}
+	var records []suspensionRecord
+	err := database.Select(`
+		id, attempt_id, suspension_number, checkpoint_revision, status, suspended_at, expires_at,
+		resumed_at, resume_input_acknowledged_at, terminated_at, expired_at
+	`).Where("tenant_id = ? AND task_id = ? AND suspension_number > ?", scope.TenantID, taskID, query.AfterNumber).
+		Order("suspension_number").Limit(query.Limit).Find(&records).Error
+	if err != nil {
+		return nil, interactionStoreError(err)
+	}
+	items := make([]execution.SuspensionSummary, 0, len(records))
+	for _, record := range records {
+		items = append(items, record.summary())
+	}
+	return items, nil
+}
+
+func requireTask(database *gorm.DB, scope tenant.TenantContext, taskID string) error {
+	var exists bool
+	err := database.Raw("SELECT EXISTS (SELECT 1 FROM tasks WHERE tenant_id = ? AND id = ?)", scope.TenantID, taskID).Scan(&exists).Error
+	if err == nil && !exists {
+		return task.ErrNotFound
+	}
+	return err
+}
+
+func (repository *repository) Resume(ctx context.Context, scope tenant.TenantContext, request execution.ResumeRequest, fingerprint, dispatchID string, validPayload bool) (execution.SuspensionTransition, bool, error) {
+	resolution := suspensionResolution{
+		target: request.SuspensionTarget, status: "resumed", key: request.Key, fingerprint: fingerprint,
+		input: request.Input, dispatchID: dispatchID, validPayload: validPayload,
+	}
+	return repository.resolveSuspension(ctx, scope, resolution)
+}
+
+func (repository *repository) Terminate(ctx context.Context, scope tenant.TenantContext, request execution.TerminateRequest, fingerprint string) (execution.SuspensionTransition, bool, error) {
+	resolution := suspensionResolution{
+		target: request.SuspensionTarget, status: "terminated", key: request.Key, fingerprint: fingerprint,
+		reason: request.Reason, validPayload: true,
+	}
+	return repository.resolveSuspension(ctx, scope, resolution)
+}
+
+type suspensionResolution struct {
+	target       execution.SuspensionTarget
+	status       string
+	key          string
+	fingerprint  string
+	input        []byte
+	dispatchID   string
+	reason       string
+	validPayload bool
+}
+
+func (resolution suspensionResolution) matchesHistory(record suspensionRecord) bool {
+	if record.Status != resolution.status {
+		return false
+	}
+	switch resolution.status {
+	case "resumed":
+		return record.ResumeOperationKey == resolution.key && record.ResumeOperationFingerprint == resolution.fingerprint
+	case "terminated":
+		return record.TerminationOperationKey == resolution.key && record.TerminationOperationFingerprint == resolution.fingerprint
+	default:
+		return false
+	}
+}
+
+func (repository *repository) resolveSuspension(ctx context.Context, scope tenant.TenantContext, resolution suspensionResolution) (execution.SuspensionTransition, bool, error) {
+	var result execution.SuspensionTransition
+	committed := false
+	err := repository.database.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		lockedTask, err := lockTask(tx, scope, resolution.target.TaskID, false)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return task.ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		suspension, err := findSuspension(tx, scope.TenantID, resolution.target)
+		if err != nil {
+			return err
+		}
+		if resolution.matchesHistory(suspension) {
+			result = execution.SuspensionTransition{SuspensionID: suspension.ID, Status: suspension.Status, DispatchID: suspension.ResumeDispatchID}
+			return nil
+		}
+		now, err := databaseTime(tx)
+		if err != nil {
+			return err
+		}
+		if !suspension.canTransition(lockedTask, now) {
+			return execution.ErrInteractionConflict
+		}
+		if !resolution.validPayload {
+			return execution.ErrInvalidResumeInput
+		}
+
+		result = execution.SuspensionTransition{SuspensionID: suspension.ID, Status: resolution.status, DispatchID: resolution.dispatchID}
+		committed = true
+		if resolution.status == "resumed" {
+			return commitResume(tx, lockedTask, suspension, resolution, now)
+		}
+		return endSuspension(tx, lockedTask, suspension, resolution.status, execution.SuspensionTerminated, now, map[string]any{
+			"terminated_at": now, "termination_reason": resolution.reason, "termination_operation_key": resolution.key,
+			"termination_operation_fingerprint": resolution.fingerprint,
+		})
+	})
+	return result, committed && err == nil, interactionStoreError(err)
+}
+
+func commitResume(tx *gorm.DB, task taskSnapshot, suspension suspensionRecord, resolution suspensionResolution, now time.Time) error {
+	if err := insertDispatch(tx, task, resolution.dispatchID, now); err != nil {
+		return err
+	}
+	if err := updateSuspension(tx, suspension, "resumed", map[string]any{
+		"resume_input": jsonValue(resolution.input), "resumed_at": now, "resume_dispatch_id": resolution.dispatchID,
+		"resume_operation_key": resolution.key, "resume_operation_fingerprint": resolution.fingerprint,
+	}); err != nil {
+		return err
+	}
+	return updateTaskStatus(tx, task, "queued", now, map[string]any{
+		"current_dispatch_id": resolution.dispatchID, "active_suspension_id": nil, "pending_resume_suspension_id": suspension.ID,
+	})
+}
+
+func endSuspension(tx *gorm.DB, task taskSnapshot, suspension suspensionRecord, status, code string, now time.Time, changes map[string]any) error {
+	if err := updateSuspension(tx, suspension, status, changes); err != nil {
+		return err
+	}
+	return updateTaskStatus(tx, task, "failed", now, map[string]any{"active_suspension_id": nil, "error_code": code})
+}
+
+func updateSuspension(tx *gorm.DB, suspension suspensionRecord, status string, changes map[string]any) error {
+	changes["status"] = status
+	return tx.Model(&suspensionRecord{}).Where("tenant_id = ? AND task_id = ? AND id = ?", suspension.TenantID, suspension.TaskID, suspension.ID).
+		Updates(changes).Error
+}
+
+func insertDispatch(tx *gorm.DB, task taskSnapshot, dispatchID string, now time.Time) error {
+	return tx.Exec(`
+		INSERT INTO outbox (id, tenant_id, task_id, definition_version_id, created_at) VALUES (?, ?, ?, ?, ?)
+	`, dispatchID, task.TenantID, task.ID, task.DefinitionVersionID, now).Error
+}
+
+func assignmentWithResume(tx *gorm.DB, task taskSnapshot, attempt attemptRecord, now time.Time, heartbeat time.Duration) (*execution.Assignment, error) {
+	assignment := task.toAssignment(attempt, now, heartbeat)
+	if task.CheckpointRevision == 0 {
+		return assignment, nil
+	}
+	// This read runs only on claims. Heartbeats and sweeps lock metadata
+	// without transferring checkpoint blobs.
+	var stored struct {
+		CheckpointState []byte
+		ResumeInput     []byte
+	}
+	err := tx.Raw(`
+		SELECT t.checkpoint_state, s.resume_input
+		FROM tasks t
+		LEFT JOIN task_suspensions s ON (s.tenant_id, s.task_id, s.id) = (t.tenant_id, t.id, t.pending_resume_suspension_id)
+			AND s.status = 'resumed' AND s.resume_input_acknowledged_at IS NULL
+		WHERE t.tenant_id = ? AND t.id = ?
+	`, task.TenantID, task.ID).Scan(&stored).Error
+	if err != nil {
+		return nil, err
+	}
+	assignment.Checkpoint = stored.CheckpointState
+	if task.PendingResumeSuspensionID != "" {
+		if len(stored.ResumeInput) == 0 {
+			return nil, errors.New("pending resume input is missing from suspension history")
+		}
+		assignment.PendingResume = &execution.PendingResume{SuspensionID: task.PendingResumeSuspensionID, Input: stored.ResumeInput}
+	}
+	return assignment, nil
+}
+
+func interactionStoreError(err error) error {
+	if platformpostgres.IsUnavailable(err) {
+		return fmt.Errorf("%w: %w", execution.ErrInteractionUnavailable, err)
+	}
+	return err
 }

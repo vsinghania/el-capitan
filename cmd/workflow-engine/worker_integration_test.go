@@ -318,6 +318,10 @@ type integrationHistory = workflow.TaskAttemptPage
 type integrationAttempt = workflow.TaskAttempt
 
 type workerResponseLoss struct {
+	dropInteractions                bool
+	successfulCheckpoints           atomic.Int32
+	successfulSuspensions           atomic.Int32
+	suspensionDroppedAfterHeartbeat atomic.Bool
 	handler                         http.Handler
 	successfulClaims                atomic.Int32
 	successfulCompletions           atomic.Int32
@@ -329,7 +333,7 @@ type workerResponseLoss struct {
 // Drop the first committed reply for each operation before sending HTTP headers.
 func (proxy *workerResponseLoss) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	var ownership workerwire.Heartbeat
-	if request.URL.Path == workerwire.CompletePath || request.URL.Path == workerwire.HeartbeatPath {
+	if request.URL.Path == workerwire.CompletePath || request.URL.Path == workerwire.HeartbeatPath || request.URL.Path == workerwire.SuspendPath {
 		body, err := io.ReadAll(request.Body)
 		if err != nil || json.Unmarshal(body, &ownership) != nil {
 			writer.WriteHeader(http.StatusBadRequest)
@@ -364,6 +368,22 @@ func (proxy *workerResponseLoss) ServeHTTP(writer http.ResponseWriter, request *
 				proxy.completionDroppedAfterHeartbeat.Store(true)
 			case <-request.Context().Done():
 				return
+			}
+		}
+	}
+	if proxy.dropInteractions && recordedResponse.Code == http.StatusOK {
+		switch request.URL.Path {
+		case workerwire.CheckpointPath:
+			dropCommittedResponse = proxy.successfulCheckpoints.Add(1) == 1
+		case workerwire.SuspendPath:
+			dropCommittedResponse = proxy.successfulSuspensions.Add(1) == 1
+			if dropCommittedResponse {
+				select {
+				case <-proxy.rejectionSignal(ownership.AttemptID):
+					proxy.suspensionDroppedAfterHeartbeat.Store(true)
+				case <-request.Context().Done():
+					return
+				}
 			}
 		}
 	}
@@ -403,12 +423,12 @@ func startIntegrationWorker(t *testing.T, ctx context.Context, endpoint, apiKey,
 	worker, err := workflow.NewWorker(workflow.WorkerOptions{
 		ServiceURL: endpoint, APIKey: apiKey, BrokerURL: brokerURL, WorkerID: workerID,
 		Handlers: map[workflow.DefinitionReference]workflow.HandlerRegistration{
-			{Name: taskType, Version: 1}: {Handler: func(ctx context.Context, assignment workflow.Task) (json.RawMessage, error) {
+			{Name: taskType, Version: 1}: {Handler: func(ctx context.Context, assignment workflow.Task) (workflow.HandlerResult, error) {
 				select {
 				case receivedTasks <- assignment:
-					return handlerResult, nil
+					return workflow.Success(handlerResult), nil
 				case <-ctx.Done():
-					return nil, ctx.Err()
+					return workflow.HandlerResult{}, ctx.Err()
 				}
 			}},
 		},

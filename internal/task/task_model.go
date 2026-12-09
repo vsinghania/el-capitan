@@ -25,6 +25,7 @@ type Status string
 const (
 	Queued    Status = "queued"
 	Running   Status = "running"
+	Suspended Status = "suspended"
 	RetryWait Status = "retry_wait"
 	Succeeded Status = "succeeded"
 	Failed    Status = "failed"
@@ -39,6 +40,12 @@ type Task struct {
 	Input               []byte
 	Status              Status
 	AttemptCount        int
+	FailureCount        int
+	SuspensionCount     int
+	CheckpointRevision  int64
+	CheckpointUpdatedAt *time.Time
+	ActiveSuspension    *ActiveSuspension
+	HasPendingResume    bool
 	Policy              taskpolicy.Policy
 	NextEligibleAt      *time.Time
 	Result              []byte
@@ -65,10 +72,18 @@ type Submission struct {
 
 type Query struct {
 	AfterID string
+	Status  Status
 	Limit   int
 }
 
 type Page struct {
 	Items       []Task
 	NextAfterID string
+}
+
+type ActiveSuspension struct {
+	ID          string
+	Request     []byte
+	SuspendedAt time.Time
+	ExpiresAt   *time.Time
 }

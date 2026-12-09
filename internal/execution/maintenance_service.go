@@ -30,6 +30,7 @@ func (maintenance *Maintenance) Run(ctx context.Context) {
 	scans.Go(func() { maintenance.runScan(ctx, RecoverExpired, maintenance.options.RecoveryInterval) })
 	scans.Go(func() { maintenance.runScan(ctx, ActivateRetries, maintenance.options.RetryInterval) })
 	scans.Go(func() { maintenance.runScan(ctx, ReconcileDispatches, maintenance.options.ReconcileInterval) })
+	scans.Go(func() { maintenance.runScan(ctx, ExpireSuspensions, maintenance.options.RecoveryInterval) })
 	scans.Wait()
 	slog.InfoContext(ctx, "execution maintenance stopped")
 }

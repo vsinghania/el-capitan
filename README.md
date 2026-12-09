@@ -17,8 +17,8 @@ make serve
 
 The defaults use PostgreSQL 18.7 and RabbitMQ 4.4.1 on loopback ports
 `54329` and `56729`. The HTTP server listens on `127.0.0.1:8080`.
-For an existing development database, use a new database and follow the
-carryover procedure before running `migrate`. [Configuration and initialization](docs/configuration.md)
+Schema 7 and 8 databases with an empty task registry upgrade in place with
+`make migrate`. The upgrade guide covers retained development databases. [Configuration and initialization](docs/configuration.md)
 
 `GET /healthz` checks process liveness. `GET /readyz` checks PostgreSQL.
 Task admission continues during broker outages. The publisher retries from
@@ -76,6 +76,20 @@ task definitions and exact version handlers. See the
 [worker protocol](api/worker-v1.md) and [OpenAPI contract](api/openapi.json) for
 transport details, or import the [Bruno collection](api/bruno/README.md).
 
+## Register a workflow definition
+
+After installing the global SHA-256 contract, run
+`go run ./examples/workflow-definitions` with a tenant `WORKFLOW_API_KEY`.
+The example registers and inspects an immutable fan-out/fan-in graph.
+[Workflow definition API](api/workflow-definitions-v1.md)
+
+## Pause and resume a task
+
+The [planning worker example](examples/planning-worker/README.md) runs one task
+through two external interactions and three different workers. It saves
+application checkpoints and acknowledges resume input before proceeding.
+[Task suspension API](api/tasks-v1.md#suspensions)
+
 ## Verify the phase
 
 ```sh
@@ -93,4 +107,4 @@ instance. `TEST_DATABASE_URL` and `TEST_BROKER_URL` can select other dependencie
 
 The module is `github.com/vsinghania/workflow-engine` and the public Go package
 is `workflow`. See the [architecture](docs/architecture.md) and
-[project plan](docs/plan.md) for the Phase 2 boundaries and later workflow work.
+[project plan](docs/plan.md) for the current boundaries and upcoming workflow runtime work.

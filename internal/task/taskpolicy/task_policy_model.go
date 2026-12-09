@@ -11,6 +11,7 @@ var ErrInvalidPolicy = errors.New("invalid execution policy")
 // Policy is the effective policy for a task. Accepted tasks retain a
 // snapshot so later configuration changes cannot change their retry budget.
 type Policy struct {
+	MaxSuspensions int
 	MaxAttempts    int
 	AttemptTimeout time.Duration
 	RetryBase      time.Duration
@@ -19,6 +20,7 @@ type Policy struct {
 
 // PolicyLimits bounds consumer-selected execution policies.
 type PolicyLimits struct {
+	MaxSuspensions    int
 	MaxAttempts       int
 	MaxAttemptTimeout time.Duration
 	MaxRetryCap       time.Duration
@@ -27,6 +29,7 @@ type PolicyLimits struct {
 func DefaultPolicy() Policy {
 	return Policy{
 		MaxAttempts:    3,
+		MaxSuspensions: 10,
 		AttemptTimeout: 2 * time.Minute,
 		RetryBase:      time.Second,
 		RetryCap:       30 * time.Second,
@@ -36,12 +39,16 @@ func DefaultPolicy() Policy {
 func DefaultPolicyLimits() PolicyLimits {
 	return PolicyLimits{
 		MaxAttempts:       10,
+		MaxSuspensions:    100,
 		MaxAttemptTimeout: time.Hour,
 		MaxRetryCap:       5 * time.Minute,
 	}
 }
 
 func (limits PolicyLimits) Validate() error {
+	if limits.MaxSuspensions < 0 || limits.MaxSuspensions > 100 {
+		return fmt.Errorf("maximum suspensions must be between 0 and 100: %w", ErrInvalidPolicy)
+	}
 	if limits.MaxAttempts < 1 || limits.MaxAttempts > 100 {
 		return fmt.Errorf("maximum attempts must be between 1 and 100: %w", ErrInvalidPolicy)
 	}
@@ -58,6 +65,9 @@ func (policy Policy) Validate(limits PolicyLimits) error {
 		return err
 	}
 
+	if policy.MaxSuspensions < 0 || policy.MaxSuspensions > limits.MaxSuspensions {
+		return fmt.Errorf("suspension budget exceeded policy limits: %w", ErrInvalidPolicy)
+	}
 	if policy.MaxAttempts < 1 || policy.MaxAttempts > limits.MaxAttempts {
 		return fmt.Errorf("attempt count exceeded policy limits: %w", ErrInvalidPolicy)
 	}
@@ -82,6 +92,7 @@ func (policy Policy) Validate(limits PolicyLimits) error {
 
 // Overrides records only the fields explicitly supplied by the consumer.
 type Overrides struct {
+	MaxSuspensions *int
 	MaxAttempts    *int
 	AttemptTimeout *time.Duration
 	RetryBase      *time.Duration
@@ -89,6 +100,9 @@ type Overrides struct {
 }
 
 func (overrides Overrides) Apply(defaults Policy) Policy {
+	if overrides.MaxSuspensions != nil {
+		defaults.MaxSuspensions = *overrides.MaxSuspensions
+	}
 	if overrides.MaxAttempts != nil {
 		defaults.MaxAttempts = *overrides.MaxAttempts
 	}

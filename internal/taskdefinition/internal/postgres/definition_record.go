@@ -23,6 +23,10 @@ type versionRecord struct {
 	Version                 int64
 	InputSchema             string `gorm:"type:json"`
 	OutputSchema            string `gorm:"type:json"`
+	CheckpointSchema        []byte
+	SuspensionRequestSchema []byte
+	ResumeInputSchema       []byte
+	MaxSuspensions          int
 	MaxAttempts             int
 	AttemptTimeoutMS        int64
 	RetryBaseMS             int64
@@ -45,6 +49,7 @@ func (record versionRecord) summary(name string) taskdefinition.VersionSummary {
 		ContentHash:      record.ContentHash,
 		Policy: taskpolicy.Policy{
 			MaxAttempts:    record.MaxAttempts,
+			MaxSuspensions: record.MaxSuspensions,
 			AttemptTimeout: time.Duration(record.AttemptTimeoutMS) * time.Millisecond,
 			RetryBase:      time.Duration(record.RetryBaseMS) * time.Millisecond,
 			RetryCap:       time.Duration(record.RetryCapMS) * time.Millisecond,
@@ -58,17 +63,24 @@ func (record versionRecord) contract(name string) taskdefinition.Version {
 		VersionSummary: record.summary(name),
 		InputSchema:    []byte(record.InputSchema),
 		OutputSchema:   []byte(record.OutputSchema),
+		InteractionSchemas: taskdefinition.InteractionSchemas{
+			CheckpointSchema: record.CheckpointSchema, SuspensionRequestSchema: record.SuspensionRequestSchema,
+			ResumeInputSchema: record.ResumeInputSchema,
+		},
 	}
 }
 
 func newVersionRecord(owner tenant.TenantID, registration taskdefinition.Registration) versionRecord {
 	version := registration.Version
 	return versionRecord{
-		TenantID:                string(owner),
-		ID:                      version.ID,
-		InputSchema:             string(version.InputSchema),
-		OutputSchema:            string(version.OutputSchema),
+		TenantID:         string(owner),
+		ID:               version.ID,
+		InputSchema:      string(version.InputSchema),
+		OutputSchema:     string(version.OutputSchema),
+		CheckpointSchema: version.CheckpointSchema, SuspensionRequestSchema: version.SuspensionRequestSchema,
+		ResumeInputSchema:       version.ResumeInputSchema,
 		MaxAttempts:             version.Policy.MaxAttempts,
+		MaxSuspensions:          version.Policy.MaxSuspensions,
 		AttemptTimeoutMS:        version.Policy.AttemptTimeout.Milliseconds(),
 		RetryBaseMS:             version.Policy.RetryBase.Milliseconds(),
 		RetryCapMS:              version.Policy.RetryCap.Milliseconds(),

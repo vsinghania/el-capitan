@@ -8,7 +8,10 @@ SDK. Consumers own task handlers and the idempotency of their external effects.
 flowchart LR
     Client[Go client or HTTP client] --> API[Authenticated HTTP]
     API --> Task[Task admission and inspection]
-    API --> Registry[Definition registry]
+    API --> Registry[Task definition registry]
+    API --> Workflow[Workflow definition registry]
+    Workflow --> Registry
+    Workflow --> DB
     API --> Execution[Execution service]
     Task --> Registry
     Task --> DB[(PostgreSQL)]
@@ -27,8 +30,9 @@ flowchart LR
 | --- | --- |
 | `internal/task` | Canonical submission identity, input validation, admission policy, and task inspection. |
 | `internal/taskdefinition` | Tenant-private and system-owned immutable contracts, registry replay and exact version resolution. |
+| `internal/workflowdefinition` | Tenant-private immutable DAGs, pinned task contracts, structural validation and pure mapping resolution. |
 | `internal/tenant` and `internal/authentication` | Tenant identity and current tenant/operator credentials. |
-| `internal/execution` | Worker capabilities, named claims, fenced attempt ownership, outcome validation, retry and recovery, and attempt history. |
+| `internal/execution` | Worker capabilities, named claims, fenced attempt ownership, outcome validation, retry and recovery, checkpointing, suspensions and attempt history. |
 | `internal/dispatch` | Outbox reservation, confirmed notification publication and reconnect orchestration. |
 | `internal/httpserver` | Shared HTTP routing and operational endpoints. Feature handlers authenticate, validate, map DTOs and call domain services. |
 
@@ -91,3 +95,28 @@ RabbitMQ workers use credentials scoped to the same tenant on a shared virtual
 host. Global definitions share a contract across tenants and each tenant gets its
 own ready queue, dead-letter exchange and quarantine. Publisher and worker can
 declare compatible topology in either startup order. [Phase 2 ADR](decisions/0021-tenant-standalone-execution.md)
+
+## Workflow definition registration
+
+Workflow registration resolves exact task versions through the task definition
+service. It validates DAG structure, schema declarations, ancestry and
+mappings before writing. An atomic transaction allocates the version and
+stores the graph. The logical definition row serializes registrations for the
+same name. Tenant and version foreign keys constrain nodes and edges. The
+workflow definition registry has no dependency on execution or RabbitMQ.
+[Workflow definition ADR](decisions/0022-workflow-definition-management.md)
+
+## Durable task interactions
+
+Checkpointing uses the same task lock and ownership tuple as the execution
+lifecycle. The task's revision serializes writes from the same owner.
+Suspending persists a snapshot and ends the attempt in one transaction.
+Resume commits the external input and a fresh outbox obligation. The worker
+can spend its concurrency on other tasks while the task waits.
+
+Attempt count determines fencing. Execution failures and suspensions have
+separate counters. The shared lifecycle maintenance scans due suspensions
+by expiry and takes the task lock before ending one. Resume and termination
+share that lock and PostgreSQL time. Interaction history remains accessible
+to the execution tenant through bounded inspection APIs.
+[Task interaction ADR](decisions/0023-durable-task-suspension.md)

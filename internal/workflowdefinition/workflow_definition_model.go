@@ -1,0 +1,110 @@
+// Package workflowdefinition owns immutable workflow graphs and declarative mappings.
+package workflowdefinition
+
+import (
+	"time"
+
+	"github.com/vsinghania/workflow-engine/internal/task/taskpolicy"
+	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
+	"github.com/vsinghania/workflow-engine/internal/tenant"
+)
+
+const (
+	MaxDefinitionBytes = 1 << 20
+	MaxNodes           = 100
+	MaxEdges           = 1000
+	MaxMappingBytes    = 64 << 10
+	TaskNode           = "task"
+)
+
+type Spec struct {
+	InputSchema  []byte
+	OutputSchema []byte
+	Nodes        []NodeSpec
+	Output       Mapping
+}
+
+type NodeSpec struct {
+	Key        string
+	Kind       string
+	Definition taskdefinition.VersionReference
+	DependsOn  []string
+	Input      Mapping
+	Policy     taskpolicy.Overrides
+}
+
+type Mapping []byte
+
+type Node struct {
+	NodeSpec
+	ID                    string
+	DefinitionOwner       tenant.TenantID
+	DefinitionVersionID   string
+	DefinitionContentHash string
+}
+
+type ValidatedSpec struct {
+	InputSchema  []byte
+	OutputSchema []byte
+	Nodes        []Node
+	Output       Mapping
+}
+
+type Definition struct {
+	ID            string
+	Name          string
+	LatestVersion int64
+}
+
+type VersionSummary struct {
+	ID                   string
+	WorkflowDefinitionID string
+	Name                 string
+	Version              int64
+	ContentHash          string
+	CreatedAt            time.Time
+}
+
+type Version struct {
+	VersionSummary
+	ValidatedSpec
+}
+
+type RegisterRequest struct {
+	Key  string
+	Name string
+	Spec Spec
+}
+
+type Registration struct {
+	DefinitionID string
+	Key          string
+	Fingerprint  string
+	Version      Version
+}
+
+type RegisteredVersion struct {
+	Summary     VersionSummary
+	Fingerprint string
+}
+
+type DefinitionQuery struct {
+	AfterName string
+	Limit     int
+}
+
+type VersionQuery struct {
+	Name         string
+	AfterVersion int64
+	Limit        int
+}
+
+type DefinitionPage struct {
+	Items         []Definition
+	NextAfterName string
+}
+
+type VersionPage struct {
+	Items            []VersionSummary
+	NextAfterVersion int64
+}

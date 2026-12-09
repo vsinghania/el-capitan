@@ -1,0 +1,19 @@
+info:
+  name: Resume suspension
+  type: http
+  seq: 4
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/tasks/{{taskId}}/suspensions/{{suspensionId}}/resume"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
+    - name: Content-Type
+      value: application/json
+    - name: Idempotency-Key
+      value: "{{resumeKey}}"
+  body:
+    type: json
+    data: |-
+      {"input": null}

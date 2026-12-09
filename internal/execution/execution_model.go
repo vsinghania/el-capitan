@@ -47,7 +47,14 @@ type Assignment struct {
 	CorrelationID       string
 	FencingToken        int64
 	LeaseTiming
-	HeartbeatInterval time.Duration
+	HeartbeatInterval  time.Duration
+	CheckpointRevision int64
+	Checkpoint         []byte
+	PendingResume      *PendingResume
+	SuspensionCount    int
+	MaxSuspensions     int
+	FailureCount       int
+	MaxAttempts        int
 }
 
 // Ownership identifies a single fenced claim across heartbeat and completion.

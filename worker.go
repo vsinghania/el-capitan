@@ -261,25 +261,43 @@ func (worker *Worker) executeAssignment(ctx context.Context, assignment claimedA
 	// ignores cancellation cannot cause overbooking. At final shutdown a slot
 	// can leave the consumer goroutine, which has no SDK resources to release.
 	type handlerOutcome struct {
-		result json.RawMessage
+		result HandlerResult
 		err    error
 	}
+	checkpoints := newCheckpointManager(attemptCtx, worker.apiClient, owner, assignment.wire.CheckpointRevision, stopForAuthenticationFailure)
+	defer checkpoints.closed.Store(true)
 	handled := make(chan handlerOutcome, 1)
 	go func() {
 		if err := attemptCtx.Err(); err != nil {
 			handled <- handlerOutcome{err: err}
 			return
 		}
-		result, err := invokeHandler(attemptCtx, worker.options.Handlers[assignment.definition].Handler, assignment.task())
+		result, err := invokeHandler(attemptCtx, worker.options.Handlers[assignment.definition].Handler, assignment.task(checkpoints))
+		checkpoints.closed.Store(true)
 		handled <- handlerOutcome{result: result, err: err}
 	}()
 
 	select {
 	case outcome := <-handled:
-		if attemptCtx.Err() == nil {
-			if err := worker.completeAssignment(ctx, attemptCtx, owner, outcome.result, outcome.err); errors.Is(err, ErrWorkerAuthentication) {
-				stopForAuthenticationFailure()
+		revision, checkpointKnown, err := checkpoints.finish(attemptCtx)
+		if err != nil || attemptCtx.Err() != nil {
+			return
+		}
+		if outcome.result.Suspension != nil {
+			if !checkpointKnown {
+				return
 			}
+			invalid := len(outcome.result.Output) != 0 || outcome.err != nil
+			err = worker.suspendAssignment(ctx, owner, revision, *outcome.result.Suspension, invalid)
+		} else {
+			if len(outcome.result.Output) != 0 && outcome.err != nil {
+				outcome.err = nil
+				outcome.result.Output = nil
+			}
+			err = worker.completeAssignment(ctx, attemptCtx, owner, outcome.result.Output, outcome.err)
+		}
+		if errors.Is(err, ErrWorkerAuthentication) {
+			stopForAuthenticationFailure()
 		}
 	case <-ctx.Done():
 	}
@@ -352,7 +370,7 @@ func validHandlerResult(result json.RawMessage) bool {
 	return err == nil
 }
 
-func invokeHandler(ctx context.Context, handler Handler, task Task) (result json.RawMessage, err error) {
+func invokeHandler(ctx context.Context, handler Handler, task Task) (result HandlerResult, err error) {
 	defer func() {
 		if recover() != nil {
 			slog.WarnContext(ctx, "task handler panicked", "task_id", task.TaskID, "attempt_id", task.AttemptID)
@@ -360,4 +378,21 @@ func invokeHandler(ctx context.Context, handler Handler, task Task) (result json
 		}
 	}()
 	return handler(ctx, task)
+}
+
+func (worker *Worker) suspendAssignment(ctx context.Context, owner workerwire.Heartbeat, revision int64, outcome Suspension, invalid bool) error {
+	operation := suspensionOperation(owner, revision, outcome, invalid)
+	// An accepted suspension ends the lease, so a heartbeat rejection must
+	// not cancel reconciliation of the exact same operation.
+	reconcileCtx, cancel := context.WithTimeout(ctx, completionWindow)
+	defer cancel()
+	status, err := worker.apiClient.postWithRetry(reconcileCtx, workerwire.SuspendPath, operation, decodeSuspensionOutcome)
+	if errors.Is(err, ErrWorkerAuthentication) {
+		return err
+	}
+	if err != nil || status != http.StatusOK {
+		slog.WarnContext(ctx, "worker suspension unresolved", "worker_id", owner.WorkerID, "task_id", owner.TaskID,
+			"attempt_id", owner.AttemptID, "status", status, "error", "suspension outcome was not acknowledged")
+	}
+	return nil
 }

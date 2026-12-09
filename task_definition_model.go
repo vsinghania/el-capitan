@@ -7,13 +7,21 @@ import (
 
 // TaskDefinitionPolicyOverrides represents explicitly supplied registration policy fields.
 type TaskDefinitionPolicyOverrides struct {
+	MaxSuspensions   *int   `json:"max_suspensions,omitempty"`
 	MaxAttempts      *int   `json:"max_attempts,omitempty"`
 	AttemptTimeoutMS *int64 `json:"attempt_timeout_ms,omitempty"`
 	RetryBaseMS      *int64 `json:"retry_base_ms,omitempty"`
 	RetryCapMS       *int64 `json:"retry_cap_ms,omitempty"`
 }
 
+type SuspensionSchemas struct {
+	RequestSchema     json.RawMessage `json:"request_schema,omitempty"`
+	ResumeInputSchema json.RawMessage `json:"resume_input_schema,omitempty"`
+}
+
 type RegisterTaskDefinitionRequest struct {
+	CheckpointSchema       json.RawMessage                `json:"checkpoint_schema,omitempty"`
+	Suspension             *SuspensionSchemas             `json:"suspension,omitempty"`
 	IdempotencyKey         string                         `json:"-"`
 	Name                   string                         `json:"name"`
 	InputSchema            json.RawMessage                `json:"input_schema"`
@@ -36,6 +44,7 @@ type TaskDefinition struct {
 }
 
 type TaskDefinitionPolicy struct {
+	MaxSuspensions   int   `json:"max_suspensions"`
 	MaxAttempts      int   `json:"max_attempts"`
 	AttemptTimeoutMS int64 `json:"attempt_timeout_ms"`
 	RetryBaseMS      int64 `json:"retry_base_ms"`
@@ -54,6 +63,8 @@ type TaskDefinitionVersionSummary struct {
 }
 
 type TaskDefinitionVersion struct {
+	CheckpointSchema json.RawMessage    `json:"checkpoint_schema,omitempty"`
+	Suspension       *SuspensionSchemas `json:"suspension,omitempty"`
 	TaskDefinitionVersionSummary
 	InputSchema  json.RawMessage `json:"input_schema"`
 	OutputSchema json.RawMessage `json:"output_schema"`

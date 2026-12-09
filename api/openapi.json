@@ -3,11 +3,355 @@
   "info": {
     "title": "Workflow Engine v1 API",
     "version": "0.1.0-dev",
-    "description": "Manage task definitions and tenant-owned standalone task execution."
+    "description": "Manage task and workflow definitions, durable task execution, and suspended task interactions."
   },
   "externalDocs": {"description": "Worker protocol v1", "url": "worker-v1.md"},
   "servers": [{"url": "http://127.0.0.1:8080"}],
   "paths": {
+    "/v1/workers/checkpoint": {
+      "post": {
+        "operationId": "saveWorkerCheckpoint",
+        "description": "Save the latest checkpoint and optionally acknowledge pending resume input without modifying lease timing. State at most 256 KiB.",
+        "security": [{"TenantBearer": []}],
+        "responses": {
+          "200": {
+            "description": "Committed or replayed outcome.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/WorkerCheckpointResult"}}
+            }
+          },
+          "400": {"$ref": "#/components/responses/Invalid"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "503": {"$ref": "#/components/responses/Unavailable"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "409": {"$ref": "#/components/responses/InteractionConflict"},
+          "413": {"$ref": "#/components/responses/TooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "422": {"$ref": "#/components/responses/InvalidCheckpoint"}
+        },
+        "requestBody": {
+          "required": true,
+          "description": "Save the latest checkpoint and optionally acknowledge pending resume input without modifying lease timing. State at most 256 KiB.",
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WorkerCheckpoint"}}}
+        }
+      }
+    },
+    "/v1/workers/suspend": {
+      "post": {
+        "operationId": "suspendWorkerAttempt",
+        "description": "Atomically save a checkpoint, end the attempt and create a waiting suspension. Request and dynamic schema at most 64 KiB each. A committed terminal rejection is a successful HTTP response with an error_code.",
+        "security": [{"TenantBearer": []}],
+        "responses": {
+          "200": {
+            "description": "Committed or replayed outcome.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/WorkerSuspensionResult"}}
+            }
+          },
+          "400": {"$ref": "#/components/responses/Invalid"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "503": {"$ref": "#/components/responses/Unavailable"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "409": {"$ref": "#/components/responses/InteractionConflict"},
+          "413": {"$ref": "#/components/responses/TooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"}
+        },
+        "requestBody": {
+          "required": true,
+          "description": "Atomically save a checkpoint, end the attempt and create a waiting suspension. Request and dynamic schema at most 64 KiB each. A committed terminal rejection is a successful HTTP response with an error_code.",
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WorkerSuspension"}}}
+        }
+      }
+    },
+    "/v1/tasks/{task_id}/suspensions": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "task_id",
+          "required": true,
+          "schema": {"$ref": "#/components/schemas/ID"}
+        }
+      ],
+      "get": {
+        "operationId": "listTaskSuspensions",
+        "description": "List authorized history summaries by suspension number.",
+        "security": [{"TenantBearer": []}],
+        "responses": {
+          "200": {
+            "description": "Page of suspension summaries.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TaskSuspensionPage"}}}
+          },
+          "400": {"$ref": "#/components/responses/Invalid"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "503": {"$ref": "#/components/responses/Unavailable"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "404": {"$ref": "#/components/responses/NotFound"}
+        },
+        "parameters": [
+          {"$ref": "#/components/parameters/TaskDefinitionPageLimit"},
+          {
+            "in": "query",
+            "name": "after_number",
+            "required": false,
+            "schema": {"type": "integer", "minimum": 1}
+          }
+        ]
+      }
+    },
+    "/v1/tasks/{task_id}/suspensions/{suspension_id}": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "task_id",
+          "required": true,
+          "schema": {"$ref": "#/components/schemas/ID"}
+        },
+        {
+          "in": "path",
+          "name": "suspension_id",
+          "required": true,
+          "schema": {"$ref": "#/components/schemas/ID"}
+        }
+      ],
+      "get": {
+        "operationId": "getTaskSuspension",
+        "description": "Read an immutable suspension snapshot and the permitted lifecycle fields.",
+        "security": [{"TenantBearer": []}],
+        "responses": {
+          "200": {
+            "description": "Suspension and external interaction history.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TaskSuspension"}}}
+          },
+          "400": {"$ref": "#/components/responses/Invalid"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "503": {"$ref": "#/components/responses/Unavailable"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "404": {"$ref": "#/components/responses/NotFound"}
+        }
+      }
+    },
+    "/v1/tasks/{task_id}/suspensions/{suspension_id}/resume": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "task_id",
+          "required": true,
+          "schema": {"$ref": "#/components/schemas/ID"}
+        },
+        {
+          "in": "path",
+          "name": "suspension_id",
+          "required": true,
+          "schema": {"$ref": "#/components/schemas/ID"}
+        }
+      ],
+      "post": {
+        "operationId": "resumeTaskSuspension",
+        "description": "Persist a JSON input of at most 64 KiB and enqueue a new dispatch obligation for this exact suspension. Admission requires PostgreSQL.",
+        "security": [{"TenantBearer": []}],
+        "responses": {
+          "200": {
+            "description": "Committed or replayed transition.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SuspensionTransition"}}}
+          },
+          "400": {"$ref": "#/components/responses/Invalid"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "503": {"$ref": "#/components/responses/Unavailable"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/InteractionConflict"},
+          "413": {"$ref": "#/components/responses/TooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "422": {"$ref": "#/components/responses/InvalidResumeInput"}
+        },
+        "parameters": [{"$ref": "#/components/parameters/TaskDefinitionRegistrationKey"}],
+        "requestBody": {
+          "required": true,
+          "description": "Persist a JSON input of at most 64 KiB and enqueue a new dispatch obligation for this exact suspension. Admission requires PostgreSQL.",
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ResumeSuspensionRequest"}}}
+        }
+      }
+    },
+    "/v1/tasks/{task_id}/suspensions/{suspension_id}/terminate": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "task_id",
+          "required": true,
+          "schema": {"$ref": "#/components/schemas/ID"}
+        },
+        {
+          "in": "path",
+          "name": "suspension_id",
+          "required": true,
+          "schema": {"$ref": "#/components/schemas/ID"}
+        }
+      ],
+      "post": {
+        "operationId": "terminateTaskSuspension",
+        "description": "Terminally fail the waiting suspended task and retain the supplied reason.",
+        "security": [{"TenantBearer": []}],
+        "responses": {
+          "200": {
+            "description": "Committed or replayed transition.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SuspensionTransition"}}}
+          },
+          "400": {"$ref": "#/components/responses/Invalid"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "503": {"$ref": "#/components/responses/Unavailable"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/InteractionConflict"},
+          "413": {"$ref": "#/components/responses/TooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"}
+        },
+        "parameters": [{"$ref": "#/components/parameters/TaskDefinitionRegistrationKey"}],
+        "requestBody": {
+          "required": true,
+          "description": "Terminally fail the waiting suspended task and retain the supplied reason.",
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/TerminateSuspensionRequest"}}
+          }
+        }
+      }
+    },
+    "/v1/workflow-definitions": {
+      "post": {
+        "operationId": "registerWorkflowDefinition",
+        "description": "Register a tenant-private DAG using exact task definition version references. A matching key returns the original version. Each new key allocates a new version.",
+        "security": [{"TenantBearer": []}],
+        "responses": {
+          "200": {
+            "description": "Matching registration replay.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/WorkflowDefinitionVersionSummary"}}
+            },
+            "headers": {"Location": {"schema": {"type": "string", "format": "uri-reference"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidWorkflowDefinition"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/WorkflowDefinitionNotFound"},
+          "503": {"$ref": "#/components/responses/WorkflowDefinitionUnavailable"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "201": {
+            "description": "A new workflow definition version was created.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/WorkflowDefinitionVersionSummary"}}
+            },
+            "headers": {"Location": {"schema": {"type": "string", "format": "uri-reference"}}}
+          },
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "413": {"$ref": "#/components/responses/WorkflowDefinitionTooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"}
+        },
+        "parameters": [{"$ref": "#/components/parameters/TaskDefinitionRegistrationKey"}],
+        "externalDocs": {"url": "workflow-definitions-v1.md"},
+        "requestBody": {
+          "required": true,
+          "description": "At most 1 MiB, 100 nodes and 1,000 edges. Each JSON schema and each mapping is at most 64 KiB.",
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/WorkflowDefinitionRegistration"}}
+          }
+        }
+      },
+      "get": {
+        "operationId": "listWorkflowDefinitions",
+        "description": "List the caller’s workflows in ascending name order.",
+        "security": [{"TenantBearer": []}],
+        "responses": {
+          "200": {
+            "description": "A page of logical definitions.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/WorkflowDefinitionPage"}}
+            }
+          },
+          "400": {"$ref": "#/components/responses/InvalidWorkflowDefinition"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "503": {"$ref": "#/components/responses/WorkflowDefinitionUnavailable"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        },
+        "parameters": [
+          {"$ref": "#/components/parameters/TaskDefinitionPageLimit"},
+          {
+            "in": "query",
+            "name": "after_name",
+            "description": "Exclusive name cursor.",
+            "schema": {"$ref": "#/components/schemas/TaskDefinitionName"}
+          }
+        ]
+      }
+    },
+    "/v1/workflow-definitions/{name}/versions": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "name",
+          "required": true,
+          "schema": {"$ref": "#/components/schemas/TaskDefinitionName"}
+        }
+      ],
+      "get": {
+        "operationId": "listWorkflowDefinitionVersions",
+        "description": "List immutable version summaries in ascending version order.",
+        "security": [{"TenantBearer": []}],
+        "responses": {
+          "200": {
+            "description": "A page of version summaries.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/WorkflowDefinitionVersionPage"}}
+            }
+          },
+          "400": {"$ref": "#/components/responses/InvalidWorkflowDefinition"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/WorkflowDefinitionNotFound"},
+          "503": {"$ref": "#/components/responses/WorkflowDefinitionUnavailable"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        },
+        "parameters": [
+          {"$ref": "#/components/parameters/TaskDefinitionPageLimit"},
+          {
+            "in": "query",
+            "name": "after_version",
+            "description": "Exclusive version cursor.",
+            "schema": {"$ref": "#/components/schemas/TaskDefinitionVersionNumber"}
+          }
+        ]
+      }
+    },
+    "/v1/workflow-definitions/{name}/versions/{version}": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "name",
+          "required": true,
+          "schema": {"$ref": "#/components/schemas/TaskDefinitionName"}
+        },
+        {
+          "in": "path",
+          "name": "version",
+          "required": true,
+          "schema": {"$ref": "#/components/schemas/TaskDefinitionVersionNumber"}
+        }
+      ],
+      "get": {
+        "operationId": "getWorkflowDefinitionVersion",
+        "description": "Retrieve the exact immutable DAG and its pinned references.",
+        "security": [{"TenantBearer": []}],
+        "responses": {
+          "200": {
+            "description": "Complete workflow definition.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/WorkflowDefinitionVersion"}}
+            }
+          },
+          "400": {"$ref": "#/components/responses/InvalidWorkflowDefinition"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/WorkflowDefinitionNotFound"},
+          "503": {"$ref": "#/components/responses/WorkflowDefinitionUnavailable"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
     "/v1/task-definitions": {
       "post": {
         "operationId": "registerTaskDefinition",
@@ -16,8 +360,10 @@
         "parameters": [{"$ref": "#/components/parameters/TaskDefinitionRegistrationKey"}],
         "requestBody": {
           "required": true,
-          "description": "One JSON document, at most 256 KiB. Both Draft 2020-12 schemas are required and each is at most 64 KiB before and after canonicalization. External schema resources are disabled. Duplicate and unknown request fields are rejected.",
-          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TaskDefinitionRegistration"}}}
+          "description": "One JSON document, at most 328 KiB. Both Draft 2020-12 schemas are required and each is at most 64 KiB before and after canonicalization. External schema resources are disabled. Duplicate and unknown request fields are rejected.",
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/TaskDefinitionRegistration"}}
+          }
         },
         "responses": {
           "201": {"$ref": "#/components/responses/TaskDefinitionRegistered"},
@@ -123,8 +469,10 @@
         "parameters": [{"$ref": "#/components/parameters/TaskDefinitionRegistrationKey"}],
         "requestBody": {
           "required": true,
-          "description": "One JSON document, at most 256 KiB. Both Draft 2020-12 schemas are required and each is at most 64 KiB before and after canonicalization. External schema resources are disabled. Duplicate and unknown request fields are rejected.",
-          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TaskDefinitionRegistration"}}}
+          "description": "One JSON document, at most 328 KiB. Both Draft 2020-12 schemas are required and each is at most 64 KiB before and after canonicalization. External schema resources are disabled. Duplicate and unknown request fields are rejected.",
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/TaskDefinitionRegistration"}}
+          }
         },
         "responses": {
           "201": {"$ref": "#/components/responses/TaskDefinitionRegistered"},
@@ -382,24 +730,14 @@
         "requestBody": {
           "required": true,
           "description": "Strict JSON up to 68 KiB. Input is limited to 64 KiB. Fingerprints include scope, name, exact version, canonical input and explicit policy overrides.",
-          "content": {
-            "application/json": {
-              "schema": {"$ref": "#/components/schemas/Submission"}
-            }
-          }
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Submission"}}}
         },
         "responses": {
           "202": {
             "description": "New task committed.",
-            "content": {
-              "application/json": {
-                "schema": {"$ref": "#/components/schemas/TaskExecution"}
-              }
-            },
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TaskExecution"}}},
             "headers": {
-              "Location": {
-                "schema": {"type": "string", "format": "uri-reference"}
-              },
+              "Location": {"schema": {"type": "string", "format": "uri-reference"}},
               "X-Correlation-ID": {
                 "schema": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[!-~]+$"}
               }
@@ -407,15 +745,9 @@
           },
           "200": {
             "description": "Task returned for an identical tenant submission.",
-            "content": {
-              "application/json": {
-                "schema": {"$ref": "#/components/schemas/TaskExecution"}
-              }
-            },
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TaskExecution"}}},
             "headers": {
-              "Location": {
-                "schema": {"type": "string", "format": "uri-reference"}
-              },
+              "Location": {"schema": {"type": "string", "format": "uri-reference"}},
               "X-Correlation-ID": {
                 "schema": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[!-~]+$"}
               }
@@ -443,16 +775,21 @@
             "in": "query",
             "description": "Exclusive ID from next_after_id.",
             "schema": {"$ref": "#/components/schemas/ID"}
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["queued", "running", "retry_wait", "succeeded", "failed", "suspended"]
+            }
           }
         ],
         "responses": {
           "200": {
             "description": "Task summaries in ASCII ID order. The collection omits input and result.",
-            "content": {
-              "application/json": {
-                "schema": {"$ref": "#/components/schemas/TaskPage"}
-              }
-            }
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TaskPage"}}}
           },
           "400": {"$ref": "#/components/responses/Invalid"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
@@ -701,6 +1038,342 @@
       }
     },
     "schemas": {
+      "SuspensionSchemaOptions": {
+        "type": "object",
+        "properties": {
+          "request_schema": {"$ref": "#/components/schemas/TaskDefinitionSchema"},
+          "resume_input_schema": {"$ref": "#/components/schemas/TaskDefinitionSchema"}
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "PendingResumeInput": {
+        "type": "object",
+        "properties": {"suspension_id": {"$ref": "#/components/schemas/ID"}, "input": {}},
+        "required": ["suspension_id", "input"],
+        "additionalProperties": false
+      },
+      "ActiveTaskSuspension": {
+        "type": "object",
+        "properties": {
+          "id": {"$ref": "#/components/schemas/ID"},
+          "request": {},
+          "suspended_at": {"type": "string", "format": "date-time"},
+          "expires_at": {"type": ["string", "null"], "format": "date-time"}
+        },
+        "required": ["id", "suspended_at", "expires_at"],
+        "additionalProperties": false
+      },
+      "TaskSuspensionSummary": {
+        "type": "object",
+        "properties": {
+          "id": {"$ref": "#/components/schemas/ID"},
+          "attempt_id": {"$ref": "#/components/schemas/ID"},
+          "number": {"type": "integer", "minimum": 1},
+          "status": {"type": "string", "enum": ["waiting", "resumed", "expired", "terminated"]},
+          "checkpoint_revision": {"type": "integer", "minimum": 1},
+          "suspended_at": {"type": "string", "format": "date-time"},
+          "expires_at": {"type": ["string", "null"], "format": "date-time"},
+          "resumed_at": {"type": "string", "format": "date-time"},
+          "resume_input_acknowledged_at": {"type": "string", "format": "date-time"},
+          "expired_at": {"type": "string", "format": "date-time"},
+          "terminated_at": {"type": "string", "format": "date-time"}
+        },
+        "required": [
+          "id",
+          "attempt_id",
+          "number",
+          "status",
+          "checkpoint_revision",
+          "suspended_at",
+          "expires_at"
+        ],
+        "additionalProperties": false
+      },
+      "TaskSuspension": {
+        "type": "object",
+        "properties": {
+          "id": {"$ref": "#/components/schemas/ID"},
+          "attempt_id": {"$ref": "#/components/schemas/ID"},
+          "number": {"type": "integer", "minimum": 1},
+          "status": {"type": "string", "enum": ["waiting", "resumed", "expired", "terminated"]},
+          "checkpoint_revision": {"type": "integer", "minimum": 1},
+          "suspended_at": {"type": "string", "format": "date-time"},
+          "expires_at": {"type": ["string", "null"], "format": "date-time"},
+          "resumed_at": {"type": "string", "format": "date-time"},
+          "resume_input_acknowledged_at": {"type": "string", "format": "date-time"},
+          "expired_at": {"type": "string", "format": "date-time"},
+          "terminated_at": {"type": "string", "format": "date-time"},
+          "checkpoint": {},
+          "request": {},
+          "resume_input_schema": {"$ref": "#/components/schemas/TaskDefinitionSchema"},
+          "resume_input": {},
+          "termination_reason": {"type": "string"}
+        },
+        "required": [
+          "id",
+          "attempt_id",
+          "number",
+          "status",
+          "checkpoint_revision",
+          "suspended_at",
+          "expires_at",
+          "checkpoint",
+          "request"
+        ],
+        "additionalProperties": false
+      },
+      "TaskSuspensionPage": {
+        "type": "object",
+        "properties": {
+          "items": {"type": "array", "items": {"$ref": "#/components/schemas/TaskSuspensionSummary"}},
+          "next_after_number": {"type": "integer", "minimum": 1}
+        },
+        "required": ["items"],
+        "additionalProperties": false
+      },
+      "ResumeSuspensionRequest": {
+        "type": "object",
+        "properties": {"input": {}},
+        "required": ["input"],
+        "additionalProperties": false
+      },
+      "TerminateSuspensionRequest": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "At most 4 KiB of UTF-8."
+          }
+        },
+        "required": ["reason"],
+        "additionalProperties": false
+      },
+      "SuspensionTransition": {
+        "type": "object",
+        "properties": {
+          "suspension_id": {"$ref": "#/components/schemas/ID"},
+          "status": {"type": "string", "enum": ["resumed", "terminated"]},
+          "dispatch_id": {"$ref": "#/components/schemas/ID"}
+        },
+        "required": ["suspension_id", "status"],
+        "additionalProperties": false
+      },
+      "WorkerCheckpoint": {
+        "type": "object",
+        "properties": {
+          "worker_id": {"$ref": "#/components/schemas/ID"},
+          "task_id": {"$ref": "#/components/schemas/ID"},
+          "attempt_id": {"$ref": "#/components/schemas/ID"},
+          "fencing_token": {"type": "integer", "minimum": 1},
+          "operation_id": {"$ref": "#/components/schemas/ID"},
+          "expected_checkpoint_revision": {"type": "integer", "minimum": 0},
+          "consume_resume_input": {"type": "boolean", "default": false},
+          "state": {}
+        },
+        "required": [
+          "worker_id",
+          "task_id",
+          "attempt_id",
+          "fencing_token",
+          "operation_id",
+          "expected_checkpoint_revision",
+          "state"
+        ],
+        "additionalProperties": false
+      },
+      "WorkerCheckpointResult": {
+        "type": "object",
+        "properties": {"checkpoint_revision": {"type": "integer", "minimum": 1}},
+        "required": ["checkpoint_revision"],
+        "additionalProperties": false
+      },
+      "WorkerSuspension": {
+        "type": "object",
+        "properties": {
+          "worker_id": {"$ref": "#/components/schemas/ID"},
+          "task_id": {"$ref": "#/components/schemas/ID"},
+          "attempt_id": {"$ref": "#/components/schemas/ID"},
+          "fencing_token": {"type": "integer", "minimum": 1},
+          "operation_id": {"$ref": "#/components/schemas/ID"},
+          "expected_checkpoint_revision": {"type": "integer", "minimum": 0},
+          "consume_resume_input": {"type": "boolean", "default": false},
+          "checkpoint": {},
+          "request": {},
+          "resume_input_schema": {"$ref": "#/components/schemas/TaskDefinitionSchema"},
+          "timeout_ms": {"type": "integer", "minimum": 1, "maximum": 9223372036854},
+          "invalid_payload": {
+            "type": "boolean",
+            "description": "SDK signals that a recognized handler outcome could not be serialized safely."
+          }
+        },
+        "required": [
+          "worker_id",
+          "task_id",
+          "attempt_id",
+          "fencing_token",
+          "operation_id",
+          "expected_checkpoint_revision",
+          "checkpoint",
+          "request"
+        ],
+        "additionalProperties": false
+      },
+      "WorkerSuspensionResult": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {"suspension_id": {"$ref": "#/components/schemas/ID"}},
+            "required": ["suspension_id"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "error_code": {"type": "string", "enum": ["invalid_suspension", "suspension_budget_exhausted"]}
+            },
+            "required": ["error_code"],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "WorkflowDefinitionRegistration": {
+        "type": "object",
+        "properties": {
+          "name": {"$ref": "#/components/schemas/TaskDefinitionName"},
+          "input_schema": {"type": ["object", "boolean"], "default": true},
+          "output_schema": {"type": ["object", "boolean"], "default": true},
+          "nodes": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/WorkflowDefinitionNodeRegistration"},
+            "minItems": 1,
+            "maxItems": 100
+          },
+          "output": {}
+        },
+        "required": ["name", "nodes", "output"],
+        "additionalProperties": false
+      },
+      "WorkflowDefinitionNodeRegistration": {
+        "type": "object",
+        "properties": {
+          "key": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$"},
+          "kind": {"const": "task"},
+          "definition": {
+            "type": "object",
+            "properties": {
+              "scope": {"enum": ["tenant", "global"], "default": "tenant"},
+              "name": {"$ref": "#/components/schemas/TaskDefinitionName"},
+              "version": {"$ref": "#/components/schemas/TaskDefinitionVersionNumber"}
+            },
+            "required": ["name", "version"],
+            "additionalProperties": false
+          },
+          "depends_on": {
+            "type": "array",
+            "items": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$"},
+            "uniqueItems": true
+          },
+          "input": {},
+          "execution_policy": {"$ref": "#/components/schemas/TaskDefinitionPolicyOverrides"}
+        },
+        "required": ["key", "kind", "definition", "input"],
+        "additionalProperties": false
+      },
+      "WorkflowDefinitionNode": {
+        "type": "object",
+        "properties": {
+          "key": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$"},
+          "kind": {"const": "task"},
+          "definition": {
+            "type": "object",
+            "properties": {
+              "scope": {"enum": ["tenant", "global"], "default": "tenant"},
+              "name": {"$ref": "#/components/schemas/TaskDefinitionName"},
+              "version": {"$ref": "#/components/schemas/TaskDefinitionVersionNumber"}
+            },
+            "required": ["name", "version"],
+            "additionalProperties": false
+          },
+          "depends_on": {
+            "type": "array",
+            "items": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$"},
+            "uniqueItems": true
+          },
+          "input": {},
+          "execution_policy": {"$ref": "#/components/schemas/TaskDefinitionPolicyOverrides"},
+          "id": {"type": "string"},
+          "definition_version_id": {"type": "string"},
+          "definition_content_hash": {"type": "string"}
+        },
+        "required": [
+          "key",
+          "kind",
+          "definition",
+          "input",
+          "id",
+          "definition_version_id",
+          "definition_content_hash",
+          "depends_on"
+        ]
+      },
+      "WorkflowDefinition": {
+        "type": "object",
+        "properties": {
+          "id": {"type": "string"},
+          "name": {"$ref": "#/components/schemas/TaskDefinitionName"},
+          "latest_version": {"$ref": "#/components/schemas/TaskDefinitionVersionNumber"}
+        },
+        "required": ["id", "name", "latest_version"]
+      },
+      "WorkflowDefinitionVersionSummary": {
+        "type": "object",
+        "properties": {
+          "id": {"type": "string"},
+          "name": {"$ref": "#/components/schemas/TaskDefinitionName"},
+          "workflow_definition_id": {"type": "string"},
+          "version": {"$ref": "#/components/schemas/TaskDefinitionVersionNumber"},
+          "content_hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "created_at": {"type": "string", "format": "date-time"}
+        },
+        "required": ["id", "name", "workflow_definition_id", "version", "content_hash", "created_at"]
+      },
+      "WorkflowDefinitionVersion": {
+        "allOf": [
+          {"$ref": "#/components/schemas/WorkflowDefinitionVersionSummary"},
+          {
+            "type": "object",
+            "properties": {
+              "input_schema": {"type": ["object", "boolean"]},
+              "output_schema": {"type": ["object", "boolean"]},
+              "nodes": {"type": "array", "items": {"$ref": "#/components/schemas/WorkflowDefinitionNode"}},
+              "output": {}
+            },
+            "required": ["input_schema", "output_schema", "nodes", "output"]
+          }
+        ]
+      },
+      "WorkflowDefinitionPage": {
+        "type": "object",
+        "properties": {
+          "items": {"type": "array", "items": {"$ref": "#/components/schemas/WorkflowDefinition"}},
+          "next_after_name": {"$ref": "#/components/schemas/TaskDefinitionName"}
+        },
+        "required": ["items"]
+      },
+      "WorkflowDefinitionVersionPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/WorkflowDefinitionVersionSummary"}
+          },
+          "next_after_version": {"$ref": "#/components/schemas/TaskDefinitionVersionNumber"}
+        },
+        "required": ["items"]
+      },
       "TaskDefinitionScope": {"type": "string", "enum": ["tenant", "global"]},
       "TenantCreation": {
         "type": "object",
@@ -791,7 +1464,13 @@
           "max_attempts": {"type": "integer", "minimum": 1},
           "attempt_timeout_ms": {"type": "integer", "format": "int64", "minimum": 1},
           "retry_base_ms": {"type": "integer", "format": "int64", "minimum": 1},
-          "retry_cap_ms": {"type": "integer", "format": "int64", "minimum": 1, "description": "Must be at least retry_base_ms after defaults are applied."}
+          "retry_cap_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "description": "Must be at least retry_base_ms after defaults are applied."
+          },
+          "max_suspensions": {"type": "integer", "minimum": 0, "maximum": 100}
         }
       },
       "TaskDefinitionRegistration": {
@@ -802,7 +1481,9 @@
           "name": {"$ref": "#/components/schemas/TaskDefinitionName"},
           "input_schema": {"$ref": "#/components/schemas/TaskDefinitionSchema"},
           "output_schema": {"$ref": "#/components/schemas/TaskDefinitionSchema"},
-          "default_execution_policy": {"$ref": "#/components/schemas/TaskDefinitionPolicyOverrides"}
+          "default_execution_policy": {"$ref": "#/components/schemas/TaskDefinitionPolicyOverrides"},
+          "checkpoint_schema": {"$ref": "#/components/schemas/TaskDefinitionSchema"},
+          "suspension": {"$ref": "#/components/schemas/SuspensionSchemaOptions"}
         }
       },
       "TaskDefinition": {
@@ -855,7 +1536,9 @@
         "required": ["input_schema", "output_schema"],
         "properties": {
           "input_schema": {"$ref": "#/components/schemas/TaskDefinitionSchema"},
-          "output_schema": {"$ref": "#/components/schemas/TaskDefinitionSchema"}
+          "output_schema": {"$ref": "#/components/schemas/TaskDefinitionSchema"},
+          "checkpoint_schema": {"$ref": "#/components/schemas/TaskDefinitionSchema"},
+          "suspension": {"$ref": "#/components/schemas/SuspensionSchemaOptions"}
         }
       },
       "ID": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$"},
@@ -957,7 +1640,12 @@
           "deadline_at",
           "lease_remaining_ms",
           "deadline_remaining_ms",
-          "heartbeat_interval_ms"
+          "heartbeat_interval_ms",
+          "checkpoint_revision",
+          "failure_count",
+          "suspension_count",
+          "max_suspensions",
+          "max_attempts"
         ],
         "properties": {
           "task_id": {"$ref": "#/components/schemas/ID"},
@@ -970,7 +1658,14 @@
           "lease_remaining_ms": {"type": "integer", "minimum": 0},
           "deadline_remaining_ms": {"type": "integer", "minimum": 0},
           "heartbeat_interval_ms": {"type": "integer", "minimum": 1},
-          "definition_version_id": {"type": "string", "minLength": 1, "maxLength": 100, "pattern": "^[A-Za-z0-9_-]+$"}
+          "definition_version_id": {"type": "string", "minLength": 1, "maxLength": 100, "pattern": "^[A-Za-z0-9_-]+$"},
+          "checkpoint_revision": {"type": "integer", "minimum": 0},
+          "failure_count": {"type": "integer", "minimum": 0},
+          "suspension_count": {"type": "integer", "minimum": 0},
+          "checkpoint": {},
+          "pending_resume": {"$ref": "#/components/schemas/PendingResumeInput"},
+          "max_suspensions": {"type": "integer", "minimum": 0, "maximum": 100},
+          "max_attempts": {"type": "integer", "minimum": 1}
         }
       },
       "WorkerCompletion": {
@@ -1000,12 +1695,13 @@
       "Policy": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["max_attempts", "attempt_timeout_ms", "retry_base_ms", "retry_cap_ms"],
+        "required": ["max_attempts", "attempt_timeout_ms", "retry_base_ms", "retry_cap_ms", "max_suspensions"],
         "properties": {
           "max_attempts": {"type": "integer", "minimum": 1, "maximum": 100},
           "attempt_timeout_ms": {"type": "integer", "minimum": 1},
           "retry_base_ms": {"type": "integer", "minimum": 1},
-          "retry_cap_ms": {"type": "integer", "minimum": 1}
+          "retry_cap_ms": {"type": "integer", "minimum": 1},
+          "max_suspensions": {"type": "integer", "minimum": 0, "maximum": 100}
         }
       },
       "TaskExecution": {
@@ -1020,18 +1716,28 @@
           "execution_policy",
           "correlation_id",
           "created_at",
-          "updated_at"
+          "updated_at",
+          "checkpoint_revision",
+          "failure_count",
+          "suspension_count",
+          "has_pending_resume"
         ],
         "properties": {
           "id": {"$ref": "#/components/schemas/ID"},
           "status": {
             "type": "string",
-            "enum": ["queued", "running", "retry_wait", "succeeded", "failed"]
+            "enum": ["queued", "running", "retry_wait", "succeeded", "failed", "suspended"]
           },
           "attempt_count": {"type": "integer", "minimum": 0},
           "result": {},
           "error_code": {
-            "enum": ["handler_failed", "permanent_failure", "invalid_result", "handler_panicked", "attempts_exhausted"]
+            "enum": [
+              "handler_failed",
+              "permanent_failure",
+              "invalid_result",
+              "handler_panicked",
+              "attempts_exhausted"
+            ]
           },
           "next_eligible_at": {"type": "string", "format": "date-time"},
           "correlation_id": {"type": "string", "minLength": 1, "maxLength": 128},
@@ -1040,7 +1746,13 @@
           "definition": {"$ref": "#/components/schemas/DefinitionReference"},
           "definition_version_id": {"type": "string", "minLength": 1, "maxLength": 100, "pattern": "^[A-Za-z0-9_-]+$"},
           "execution_policy": {"$ref": "#/components/schemas/Policy"},
-          "input": {}
+          "input": {},
+          "checkpoint_revision": {"type": "integer", "minimum": 0},
+          "failure_count": {"type": "integer", "minimum": 0},
+          "suspension_count": {"type": "integer", "minimum": 0},
+          "checkpoint_updated_at": {"type": "string", "format": "date-time"},
+          "suspension": {"$ref": "#/components/schemas/ActiveTaskSuspension"},
+          "has_pending_resume": {"type": "boolean"}
         }
       },
       "TaskPage": {
@@ -1072,19 +1784,41 @@
       "Attempt": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "number", "worker_id", "fencing_token", "status", "started_at", "deadline_at", "lease_expires_at"],
+        "required": [
+          "id",
+          "number",
+          "worker_id",
+          "fencing_token",
+          "status",
+          "started_at",
+          "deadline_at",
+          "lease_expires_at"
+        ],
         "properties": {
           "id": {"$ref": "#/components/schemas/ID"},
           "number": {"type": "integer", "minimum": 1},
           "worker_id": {"$ref": "#/components/schemas/ID"},
           "fencing_token": {"type": "integer", "minimum": 1},
-          "status": {"type": "string", "enum": ["running", "succeeded", "failed", "lease_expired", "timed_out"]},
+          "status": {
+            "type": "string",
+            "enum": ["running", "succeeded", "failed", "lease_expired", "timed_out", "suspended"]
+          },
           "started_at": {"type": "string", "format": "date-time"},
           "deadline_at": {"type": "string", "format": "date-time"},
           "lease_expires_at": {"type": "string", "format": "date-time"},
           "last_heartbeat_at": {"type": "string", "format": "date-time"},
           "finished_at": {"type": "string", "format": "date-time"},
-          "error_code": {"enum": ["handler_failed", "retryable_failure", "permanent_failure", "invalid_result", "handler_panicked", "lease_expired", "timed_out"]}
+          "error_code": {
+            "enum": [
+              "handler_failed",
+              "retryable_failure",
+              "permanent_failure",
+              "invalid_result",
+              "handler_panicked",
+              "lease_expired",
+              "timed_out"
+            ]
+          }
         }
       },
       "Error": {
@@ -1105,6 +1839,34 @@
       }
     },
     "responses": {
+      "InteractionConflict": {
+        "description": "The suspension, ownership, checkpoint revision or replay conflicts with committed state.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+      },
+      "InvalidCheckpoint": {
+        "description": "Checkpoint document or resume input acknowledgement rejected. The task remains running.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+      },
+      "InvalidResumeInput": {
+        "description": "The input was absent, oversized or invalid under an applicable schema. The suspension remains waiting.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+      },
+      "InvalidWorkflowDefinition": {
+        "description": "Invalid workflow graph, mapping, schema, policy or request.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+      },
+      "WorkflowDefinitionNotFound": {
+        "description": "Unknown workflow definition, version or referenced task definition in the caller’s scope.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+      },
+      "WorkflowDefinitionTooLarge": {
+        "description": "The definition exceeded a byte or graph-complexity limit.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+      },
+      "WorkflowDefinitionUnavailable": {
+        "description": "Storage unavailable or request interrupted. Retry with the same registration key.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+      },
       "Unauthorized": {
         "description": "Missing, malformed, invalid, expired or revoked credentials.",
         "headers": {"WWW-Authenticate": {"schema": {"type": "string", "const": "Bearer"}}},

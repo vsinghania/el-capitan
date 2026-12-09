@@ -43,7 +43,7 @@ registration content returns `409`. Keys are 1–128 visible ASCII characters an
 belong to the authenticated tenant’s definition registration namespace. Use a new key to intentionally
 create another version, including for identical content.
 
-Registration accepts one JSON object of at most 256 KiB. Unknown envelope and
+Registration accepts one JSON object of at most 328 KiB. Unknown envelope and
 policy properties, duplicate JSON keys, and explicit `null` policy values are
 rejected. Both schemas are required and must be Draft 2020-12 objects or
 booleans, at most 64 KiB each before and after canonicalization. Local
@@ -52,7 +52,7 @@ whitespace do not affect identity. Array order and numeric tokens do, so
 `1`, `1.0` and `1e0` produce different registration fingerprints.
 
 Each omitted policy field uses its operator default. The built-in defaults
-are three attempts, a 120,000 ms attempt timeout, a 1,000 ms retry base and a
+are a budget of three retry-consuming failures, a 120,000 ms attempt timeout, a 1,000 ms retry base and a
 30,000 ms retry cap. Explicit values must be positive integers. The retry cap
 must be at least the retry base. The operator configures defaults with
 `DEFAULT_MAX_ATTEMPTS`, `DEFAULT_ATTEMPT_TIMEOUT`, `DEFAULT_RETRY_BASE` and
@@ -143,3 +143,17 @@ error to the caller.
 The [OpenAPI contract](openapi.json) describes the schemas and status codes.
 The [Bruno collection](bruno/README.md) runs registration, replay, conflict,
 listing and exact retrieval in sequence.
+
+## Checkpoint and interaction contracts
+
+A definition can declare optional Draft 2020-12 schemas in
+`checkpoint_schema`, `suspension.request_schema` and
+`suspension.resume_input_schema`. Each schema is limited to 64 KiB. Omitting
+a schema leaves its corresponding document unconstrained. Task submissions
+and workflow nodes can explicitly override `max_suspensions`. Its default is
+10 unless configured otherwise. Zero disables suspension and still allows
+checkpoints.
+
+The contract hash and registration fingerprint include the new schemas and
+the suspension budget fields. The server and worker SDK use the updated
+contract together. [Upgrade guide](../docs/configuration.md#phase-3b-upgrade)

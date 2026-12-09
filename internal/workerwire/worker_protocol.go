@@ -8,17 +8,22 @@ import (
 )
 
 const (
-	RegisterPath          = "/v1/workers/register"
-	ClaimPath             = "/v1/workers/claim"
-	HeartbeatPath         = "/v1/workers/heartbeat"
-	CompletePath          = "/v1/workers/complete"
-	MaxWorkerTaskTypes    = 32
-	MaxResultBytes        = 64 * 1024
-	MaxWorkerRequestBytes = 96 * 1024
-	RetryableFailure      = "retryable_failure"
-	PermanentFailure      = "permanent_failure"
-	InvalidResult         = "invalid_result"
-	HandlerPanicked       = "handler_panicked"
+	RegisterPath            = "/v1/workers/register"
+	ClaimPath               = "/v1/workers/claim"
+	HeartbeatPath           = "/v1/workers/heartbeat"
+	CheckpointPath          = "/v1/workers/checkpoint"
+	SuspendPath             = "/v1/workers/suspend"
+	CheckpointBodyLimit     = 256<<10 + 4<<10
+	SuspensionBodyLimit     = 384<<10 + 4<<10
+	AssignmentResponseLimit = 384<<10 + 8<<10
+	CompletePath            = "/v1/workers/complete"
+	MaxWorkerTaskTypes      = 32
+	MaxResultBytes          = 64 * 1024
+	MaxWorkerRequestBytes   = 96 * 1024
+	RetryableFailure        = "retryable_failure"
+	PermanentFailure        = "permanent_failure"
+	InvalidResult           = "invalid_result"
+	HandlerPanicked         = "handler_panicked"
 )
 
 type Notification struct {
@@ -50,7 +55,14 @@ type Assignment struct {
 	CorrelationID       string          `json:"correlation_id"`
 	FencingToken        int64           `json:"fencing_token"`
 	LeaseTiming
-	HeartbeatIntervalMS int64 `json:"heartbeat_interval_ms"`
+	HeartbeatIntervalMS int64           `json:"heartbeat_interval_ms"`
+	CheckpointRevision  int64           `json:"checkpoint_revision"`
+	Checkpoint          json.RawMessage `json:"checkpoint,omitempty"`
+	PendingResume       *PendingResume  `json:"pending_resume,omitempty"`
+	SuspensionCount     int             `json:"suspension_count"`
+	MaxSuspensions      int             `json:"max_suspensions"`
+	FailureCount        int             `json:"failure_count"`
+	MaxAttempts         int             `json:"max_attempts"`
 }
 
 type Heartbeat struct {
@@ -92,4 +104,38 @@ type Subscription struct {
 type RegistrationResult struct {
 	TenantID      string         `json:"tenant_id"`
 	Subscriptions []Subscription `json:"subscriptions"`
+}
+
+type PendingResume struct {
+	SuspensionID string          `json:"suspension_id"`
+	Input        json.RawMessage `json:"input"`
+}
+
+type Checkpoint struct {
+	Heartbeat
+	OperationID        string          `json:"operation_id"`
+	ExpectedRevision   *int64          `json:"expected_checkpoint_revision"`
+	State              json.RawMessage `json:"state"`
+	ConsumeResumeInput bool            `json:"consume_resume_input"`
+}
+
+type CheckpointResult struct {
+	Revision int64 `json:"checkpoint_revision"`
+}
+
+type Suspension struct {
+	Heartbeat
+	OperationID        string          `json:"operation_id"`
+	ExpectedRevision   *int64          `json:"expected_checkpoint_revision"`
+	Checkpoint         json.RawMessage `json:"checkpoint"`
+	Request            json.RawMessage `json:"request"`
+	ResumeInputSchema  json.RawMessage `json:"resume_input_schema,omitempty"`
+	TimeoutMS          *int64          `json:"timeout_ms,omitempty"`
+	ConsumeResumeInput bool            `json:"consume_resume_input"`
+	InvalidPayload     bool            `json:"invalid_payload,omitempty"`
+}
+
+type SuspensionResult struct {
+	SuspensionID string `json:"suspension_id,omitempty"`
+	ErrorCode    string `json:"error_code,omitempty"`
 }

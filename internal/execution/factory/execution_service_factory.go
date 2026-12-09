@@ -14,7 +14,7 @@ func NewPostgresService(database *platformPostgres.Database, definitions executi
 	if err := lease.Validate(); err != nil {
 		return nil, err
 	}
-	return execution.NewService(postgres.NewRepository(database.ORM(), lease), definitions, validateResult, identity.NewID, observer)
+	return execution.NewService(postgres.NewRepository(database.ORM(), lease), definitions, validateResult, validateInteractionSchema, identity.NewID, observer)
 }
 
 func NewPostgresMaintenance(database *platformPostgres.Database, options execution.LifecycleOptions, observer execution.ILifecycleObserver) (*execution.Maintenance, error) {
@@ -27,4 +27,12 @@ func validateResult(ctx context.Context, schema, result []byte) ([]byte, error) 
 		return nil, execution.ErrInvalidResult
 	}
 	return canonical, err
+}
+
+func validateInteractionSchema(ctx context.Context, schema []byte) error {
+	_, err := jsonschema.Validate(ctx, schema)
+	if errors.Is(err, jsonschema.ErrInvalidSchema) {
+		return execution.ErrInvalidResumeInput
+	}
+	return err
 }

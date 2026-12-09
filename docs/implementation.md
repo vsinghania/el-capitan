@@ -437,3 +437,105 @@ prerelease API and SDK must be upgraded together. Development environments
 initialize a fresh schema and can carry over selected registry and credential
 records. Legacy execution rows stay in their original database.
 [Configuration and carryover](configuration.md)
+
+## D0.2 Phase 3A — Workflow definition management
+
+Migration 8 adds logical workflow definitions, immutable versions, nodes and
+edges. A logical-row update serializes version allocation. Registration
+fingerprints normalize consumer declarations and are checked before mutable
+policy limits. Content hashes additionally pin each referenced task contract.
+A single transaction inserts the version and graph. Tenant and version keys
+constrain graph relationships in PostgreSQL.
+
+Kahn's traversal checks DAG structure in O(V + E), excluding input sorting
+and transitive ancestry. Ancestry comes from explicit edges, and the pure
+mapping resolver handles RFC 6901 pointers, explicit nulls, literal wrappers,
+and bounded expanded values. Named registration and anonymous validation
+share the same schema, policy and DAG validation.
+
+| Criteria | Status | Verification |
+| --- | --- | --- |
+| P3.1–P3.3 | Passed | Eight competing registrations allocated contiguous versions, and eight same-key requests committed one version. A conflicting key for a new name left no logical definition. |
+| P3.4–P3.5 | Passed | PostgreSQL and authenticated API tests pinned both private and global task versions. Another tenant could neither reuse a private task nor see the original workflow. |
+| P3.6–P3.10 | Passed | Unit cases cover cycles, duplicate dependencies, disconnected components, a diamond, ancestor references, pointer escaping and arrays, missing and null data, literal handling, and size and depth bounds. |
+| P3.11–P3.12 | Passed | The live example registered its workflow schemas. Integration tests verified explicit policy round trips and replay after a reduction in allowed attempts. Anonymous validation checks suspension overrides. |
+| P3.13 | Passed | PostgreSQL rejected a foreign private task reference and edges between versions of one logical workflow. |
+| P3.14–P3.17 | Passed | The SDK registered, listed and retrieved immutable definitions through authenticated HTTP with no publisher or worker. The anonymous graph test resolves an exact task version without registry writes. |
+| P3.18–P3.19 | Passed | The schema 7 fixture retained credentials, task contracts and an existing queued task and dispatch through migration 8. The complete standalone execution suite ran against the current schema. |
+| P3.20 | Passed | OpenAPI, the Bruno collection, architecture and workflow API documentation were reviewed. The public Go example registered and read a four-node graph. |
+
+## D0.2 Phase 3B — Checkpoints and durable suspension
+
+The task row serializes all ownership-sensitive writes and suspension
+transitions. A running attempt can save a checkpoint, complete, fail, or
+suspend. Retryable failures and expiration of execution ownership update the
+failure count. Suspension ends the attempt with status `suspended` and
+increments only the suspension count. A resume queues the same task with a
+new dispatch. Expiration or termination of the suspension fails the task with
+a dedicated error code and creates no dispatch.
+
+```mermaid
+stateDiagram-v2
+    queued --> running: Claim
+    running --> succeeded: Success
+    running --> failed: Terminal failure
+    running --> retry_wait: Retryable failure within budget
+    retry_wait --> queued: Retry activation
+    running --> suspended: Suspend and checkpoint
+    suspended --> queued: Resume with input
+    suspended --> failed: Terminate or expire
+```
+
+The latest regular checkpoint carries its revision, originating attempt,
+operation ID and fingerprint. A checkpoint write checks the revision and
+current ownership and does not extend the lease or deadline. The suspension
+snapshots and external inputs remain in separate history rows. The originating
+attempt holds the replay metadata for suspension outcomes, including authorized
+terminal rejections that never create a history row. Acknowledgement removes
+the pending reference atomically and records the timestamp in history.
+
+The SDK serializes checkpoint writes across copies of a task value and
+reconciles uncertain responses with the same operation identity. Outgoing
+suspensions and completions wait for active checkpoint operations to drain.
+A suspension requires a confirmed revision. Ordinary success and failure
+completion can proceed under valid ownership even if the revision remains
+uncertain. The assignment's checkpoint, pending input and counters describe the
+state seen when that attempt was claimed. The public task API exposes bounded history
+pagination, exact resume and termination, and a status filter.
+
+| Criteria | Status | Verification |
+| --- | --- | --- |
+| P3B.1–P3B.3 | Passed | Real checkpoint writes covered null, monotonic revisions, one winner for a concurrent revision, exact and conflicting replay, a superseded replay, invalid data, and unchanged lease timing. |
+| P3B.4–P3B.7 | Passed | HTTP and RabbitMQ tests checked the terminal attempt outcome, durable history and lack of a new dispatch while waiting. A single worker processed another task while the first waited. Multiple interactions retained the same task ID. |
+| P3B.8–P3B.10 | Passed | Claims exceeded the old total-attempt cap, failure exhaustion spanned a suspension, and zero suspension budget still allowed a checkpoint. Retry policy tests cover capped jitter. |
+| P3B.11–P3B.13 | Passed | Exact-target idempotent resume returned one durable dispatch, including during a broker outage. Concurrent replay returned the original dispatch. |
+| P3B.14–P3B.16 | Passed | A failed checkpoint left input pending, a persisted acknowledgement survived replacement, and history retained the original input. A later suspension acknowledged earlier input in the same transaction. |
+| P3B.17–P3B.18 | Passed | Actual registered schemas validated checkpoints and suspension requests. Resume required both the registered and dynamic schemas. |
+| P3B.19–P3B.21 | Passed | Tests checked expiration derived from PostgreSQL time, conflicting transitions, resume versus terminate, duplicate expiration sweepers, and termination replay. Expired or terminated tasks gained no attempt or dispatch. |
+| P3B.22–P3B.24 | Passed | Fault injection dropped committed checkpoint and suspension responses. Suspension replay worked after a stale heartbeat and after later execution finished. SDK tests covered serial writes, handler-return coordination, suspension rejection for unreconciled revisions, ordinary completion after lost checkpoint acknowledgements, and 401 handling. |
+| P3B.25–P3B.26 | Passed | Authenticated SDK inspection and filtering, cross-tenant denial and composite foreign-key checks ran on PostgreSQL. Resume succeeded with the publication connection offline. |
+| P3B.27–P3B.28 | Passed | Worker-replacement and isolated PostgreSQL restart tests retained checkpoints and suspension history. Existing claim, retry, fencing, connection-loss and broker-restart regressions passed. |
+| P3B.29 | Passed | Fresh schemas initialized through version 9. A clean schema 8 upgrade preserved tenant credentials. An older schema seeded with legacy immutable hashes was refused before any schema 9 changes. |
+| P3B.30–P3B.31 | Passed | The public planning example completed two interactions on three workers. Both examples built as a separate consumer module. OpenAPI references and Bruno YAML validated. |
+
+### Verification scope
+
+The integration suite uses PostgreSQL and RabbitMQ with isolated fixture
+resources. The restart checks use disposable service containers. The outage
+test partitions the publisher, commits resume and restarts the engine
+against its retained database. The restart check restarts PostgreSQL while a
+task is suspended. The worker tests kill child OS processes before and after
+durable writes. The SDK tests inject credential rejection at the checkpoint
+and suspension endpoints. An integration test withholds checkpoint responses
+after PostgreSQL commits and verifies that success, retryable failure and
+permanent failure finish on their original attempts. Only the retryable
+failure consumes the failure budget. Exact engine termination at commit and a RabbitMQ
+restart during resume are tracked in [Phase 6](plan.md#d02-phase-6-fault-injection-follow-up).
+The new Bruno requests were syntax-checked and the corresponding
+API paths were exercised through the Go SDK and HTTP tests.
+
+Review [the migration](../internal/platform/postgres/migrations/000009_task_suspensions.up.sql)
+and the [upgrade guide](configuration.md#phase-3b-upgrade) with any retained
+registry before deploying. Verify the lock and replay paths together when
+changing task transitions. Human authorization and external effect idempotency
+remain consumer responsibilities.

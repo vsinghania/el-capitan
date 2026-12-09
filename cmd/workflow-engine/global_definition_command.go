@@ -49,7 +49,11 @@ func manageGlobalDefinitions(ctx context.Context, command adminCommand, service 
 		}{Items: items, NextAfterVersion: page.NextAfterVersion}, err
 	case "global-definition get":
 		version, err := service.GetVersion(ctx, owner, taskdefinition.VersionReference{Name: command.name, Version: command.version})
-		return cliContract{cliVersion: versionOutput(version.VersionSummary), InputSchema: version.InputSchema, OutputSchema: version.OutputSchema}, err
+		return cliContract{
+			cliVersion: versionOutput(version.VersionSummary), InputSchema: version.InputSchema, OutputSchema: version.OutputSchema,
+			CheckpointSchema: version.CheckpointSchema,
+			Suspension:       workflow.SuspensionSchemas{RequestSchema: version.SuspensionRequestSchema, ResumeInputSchema: version.ResumeInputSchema},
+		}, err
 	default:
 		return installBuiltin(ctx, service)
 	}
@@ -60,7 +64,7 @@ func installBuiltin(ctx context.Context, service taskdefinition.IService) (cliRe
 	policy := manifest.DefaultExecutionPolicy
 	overrides, err := cliPolicy(&workflow.TaskDefinitionPolicyOverrides{
 		MaxAttempts: &policy.MaxAttempts, AttemptTimeoutMS: &policy.AttemptTimeoutMS,
-		RetryBaseMS: &policy.RetryBaseMS, RetryCapMS: &policy.RetryCapMS,
+		RetryBaseMS: &policy.RetryBaseMS, RetryCapMS: &policy.RetryCapMS, MaxSuspensions: &policy.MaxSuspensions,
 	})
 	if err != nil {
 		return cliRegistration{}, err
@@ -74,7 +78,7 @@ func installBuiltin(ctx context.Context, service taskdefinition.IService) (cliRe
 }
 
 func readDefinitionFile(path, key string) (taskdefinition.RegisterRequest, error) {
-	const maximum = 256 * 1024
+	const maximum = 5*taskdefinition.MaxSchemaBytes + 8*1024
 	file, err := os.Open(path)
 	if err != nil {
 		return taskdefinition.RegisterRequest{}, errInvalidDefinitionFile
@@ -97,8 +101,14 @@ func readDefinitionFile(path, key string) (taskdefinition.RegisterRequest, error
 	if err != nil {
 		return taskdefinition.RegisterRequest{}, err
 	}
+	schemas := taskdefinition.InteractionSchemas{CheckpointSchema: input.CheckpointSchema}
+	if input.Suspension != nil {
+		schemas.SuspensionRequestSchema = input.Suspension.RequestSchema
+		schemas.ResumeInputSchema = input.Suspension.ResumeInputSchema
+	}
 	return taskdefinition.RegisterRequest{
-		Key: key, Name: input.Name, InputSchema: input.InputSchema, OutputSchema: input.OutputSchema, Policy: policy,
+		InteractionSchemas: schemas,
+		Key:                key, Name: input.Name, InputSchema: input.InputSchema, OutputSchema: input.OutputSchema, Policy: policy,
 	}, nil
 }
 
@@ -106,7 +116,7 @@ func cliPolicy(input *workflow.TaskDefinitionPolicyOverrides) (taskdefinition.Po
 	if input == nil {
 		return taskdefinition.PolicyOverrides{}, nil
 	}
-	policy := taskdefinition.PolicyOverrides{MaxAttempts: input.MaxAttempts}
+	policy := taskdefinition.PolicyOverrides{MaxAttempts: input.MaxAttempts, MaxSuspensions: input.MaxSuspensions}
 	for _, field := range []struct {
 		milliseconds *int64
 		duration     **time.Duration
@@ -135,8 +145,10 @@ type cliRegistration struct {
 
 type cliContract struct {
 	cliVersion
-	InputSchema  json.RawMessage `json:"input_schema"`
-	OutputSchema json.RawMessage `json:"output_schema"`
+	InputSchema      json.RawMessage            `json:"input_schema"`
+	OutputSchema     json.RawMessage            `json:"output_schema"`
+	CheckpointSchema json.RawMessage            `json:"checkpoint_schema,omitempty"`
+	Suspension       workflow.SuspensionSchemas `json:"suspension,omitzero"`
 }
 
 func versionOutput(summary taskdefinition.VersionSummary) cliVersion {
@@ -144,7 +156,7 @@ func versionOutput(summary taskdefinition.VersionSummary) cliVersion {
 		ID: summary.ID, TaskDefinitionID: summary.TaskDefinitionID, Name: summary.Name, Version: summary.Version,
 		Scope: workflow.GlobalScope, ContentHash: summary.ContentHash, CreatedAt: summary.CreatedAt,
 		DefaultExecutionPolicy: workflow.TaskDefinitionPolicy{
-			MaxAttempts: summary.Policy.MaxAttempts, AttemptTimeoutMS: summary.Policy.AttemptTimeout.Milliseconds(),
+			MaxAttempts: summary.Policy.MaxAttempts, MaxSuspensions: summary.Policy.MaxSuspensions, AttemptTimeoutMS: summary.Policy.AttemptTimeout.Milliseconds(),
 			RetryBaseMS: summary.Policy.RetryBase.Milliseconds(), RetryCapMS: summary.Policy.RetryCap.Milliseconds(),
 		},
 	}

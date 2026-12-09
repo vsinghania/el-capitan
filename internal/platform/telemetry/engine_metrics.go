@@ -145,6 +145,8 @@ func (metrics *Metrics) ObserveExecutionSweep(kind execution.SweepKind, result e
 			metrics.ObserveExecution("retry_activated")
 		case execution.ReconcileDispatches:
 			metrics.ObserveExecution("dispatch_reconciled")
+		case execution.ExpireSuspensions:
+			metrics.ObserveExecution(execution.SuspensionTimeout)
 		case execution.RecoverExpired:
 			metrics.ObserveExecution(transition.AttemptReason)
 			if transition.Status == "retry_wait" {

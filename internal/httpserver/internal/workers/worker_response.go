@@ -22,9 +22,13 @@ func writeWorkerOutcome(writer http.ResponseWriter, request *http.Request, err e
 		writeError(writer, http.StatusNotFound, "not_found", "definition version not found")
 	case errors.Is(err, execution.ErrInvalidResult):
 		writeError(writer, http.StatusUnprocessableEntity, "invalid_result", "invalid task result")
+	case errors.Is(err, execution.ErrInvalidCheckpoint):
+		writeError(writer, http.StatusUnprocessableEntity, "invalid_checkpoint", "checkpoint or resume acknowledgement is invalid")
+	case errors.Is(err, execution.ErrInteractionConflict):
+		writeError(writer, http.StatusConflict, "interaction_conflict", "operation conflicts with committed state")
 	case errors.Is(err, execution.ErrStaleOwner):
 		writeError(writer, http.StatusConflict, "stale_owner", "attempt ownership is no longer valid")
-	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded), errors.Is(err, taskdefinition.ErrUnavailable):
+	case errors.Is(err, execution.ErrInteractionUnavailable), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded), errors.Is(err, taskdefinition.ErrUnavailable):
 		writeError(writer, http.StatusServiceUnavailable, "temporarily_unavailable", "service temporarily unavailable")
 	default:
 		slog.ErrorContext(request.Context(), "worker operation failed",

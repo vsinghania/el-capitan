@@ -107,6 +107,21 @@ func (service *definitionService) resolveContract(ctx context.Context, version V
 	if err := service.dependencies.ValidateSchema(ctx, version.OutputSchema); err != nil {
 		return Version{}, fmt.Errorf("output schema: %w", err)
 	}
+	for _, field := range []struct {
+		name   string
+		schema []byte
+	}{
+		{"checkpoint", version.CheckpointSchema},
+		{"suspension request", version.SuspensionRequestSchema},
+		{"resume input", version.ResumeInputSchema},
+	} {
+		if len(field.schema) == 0 {
+			continue
+		}
+		if err := service.dependencies.ValidateSchema(ctx, field.schema); err != nil {
+			return Version{}, fmt.Errorf("%s schema: %w", field.name, err)
+		}
+	}
 	version.Policy = overrides.Apply(service.options.Defaults)
 	if err := version.Policy.Validate(service.options.Limits); err != nil {
 		return Version{}, err
@@ -122,7 +137,7 @@ func (service *definitionService) resolveContract(ctx context.Context, version V
 func hashContract(version Version, encodedPolicy []byte) string {
 	hash := sha256.New()
 	// Names and canonical JSON contain no raw NUL, making the tuple unambiguous.
-	for _, part := range [][]byte{[]byte(version.Name), version.InputSchema, version.OutputSchema, encodedPolicy} {
+	for _, part := range [][]byte{[]byte(version.Name), version.InputSchema, version.OutputSchema, encodedPolicy, version.CheckpointSchema, version.SuspensionRequestSchema, version.ResumeInputSchema} {
 		_, _ = hash.Write(part)
 		_, _ = hash.Write([]byte{0})
 	}
@@ -204,7 +219,7 @@ func readOwner(actor tenant.TenantContext, scope Scope) (tenant.TenantContext, e
 func (service *definitionService) InstallGlobal(ctx context.Context, request RegisterRequest, expectedVersion int64) (Version, bool, error) {
 	contract, err := registrationVersion(request)
 	if err != nil || expectedVersion < 1 || request.Policy.MaxAttempts == nil ||
-		request.Policy.AttemptTimeout == nil || request.Policy.RetryBase == nil || request.Policy.RetryCap == nil {
+		request.Policy.AttemptTimeout == nil || request.Policy.RetryBase == nil || request.Policy.RetryCap == nil || request.Policy.MaxSuspensions == nil {
 		return Version{}, false, ErrInvalidRequest
 	}
 	policy := request.Policy.Apply(taskpolicy.Policy{})

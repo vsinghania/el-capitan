@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/vsinghania/workflow-engine/internal/platform/identity"
 	"github.com/vsinghania/workflow-engine/internal/platform/jsondocument"
@@ -114,7 +115,7 @@ func (service *taskService) GetTask(ctx context.Context, scope tenant.TenantCont
 
 func (service *taskService) ListTasks(ctx context.Context, scope tenant.TenantContext, query Query) (Page, error) {
 	if !scope.ValidExecutionTenant() || query.Limit < 0 || query.Limit > 100 ||
-		query.AfterID != "" && !identity.ValidDurableIdentifier(query.AfterID) {
+		query.AfterID != "" && !identity.ValidDurableIdentifier(query.AfterID) || !validStatusFilter(query.Status) {
 		return Page{}, ErrInvalidRequest
 	}
 	if query.Limit == 0 {
@@ -156,14 +157,37 @@ func canonicalSubmission(scope tenant.TenantContext, request SubmitRequest) (Sub
 	request.Definition, request.Input = reference, canonical
 	// Correlation identifies the originating request. The consumer-controlled
 	// definition, input and explicit overrides identify the submission.
-	encoded, err := json.Marshal(struct {
+	type policyFields struct {
+		MaxAttempts    *int
+		AttemptTimeout *time.Duration
+		RetryBase      *time.Duration
+		RetryCap       *time.Duration
+	}
+	policy := policyFields{request.Policy.MaxAttempts, request.Policy.AttemptTimeout, request.Policy.RetryBase, request.Policy.RetryCap}
+	contract := struct {
 		Definition taskdefinition.VersionReference
 		Input      json.RawMessage
-		Policy     taskpolicy.Overrides
-	}{reference, canonical, request.Policy})
+		Policy     any
+	}{reference, canonical, policy}
+	if request.Policy.MaxSuspensions != nil {
+		contract.Policy = struct {
+			policyFields
+			MaxSuspensions int
+		}{policy, *request.Policy.MaxSuspensions}
+	}
+	encoded, err := json.Marshal(contract)
 	if err != nil {
 		return SubmitRequest{}, "", err
 	}
 	sum := sha256.Sum256(encoded)
 	return request, hex.EncodeToString(sum[:]), nil
+}
+
+func validStatusFilter(status Status) bool {
+	switch status {
+	case "", Queued, Running, RetryWait, Suspended, Succeeded, Failed:
+		return true
+	default:
+		return false
+	}
 }

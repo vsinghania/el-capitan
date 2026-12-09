@@ -17,9 +17,15 @@ import (
 //go:embed migrations/*.sql
 var migrationFiles embed.FS
 
-var ErrSchemaVersion = errors.New("database schema is missing, dirty or incompatible")
+var (
+	ErrSchemaVersion            = errors.New("database schema is missing, dirty or incompatible")
+	ErrImmutableContractUpgrade = errors.New("existing task definition versions use the previous contract hash")
+)
 
-const schemaVersion = 7
+const (
+	schemaVersion                  = 9
+	firstSupportedMigrationVersion = 7
+)
 
 // Migrate owns a dedicated connection pool. Cancellation stops between migration
 // files; lock and statement timeouts bound an in-flight database operation.
@@ -39,7 +45,7 @@ func Migrate(ctx context.Context, options Options, timeout time.Duration) error 
 		return err
 	}
 	defer runner.Close()
-	if err := checkMigrationState(runner); err != nil {
+	if err := checkMigrationState(ctx, database, runner); err != nil {
 		return err
 	}
 	return applyMigrations(ctx, runner)
@@ -90,15 +96,25 @@ func newMigrationRunner(database *Database, timeout time.Duration) (*migrate.Mig
 	return runner, nil
 }
 
-func checkMigrationState(runner *migrate.Migrate) error {
+func checkMigrationState(ctx context.Context, database *Database, runner *migrate.Migrate) error {
 	version, dirty, err := runner.Version()
 	if err != nil && !errors.Is(err, migrate.ErrNilVersion) {
 		return fmt.Errorf("read migration state: %w", err)
 	}
-	if dirty || err == nil && version != schemaVersion {
+	if dirty || err == nil && (version < firstSupportedMigrationVersion || version > schemaVersion) {
 		return ErrSchemaVersion
 	}
-
+	if err == nil && version < 9 {
+		// Existing versions advertise immutable hashes to workers. Detect the
+		// incompatible upgrade before the migration runner can mark it dirty.
+		var contractsExist bool
+		if err := database.orm.WithContext(ctx).Raw("SELECT EXISTS (SELECT 1 FROM task_definition_versions)").Scan(&contractsExist).Error; err != nil {
+			return fmt.Errorf("inspect existing definition contracts: %w", err)
+		}
+		if contractsExist {
+			return ErrImmutableContractUpgrade
+		}
+	}
 	return nil
 }
 

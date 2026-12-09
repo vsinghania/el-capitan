@@ -68,6 +68,23 @@ func TestRetrySurvivesIsolatedPostgresServiceAndWorkerRestart(t *testing.T) {
 	suspended := before.awaitTaskStatus(t, suspendedTask.ID, "suspended")
 	stopSuspending()
 	awaitCleanupSignal(t, suspendingDone)
+	beforeClient := workflowRunTestClient(t, before.endpoint, actor)
+	workflowRun, created, err := beforeClient.SubmitWorkflow(before.ctx, workflow.SubmitWorkflowRequest{
+		IdempotencyKey: "workflow-across-restart", Input: json.RawMessage("{}"),
+		InlineDefinition: &workflow.InlineWorkflowDefinition{
+			Nodes: []workflow.WorkflowNode{runTestNode("root", workflow.DefinitionReference{Name: before.taskName, Version: 1},
+				`{"$ref":{"source":"workflow_input","pointer":"/missing"}}`)},
+			Output: json.RawMessage("null"),
+		},
+	})
+	if err != nil || !created {
+		t.Fatalf("workflow admission before restart: %+v, %t, %v", workflowRun, created, err)
+	}
+	failedNode, err := beforeClient.GetWorkflowNode(before.ctx, workflowRun.ID, "root")
+	if err != nil || failedNode.Status != "failed" {
+		t.Fatalf("root preparation before restart: %+v, %v", failedNode, err)
+	}
+	assertWorkflowEventCount(t, database, workflowRun.ID, failedNode.ID, failedNode.TaskID, 1)
 	before.stop()
 	if err := database.Close(); err != nil {
 		t.Fatal(err)
@@ -88,6 +105,7 @@ func TestRetrySurvivesIsolatedPostgresServiceAndWorkerRestart(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = reopened.Close() })
 
+	assertWorkflowEventCount(t, reopened, workflowRun.ID, failedNode.ID, failedNode.TaskID, 1)
 	var persisted time.Time
 	if err := reopened.ORM().Raw("SELECT next_eligible_at FROM tasks WHERE id = ?", accepted.ID).Row().Scan(&persisted); err != nil ||
 		!persisted.Equal(*waiting.NextEligibleAt) {
@@ -114,6 +132,10 @@ func TestRetrySurvivesIsolatedPostgresServiceAndWorkerRestart(t *testing.T) {
 	client, err := workflow.NewClient(workflow.ClientOptions{Endpoint: after.endpoint, APIKey: actor.key})
 	if err != nil {
 		t.Fatal(err)
+	}
+	afterNode, err := client.GetWorkflowNode(after.ctx, workflowRun.ID, "root")
+	if err != nil || afterNode.ID != failedNode.ID || afterNode.TaskID != failedNode.TaskID || afterNode.Status != "failed" {
+		t.Fatalf("workflow DAG did not survive restart: %+v, %v", afterNode, err)
 	}
 	if _, err := client.ResumeTask(after.ctx, suspendedTask.ID, snapshot.ActiveSuspension.ID, workflow.ResumeTaskRequest{
 		IdempotencyKey: "resume-after-database-restart", Input: json.RawMessage("null"),

@@ -14,10 +14,12 @@ import (
 	"github.com/vsinghania/workflow-engine/internal/httpserver/internal/tasks"
 	"github.com/vsinghania/workflow-engine/internal/httpserver/internal/workers"
 	"github.com/vsinghania/workflow-engine/internal/httpserver/internal/workflowdefinitions"
+	"github.com/vsinghania/workflow-engine/internal/httpserver/internal/workflowruns"
 	"github.com/vsinghania/workflow-engine/internal/task"
 	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
 	"github.com/vsinghania/workflow-engine/internal/tenant"
 	"github.com/vsinghania/workflow-engine/internal/workflowdefinition"
+	"github.com/vsinghania/workflow-engine/internal/workflowrun"
 )
 
 // TaskHandlerDependencies supplies the dependencies used by the task controller.
@@ -39,6 +41,10 @@ type WorkflowDefinitionHandlerDependencies struct {
 	Service workflowdefinition.IService
 }
 
+type WorkflowRunHandlerDependencies struct {
+	Service workflowrun.IService
+}
+
 type AdministrationHandlerDependencies struct {
 	TenantService tenant.IService
 	KeyService    authentication.ITenantKeyService
@@ -56,6 +62,7 @@ type HandlerFactory struct {
 	Workers             WorkerHandlerDependencies
 	TaskDefinitions     TaskDefinitionHandlerDependencies
 	WorkflowDefinitions WorkflowDefinitionHandlerDependencies
+	WorkflowRuns        WorkflowRunHandlerDependencies
 	Administration      AdministrationHandlerDependencies
 	Authentication      AuthenticationDependencies
 	Readiness           httpserver.IReadiness
@@ -104,6 +111,13 @@ func (factory HandlerFactory) buildProtectedRoutes() ([]httpserver.IRoutes, erro
 	}
 	if factory.WorkflowDefinitions.Service != nil {
 		handler, err := workflowdefinitions.NewHandler(factory.WorkflowDefinitions.Service, middleware)
+		if err != nil {
+			return nil, err
+		}
+		routes = append(routes, handler)
+	}
+	if factory.WorkflowRuns.Service != nil {
+		handler, err := workflowruns.NewHandler(factory.WorkflowRuns.Service, middleware)
 		if err != nil {
 			return nil, err
 		}

@@ -108,3 +108,18 @@ type VersionPage struct {
 	Items            []VersionSummary
 	NextAfterVersion int64
 }
+
+// ResolvedContentHash uses the same contract encoding as registered workflows.
+func (spec ValidatedSpec) ResolvedContentHash() (string, error) {
+	declaration := Spec{InputSchema: spec.InputSchema, OutputSchema: spec.OutputSchema, Output: spec.Output}
+	declaration.Nodes = make([]NodeSpec, 0, len(spec.Nodes))
+	for _, node := range spec.Nodes {
+		declaration.Nodes = append(declaration.Nodes, node.NodeSpec)
+	}
+	return contractHash("", declaration, spec.Nodes)
+}
+
+// Fingerprint hashes a normalized declaration before resolving definitions.
+func (spec Spec) Fingerprint() (string, error) {
+	return contractHash("", spec, nil)
+}

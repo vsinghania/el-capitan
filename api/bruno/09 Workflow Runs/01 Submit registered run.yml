@@ -1,0 +1,35 @@
+info:
+  name: Submit registered run
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workflow-runs"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
+    - name: Content-Type
+      value: application/json
+    - name: Idempotency-Key
+      value: "{{registeredRunKey}}"
+  body:
+    type: json
+    data: |-
+      {
+        "definition": {"name": "{{workflowName}}", "version": 1},
+        "input": {"value": "workflow run"}
+      }
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        bru.setVar("registeredRunKey", "bruno.run.registered." + Date.now().toString(36));
+    - type: tests
+      code: |-
+        test("Submit registered run", function () {
+          expect(res.getStatus()).to.equal(202);
+          expect(res.getBody().definition.version).to.equal(1);
+          bru.setVar("registeredRunId", res.getBody().id);
+        });

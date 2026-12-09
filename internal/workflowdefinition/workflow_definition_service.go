@@ -40,7 +40,7 @@ func (service *definitionService) Register(ctx context.Context, owner tenant.Ten
 	if !owner.ValidExecutionTenant() || !validName(request.Name) || !identity.ValidIdempotencyKey(request.Key) {
 		return VersionSummary{}, false, ErrInvalidRequest
 	}
-	spec, err := normalizeSpec(request.Spec)
+	spec, err := NormalizeSpec(request.Spec)
 	if err != nil {
 		return VersionSummary{}, false, err
 	}
@@ -98,7 +98,7 @@ func (service *definitionService) Validate(ctx context.Context, owner tenant.Ten
 	if !owner.ValidExecutionTenant() {
 		return ValidatedSpec{}, ErrInvalidRequest
 	}
-	spec, err := normalizeSpec(spec)
+	spec, err := NormalizeSpec(spec)
 	if err != nil {
 		return ValidatedSpec{}, err
 	}

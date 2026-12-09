@@ -23,6 +23,7 @@ var (
 type Status string
 
 const (
+	Blocked   Status = "blocked"
 	Queued    Status = "queued"
 	Running   Status = "running"
 	Suspended Status = "suspended"
@@ -34,6 +35,7 @@ const (
 type Task struct {
 	ID                  string
 	TenantID            tenant.TenantID
+	WorkflowRunID       string
 	DefinitionVersionID string
 	Definition          taskdefinition.VersionReference
 	CorrelationID       string

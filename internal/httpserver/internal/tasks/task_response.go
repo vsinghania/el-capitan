@@ -10,6 +10,7 @@ import (
 
 type taskResponse struct {
 	ID                  string                    `json:"id"`
+	WorkflowRunID       string                    `json:"workflow_run_id,omitempty"`
 	Definition          definitionReference       `json:"definition"`
 	DefinitionVersionID string                    `json:"definition_version_id"`
 	CorrelationID       string                    `json:"correlation_id"`
@@ -69,7 +70,7 @@ func toTaskResponse(item task.Task) taskResponse {
 		suspension = &activeSuspensionResponse{ID: active.ID, Request: active.Request, SuspendedAt: active.SuspendedAt, ExpiresAt: active.ExpiresAt}
 	}
 	return taskResponse{
-		ID: item.ID, DefinitionVersionID: item.DefinitionVersionID,
+		ID: item.ID, WorkflowRunID: item.WorkflowRunID, DefinitionVersionID: item.DefinitionVersionID,
 		Definition:    definitionReference{Scope: item.Definition.Scope, Name: item.Definition.Name, Version: item.Definition.Version},
 		CorrelationID: item.CorrelationID, Input: item.Input, Status: item.Status, AttemptCount: item.AttemptCount,
 		FailureCount: item.FailureCount, SuspensionCount: item.SuspensionCount, CheckpointRevision: item.CheckpointRevision,

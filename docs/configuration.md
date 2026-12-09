@@ -22,20 +22,21 @@ The examples read `WORKFLOW_API_KEY`, `BROKER_URL`, `WORKFLOW_SERVICE_URL`
 and `WORKER_ID`. Set worker credentials separately from the engine's
 `.env`. Use HTTPS and AMQPS for remote deployments.
 
-## Phase 3B upgrade
+## Upgrade to workflow run admission
 
-Stop the engine and workers before migrating. Run `make migrate startup-check`
-against a supported schema 7 or 8 database. Migration 8 adds the workflow
-registry. Migration 9 adds task suspension and checkpoint state. Existing
-tenant and API key records are preserved. Deploy the new SDK and server
-together because worker assignment fields and definition hashes have evolved.
+Stop the engine and workers, then run `make migrate startup-check` before
+restarting them. Schema 9 upgrades to schema 10 in place and retains registry
+contracts, task execution history, checkpoints, suspensions, outbox rows and
+credentials. Migration 10 introduces workflow runs and pending terminal
+events. It preserves task definition hashes and the Phase 3B worker protocol.
 
-The migration command checks for existing task definition versions before
-applying schema 9. Their previous hashes are incompatible with the new contract.
-If any exist, the command stops before applying migrations. Retain that database
-and resolve its contract and execution history before planning an upgrade. For
-a fresh development instance, choose an empty database and install the current
-contracts explicitly. The command never resets or rewrites existing contracts.
+Earlier development databases still follow the Phase 3B compatibility rule.
+The migration command checks schema 7 or 8 for existing task definition versions
+before applying schema 9. Their previous hashes are incompatible with the
+Phase 3B contract. If any exist, the command stops before applying migrations.
+Retain that database and resolve its contract and execution history before
+planning an upgrade. A new development instance can use an empty database.
+The migration command preserves existing databases and contracts.
 
 `DEFAULT_MAX_SUSPENSIONS` defaults to 10 and `MAX_SUSPENSIONS` defaults to
 100. Both allow zero. Existing task snapshots continue to govern retries and

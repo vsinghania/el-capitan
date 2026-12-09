@@ -185,7 +185,7 @@ func canonicalSubmission(scope tenant.TenantContext, request SubmitRequest) (Sub
 
 func validStatusFilter(status Status) bool {
 	switch status {
-	case "", Queued, Running, RetryWait, Suspended, Succeeded, Failed:
+	case "", Blocked, Queued, Running, RetryWait, Suspended, Succeeded, Failed:
 		return true
 	default:
 		return false

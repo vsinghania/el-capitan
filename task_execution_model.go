@@ -23,6 +23,7 @@ type SubmitTaskRequest struct {
 
 type TaskExecution struct {
 	ID                  string                `json:"id"`
+	WorkflowRunID       string                `json:"workflow_run_id,omitempty"`
 	Definition          DefinitionReference   `json:"definition"`
 	DefinitionVersionID string                `json:"definition_version_id"`
 	CorrelationID       string                `json:"correlation_id"`

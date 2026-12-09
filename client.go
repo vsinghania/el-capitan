@@ -351,3 +351,65 @@ func (client *Client) postSuspensionTransition(ctx context.Context, taskID, susp
 func taskSuspensionsPath(taskID string) string {
 	return tasksPath + "/" + url.PathEscape(taskID) + "/suspensions"
 }
+
+const workflowRunsPath = "/v1/workflow-runs"
+
+// SubmitWorkflow returns created=false when the engine replays a committed
+// submission. Retry an uncertain outcome with the original request and key.
+func (client *Client) SubmitWorkflow(ctx context.Context, submission SubmitWorkflowRequest) (WorkflowRunSummary, bool, error) {
+	var run WorkflowRunSummary
+	if len(submission.Input) == 0 || (submission.Definition == nil) == (submission.InlineDefinition == nil) {
+		return run, false, errors.New("workflow submission requires input and exactly one definition mode")
+	}
+	body, err := json.Marshal(submission)
+	if err != nil {
+		return run, false, fmt.Errorf("encode workflow submission: %w", err)
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, client.baseURL+workflowRunsPath, bytes.NewReader(body))
+	if err != nil {
+		return run, false, err
+	}
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Idempotency-Key", submission.IdempotencyKey)
+	if submission.CorrelationID != "" {
+		request.Header.Set("X-Correlation-ID", submission.CorrelationID)
+	}
+	status, err := client.send(request, &run, http.StatusAccepted, http.StatusOK)
+	return run, status == http.StatusAccepted && err == nil, err
+}
+
+func (client *Client) GetWorkflowRun(ctx context.Context, runID string) (WorkflowRun, error) {
+	var run WorkflowRun
+	err := client.get(ctx, workflowRunsPath+"/"+url.PathEscape(runID), nil, &run)
+	return run, err
+}
+
+func (client *Client) ListWorkflowRuns(ctx context.Context, options ListWorkflowRunsOptions) (WorkflowRunPage, error) {
+	query := pageParameters("", options.Limit)
+	if options.AfterID != "" {
+		query.Set("after_id", options.AfterID)
+	}
+	var page WorkflowRunPage
+	err := client.get(ctx, workflowRunsPath, query, &page)
+	return page, err
+}
+
+func (client *Client) ListWorkflowNodes(ctx context.Context, runID string, options ListWorkflowNodesOptions) (WorkflowRunNodePage, error) {
+	query := pageParameters("", options.Limit)
+	if options.AfterKey != "" {
+		query.Set("after_key", options.AfterKey)
+	}
+	var page WorkflowRunNodePage
+	err := client.get(ctx, workflowNodesPath(runID), query, &page)
+	return page, err
+}
+
+func (client *Client) GetWorkflowNode(ctx context.Context, runID, nodeKey string) (WorkflowRunNode, error) {
+	var node WorkflowRunNode
+	err := client.get(ctx, workflowNodesPath(runID)+"/"+url.PathEscape(nodeKey), nil, &node)
+	return node, err
+}
+
+func workflowNodesPath(runID string) string {
+	return workflowRunsPath + "/" + url.PathEscape(runID) + "/nodes"
+}

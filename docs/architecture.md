@@ -10,6 +10,10 @@ flowchart LR
     API --> Task[Task admission and inspection]
     API --> Registry[Task definition registry]
     API --> Workflow[Workflow definition registry]
+    API --> Runs[Workflow run admission and inspection]
+    Runs --> Workflow
+    Runs --> Registry
+    Runs --> DB
     Workflow --> Registry
     Workflow --> DB
     API --> Execution[Execution service]
@@ -31,6 +35,7 @@ flowchart LR
 | `internal/task` | Canonical submission identity, input validation, admission policy, and task inspection. |
 | `internal/taskdefinition` | Tenant-private and system-owned immutable contracts, registry replay and exact version resolution. |
 | `internal/workflowdefinition` | Tenant-private immutable DAGs, pinned task contracts, structural validation and pure mapping resolution. |
+| `internal/workflowrun` | Exact-version and inline admission, immutable runtime snapshots, eager graph persistence and tenant-scoped inspection. |
 | `internal/tenant` and `internal/authentication` | Tenant identity and current tenant/operator credentials. |
 | `internal/execution` | Worker capabilities, named claims, fenced attempt ownership, outcome validation, retry and recovery, checkpointing, suspensions and attempt history. |
 | `internal/dispatch` | Outbox reservation, confirmed notification publication and reconnect orchestration. |
@@ -120,3 +125,21 @@ by expiry and takes the task lock before ending one. Resume and termination
 share that lock and PostgreSQL time. Interaction history remains accessible
 to the execution tenant through bounded inspection APIs.
 [Task interaction ADR](decisions/0023-durable-task-suspension.md)
+
+## Workflow run admission and orchestration
+
+Workflow admission reuses the definition validator, mapping resolver and task
+policy model. Its PostgreSQL adapter owns the transaction for the run, nodes,
+edges, tasks and root dispatch obligations. Run, node and task IDs are distinct.
+Node inspection joins the authoritative task state, and task inspection can
+navigate back to the enclosing run.
+
+PostgreSQL inserts one terminal event for each terminal workflow task in the
+transaction that writes its outcome. It uses a key-share lock on the node
+reference. Task lifecycle transactions can finish while the workflow run is
+locked. RabbitMQ continues to publish ready task notifications through the
+outbox. PostgreSQL retains pending orchestration events.
+
+Phase 4 stops at admission, root execution and durable event production. A run
+remains running until Phase 5 computes its aggregate outcome.
+[Workflow admission ADR](decisions/0024-workflow-run-admission.md)

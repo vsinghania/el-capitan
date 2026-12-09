@@ -535,7 +535,100 @@ The new Bruno requests were syntax-checked and the corresponding
 API paths were exercised through the Go SDK and HTTP tests.
 
 Review [the migration](../internal/platform/postgres/migrations/000009_task_suspensions.up.sql)
-and the [upgrade guide](configuration.md#phase-3b-upgrade) with any retained
+and the [upgrade guide](configuration.md#upgrade-to-workflow-run-admission) with any retained
 registry before deploying. Verify the lock and replay paths together when
 changing task transitions. Human authorization and external effect idempotency
 remain consumer responsibilities.
+
+## D0.2 Phase 4 — Workflow run admission
+
+Phase 4 started from merged PR #6 at `05432b6`. The workflow run service
+accepts a registered exact version or an inline declaration through the same
+admission path. The existing worker protocol executes eligible workflow tasks
+using their pinned task capabilities.
+
+### Runtime persistence and transaction
+
+`workflow_runs` retains the declaration mode's exact registry version when
+present, the definition content hash, workflow input, schemas and output
+mapping. `workflow_run_nodes` stores each node's distinct runtime identity,
+stable task ID and input mapping. `workflow_run_edges` connects node IDs in the
+same tenant and run. The task row contains the effective policy, authoritative
+execution state and pinned task definition reference. Immutable task schemas
+remain in the task definition registry.
+
+Admission resolves immutable contracts and prepares root inputs before the
+transaction. It applies node overrides to task definition defaults and validates
+the effective policy against current limits. The run, all nodes and edges, all
+tasks, root outbox rows and preparation-failure events commit together. Composite
+foreign keys constrain run ownership, the node-task pairing and the registered
+definition reference. A blocked task has SQL NULL input and no dispatch ID.
+Resolved JSON null is stored as a JSON value.
+
+A missing pointer target, invalid traversal or oversized resolved input produces
+`input_mapping_failed`. A root schema mismatch produces `invalid_task_input`.
+Each creates a failed zero-attempt task and terminal event. Valid independent
+roots keep their dispatch obligations. Invalid workflow input, definition or
+effective policy rejects the submission. Unexpected schema and storage errors
+abort admission.
+
+### Replay and terminal events
+
+The run submission key is scoped to the execution tenant. The fingerprint
+covers the exact reference or normalized inline declaration plus canonical
+input. Correlation metadata and current engine policy have no effect on replay
+identity. The service checks a committed key before policy revalidation.
+Concurrent inserts contend on the run key, so only the winner writes the graph
+and dispatch rows.
+
+A PostgreSQL trigger writes a terminal event when a workflow task enters
+`succeeded` or `failed`. It covers normal completion, permanent failure,
+retry exhaustion, lease expiry and timeout recovery, invalid suspension,
+suspension budget exhaustion, suspension expiration, external termination and
+root preparation failure. Unique task identity prevents duplicate events.
+Retry wait, voluntary suspension and resumption leave no terminal event.
+Standalone tasks have no workflow events.
+
+The event references the immutable runtime node through a composite foreign
+key. This avoids acquiring a run lock from the task transaction. A PostgreSQL
+test held an exclusive run lock while completion and its event committed. An
+injected failure on event insertion rolled back the attempt and task updates.
+
+### Acceptance evidence
+
+| Criteria | Status | Verification |
+| --- | --- | --- |
+| P4.1–P4.4 | Passed | Submitted an older exact version after publishing newer workflow and task versions. Admitted an anonymous declaration without registry writes. Invalid workflow input left no records. Inline mapping depth matches registry admission. Read the persisted snapshots through the SDK. |
+| P4.5–P4.7 | Passed | Verified complete runtime materialization, disconnected components, stable run/node/task IDs on replay, and rollback on node, edge, task, outbox and event failures. |
+| P4.8–P4.10 | Passed | An existing worker executed roots. A blocked node had no lease, attempt or dispatch and its claim was declined. All five effective policy fields were checked, including on blocked tasks. |
+| P4.11–P4.13 | Passed | Verified resolved JSON null, missing pointers, invalid traversal, oversized mapped input, schema mismatch, and continued eligibility and execution for valid roots. Unexpected schema failures rejected admission. |
+| P4.14–P4.16 | Passed | Verified separate key scope, conflicting reuse, normalized replay under stricter limits, one winner among 12 concurrent submissions, and dispatch after RabbitMQ recovered. |
+| P4.17–P4.20 | Passed | Verified each terminal path, replay deduplication, non-terminal exclusions, standalone completion without an event, atomic event failure rollback, and pending events retained across an isolated PostgreSQL restart. |
+| P4.21–P4.23 | Passed | Exercised all five SDK operations, task ownership, pagination and current task status via HTTP. Denied cross-tenant inspection and definition access. Composite constraints rejected inconsistent ownership and duplicate or self edges. |
+| P4.24–P4.25 | Passed | Initialized fresh schemas at version 10 and verified an in-place schema 9 upgrade. Compared retained definition, task, attempt, checkpoint, suspension, outbox and API-key records. Existing execution, suspension, PostgreSQL restart and RabbitMQ restart regressions passed. |
+| P4.26 | Passed | Ran the reference consumer against PostgreSQL and RabbitMQ. The two runs contained six tasks. Three roots executed and each had a pending terminal event. The fan-out/fan-in dependents remained blocked. Built the same example in an independent scratch Go module against this checkout. |
+| P4.27 | Passed | Updated README, architecture, plan, configuration, ADR, API, OpenAPI and Bruno requests. Parsed OpenAPI and checked local references. Parsed the Bruno YAML and JSON request bodies. The SDK and HTTP tests exercised the same routes. |
+
+### Checks executed
+
+- `go fmt ./...` and `make check` for formatting, vet, unit tests and build.
+- `go test -race ./...` and `go vet -tags=integration ./...`.
+- `make test-integration` against real PostgreSQL and RabbitMQ with the race
+  detector, including the public SDK consumer and retained schema 9 upgrade.
+- `make test-phase4-restart` and `make test-phase2-broker` with disposable
+  containers.
+- OpenAPI JSON and local reference checks, Bruno YAML and JSON body parsing,
+  documentation review, and `git diff --check`.
+
+### Scope and review focus
+
+A Phase 4 run remains running after roots finish. Phase 5 owns event
+processing, dependency activation, branch failure propagation and aggregate
+workflow status and output. Pending events contain stable task references
+and have bounded global and per-run discovery indexes.
+
+Review the deferred node-to-task and task-to-outbox constraints alongside the
+terminal trigger, particularly its key-share lock on immutable node identity.
+Review replay before policy revalidation and the distinction between unresolved
+SQL NULL and resolved JSON null. Migration 10 preserves the Phase 3B definition
+hashes and worker result contract. [ADR 0024](decisions/0024-workflow-run-admission.md)

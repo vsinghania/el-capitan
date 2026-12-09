@@ -53,7 +53,7 @@ func TestWorkflowGraphValidation(t *testing.T) {
 		{"too many edges", dense, ErrTooLarge},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			_, err := normalizeSpec(Spec{Nodes: test.nodes, Output: Mapping("null")})
+			_, err := NormalizeSpec(Spec{Nodes: test.nodes, Output: Mapping("null")})
 			if !errors.Is(err, test.want) {
 				t.Fatalf("normalize graph: %v, want %v", err, test.want)
 			}
@@ -63,7 +63,7 @@ func TestWorkflowGraphValidation(t *testing.T) {
 		t.Run("illegal "+key+" reference", func(t *testing.T) {
 			root := root
 			root.Input = Mapping(fmt.Sprintf(`{"$ref":{"source":"node_output","node":%q,"pointer":""}}`, key))
-			_, err := normalizeSpec(Spec{Nodes: []NodeSpec{root, left, right, join, independent}, Output: Mapping("true")})
+			_, err := NormalizeSpec(Spec{Nodes: []NodeSpec{root, left, right, join, independent}, Output: Mapping("true")})
 			if !errors.Is(err, ErrInvalidMapping) {
 				t.Fatalf("illegal reference accepted: %v", err)
 			}

@@ -234,9 +234,113 @@ func TestSchemaEightUpgradesToSuspensionsWithTenantCredentials(t *testing.T) {
 	if err := database.ORM().Raw(`
 		SELECT EXISTS (SELECT 1 FROM api_keys WHERE id = 'retained-key'
 			AND tenant_id = 'retained-tenant' AND secret_hash = decode(repeat('cd',32), 'hex'))
-		AND EXISTS (SELECT 1 FROM schema_migrations WHERE version = 9 AND NOT dirty)
+		AND EXISTS (SELECT 1 FROM schema_migrations WHERE version = 10 AND NOT dirty)
 		AND to_regclass('task_suspensions') IS NOT NULL
 	`).Scan(&preserved).Error; err != nil || !preserved {
 		t.Fatalf("schema 8 upgrade did not preserve tenant credentials: %t, %v", preserved, err)
+	}
+}
+
+func TestSchemaNineUpgradesToWorkflowRunsWithRetainedExecution(t *testing.T) {
+	database, options := postgrestest.New(t, false)
+	for _, migration := range []string{
+		"000007_tenant_execution", "000008_workflow_definitions", "000009_task_suspensions",
+	} {
+		sql, err := os.ReadFile("migrations/" + migration + ".up.sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := database.ORM().Exec(string(sql)).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := database.ORM().Exec(`
+		BEGIN;
+		CREATE TABLE schema_migrations (version BIGINT NOT NULL PRIMARY KEY, dirty BOOLEAN NOT NULL);
+		INSERT INTO schema_migrations VALUES (9, false);
+		INSERT INTO tenants (id, name) VALUES ('retained', 'retained');
+		INSERT INTO api_keys (id, tenant_id, name, secret_hash)
+			VALUES ('key', 'retained', 'fixture', decode(repeat('cd', 32), 'hex'));
+		INSERT INTO task_definitions (id, tenant_id, name, latest_version)
+			VALUES ('definition', 'retained', 'retained.task', 1);
+		INSERT INTO task_definition_versions (id, tenant_id, task_definition_id, version, input_schema, output_schema,
+			max_attempts, attempt_timeout_ms, retry_base_ms, retry_cap_ms, content_hash, registration_key, registration_fingerprint,
+			checkpoint_schema, suspension_request_schema, resume_input_schema)
+			VALUES ('version', 'retained', 'definition', 1, 'true', 'true', 3, 1000, 1, 1,
+				repeat('1', 64), 'register-task', repeat('2', 64), 'true', 'true', 'true');
+		INSERT INTO workflow_definitions (id, tenant_id, name, latest_version)
+			VALUES ('workflow', 'retained', 'retained.graph', 1);
+		INSERT INTO workflow_definition_versions (id, tenant_id, workflow_definition_id, version, input_schema, output_schema,
+			output_mapping, content_hash, registration_key, registration_fingerprint)
+			VALUES ('workflow-version', 'retained', 'workflow', 1, 'true', 'true', 'null',
+				repeat('3', 64), 'register-workflow', repeat('4', 64));
+		INSERT INTO workflow_definition_nodes (id, tenant_id, workflow_definition_version_id, node_key, kind,
+			definition_owner_id, task_definition_version_id, input_mapping, execution_policy_overrides)
+			VALUES ('workflow-node', 'retained', 'workflow-version', 'root', 'task', 'retained', 'version', 'null', '{}');
+		INSERT INTO tasks (id, tenant_id, definition_owner_id, definition_version_id, submission_key,
+			submission_fingerprint, correlation_id, input, status, attempt_count, max_attempts, attempt_timeout_ms,
+			retry_base_ms, retry_cap_ms, current_dispatch_id, created_at, updated_at)
+			VALUES ('task', 'retained', 'retained', 'version', 'submit-task', repeat('5', 64), 'correlation',
+				'null', 'running', 1, 3, 1000, 1, 1, 'dispatch', now(), now());
+		INSERT INTO outbox (id, tenant_id, task_id, definition_version_id, created_at, published_at, last_confirmed_at, claimed_at)
+			VALUES ('dispatch', 'retained', 'task', 'version', now(), now(), now(), now());
+		INSERT INTO attempts (id, tenant_id, task_id, dispatch_id, worker_id, request_id, number, fencing_token,
+			status, started_at, deadline_at, lease_expires_at)
+			VALUES ('attempt', 'retained', 'task', 'dispatch', 'worker', 'claim', 1, 1,
+				'running', now(), now() + interval '1 second', now() + interval '1 second');
+		INSERT INTO task_suspensions (id, tenant_id, task_id, attempt_id, suspension_number, checkpoint_revision,
+			checkpoint_snapshot, request, suspended_at, status)
+			VALUES ('suspension', 'retained', 'task', 'attempt', 1, 1, '{"progress":1}', 'null', now(), 'waiting');
+		UPDATE attempts SET status = 'suspended', finished_at = now(),
+			suspension_operation_id = 'suspend', suspension_operation_fingerprint = repeat('6', 64),
+			suspension_outcome_id = 'suspension' WHERE id = 'attempt';
+		UPDATE tasks SET status = 'suspended', suspension_count = 1, active_suspension_id = 'suspension',
+			checkpoint_revision = 1, checkpoint_state = '{"progress":1}', checkpoint_operation_id = 'suspend',
+			checkpoint_operation_fingerprint = repeat('6', 64), checkpoint_attempt_id = 'attempt', checkpoint_updated_at = now()
+			WHERE id = 'task';
+		COMMIT;
+	`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := database.CheckSchema(t.Context()); !errors.Is(err, postgres.ErrSchemaVersion) {
+		t.Fatalf("schema 9 accepted without migration: %v", err)
+	}
+
+	// Compare complete retained rows before and after. Workflow ownership is
+	// the only column added to these records and starts unset.
+	snapshotSQL := `
+		SELECT md5(concat(
+			(SELECT row_to_json(k)::text FROM api_keys k WHERE k.id = 'key'),
+			(SELECT row_to_json(v)::text FROM task_definition_versions v WHERE v.id = 'version'),
+			(SELECT row_to_json(w)::text FROM workflow_definition_versions w WHERE w.id = 'workflow-version'),
+			(SELECT row_to_json(n)::text FROM workflow_definition_nodes n WHERE n.id = 'workflow-node'),
+			(SELECT to_jsonb(t)::text FROM tasks t WHERE t.id = 'task'),
+			(SELECT row_to_json(a)::text FROM attempts a WHERE a.id = 'attempt'),
+			(SELECT row_to_json(s)::text FROM task_suspensions s WHERE s.id = 'suspension'),
+			(SELECT row_to_json(o)::text FROM outbox o WHERE o.id = 'dispatch')
+		))
+	`
+	var before, after string
+	if err := database.ORM().Raw(snapshotSQL).Row().Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	if err := postgres.Migrate(t.Context(), options, 5*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	afterSQL := strings.Replace(snapshotSQL, "to_jsonb(t)::text", "(to_jsonb(t) - 'workflow_run_id')::text", 1)
+	if err := database.ORM().Raw(afterSQL).Row().Scan(&after); err != nil || before != after {
+		t.Fatalf("retained schema 9 rows changed: %v", err)
+	}
+	if err := database.CheckSchema(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var clean bool
+	if err := database.ORM().Raw(`
+		SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = 10 AND NOT dirty)
+		   AND EXISTS (SELECT 1 FROM tasks WHERE id = 'task' AND workflow_run_id IS NULL)
+		   AND NOT EXISTS (SELECT 1 FROM workflow_runs)
+		   AND NOT EXISTS (SELECT 1 FROM workflow_events)
+	`).Row().Scan(&clean); err != nil || !clean {
+		t.Fatalf("workflow migration inherited unexpected state: %t, %v", clean, err)
 	}
 }

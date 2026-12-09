@@ -30,7 +30,8 @@ func validName(name string) bool {
 	return namePattern.MatchString(name) && !versionSuffix.MatchString(name)
 }
 
-func normalizeSpec(spec Spec) (Spec, error) {
+// NormalizeSpec validates and canonicalizes a declaration without consulting the registry or policy limits.
+func NormalizeSpec(spec Spec) (Spec, error) {
 	if len(spec.Nodes) > MaxNodes {
 		return Spec{}, ErrTooLarge
 	}

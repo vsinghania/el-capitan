@@ -234,7 +234,7 @@ func TestSchemaEightUpgradesToSuspensionsWithTenantCredentials(t *testing.T) {
 	if err := database.ORM().Raw(`
 		SELECT EXISTS (SELECT 1 FROM api_keys WHERE id = 'retained-key'
 			AND tenant_id = 'retained-tenant' AND secret_hash = decode(repeat('cd',32), 'hex'))
-		AND EXISTS (SELECT 1 FROM schema_migrations WHERE version = 10 AND NOT dirty)
+		AND EXISTS (SELECT 1 FROM schema_migrations WHERE version = 11 AND NOT dirty)
 		AND to_regclass('task_suspensions') IS NOT NULL
 	`).Scan(&preserved).Error; err != nil || !preserved {
 		t.Fatalf("schema 8 upgrade did not preserve tenant credentials: %t, %v", preserved, err)
@@ -336,7 +336,7 @@ func TestSchemaNineUpgradesToWorkflowRunsWithRetainedExecution(t *testing.T) {
 	}
 	var clean bool
 	if err := database.ORM().Raw(`
-		SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = 10 AND NOT dirty)
+		SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = 11 AND NOT dirty)
 		   AND EXISTS (SELECT 1 FROM tasks WHERE id = 'task' AND workflow_run_id IS NULL)
 		   AND NOT EXISTS (SELECT 1 FROM workflow_runs)
 		   AND NOT EXISTS (SELECT 1 FROM workflow_events)

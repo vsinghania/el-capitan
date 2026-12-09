@@ -6,15 +6,24 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"sync"
 
 	"testing"
 	"time"
 
 	workflow "github.com/vsinghania/workflow-engine"
+	"github.com/vsinghania/workflow-engine/internal/config"
 	"github.com/vsinghania/workflow-engine/internal/execution"
+	"github.com/vsinghania/workflow-engine/internal/orchestration"
 	"github.com/vsinghania/workflow-engine/internal/platform/postgres"
+	"github.com/vsinghania/workflow-engine/internal/platform/postgres/postgrestest"
+	"github.com/vsinghania/workflow-engine/internal/platform/telemetry"
 	"github.com/vsinghania/workflow-engine/internal/task"
 	"github.com/vsinghania/workflow-engine/internal/task/taskpolicy"
 	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
@@ -268,26 +277,13 @@ func testWorkflowSuspensionEvent(t *testing.T, fixture lifecycleDatabaseFixture,
 func TestWorkflowRunDispatchAfterBrokerRecovery(t *testing.T) {
 	broker := newTCPPartition(t, os.Getenv("TEST_BROKER_URL"), "5672")
 	fixture := newLifecycleHTTPFixture(t, execution.DefaultLifecycleOptions(), integrationDefinition(integrationTaskType()), broker.url)
+	startWorkflowOrchestration(t, fixture.ctx, fixture.database)
 	client := workflowRunTestClient(t, fixture.endpoint, fixture.actor)
-	broker.setOnline(false)
-	ref := workflow.DefinitionReference{Name: fixture.taskName, Version: 1}
-	run, created, err := client.SubmitWorkflow(fixture.ctx, workflow.SubmitWorkflowRequest{
-		IdempotencyKey: "offline-workflow", Input: json.RawMessage("null"),
-		InlineDefinition: &workflow.InlineWorkflowDefinition{
-			Nodes: []workflow.WorkflowNode{
-				runTestNode("root-a", ref, `{"numbers":[1,2,3]}`),
-				runTestNode("root-b", ref, `{"numbers":[4,5,6]}`),
-				runTestNode("blocked", ref, `{"numbers":[]}`, "root-a", "root-b"),
-			},
-			Output: json.RawMessage("null"),
-		},
-	})
-	if err != nil || !created {
-		t.Fatalf("admission during broker outage: %+v, %t, %v", run, created, err)
-	}
-	assertRunTableCounts(t, fixture.database, 1, 3, 2, 3, 2, 0)
+
+	rootBStarted := make(chan struct{}, 1)
+	releaseRootB := make(chan struct{})
 	startLifecycleWorker(t, fixture, fixture.brokerURL, "workflow-runner", time.Second,
-		func(_ context.Context, item workflow.Task) (workflow.HandlerResult, error) {
+		func(ctx context.Context, item workflow.Task) (workflow.HandlerResult, error) {
 			var input struct{ Numbers []int }
 			if err := json.Unmarshal(item.Input, &input); err != nil {
 				return workflow.HandlerResult{}, workflow.Permanent(err)
@@ -296,27 +292,92 @@ func TestWorkflowRunDispatchAfterBrokerRecovery(t *testing.T) {
 			for _, n := range input.Numbers {
 				sum += n
 			}
+			if sum == 15 {
+				select {
+				case rootBStarted <- struct{}{}:
+				case <-ctx.Done():
+					return workflow.HandlerResult{}, ctx.Err()
+				}
+				select {
+				case <-releaseRootB:
+				case <-ctx.Done():
+					return workflow.HandlerResult{}, ctx.Err()
+				}
+			}
 			return workflow.Success(json.RawMessage(fmt.Sprintf(`{"sum":%d}`, sum))), nil
 		},
 	)
+	broker.setOnline(false)
+	ref := workflow.DefinitionReference{Name: fixture.taskName, Version: 1}
+	run, created, err := client.SubmitWorkflow(fixture.ctx, workflow.SubmitWorkflowRequest{
+		IdempotencyKey: "offline-workflow", Input: json.RawMessage("null"),
+		InlineDefinition: &workflow.InlineWorkflowDefinition{
+			Nodes: []workflow.WorkflowNode{
+				runTestNode("root-a", ref, `{"numbers":[1,2,3]}`),
+				runTestNode("root-b", ref, `{"numbers":[4,5,6]}`),
+				runTestNode("join", ref, `{"numbers":[{"$ref":{"source":"node_output","node":"root-a","pointer":"/sum"}},{"$ref":{"source":"node_output","node":"root-b","pointer":"/sum"}}]}`, "root-a", "root-b"),
+				runTestNode("final", ref, `{"numbers":[{"$ref":{"source":"node_output","node":"root-a","pointer":"/sum"}},{"$ref":{"source":"node_output","node":"join","pointer":"/sum"}}]}`, "join"),
+			},
+			Output: json.RawMessage(`{"$ref":{"source":"node_output","node":"final","pointer":""}}`),
+		},
+	})
+	if err != nil || !created {
+		t.Fatalf("admit workflow while publisher is offline: %+v, %t, %v", run, created, err)
+	}
+	assertRunTableCounts(t, fixture.database, 1, 4, 3, 4, 2, 0)
 	broker.setOnline(true)
-	for key, want := range map[string]string{"root-a": `{"sum":6}`, "root-b": `{"sum":15}`} {
-		node, err := client.GetWorkflowNode(fixture.ctx, run.ID, key)
+	awaitSignal(t, fixture.ctx, rootBStarted)
+	join, err := client.GetWorkflowNode(fixture.ctx, run.ID, "join")
+	if err != nil || join.Status != workflow.TaskStatusBlocked {
+		t.Fatalf("fan-in did not wait for root-b: %+v, %v", join, err)
+	}
+
+	broker.setOnline(false)
+	close(releaseRootB)
+	fixture.awaitTaskStatus(t, join.TaskID, workflow.TaskStatusQueued)
+	var unpublished int
+	if err := fixture.database.ORM().Raw("SELECT count(*) FROM outbox WHERE task_id = ? AND published_at IS NULL", join.TaskID).
+		Row().Scan(&unpublished); err != nil || unpublished != 1 {
+		t.Fatalf("broker-independent activation created %d pending dispatches: %v", unpublished, err)
+	}
+
+	broker.setOnline(true)
+	final, err := client.GetWorkflowNode(fixture.ctx, run.ID, "final")
+	if err != nil {
+		t.Fatal(err)
+	}
+	awaitSucceededResult(t, fixture.ctx, client, final.TaskID, `{"sum":27}`)
+	awaitWorkerCondition(t, fixture.ctx, "workflow result", func() bool {
+		detail, err := client.GetWorkflowRun(fixture.ctx, run.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		awaitSucceededResult(t, fixture.ctx, client, node.TaskID, want)
-		assertWorkflowEventCount(t, fixture.database, run.ID, node.ID, node.TaskID, 1)
-	}
-	blocked, err := client.GetWorkflowNode(fixture.ctx, run.ID, "blocked")
-	if err != nil || blocked.Status != "blocked" {
-		t.Fatalf("dependent node activated: %+v, %v", blocked, err)
-	}
-	detail, err := client.GetWorkflowRun(fixture.ctx, run.ID)
-	if err != nil || detail.Status != workflow.WorkflowRunRunning || detail.Result != nil {
-		t.Fatalf("run was aggregated during Phase 4: %+v, %v", detail, err)
-	}
-	assertRunTableCounts(t, fixture.database, 1, 3, 2, 3, 2, 2)
+		if detail.Status == workflow.WorkflowRunRunning {
+			return false
+		}
+		if detail.Status != workflow.WorkflowRunSucceeded || string(detail.Result) != `{"sum":27}` || detail.FinishedAt == nil {
+			t.Fatalf("final workflow result: %+v", detail)
+		}
+		return true
+	})
+	assertRunTableCounts(t, fixture.database, 1, 4, 3, 4, 4, 4)
+}
+
+func startWorkflowOrchestration(t *testing.T, parent context.Context, database *postgres.Database) {
+	t.Helper()
+	options := orchestration.DefaultOptions()
+	options.PollInterval = 10 * time.Millisecond
+	service := newWorkflowOrchestration(t, database, telemetry.New(), options)
+	ctx, cancel := context.WithCancel(parent)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		service.Run(ctx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		awaitCleanupSignal(t, done)
+	})
 }
 
 func workflowLifecycleAdmission(t *testing.T, fixture lifecycleDatabaseFixture) workflowrun.IService {
@@ -363,34 +424,109 @@ func assertWorkflowEventCount(t *testing.T, db *postgres.Database, runID, nodeID
 }
 
 func TestWorkflowRunReferenceConsumer(t *testing.T) {
-	fixture := newLifecycleHTTPFixture(t, execution.DefaultLifecycleOptions(), integrationDefinition(integrationTaskType()), os.Getenv("TEST_BROKER_URL"))
-	// Compile and execute the same public SDK example a consumer runs.
-	command := exec.CommandContext(fixture.ctx, "go", "run", "../../examples/workflow-runs")
-	command.Env = append(os.Environ(),
-		"WORKFLOW_API_KEY="+fixture.actor.key, "WORKFLOW_SERVICE_URL="+fixture.endpoint, "BROKER_URL="+fixture.brokerURL,
-	)
+	database, _ := postgrestest.New(t, true)
+	actor := newIntegrationActor(t, database, "workflow-consumer")
+	brokerURL := os.Getenv("TEST_BROKER_URL")
+	metrics := telemetry.New()
+	options := serverOptions{
+		Runtime: config.Server{
+			BrokerURL: brokerURL, RequestTimeout: 3 * time.Second,
+			Lifecycle: execution.DefaultLifecycleOptions(), Orchestration: orchestration.DefaultOptions(),
+		},
+		PolicyLimits: taskpolicy.DefaultPolicyLimits(), DefinitionPolicyDefaults: taskpolicy.DefaultPolicy(),
+	}
+	processes, err := assembleBackgroundProcesses(database, options, metrics)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler, err := buildHandler(database, options, metrics)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	ctx, cancel := context.WithTimeout(t.Context(), 35*time.Second)
+	var background sync.WaitGroup
+	for _, process := range processes {
+		background.Go(func() { process(ctx) })
+	}
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		version, err := testDefinitionService(t, fixture.database).GetVersion(ctx, fixture.actor.scope,
+		cancel()
+		background.Wait()
+		cleanupContext, cancelCleanup := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancelCleanup()
+		version, err := testDefinitionService(t, database).GetVersion(cleanupContext, actor.scope,
 			taskdefinition.VersionReference{Name: "example.workflow.echo", Version: 1})
 		if err == nil {
-			removeOwnedQueues(t, fixture.brokerURL, string(fixture.actor.scope.TenantID), version.ID)
+			removeOwnedQueues(t, brokerURL, string(actor.scope.TenantID), version.ID)
 		}
 	})
+	binary := buildIndependentWorkflowExample(t, ctx)
+	command := exec.CommandContext(ctx, binary)
+	command.Env = append(os.Environ(),
+		"WORKFLOW_API_KEY="+actor.key, "WORKFLOW_SERVICE_URL="+server.URL, "BROKER_URL="+brokerURL,
+	)
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("reference consumer failed: %v\n%s", err, output)
 	} else {
 		t.Logf("reference consumer:\n%s", output)
 	}
-	assertRunTableCounts(t, fixture.database, 2, 6, 4, 6, 3, 3)
-	var succeededWithPendingEvent int
-	err := fixture.database.ORM().Raw(`
-		SELECT count(*) FROM workflow_events e
-		JOIN tasks t ON (t.tenant_id, t.workflow_run_id, t.id) = (e.tenant_id, e.workflow_run_id, e.task_id)
-		WHERE t.status = 'succeeded' AND e.event_type = 'task_terminal' AND e.processed_at IS NULL
-	`).Row().Scan(&succeededWithPendingEvent)
-	if err != nil || succeededWithPendingEvent != 3 {
-		t.Fatalf("reference consumer completed with %d pending root events: %v", succeededWithPendingEvent, err)
+	assertRunTableCounts(t, database, 3, 12, 10, 12, 12, 12)
+	var succeeded, failed, skipped, pending int
+	awaitWorkerCondition(t, ctx, "acknowledge all example workflow events", func() bool {
+		err := database.ORM().Raw(`
+			SELECT
+			    (SELECT count(*) FROM workflow_runs WHERE status = 'succeeded'),
+			    (SELECT count(*) FROM workflow_runs WHERE status = 'failed' AND error_code = 'task_failed'),
+			    (SELECT count(*) FROM tasks WHERE status = 'skipped' AND attempt_count = 0 AND current_dispatch_id IS NULL),
+			    (SELECT count(*) FROM workflow_events WHERE processed_at IS NULL)
+		`).Row().Scan(&succeeded, &failed, &skipped, &pending)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pending == 0
+	})
+	if succeeded != 2 || failed != 1 || skipped != 1 {
+		t.Fatalf("example outcomes: %d succeeded, %d failed, %d skipped", succeeded, failed, skipped)
 	}
+}
+
+func buildIndependentWorkflowExample(t *testing.T, ctx context.Context) string {
+	t.Helper()
+	repository, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	directory := t.TempDir()
+	sourceFiles := map[string]string{
+		"main.go":      filepath.Join(repository, "examples", "workflow-runs", "main.go"),
+		"scenarios.go": filepath.Join(repository, "examples", "workflow-runs", "scenarios.go"),
+		"go.sum":       filepath.Join(repository, "go.sum"),
+	}
+	for name, path := range sourceFiles {
+		source, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(directory, name), source, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	module := "module example.com/workflow-consumer\n\ngo 1.27.0\n\n" +
+		"require github.com/vsinghania/workflow-engine v0.0.0\n" +
+		"replace github.com/vsinghania/workflow-engine => " + strconv.Quote(repository) + "\n"
+	if err := os.WriteFile(filepath.Join(directory, "go.mod"), []byte(module), 0600); err != nil {
+		t.Fatal(err)
+	}
+	binary := filepath.Join(directory, "consumer")
+	if runtime.GOOS == "windows" {
+		binary += ".exe"
+	}
+	command := exec.CommandContext(ctx, "go", "build", "-mod=mod", "-o", binary, ".")
+	command.Dir = directory
+	command.Env = append(os.Environ(), "GOWORK=off", "GOPROXY=off")
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("build workflow example as independent consumer: %v\n%s", err, output)
+	}
+	return binary
 }

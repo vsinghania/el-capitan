@@ -1,33 +1,23 @@
-# Run admission with the Go SDK
+# Execute workflows with the Go SDK
 
-Start the engine on schema 10. Create a tenant, issue a tenant API key and
-provision its RabbitMQ worker user following the repository quickstart. Set
-`WORKFLOW_API_KEY` and `BROKER_URL` to those credentials. Set
-`WORKFLOW_SERVICE_URL` if the API uses a different address from
+Start the engine on schema 11. Create a tenant, issue a tenant API key and
+provision a RabbitMQ worker user. Set `WORKFLOW_API_KEY` and `BROKER_URL` for
+that tenant. Set `WORKFLOW_SERVICE_URL` if the API uses an address other than
 `http://127.0.0.1:8080`. [Quickstart](../../README.md)
 
 ```sh
 go run ./examples/workflow-runs
 ```
 
-The program registers a private task contract and a fan-out/fan-in workflow
-definition. It then submits that exact workflow version.
+The example registers a private task contract and runs a worker with two
+handler slots. Each dependency transition is driven by the engine.
 
-```text
-          analyze-a
-         /         \
-prepare               combine
-         \         /
-          analyze-b
-```
+| Scenario | What the program verifies |
+| --- | --- |
+| Registered fan-out/fan-in | `prepare` fans out to `analyze-a` and `analyze-b`. `combine` consumes both outputs. The run returns its mapped result and replay returns the same completed run. |
+| Anonymous branch failure | `b` fails and `d` becomes skipped with zero attempts. The program holds `e` open while it checks that the run remains running. It then releases `e` and observes the failed workflow outcome. |
+| Anonymous clarification | `clarification` suspends with a checkpoint after `analyze`. The program inspects the blocked `implement` node, submits external resume input and reads the successful result after `implement` runs. |
 
-It also submits an anonymous graph with two independent roots. A standard SDK
-worker executes the three roots across both runs. The program inspects each
-runtime node and task, checks the identities on replay, and lists the runs.
-Each successful root produces a pending terminal event in PostgreSQL in the
-same transaction as its task outcome. The integration test runs this program
-and checks all three events in its isolated database.
-
-Phase 4 leaves the dependent nodes blocked, and both workflow runs remain
-running when the example exits. Dependency activation and workflow outcomes
-belong to Phase 5.
+The example imports only the public module. A separate consumer module can
+copy the two Go source files and pin the workflow engine version in its
+`go.mod`. [Workflow run API](../../api/workflow-runs-v1.md)

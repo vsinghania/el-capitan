@@ -22,6 +22,7 @@ flowchart LR
     Registry --> DB
     Execution --> DB
     Maintenance[Shared lifecycle processors] --> DB
+    Orchestration[Workflow orchestration processor] --> DB
     DB --> Publisher[Dispatch publisher]
     Publisher --> Broker[RabbitMQ]
     Broker --> Worker[Consumer worker SDK]
@@ -36,6 +37,7 @@ flowchart LR
 | `internal/taskdefinition` | Tenant-private and system-owned immutable contracts, registry replay and exact version resolution. |
 | `internal/workflowdefinition` | Tenant-private immutable DAGs, pinned task contracts, structural validation and pure mapping resolution. |
 | `internal/workflowrun` | Exact-version and inline admission, immutable runtime snapshots, eager graph persistence and tenant-scoped inspection. |
+| `internal/orchestration` | Durable terminal event processing, dependency eligibility and activation, branch failure and workflow finalization. |
 | `internal/tenant` and `internal/authentication` | Tenant identity and current tenant/operator credentials. |
 | `internal/execution` | Worker capabilities, named claims, fenced attempt ownership, outcome validation, retry and recovery, checkpointing, suspensions and attempt history. |
 | `internal/dispatch` | Outbox reservation, confirmed notification publication and reconnect orchestration. |
@@ -140,6 +142,18 @@ reference. Task lifecycle transactions can finish while the workflow run is
 locked. RabbitMQ continues to publish ready task notifications through the
 outbox. PostgreSQL retains pending orchestration events.
 
-Phase 4 stops at admission, root execution and durable event production. A run
-remains running until Phase 5 computes its aggregate outcome.
-[Workflow admission ADR](decisions/0024-workflow-run-admission.md)
+The orchestration processor polls PostgreSQL across tenants, then processes
+each discovered event in its own transaction. It takes the run row's
+`FOR NO KEY UPDATE SKIP LOCKED` lock, revalidates the exact event and checks
+the task states. Successful predecessors can unlock blocked successors. A
+failed or skipped predecessor leads to transitive skipping of blocked
+descendants. The processor locks affected tasks in ID order, writes new
+outbox records, finalizes eligible runs and acknowledges the source event
+within the same transaction.
+
+A run remains running while any node is blocked, queued, running, waiting to
+retry or suspended. After all nodes become terminal it either fails or maps
+and validates its final result. Task completion and the corresponding run
+transition are eventually consistent. Failed event transactions retain their
+obligation and retry with durable backoff.
+[Workflow admission ADR](decisions/0024-workflow-run-admission.md), [Orchestration ADR](decisions/0025-durable-workflow-orchestration.md)

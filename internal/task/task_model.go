@@ -30,6 +30,7 @@ const (
 	RetryWait Status = "retry_wait"
 	Succeeded Status = "succeeded"
 	Failed    Status = "failed"
+	Skipped   Status = "skipped"
 )
 
 type Task struct {

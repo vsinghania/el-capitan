@@ -1,0 +1,25 @@
+info:
+  name: Inspect failed branch
+  type: http
+  seq: 9
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/workflow-runs/{{failedRunId}}"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Inspect failed branch", function () {
+          expect(res.getStatus()).to.equal(200);
+          const run = res.getBody();
+          expect(["running", "failed"]).to.include(run.status);
+          if (run.status === "failed") {
+            expect(run.error_code).to.equal("task_failed");
+            expect(run.finished_at).to.be.a("string");
+          }
+        });

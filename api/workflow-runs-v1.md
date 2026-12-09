@@ -1,4 +1,4 @@
-# Workflow run admission and inspection v1
+# Workflow runs v1
 
 Use a tenant API key as a bearer token. Each run, runtime node and task has a
 stable ID. The workflow input and mappings are JSON values, including explicit
@@ -59,7 +59,7 @@ error envelope. [OpenAPI](openapi.json)
 
 Workflow input is limited to 64 KiB and the complete request body to 1,344 KiB.
 Inline definitions use the existing limits of 100 nodes, 1,000 edges, 1 MiB for
-the definition and 64 KiB per mapping. Resolved root inputs use the standalone
+the definition and 64 KiB per mapping. Resolved root and dependent inputs use the standalone
 task payload limit. [Definition and mapping rules](workflow-definitions-v1.md)
 
 ## Inspect a run and its tasks
@@ -74,12 +74,31 @@ Workflow task responses include `workflow_run_id`. A dependent task is
 initially `blocked` and omits unresolved input. A resolved JSON null appears
 as `"input": null`.
 
-A root may fail at admission with zero attempts. `input_mapping_failed` means
-mapping evaluation could not produce a valid-sized document.
-`invalid_task_input` means the resolved input failed its pinned task schema.
-Other valid roots are still queued. A blocked node stays blocked even if its
-predecessor fails. The run stays `running` after roots finish because Phase 5
-owns dependency activation and aggregate workflow outcomes.
+A task becomes executable when all its direct predecessors have succeeded.
+Its input can reference the original workflow input and successful ancestor
+outputs. The engine validates the resolved document against the exact task
+definition it pinned at admission. A root can fail during admission and a
+dependent can fail during input preparation. Both can return
+`input_mapping_failed` or `invalid_task_input` with zero attempts.
+
+A terminal failure skips every blocked descendant with status `skipped`
+and error code `dependency_failed`. A skipped task has no resolved input or
+attempts. Independent tasks continue. Suspended and retrying tasks keep the
+workflow running and hold their successors blocked.
+
+The run status is eventually consistent with the task statuses. Once every
+task is terminal, the run has a `finished_at` timestamp and one outcome.
+
+| Status | Outcome |
+| --- | --- |
+| `succeeded` | `result` contains the resolved workflow output, including JSON null if allowed. |
+| `failed` with `task_failed` | At least one task failed or was skipped. Inspect the individual tasks for their outcomes. |
+| `failed` with `output_mapping_failed` | All tasks succeeded, but the output mapping could not resolve or exceeded the 64 KiB limit. |
+| `failed` with `invalid_workflow_output` | All tasks succeeded, but their mapped result failed the run's snapshotted output schema. |
+
+The result and completion timestamp are immutable. Task execution retries
+apply the task's snapshotted policy. Internal orchestration retries resume
+the engine's own pending work and have no attempt budget.
 
 The Go SDK exposes `SubmitWorkflow`, `GetWorkflowRun`, `ListWorkflowRuns`,
 `ListWorkflowNodes` and `GetWorkflowNode`. Existing workers execute workflow

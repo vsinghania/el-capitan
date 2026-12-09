@@ -31,6 +31,14 @@ type mappingReference struct {
 // ResolveMapping resolves bounded task input or workflow output JSON. The
 // caller validates the resulting document against the applicable runtime schema.
 func ResolveMapping(mapping Mapping, sources MappingSources, maxBytes int) ([]byte, error) {
+	return ResolveMappingWithOutputs(mapping, sources.WorkflowInput, maxBytes, func(node string) ([]byte, error) {
+		return sources.NodeOutputs[node], nil
+	})
+}
+
+// ResolveMappingWithOutputs loads each referenced node output at most once.
+// A loader error is returned unchanged so callers can classify storage failures.
+func ResolveMappingWithOutputs(mapping Mapping, workflowInput []byte, maxBytes int, loadOutput func(string) ([]byte, error)) ([]byte, error) {
 	if len(mapping) > MaxMappingBytes {
 		return nil, ErrTooLarge
 	}
@@ -42,9 +50,13 @@ func ResolveMapping(mapping Mapping, sources MappingSources, maxBytes int) ([]by
 	encoder := mappingEncoder{limit: maxBytes, resolve: func(reference mappingReference) (any, error) {
 		source, exists := decoded[reference.node]
 		if !exists {
-			raw := sources.WorkflowInput
+			raw := workflowInput
 			if reference.node != "" {
-				raw = sources.NodeOutputs[reference.node]
+				var err error
+				raw, err = loadOutput(reference.node)
+				if err != nil {
+					return nil, err
+				}
 			}
 			if len(raw) == 0 {
 				return nil, ErrMissingSource

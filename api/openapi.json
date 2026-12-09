@@ -904,7 +904,7 @@
             "required": false,
             "schema": {
               "type": "string",
-              "enum": ["blocked", "queued", "running", "retry_wait", "succeeded", "failed", "suspended"]
+              "enum": ["blocked", "queued", "running", "retry_wait", "succeeded", "failed", "suspended", "skipped"]
             }
           }
         ],
@@ -1413,10 +1413,10 @@
           "definition_content_hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
           "status": {"enum": ["running", "succeeded", "failed"]},
           "correlation_id": {"type": "string", "pattern": "^[!-~]{1,128}$"},
-          "error_code": {"type": "string"},
+          "error_code": {"enum": ["task_failed", "output_mapping_failed", "invalid_workflow_output"]},
           "created_at": {"type": "string", "format": "date-time"},
           "updated_at": {"type": "string", "format": "date-time"},
-          "finished_at": {"type": "string", "format": "date-time"}
+          "finished_at": {"type": "string", "format": "date-time", "description": "Immutable completion time for a terminal run."}
         }
       },
       "WorkflowRun": {
@@ -1430,7 +1430,7 @@
               "input_schema": {"type": ["object", "boolean"]},
               "output_schema": {"type": ["object", "boolean"]},
               "output": {},
-              "result": {}
+              "result": {"description": "Validated workflow output for a succeeded run. Can be JSON null."}
             }
           }
         ]
@@ -1451,7 +1451,7 @@
           "key": {"$ref": "#/components/schemas/ID"},
           "kind": {"const": "task"},
           "task_id": {"$ref": "#/components/schemas/ID"},
-          "status": {"enum": ["blocked", "queued", "running", "retry_wait", "succeeded", "failed", "suspended"]},
+          "status": {"enum": ["blocked", "queued", "running", "retry_wait", "succeeded", "failed", "suspended", "skipped"]},
           "depends_on": {"type": "array", "items": {"$ref": "#/components/schemas/ID"}, "uniqueItems": true},
           "input": {"description": "Input mapping. Included in exact node inspection."}
         }
@@ -1952,7 +1952,7 @@
           "workflow_run_id": {"$ref": "#/components/schemas/ID"},
           "status": {
             "type": "string",
-            "enum": ["blocked", "queued", "running", "retry_wait", "succeeded", "failed", "suspended"]
+            "enum": ["blocked", "queued", "running", "retry_wait", "succeeded", "failed", "suspended", "skipped"]
           },
           "attempt_count": {"type": "integer", "minimum": 0},
           "result": {},
@@ -1968,7 +1968,8 @@
               "suspension_timeout",
               "suspension_terminated",
               "input_mapping_failed",
-              "invalid_task_input"
+              "invalid_task_input",
+              "dependency_failed"
             ]
           },
           "next_eligible_at": {"type": "string", "format": "date-time"},

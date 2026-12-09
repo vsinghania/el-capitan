@@ -2,7 +2,7 @@
 
 A Go service for durable, tenant-owned background tasks and workflow runs.
 Clients register immutable contracts and submit work against exact versions. Consumer-owned Go workers
-execute handlers while the engine manages attempts, leases, retries and recovery.
+execute handlers while the engine manages attempts, leases, retries, recovery and DAG dependencies.
 
 ## Start a fresh development environment
 
@@ -17,7 +17,7 @@ make serve
 
 The defaults use PostgreSQL 18.7 and RabbitMQ 4.4.1 on loopback ports
 `54329` and `56729`. The HTTP server listens on `127.0.0.1:8080`.
-Schema 9 databases upgrade in place with `make migrate`. The upgrade guide
+Schema 9 and 10 databases upgrade in place to schema 11 with `make migrate`. The upgrade guide
 covers earlier development databases. [Configuration and initialization](docs/configuration.md)
 
 `GET /healthz` checks process liveness. `GET /readyz` checks PostgreSQL.
@@ -83,17 +83,19 @@ After installing the global SHA-256 contract, run
 The example registers and inspects an immutable fan-out/fan-in graph.
 [Workflow definition API](api/workflow-definitions-v1.md)
 
-## Admit a workflow run
+## Execute a workflow run
 
-The [workflow runs example](examples/workflow-runs/README.md) registers a
-fan-out/fan-in workflow, submits it by exact version, and submits an anonymous
-workflow with two independent roots. An existing Go SDK worker executes the
-roots. The example inspects stable run, node and task identities and replays
-both submissions.
+Run `go run ./examples/workflow-runs` with a tenant API key and its worker's
+broker credentials. The example executes a registered fan-out/fan-in workflow,
+an anonymous workflow with a failed branch, and an anonymous workflow that
+resumes after external clarification. Inspect the completed results or error
+codes through the same Go SDK. [Workflow run example](examples/workflow-runs/README.md)
 
-Dependent tasks stay blocked and the run remains running after root
-completion. The engine records terminal task events for Phase 5, which owns
-dependency activation and workflow outcomes. [Workflow run API](api/workflow-runs-v1.md)
+The engine activates dependent tasks after every direct predecessor succeeds.
+A failed branch skips its descendants and lets independent work finish.
+PostgreSQL durably records orchestration and dispatch obligations, so each run
+can continue after an engine restart or broker outage. Task status and run
+status converge as terminal events are processed. [Workflow run API](api/workflow-runs-v1.md)
 
 ## Pause and resume a task
 
@@ -115,8 +117,8 @@ make test-phase2-broker
 Integration tests create generated PostgreSQL schemas and RabbitMQ queues. The
 restart targets each start their own disposable container and restart only that
 instance. `TEST_DATABASE_URL` and `TEST_BROKER_URL` can select other dependencies.
-[Acceptance evidence](docs/implementation.md#d02-phase-4--workflow-run-admission)
+[Acceptance evidence](docs/implementation.md#d02-phase-5--durable-workflow-orchestration)
 
 The module is `github.com/vsinghania/workflow-engine` and the public Go package
 is `workflow`. See the [architecture](docs/architecture.md) and
-[project plan](docs/plan.md) for the current boundaries and upcoming workflow runtime work.
+[project plan](docs/plan.md) for the current boundaries and later milestones.

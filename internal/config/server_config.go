@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/vsinghania/workflow-engine/internal/execution"
+	"github.com/vsinghania/workflow-engine/internal/orchestration"
 )
 
 type Server struct {
@@ -20,6 +21,7 @@ type Server struct {
 	RequestTimeout  time.Duration
 	ShutdownTimeout time.Duration
 	Lifecycle       execution.LifecycleOptions
+	Orchestration   orchestration.Options
 }
 
 // LoadServer is separate so migrate/check do not require broker credentials.
@@ -49,6 +51,10 @@ func LoadServer() (Server, error) {
 	}
 	var err error
 	configuration.Lifecycle, err = loadLifecycleOptions()
+	if err != nil {
+		return Server{}, err
+	}
+	configuration.Orchestration, err = loadOrchestrationOptions()
 	return configuration, err
 }
 

@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/vsinghania/workflow-engine/internal/platform/backoff"
 )
 
 // LeasePolicy applies to new claims and heartbeats. Previously granted leases
@@ -65,19 +67,9 @@ func (options LifecycleOptions) Validate() error {
 	return nil
 }
 
-// RetryDelay applies whole-millisecond full jitter to the capped exponential
-// delay. The supplied sampler draws a uniform integer in [0, upperExclusive).
+// RetryDelay applies the shared backoff to an execution failure.
 func RetryDelay(baseMS, capMS int64, failureCount int, sample func(upperExclusive int64) int64) time.Duration {
-	nominalMS := baseMS
-	for failureCount > 1 && nominalMS < capMS {
-		if nominalMS > capMS/2 {
-			nominalMS = capMS
-			break
-		}
-		nominalMS *= 2
-		failureCount--
-	}
-	return time.Duration(sample(nominalMS+1)) * time.Millisecond
+	return backoff.Delay(baseMS, capMS, failureCount, sample)
 }
 
 type SweepKind string

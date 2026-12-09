@@ -11,7 +11,9 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/vsinghania/workflow-engine/internal/execution"
+	"github.com/vsinghania/workflow-engine/internal/orchestration"
 	"github.com/vsinghania/workflow-engine/internal/task"
+	"github.com/vsinghania/workflow-engine/internal/workflowrun"
 )
 
 type Metrics struct {
@@ -27,6 +29,10 @@ type Metrics struct {
 	scanLag                     *prometheus.GaugeVec
 	queuedAge                   prometheus.Gauge
 	pendingPublications         prometheus.Gauge
+	orchestrationEvents         *prometheus.CounterVec
+	orchestrationDuration       prometheus.Histogram
+	orchestrationPending        prometheus.Gauge
+	orchestrationOldest         prometheus.Gauge
 }
 
 func New() *Metrics {
@@ -76,6 +82,23 @@ func New() *Metrics {
 		Name: "workflow_pending_publications",
 		Help: "Unpublished outbox rows, capped at 1000.",
 	})
+	orchestrationEvents := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "workflow_orchestration_events_total",
+		Help: "Workflow orchestration outcomes and committed transitions by event.",
+	}, []string{"event"})
+	orchestrationDuration := prometheus.NewHistogram(prometheus.HistogramOpts{
+		Name: "workflow_orchestration_event_duration_seconds",
+		Help: "Time spent processing one workflow event candidate.",
+	})
+	orchestrationPending := prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "workflow_orchestration_pending_events",
+		Help: "Unprocessed workflow events, capped at 1000.",
+	})
+	orchestrationOldest := prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "workflow_orchestration_oldest_pending_event_seconds",
+		Help: "Age of the oldest unprocessed workflow event.",
+	})
+	registry.MustRegister(orchestrationEvents, orchestrationDuration, orchestrationPending, orchestrationOldest)
 	registry.MustRegister(submissions, registrations, authentication, administration, requests, durations, events, scanErrors, scanLag, queuedAge, pending)
 	return &Metrics{
 		registry:                    registry,
@@ -90,6 +113,10 @@ func New() *Metrics {
 		scanLag:                     scanLag,
 		queuedAge:                   queuedAge,
 		pendingPublications:         pending,
+		orchestrationEvents:         orchestrationEvents,
+		orchestrationDuration:       orchestrationDuration,
+		orchestrationPending:        orchestrationPending,
+		orchestrationOldest:         orchestrationOldest,
 	}
 }
 
@@ -173,4 +200,37 @@ func (metrics *Metrics) ObserveAuthentication(class, outcome string) {
 
 func (metrics *Metrics) ObserveAdministration(operation, outcome string) {
 	metrics.administration.WithLabelValues(operation, outcome).Inc()
+}
+
+func (metrics *Metrics) ObserveOrchestrationDiscovery(backlog orchestration.Backlog, failed bool) {
+	if failed {
+		metrics.orchestrationEvents.WithLabelValues("discovery_failed").Inc()
+		return
+	}
+	metrics.orchestrationPending.Set(float64(backlog.Pending))
+	metrics.orchestrationOldest.Set(backlog.OldestAge.Seconds())
+}
+
+func (metrics *Metrics) ObserveOrchestrationEvent(result orchestration.ProcessingResult, duration time.Duration, failed bool) {
+	metrics.orchestrationDuration.Observe(duration.Seconds())
+	switch {
+	case failed:
+		metrics.orchestrationEvents.WithLabelValues("processing_failed").Inc()
+	case result.Contended:
+		metrics.orchestrationEvents.WithLabelValues("run_lock_contended").Inc()
+	case result.Processed:
+		metrics.orchestrationEvents.WithLabelValues("processed").Inc()
+		metrics.orchestrationEvents.WithLabelValues("task_activated").Add(float64(result.Changes.Activated))
+		metrics.orchestrationEvents.WithLabelValues("task_skipped").Add(float64(result.Changes.Skipped))
+		switch result.Changes.Finished {
+		case workflowrun.Succeeded:
+			metrics.orchestrationEvents.WithLabelValues("run_succeeded").Inc()
+		case workflowrun.Failed:
+			metrics.orchestrationEvents.WithLabelValues("run_failed").Inc()
+		}
+	}
+}
+
+func (metrics *Metrics) ObserveOrchestrationRetryWriteFailure() {
+	metrics.orchestrationEvents.WithLabelValues("retry_write_failed").Inc()
 }

@@ -632,3 +632,99 @@ terminal trigger, particularly its key-share lock on immutable node identity.
 Review replay before policy revalidation and the distinction between unresolved
 SQL NULL and resolved JSON null. Migration 10 preserves the Phase 3B definition
 hashes and worker result contract. [ADR 0024](decisions/0024-workflow-run-admission.md)
+
+## D0.2 Phase 5 — Durable workflow orchestration
+
+Phase 5 uses the Phase 4 runtime graph and terminal event ledger. The
+processor starts with `serve` and is joined during shutdown. Registered and
+anonymous graphs use the same runtime path and the existing worker protocol.
+
+```mermaid
+stateDiagram-v2
+    state Task {
+        blocked --> queued
+        blocked --> failed: input preparation
+        blocked --> skipped: dependency failure
+        queued --> running
+        running --> succeeded
+        running --> failed
+        running --> retry_wait
+        retry_wait --> queued
+        running --> suspended
+        suspended --> queued: resume
+        suspended --> failed: expiration or termination
+    }
+    state Workflow {
+        run_running --> run_succeeded: validated output
+        run_running --> run_failed: task or output preparation failure
+    }
+```
+
+Each identified event gets its own transaction. The PostgreSQL adapter
+acquires a run lock with `FOR NO KEY UPDATE SKIP LOCKED`, then revalidates
+the exact event's tenant, run and eligibility under an event lock. The
+processor evaluates a snapshot of task statuses and immutable edges. It
+loads referenced outputs on demand through the existing mapping resolver.
+It validates each prepared input against its pinned definition and retains
+the task's original identity and execution policy. It updates affected tasks
+in ID order, inserts the outbox dispatches, finalizes the workflow when
+eligible, and acknowledges the source event in the same transaction.
+
+A failed or skipped node propagates through every reachable blocked
+descendant. Independent tasks continue and all declared nodes contribute to
+the aggregate result. The run stays running until no task is nonterminal.
+Successful tasks keep their results when the workflow fails output
+preparation. Outstanding events still receive an acknowledgement after
+terminal workflow completion.
+
+Storage, schema compilation and invariant failures roll back the
+transaction. A separate conditional write schedules a durable retry with
+capped exponential full jitter. PostgreSQL supplies the clock and the
+observed generation guards against stale retry writes. Retryable events
+have no attempt limit. Execution retries continue to use each task's
+policy and failure budget.
+[Orchestration decision](decisions/0025-durable-workflow-orchestration.md)
+
+### Operations
+
+The default poll interval is 250 ms, with a batch size of 100. Retry windows
+start at 250 ms and cap at 60 seconds. The event counter includes
+acknowledgements, processing and retry-write errors, lock contention, task
+activations and skips, and workflow outcomes. The duration histogram
+measures candidate transactions. The pending gauge samples up to 1,000
+events and the oldest-age gauge includes events scheduled for retry.
+Identifiers and sanitized error classifications appear in logs. Metric
+labels are bounded and carry no resource IDs. Transition counters reflect
+committed changes. [Configuration](configuration.md)
+
+### Review focus
+
+Check the run → event → ordered task → outbox lock sequence and the exact
+retry-generation predicate. Check that input and output schema mismatches
+commit deterministic outcomes while stored-schema and persistence failures
+roll back. The selection order can rediscover events from a busy run.
+This milestone measures that contention without adding a scheduler. See
+the Phase 6 fault-injection follow-ups for separate suspension and resume
+commit-boundary tests. [Project plan](plan.md#d02-phase-6-fault-injection-follow-up)
+
+### Acceptance evidence
+
+| Criteria | Result | Verification |
+| --- | --- | --- |
+| P5.1–P5.5 | Passed | PostgreSQL discovery, one-event batches, competing processors, a held run lock, independent runs, and a static-input join driven by persisted predecessor statuses. |
+| P5.6–P5.9 | Passed | Live SDK execution of linear and diamond workflows, multiple roots, a disconnected component, direct and transitive output references, escaped pointers, arrays, whole documents and explicit null. |
+| P5.10–P5.13 | Passed | Pinned input schema checks, unchanged resolved input and policy, one initial dispatch under concurrent predecessor completion, dispatch rollback, zero-attempt preparation failures, and retry on a stored-schema compilation error. |
+| P5.14–P5.17 | Passed | Transitive and shared descendant skipping, zero skipped attempts or dispatches, one event per skipped task, continued independent work, and a suspended task resumed through the public API. |
+| P5.18–P5.21 | Passed | Runs remained running with outstanding work, final output came from the original run snapshot after a newer version was registered, and mapping or schema failure preserved task results. A delayed event preserved the terminal result and timestamps. |
+| P5.22–P5.25 | Passed | Injected failures after activation, dispatch insertion, propagation and finalization rolled back all effects with acknowledgement. Repeated failures advanced durable retry metadata across 20 consecutive failures. Duplicate discovery and a stale retry writer preserved committed outcomes. |
+| P5.26–P5.29 | Passed | Abrupt processor exit and graceful cancellation rolled back an open event transaction. A replacement processed the retained event. An isolated PostgreSQL restart preserved and resumed a failed event obligation. Publisher disconnection left an unpublished dependent dispatch that was delivered after reconnect. Execution completed under a held run lock and authenticated tenants saw only their own run and skipped task. |
+| P5.30–P5.33 | Passed | Metrics showed committed skips, workflow failures and acknowledgements. Fresh schema 11 initialization and schema 10 upgrade retained events and pinned hashes and advanced the existing run. Standalone execution, suspension, tenant and authentication regressions passed. |
+| P5.34–P5.35 | Passed | The three public SDK scenarios built from a separate Go module against this checkout and ran against PostgreSQL and RabbitMQ. Updated the API contract and Bruno requests. Parsed the OpenAPI JSON and all 63 Bruno YAML files. The Bruno UI was unverified. |
+
+Executed `go fmt ./...`, `make check` (format validation, vet, unit tests,
+and build), `go vet -tags=integration ./...`, `go test -race ./...`,
+`make test-integration`, `make test-phase4-restart`, and
+`make test-phase2-broker`. The focused race-enabled Phase 5 suite also passed
+three consecutive repetitions. The schema upgrade was tested on retained
+test data in isolated schemas. The restart targets restarted disposable
+database and broker containers.

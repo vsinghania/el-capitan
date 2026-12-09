@@ -1,7 +1,7 @@
 # Workflow Engine Bruno collection
 
 Open the directory in Bruno and select **Local**. Start the service against a
-schema 10 database and run `go run ./cmd/workflow-engine builtin install`
+schema 11 database and run `go run ./cmd/workflow-engine builtin install`
 with the engine's database settings. [Quickstart](../../README.md)
 
 Copy the environment to a private local workspace. Set `tenantApiKey` and
@@ -33,7 +33,12 @@ ownership tuple and the current checkpoint revision.
 The **Workflow Runs** folder uses the same global definition. Run **Register
 workflow** in the **Workflow Definitions** folder first, then run the workflow
 run requests in sequence. They capture both run IDs, replay the registered
-submission, inspect the anonymous graph and capture its blocked task ID. Start
-the SHA-256 worker to execute the roots. The run remains running after the
-roots finish, and Phase 5 owns dependency activation.
+submission and inspect the anonymous graph. Start the SHA-256 worker and
+repeat **Inspect run** until the anonymous run succeeds. Its result contains
+the dependent task's digest. The dependent node uses the first task's output.
+
+**Submit failed branch** uses an input pointer that cannot resolve. After
+submission, run **Inspect failed branch** to check the failed workflow and
+**List skipped tasks** to see `dependency_failed` with zero attempts. Repeat
+these inspection requests if orchestration is still processing the event.
 [Workflow run API](../workflow-runs-v1.md)

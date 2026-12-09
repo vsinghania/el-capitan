@@ -1,7 +1,7 @@
 # Workflow Engine Bruno collection
 
 Open the directory in Bruno and select **Local**. Start the service against a
-fresh Phase 2 database and run `go run ./cmd/workflow-engine builtin install`
+schema 10 database and run `go run ./cmd/workflow-engine builtin install`
 with the engine's database settings. [Quickstart](../../README.md)
 
 Copy the environment to a private local workspace. Set `tenantApiKey` and
@@ -29,3 +29,11 @@ consumer handler. Set `taskId` and `suspensionId` from inspection. Resume and
 terminate are competing operations on a waiting suspension. Use distinct
 examples for each transition. The worker requests additionally need a live
 ownership tuple and the current checkpoint revision.
+
+The **Workflow Runs** folder uses the same global definition. Run **Register
+workflow** in the **Workflow Definitions** folder first, then run the workflow
+run requests in sequence. They capture both run IDs, replay the registered
+submission, inspect the anonymous graph and capture its blocked task ID. Start
+the SHA-256 worker to execute the roots. The run remains running after the
+roots finish, and Phase 5 owns dependency activation.
+[Workflow run API](../workflow-runs-v1.md)

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/vsinghania/workflow-engine/internal/httpserver/internal/workflowspec"
 	"github.com/vsinghania/workflow-engine/internal/workflowdefinition"
 )
 
@@ -42,15 +43,15 @@ type versionResponse struct {
 }
 
 type nodeResponse struct {
-	ID                    string              `json:"id"`
-	Key                   string              `json:"key"`
-	Kind                  string              `json:"kind"`
-	Definition            definitionReference `json:"definition"`
-	DefinitionVersionID   string              `json:"definition_version_id"`
-	DefinitionContentHash string              `json:"definition_content_hash"`
-	DependsOn             []string            `json:"depends_on"`
-	Input                 json.RawMessage     `json:"input"`
-	Policy                policyFields        `json:"execution_policy,omitzero"`
+	ID                    string                           `json:"id"`
+	Key                   string                           `json:"key"`
+	Kind                  string                           `json:"kind"`
+	Definition            workflowspec.DefinitionReference `json:"definition"`
+	DefinitionVersionID   string                           `json:"definition_version_id"`
+	DefinitionContentHash string                           `json:"definition_content_hash"`
+	DependsOn             []string                         `json:"depends_on"`
+	Input                 json.RawMessage                  `json:"input"`
+	Policy                workflowspec.PolicyFields        `json:"execution_policy,omitzero"`
 }
 
 func summarize(version workflowdefinition.VersionSummary) versionSummaryResponse {
@@ -61,10 +62,10 @@ func toVersionResponse(version workflowdefinition.Version) versionResponse {
 	nodes := make([]nodeResponse, 0, len(version.Nodes))
 	for _, node := range version.Nodes {
 		nodes = append(nodes, nodeResponse{
-			ID: node.ID, Key: node.Key, Kind: node.Kind, Definition: definitionReference(node.Definition),
+			ID: node.ID, Key: node.Key, Kind: node.Kind, Definition: workflowspec.DefinitionReference(node.Definition),
 			DefinitionVersionID: node.DefinitionVersionID, DefinitionContentHash: node.DefinitionContentHash,
 			DependsOn: node.DependsOn, Input: json.RawMessage(node.Input),
-			Policy: policyFields{
+			Policy: workflowspec.PolicyFields{
 				MaxAttempts: node.Policy.MaxAttempts, MaxSuspensions: node.Policy.MaxSuspensions, AttemptTimeoutMS: optionalMilliseconds(node.Policy.AttemptTimeout),
 				RetryBaseMS: optionalMilliseconds(node.Policy.RetryBase), RetryCapMS: optionalMilliseconds(node.Policy.RetryCap),
 			},

@@ -12,6 +12,7 @@ import (
 type taskRecord struct {
 	ID                        string
 	TenantID                  tenant.TenantID
+	WorkflowRunID             string
 	DefinitionVersionID       string
 	DefinitionOwnerID         tenant.TenantID
 	DefinitionName            string
@@ -51,7 +52,7 @@ func (record taskRecord) toDomain() task.Task {
 		}
 	}
 	return task.Task{
-		ID: record.ID, TenantID: record.TenantID, DefinitionVersionID: record.DefinitionVersionID,
+		ID: record.ID, TenantID: record.TenantID, WorkflowRunID: record.WorkflowRunID, DefinitionVersionID: record.DefinitionVersionID,
 		Definition: taskdefinition.VersionReference{
 			Scope: taskdefinition.ScopeOf(record.DefinitionOwnerID), Name: record.DefinitionName, Version: record.DefinitionVersion,
 		},

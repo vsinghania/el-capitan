@@ -3,7 +3,7 @@
   "info": {
     "title": "Workflow Engine v1 API",
     "version": "0.1.0-dev",
-    "description": "Manage task and workflow definitions, durable task execution, and suspended task interactions."
+    "description": "Manage task and workflow definitions, admit workflow runs, and inspect durable task execution."
   },
   "externalDocs": {"description": "Worker protocol v1", "url": "worker-v1.md"},
   "servers": [{"url": "http://127.0.0.1:8080"}],
@@ -212,6 +212,128 @@
           "content": {
             "application/json": {"schema": {"$ref": "#/components/schemas/TerminateSuspensionRequest"}}
           }
+        }
+      }
+    },
+    "/v1/workflow-runs": {
+      "post": {
+        "operationId": "submitWorkflow",
+        "description": "Admit a registered exact version or inline declaration. The workflow runs immediately and valid roots receive durable dispatch obligations. Body at most 1,344 KiB. Workflow input at most 64 KiB.",
+        "security": [{"TenantBearer": []}],
+        "externalDocs": {"url": "workflow-runs-v1.md"},
+        "parameters": [
+          {"name": "Idempotency-Key", "in": "header", "required": true, "schema": {"type": "string", "pattern": "^[!-~]{1,128}$"}},
+          {"name": "X-Correlation-ID", "in": "header", "schema": {"type": "string", "pattern": "^[!-~]{1,128}$"}}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WorkflowSubmission"}}}
+        },
+        "responses": {
+          "202": {
+            "description": "Admitted workflow run.",
+            "headers": {
+              "Location": {"schema": {"type": "string", "format": "uri-reference"}},
+              "X-Correlation-ID": {"schema": {"type": "string"}}
+            },
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WorkflowRunSummary"}}}
+          },
+          "200": {
+            "description": "Identical committed replay.",
+            "headers": {
+              "Location": {"schema": {"type": "string", "format": "uri-reference"}},
+              "X-Correlation-ID": {"schema": {"type": "string"}}
+            },
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WorkflowRunSummary"}}}
+          },
+          "400": {"$ref": "#/components/responses/Invalid"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/WorkflowDefinitionNotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "413": {"$ref": "#/components/responses/TooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "422": {"$ref": "#/components/responses/InvalidWorkflowInput"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      },
+      "get": {
+        "operationId": "listWorkflowRuns",
+        "security": [{"TenantBearer": []}],
+        "parameters": [
+          {"$ref": "#/components/parameters/TaskDefinitionPageLimit"},
+          {"name": "after_id", "in": "query", "schema": {"$ref": "#/components/schemas/ID"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of run summaries.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WorkflowRunPage"}}}
+          },
+          "400": {"$ref": "#/components/responses/Invalid"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/v1/workflow-runs/{run_id}": {
+      "parameters": [{"$ref": "#/components/parameters/WorkflowRunID"}],
+      "get": {
+        "operationId": "getWorkflowRun",
+        "security": [{"TenantBearer": []}],
+        "responses": {
+          "200": {
+            "description": "The run and its workflow-level snapshot.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WorkflowRun"}}}
+          },
+          "400": {"$ref": "#/components/responses/Invalid"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/WorkflowRunNotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/v1/workflow-runs/{run_id}/nodes": {
+      "parameters": [{"$ref": "#/components/parameters/WorkflowRunID"}],
+      "get": {
+        "operationId": "listWorkflowNodes",
+        "security": [{"TenantBearer": []}],
+        "parameters": [
+          {"$ref": "#/components/parameters/TaskDefinitionPageLimit"},
+          {"name": "after_key", "in": "query", "schema": {"$ref": "#/components/schemas/ID"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of node summaries in node-key order.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WorkflowRunNodePage"}}}
+          },
+          "400": {"$ref": "#/components/responses/Invalid"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/WorkflowRunNotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/v1/workflow-runs/{run_id}/nodes/{node_key}": {
+      "parameters": [
+        {"$ref": "#/components/parameters/WorkflowRunID"},
+        {"name": "node_key", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/ID"}}
+      ],
+      "get": {
+        "operationId": "getWorkflowNode",
+        "security": [{"TenantBearer": []}],
+        "responses": {
+          "200": {
+            "description": "Node identity, input mapping and current task status.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WorkflowRunNode"}}}
+          },
+          "400": {"$ref": "#/components/responses/Invalid"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/WorkflowRunNotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
         }
       }
     },
@@ -782,7 +904,7 @@
             "required": false,
             "schema": {
               "type": "string",
-              "enum": ["queued", "running", "retry_wait", "succeeded", "failed", "suspended"]
+              "enum": ["blocked", "queued", "running", "retry_wait", "succeeded", "failed", "suspended"]
             }
           }
         ],
@@ -1030,6 +1152,12 @@
         "name": "Idempotency-Key", "in": "header", "required": true,
         "schema": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[!-~]+$"}
       },
+      "WorkflowRunID": {
+        "name": "run_id",
+        "in": "path",
+        "required": true,
+        "schema": {"$ref": "#/components/schemas/ID"}
+      },
       "TaskDefinitionPageLimit": {
         "name": "limit", "in": "query", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 25}
       },
@@ -1238,6 +1366,103 @@
             "additionalProperties": false
           }
         ]
+      },
+      "WorkflowRunDefinitionReference": {
+        "type": "object",
+        "required": ["name", "version"],
+        "additionalProperties": false,
+        "properties": {
+          "name": {"$ref": "#/components/schemas/TaskDefinitionName"},
+          "version": {"$ref": "#/components/schemas/TaskDefinitionVersionNumber"}
+        }
+      },
+      "InlineWorkflowDefinition": {
+        "type": "object",
+        "required": ["nodes", "output"],
+        "additionalProperties": false,
+        "properties": {
+          "input_schema": {"type": ["object", "boolean"], "default": true},
+          "output_schema": {"type": ["object", "boolean"], "default": true},
+          "nodes": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/WorkflowDefinitionNodeRegistration"},
+            "minItems": 1,
+            "maxItems": 100
+          },
+          "output": {}
+        }
+      },
+      "WorkflowSubmission": {
+        "type": "object",
+        "required": ["input"],
+        "additionalProperties": false,
+        "oneOf": [{"required": ["definition"]}, {"required": ["inline_definition"]}],
+        "properties": {
+          "definition": {"$ref": "#/components/schemas/WorkflowRunDefinitionReference"},
+          "inline_definition": {"$ref": "#/components/schemas/InlineWorkflowDefinition"},
+          "input": {}
+        }
+      },
+      "WorkflowRunSummary": {
+        "type": "object",
+        "required": ["id", "definition_content_hash", "status", "correlation_id", "created_at", "updated_at"],
+        "properties": {
+          "id": {"$ref": "#/components/schemas/ID"},
+          "definition": {"$ref": "#/components/schemas/WorkflowRunDefinitionReference"},
+          "definition_version_id": {"$ref": "#/components/schemas/ID"},
+          "definition_content_hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "status": {"enum": ["running", "succeeded", "failed"]},
+          "correlation_id": {"type": "string", "pattern": "^[!-~]{1,128}$"},
+          "error_code": {"type": "string"},
+          "created_at": {"type": "string", "format": "date-time"},
+          "updated_at": {"type": "string", "format": "date-time"},
+          "finished_at": {"type": "string", "format": "date-time"}
+        }
+      },
+      "WorkflowRun": {
+        "allOf": [
+          {"$ref": "#/components/schemas/WorkflowRunSummary"},
+          {
+            "type": "object",
+            "required": ["input", "input_schema", "output_schema", "output"],
+            "properties": {
+              "input": {},
+              "input_schema": {"type": ["object", "boolean"]},
+              "output_schema": {"type": ["object", "boolean"]},
+              "output": {},
+              "result": {}
+            }
+          }
+        ]
+      },
+      "WorkflowRunPage": {
+        "type": "object",
+        "required": ["items"],
+        "properties": {
+          "items": {"type": "array", "items": {"$ref": "#/components/schemas/WorkflowRunSummary"}, "maxItems": 100},
+          "next_after_id": {"$ref": "#/components/schemas/ID"}
+        }
+      },
+      "WorkflowRunNode": {
+        "type": "object",
+        "required": ["id", "key", "kind", "task_id", "status", "depends_on"],
+        "properties": {
+          "id": {"$ref": "#/components/schemas/ID"},
+          "key": {"$ref": "#/components/schemas/ID"},
+          "kind": {"const": "task"},
+          "task_id": {"$ref": "#/components/schemas/ID"},
+          "status": {"enum": ["blocked", "queued", "running", "retry_wait", "succeeded", "failed", "suspended"]},
+          "depends_on": {"type": "array", "items": {"$ref": "#/components/schemas/ID"}, "uniqueItems": true},
+          "input": {"description": "Input mapping. Included in exact node inspection."}
+        }
+      },
+      "WorkflowRunNodePage": {
+        "type": "object",
+        "required": ["items"],
+        "properties": {
+          "items": {"type": "array", "items": {"$ref": "#/components/schemas/WorkflowRunNode"}, "maxItems": 100},
+          "next_after_key": {"$ref": "#/components/schemas/ID"}
+        }
       },
       "WorkflowDefinitionRegistration": {
         "type": "object",
@@ -1724,9 +1949,10 @@
         ],
         "properties": {
           "id": {"$ref": "#/components/schemas/ID"},
+          "workflow_run_id": {"$ref": "#/components/schemas/ID"},
           "status": {
             "type": "string",
-            "enum": ["queued", "running", "retry_wait", "succeeded", "failed", "suspended"]
+            "enum": ["blocked", "queued", "running", "retry_wait", "succeeded", "failed", "suspended"]
           },
           "attempt_count": {"type": "integer", "minimum": 0},
           "result": {},
@@ -1736,7 +1962,13 @@
               "permanent_failure",
               "invalid_result",
               "handler_panicked",
-              "attempts_exhausted"
+              "attempts_exhausted",
+              "invalid_suspension",
+              "suspension_budget_exhausted",
+              "suspension_timeout",
+              "suspension_terminated",
+              "input_mapping_failed",
+              "invalid_task_input"
             ]
           },
           "next_eligible_at": {"type": "string", "format": "date-time"},
@@ -1849,6 +2081,14 @@
       },
       "InvalidResumeInput": {
         "description": "The input was absent, oversized or invalid under an applicable schema. The suspension remains waiting.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+      },
+      "WorkflowRunNotFound": {
+        "description": "The run or node does not exist for the authenticated tenant.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+      },
+      "InvalidWorkflowInput": {
+        "description": "Workflow input failed validation (invalid_workflow_input).",
         "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
       },
       "InvalidWorkflowDefinition": {

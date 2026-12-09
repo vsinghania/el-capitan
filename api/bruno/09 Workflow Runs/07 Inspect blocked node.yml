@@ -1,0 +1,22 @@
+info:
+  name: Inspect blocked node
+  type: http
+  seq: 7
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/workflow-runs/{{workflowRunId}}/nodes/dependent"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Inspect blocked node", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().status).to.equal("blocked");
+          expect(res.getBody().depends_on).to.deep.equal(["digest"]);
+          bru.setVar("taskId", res.getBody().task_id);
+        });

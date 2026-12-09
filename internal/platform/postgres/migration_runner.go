@@ -23,7 +23,7 @@ var (
 )
 
 const (
-	schemaVersion                  = 9
+	schemaVersion                  = 10
 	firstSupportedMigrationVersion = 7
 )
 

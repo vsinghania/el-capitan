@@ -1,0 +1,396 @@
+//go:build integration
+
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+
+	"testing"
+	"time"
+
+	workflow "github.com/vsinghania/workflow-engine"
+	"github.com/vsinghania/workflow-engine/internal/execution"
+	"github.com/vsinghania/workflow-engine/internal/platform/postgres"
+	"github.com/vsinghania/workflow-engine/internal/task"
+	"github.com/vsinghania/workflow-engine/internal/task/taskpolicy"
+	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
+	"github.com/vsinghania/workflow-engine/internal/workflowdefinition"
+	workflowDefinitionServiceFactory "github.com/vsinghania/workflow-engine/internal/workflowdefinition/factory"
+	"github.com/vsinghania/workflow-engine/internal/workflowrun"
+	workflowRunServiceFactory "github.com/vsinghania/workflow-engine/internal/workflowrun/factory"
+)
+
+func TestWorkflowTaskTerminalEvents(t *testing.T) {
+	fixture := newLifecycleDatabaseFixture(t)
+	ctx := t.Context()
+	scope, service := fixture.scope, fixture.execution
+	admission := workflowLifecycleAdmission(t, fixture)
+	modes := []string{
+		"success", "permanent", "retry", "lease", "timeout", "invalid-suspension", "no-suspensions", "terminate", "expire", "resume",
+	}
+	attempts, noSuspensions := 1, 0
+	nodes := make([]workflowdefinition.NodeSpec, 0, len(modes)+1)
+	for _, key := range modes {
+		policy := taskpolicy.Overrides{}
+		if key == "lease" || key == "timeout" {
+			policy.MaxAttempts = &attempts
+		}
+		if key == "no-suspensions" {
+			policy.MaxSuspensions = &noSuspensions
+		}
+		nodes = append(nodes, workflowLifecycleNode(fixture, key, policy))
+	}
+	blocked := workflowLifecycleNode(fixture, "blocked", taskpolicy.Overrides{})
+	blocked.DependsOn = []string{"success"}
+	nodes = append(nodes, blocked)
+	run, _, err := admission.Submit(ctx, scope, workflowrun.SubmitRequest{
+		Key: "event-modes", Input: []byte("null"),
+		InlineDefinition: &workflowdefinition.Spec{Nodes: nodes, Output: workflowdefinition.Mapping("null")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	node, err := admission.GetNode(ctx, scope, run.ID, "blocked")
+	if err != nil || node.Status != task.Blocked {
+		t.Fatalf("blocked node: %+v, %v", node, err)
+	}
+	blockedClaim := execution.Claim{
+		WorkerID: "workflow-worker", RequestID: "blocked-request", TaskID: node.TaskID,
+		DefinitionVersionID: fixture.versionID, DispatchID: "unused-dispatch",
+	}
+	if assignment, err := service.ClaimDispatch(ctx, scope, blockedClaim); err != nil || assignment != nil ||
+		fixture.dispatchCount(t, node.TaskID) != 0 || len(fixture.history(t, node.TaskID)) != 0 {
+		t.Fatalf("blocked task was executable: %+v, %v", assignment, err)
+	}
+	for _, key := range modes {
+		t.Run(key, func(t *testing.T) {
+			node, err := admission.GetNode(t.Context(), scope, run.ID, key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			accepted := fixture.readTask(t, node.TaskID, task.Queued)
+			claim, assignment := fixture.claim(t, accepted, key)
+			switch key {
+			case "success", "permanent":
+				testTerminalCompletion(t, fixture, run.ID, claim, assignment, key)
+			case "retry":
+				for number := 1; number <= accepted.Policy.MaxAttempts; number++ {
+					completion := completionFor(claim, assignment)
+					completion.ErrorCode = execution.RetryableFailure
+					if err := service.CompleteAttempt(t.Context(), scope, completion); err != nil {
+						t.Fatal(err)
+					}
+					if number == accepted.Policy.MaxAttempts {
+						break
+					}
+					fixture.readTask(t, accepted.ID, task.RetryWait)
+					assertWorkflowEventCount(t, fixture.database, run.ID, node.ID, node.TaskID, 0)
+					fixture.exec(t, "UPDATE tasks SET next_eligible_at = clock_timestamp() WHERE id = ?", accepted.ID)
+					fixture.sweepTogether(t)
+					claim, assignment = fixture.claim(t, accepted, fmt.Sprintf("retry-%d", number+1))
+				}
+				failed := fixture.readTask(t, accepted.ID, task.Failed)
+				if failed.ErrorCode != execution.AttemptsExhausted || failed.FailureCount != accepted.Policy.MaxAttempts {
+					t.Fatalf("retry exhaustion: %+v", failed)
+				}
+			case "lease", "timeout":
+				attemptStatus := execution.LeaseExpired
+				if key == "lease" {
+					fixture.expireLease(t, assignment.AttemptID)
+				} else {
+					attemptStatus = execution.TimedOut
+					fixture.exec(t, `
+						UPDATE attempts SET started_at = statement_timestamp() - interval '2 seconds',
+						    deadline_at = statement_timestamp() - interval '1 second',
+						    lease_expires_at = statement_timestamp() - interval '1 second' WHERE id = ?
+					`, assignment.AttemptID)
+				}
+				fixture.sweepTogether(t)
+				fixture.readTask(t, accepted.ID, task.Failed)
+				if attempts := fixture.history(t, node.TaskID); len(attempts) != 1 || attempts[0].Status != attemptStatus {
+					t.Fatalf("recovery history: %+v", attempts)
+				}
+			default:
+				testWorkflowSuspensionEvent(t, fixture, run.ID, node, claim, assignment, key)
+			}
+			assertWorkflowEventCount(t, fixture.database, run.ID, node.ID, node.TaskID, 1)
+		})
+	}
+
+	standalone := fixture.submit(t, "event-modes")
+	claim, assigned := fixture.claim(t, standalone, "standalone")
+	completion := completionFor(claim, assigned)
+	completion.Result = []byte(`{"sum":6}`)
+	if err := service.CompleteAttempt(ctx, scope, completion); err != nil {
+		t.Fatal(err)
+	}
+	assertWorkflowEventCount(t, fixture.database, "", "", standalone.ID, 0)
+
+	reopened, err := postgres.Open(ctx, fixture.dbOptions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	for _, key := range modes {
+		node, err := admission.GetNode(ctx, scope, run.ID, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertWorkflowEventCount(t, reopened, run.ID, node.ID, node.TaskID, 1)
+	}
+	snapshot, err := admission.GetRun(ctx, scope, run.ID)
+	if err != nil || snapshot.Status != workflowrun.Running || snapshot.FinishedAt != nil {
+		t.Fatalf("run left admission state: %+v, %v", snapshot, err)
+	}
+}
+
+func testTerminalCompletion(t *testing.T, fixture lifecycleDatabaseFixture, runID string, claim execution.Claim, assignment *execution.Assignment, mode string) {
+	t.Helper()
+	completion := completionFor(claim, assignment)
+	status := task.Failed
+	if mode == "success" {
+		completion.Result = []byte(`{"sum":6}`)
+		status = task.Succeeded
+	} else {
+		completion.ErrorCode = execution.PermanentFailure
+	}
+	// Event insertion must roll back both completion writes.
+	fixture.exec(t, "ALTER TABLE workflow_events ADD CONSTRAINT reject_terminal_write CHECK (false) NOT VALID")
+	if err := fixture.execution.CompleteAttempt(t.Context(), fixture.scope, completion); err == nil {
+		t.Fatal("completion committed despite event insertion failure")
+	}
+	fixture.readTask(t, claim.TaskID, task.Running)
+	if history := fixture.history(t, claim.TaskID); len(history) != 1 || history[0].Status != "running" {
+		t.Fatalf("attempt failed to roll back: %+v", history)
+	}
+	fixture.exec(t, "ALTER TABLE workflow_events DROP CONSTRAINT reject_terminal_write")
+
+	// Future orchestration can hold the run lock while this transaction
+	// finishes. Postgres must not acquire a conflicting event FK lock.
+	tx := fixture.database.ORM().Begin()
+	defer tx.Rollback()
+	if err := tx.Exec("SELECT id FROM workflow_runs WHERE id = ? FOR UPDATE", runID).Error; err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	for range 2 {
+		if err := fixture.execution.CompleteAttempt(ctx, fixture.scope, completion); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fixture.readTask(t, claim.TaskID, status)
+}
+
+func testWorkflowSuspensionEvent(t *testing.T, fixture lifecycleDatabaseFixture, runID string, node workflowrun.Node, claim execution.Claim, assignment *execution.Assignment, mode string) {
+	t.Helper()
+	ctx, service, scope := t.Context(), fixture.execution, fixture.scope
+	owner := ownerFor(claim, assignment)
+	checkpoint := execution.CheckpointOperation{Ownership: owner, OperationID: "checkpoint", State: []byte("null")}
+	if revision, err := service.Checkpoint(ctx, scope, checkpoint); err != nil || revision != 1 {
+		t.Fatalf("workflow checkpoint: %d, %v", revision, err)
+	}
+	suspend := execution.SuspensionOperation{
+		CheckpointOperation: execution.CheckpointOperation{
+			Ownership: owner, OperationID: "suspend", ExpectedRevision: 1, State: []byte("true"),
+		},
+		Request: []byte("null"),
+	}
+	if mode == "invalid-suspension" {
+		suspend.Request = []byte("invalid JSON")
+	}
+	if mode == "expire" {
+		suspend.TimeoutMS = new(int64(60000))
+	}
+	result, err := service.Suspend(ctx, scope, suspend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode == "invalid-suspension" || mode == "no-suspensions" {
+		code := execution.InvalidSuspension
+		if mode == "no-suspensions" {
+			code = execution.SuspensionBudgetExhausted
+		}
+		replay, err := service.Suspend(ctx, scope, suspend)
+		if err != nil || replay != result || result.ErrorCode != code ||
+			fixture.readTask(t, node.TaskID, task.Failed).ErrorCode != code {
+			t.Fatalf("terminal suspension or replay: %+v %+v %v", result, replay, err)
+		}
+		return
+	}
+	fixture.readTask(t, node.TaskID, task.Suspended)
+	assertWorkflowEventCount(t, fixture.database, runID, node.ID, node.TaskID, 0)
+	target := execution.SuspensionTarget{TaskID: node.TaskID, SuspensionID: result.SuspensionID}
+	switch mode {
+	case "terminate":
+		request := execution.TerminateRequest{SuspensionTarget: target, Key: "terminate", Reason: "test termination"}
+		for range 2 {
+			if _, err := service.Terminate(ctx, scope, request); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := fixture.readTask(t, node.TaskID, task.Failed).ErrorCode; got != execution.SuspensionTerminated {
+			t.Fatalf("termination error code: %s", got)
+		}
+	case "expire":
+		fixture.exec(t, `
+			UPDATE task_suspensions SET suspended_at = statement_timestamp() - interval '2 seconds',
+			    expires_at = statement_timestamp() - interval '1 second' WHERE id = ?
+		`, result.SuspensionID)
+		fixture.sweepTogether(t)
+		if got := fixture.readTask(t, node.TaskID, task.Failed).ErrorCode; got != execution.SuspensionTimeout {
+			t.Fatalf("expiration error code: %s", got)
+		}
+	case "resume":
+		if _, err := service.Resume(ctx, scope, execution.ResumeRequest{SuspensionTarget: target, Key: "resume", Input: []byte("null")}); err != nil {
+			t.Fatal(err)
+		}
+		queued := fixture.readTask(t, node.TaskID, task.Queued)
+		assertWorkflowEventCount(t, fixture.database, runID, node.ID, node.TaskID, 0)
+		newClaim, resumed := fixture.claim(t, queued, "resumed")
+		if resumed.PendingResume == nil || string(resumed.PendingResume.Input) != "null" ||
+			resumed.CheckpointRevision != 2 || resumed.FencingToken != 2 {
+			t.Fatalf("resumed workflow task: %+v", resumed)
+		}
+		completion := completionFor(newClaim, resumed)
+		completion.Result = []byte(`{"sum":6}`)
+		if err := service.CompleteAttempt(ctx, scope, completion); err != nil {
+			t.Fatal(err)
+		}
+		fixture.readTask(t, node.TaskID, task.Succeeded)
+	}
+}
+
+func TestWorkflowRunDispatchAfterBrokerRecovery(t *testing.T) {
+	broker := newTCPPartition(t, os.Getenv("TEST_BROKER_URL"), "5672")
+	fixture := newLifecycleHTTPFixture(t, execution.DefaultLifecycleOptions(), integrationDefinition(integrationTaskType()), broker.url)
+	client := workflowRunTestClient(t, fixture.endpoint, fixture.actor)
+	broker.setOnline(false)
+	ref := workflow.DefinitionReference{Name: fixture.taskName, Version: 1}
+	run, created, err := client.SubmitWorkflow(fixture.ctx, workflow.SubmitWorkflowRequest{
+		IdempotencyKey: "offline-workflow", Input: json.RawMessage("null"),
+		InlineDefinition: &workflow.InlineWorkflowDefinition{
+			Nodes: []workflow.WorkflowNode{
+				runTestNode("root-a", ref, `{"numbers":[1,2,3]}`),
+				runTestNode("root-b", ref, `{"numbers":[4,5,6]}`),
+				runTestNode("blocked", ref, `{"numbers":[]}`, "root-a", "root-b"),
+			},
+			Output: json.RawMessage("null"),
+		},
+	})
+	if err != nil || !created {
+		t.Fatalf("admission during broker outage: %+v, %t, %v", run, created, err)
+	}
+	assertRunTableCounts(t, fixture.database, 1, 3, 2, 3, 2, 0)
+	startLifecycleWorker(t, fixture, fixture.brokerURL, "workflow-runner", time.Second,
+		func(_ context.Context, item workflow.Task) (workflow.HandlerResult, error) {
+			var input struct{ Numbers []int }
+			if err := json.Unmarshal(item.Input, &input); err != nil {
+				return workflow.HandlerResult{}, workflow.Permanent(err)
+			}
+			sum := 0
+			for _, n := range input.Numbers {
+				sum += n
+			}
+			return workflow.Success(json.RawMessage(fmt.Sprintf(`{"sum":%d}`, sum))), nil
+		},
+	)
+	broker.setOnline(true)
+	for key, want := range map[string]string{"root-a": `{"sum":6}`, "root-b": `{"sum":15}`} {
+		node, err := client.GetWorkflowNode(fixture.ctx, run.ID, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		awaitSucceededResult(t, fixture.ctx, client, node.TaskID, want)
+		assertWorkflowEventCount(t, fixture.database, run.ID, node.ID, node.TaskID, 1)
+	}
+	blocked, err := client.GetWorkflowNode(fixture.ctx, run.ID, "blocked")
+	if err != nil || blocked.Status != "blocked" {
+		t.Fatalf("dependent node activated: %+v, %v", blocked, err)
+	}
+	detail, err := client.GetWorkflowRun(fixture.ctx, run.ID)
+	if err != nil || detail.Status != workflow.WorkflowRunRunning || detail.Result != nil {
+		t.Fatalf("run was aggregated during Phase 4: %+v, %v", detail, err)
+	}
+	assertRunTableCounts(t, fixture.database, 1, 3, 2, 3, 2, 2)
+}
+
+func workflowLifecycleAdmission(t *testing.T, fixture lifecycleDatabaseFixture) workflowrun.IService {
+	t.Helper()
+	limits := taskpolicy.DefaultPolicyLimits()
+	definitions, err := workflowDefinitionServiceFactory.NewPostgresService(fixture.database, fixture.registry, limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admission, err := workflowRunServiceFactory.NewPostgresService(fixture.database, definitions, fixture.registry, limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return admission
+}
+
+func workflowLifecycleNode(fixture lifecycleDatabaseFixture, key string, policy taskpolicy.Overrides) workflowdefinition.NodeSpec {
+	return workflowdefinition.NodeSpec{
+		Key: key, Kind: workflowdefinition.TaskNode, Input: workflowdefinition.Mapping(`{"numbers":[1,2,3]}`),
+		Definition: taskdefinition.VersionReference{Name: fixture.definition.Name, Version: 1}, Policy: policy,
+	}
+}
+
+func assertWorkflowEventCount(t *testing.T, db *postgres.Database, runID, nodeID, taskID string, count int) {
+	t.Helper()
+	var rows []struct {
+		TenantID       string
+		WorkflowRunID  string
+		RuntimeNodeID  string
+		EventType      string
+		CreatedAt      time.Time
+		NextEligibleAt time.Time
+		ProcessedAt    *time.Time
+	}
+	if err := db.ORM().Table("workflow_events").Where("task_id = ?", taskID).Find(&rows).Error; err != nil || len(rows) != count {
+		t.Fatalf("events for task %s: %+v, %v, want %d", taskID, rows, err, count)
+	}
+	for _, row := range rows {
+		if row.TenantID == "" || row.WorkflowRunID != runID || row.RuntimeNodeID != nodeID ||
+			row.EventType != "task_terminal" || !row.CreatedAt.Equal(row.NextEligibleAt) || row.ProcessedAt != nil {
+			t.Fatalf("incorrect pending event: %+v", row)
+		}
+	}
+}
+
+func TestWorkflowRunReferenceConsumer(t *testing.T) {
+	fixture := newLifecycleHTTPFixture(t, execution.DefaultLifecycleOptions(), integrationDefinition(integrationTaskType()), os.Getenv("TEST_BROKER_URL"))
+	// Compile and execute the same public SDK example a consumer runs.
+	command := exec.CommandContext(fixture.ctx, "go", "run", "../../examples/workflow-runs")
+	command.Env = append(os.Environ(),
+		"WORKFLOW_API_KEY="+fixture.actor.key, "WORKFLOW_SERVICE_URL="+fixture.endpoint, "BROKER_URL="+fixture.brokerURL,
+	)
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		version, err := testDefinitionService(t, fixture.database).GetVersion(ctx, fixture.actor.scope,
+			taskdefinition.VersionReference{Name: "example.workflow.echo", Version: 1})
+		if err == nil {
+			removeOwnedQueues(t, fixture.brokerURL, string(fixture.actor.scope.TenantID), version.ID)
+		}
+	})
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("reference consumer failed: %v\n%s", err, output)
+	} else {
+		t.Logf("reference consumer:\n%s", output)
+	}
+	assertRunTableCounts(t, fixture.database, 2, 6, 4, 6, 3, 3)
+	var succeededWithPendingEvent int
+	err := fixture.database.ORM().Raw(`
+		SELECT count(*) FROM workflow_events e
+		JOIN tasks t ON (t.tenant_id, t.workflow_run_id, t.id) = (e.tenant_id, e.workflow_run_id, e.task_id)
+		WHERE t.status = 'succeeded' AND e.event_type = 'task_terminal' AND e.processed_at IS NULL
+	`).Row().Scan(&succeededWithPendingEvent)
+	if err != nil || succeededWithPendingEvent != 3 {
+		t.Fatalf("reference consumer completed with %d pending root events: %v", succeededWithPendingEvent, err)
+	}
+}

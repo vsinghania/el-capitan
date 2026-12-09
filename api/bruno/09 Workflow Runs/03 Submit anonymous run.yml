@@ -1,0 +1,52 @@
+info:
+  name: Submit anonymous run
+  type: http
+  seq: 3
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workflow-runs"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
+    - name: Content-Type
+      value: application/json
+    - name: Idempotency-Key
+      value: "{{anonymousRunKey}}"
+  body:
+    type: json
+    data: |-
+      {
+        "inline_definition": {
+          "nodes": [
+            {
+              "key": "digest",
+              "kind": "task",
+              "definition": {"scope":"global","name":"data.sha256","version":1},
+              "input": {"$ref":{"source":"workflow_input","pointer":""}}
+            },
+            {
+              "key": "dependent",
+              "kind": "task",
+              "definition": {"scope":"global","name":"data.sha256","version":1},
+              "depends_on": ["digest"],
+              "input": {"value":{"$ref":{"source":"node_output","node":"digest","pointer":"/sha256"}}}
+            }
+          ],
+          "output": {"$ref":{"source":"node_output","node":"dependent","pointer":""}}
+        },
+        "input": {"value": "anonymous workflow run"}
+      }
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        bru.setVar("anonymousRunKey", "bruno.run.inline." + Date.now().toString(36));
+    - type: tests
+      code: |-
+        test("Submit anonymous run", function () {
+          expect(res.getStatus()).to.equal(202);
+          expect(res.getBody().status).to.equal("running");
+          bru.setVar("workflowRunId", res.getBody().id);
+        });

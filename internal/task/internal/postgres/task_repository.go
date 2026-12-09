@@ -77,7 +77,7 @@ func (repository *repository) GetTask(ctx context.Context, scope tenant.TenantCo
 func (repository *repository) ListTasks(ctx context.Context, scope tenant.TenantContext, query task.Query) ([]task.Task, error) {
 	var records []taskRecord
 	selection := repository.query(ctx, scope).Select(`
-		tasks.id, tasks.tenant_id, tasks.definition_owner_id, tasks.definition_version_id,
+		tasks.id, tasks.tenant_id, tasks.workflow_run_id, tasks.definition_owner_id, tasks.definition_version_id,
 		tasks.correlation_id, tasks.status, tasks.attempt_count, tasks.max_attempts, tasks.max_suspensions, tasks.attempt_timeout_ms,
 		tasks.retry_base_ms, tasks.retry_cap_ms, tasks.next_eligible_at, tasks.error_code, tasks.created_at, tasks.updated_at,
 		tasks.failure_count, tasks.suspension_count, tasks.checkpoint_revision, tasks.checkpoint_updated_at,
@@ -99,7 +99,7 @@ func (repository *repository) ListTasks(ctx context.Context, scope tenant.Tenant
 }
 
 const exactTaskColumns = `
-	tasks.id, tasks.tenant_id, tasks.definition_owner_id, tasks.definition_version_id, tasks.submission_fingerprint,
+	tasks.id, tasks.tenant_id, tasks.workflow_run_id, tasks.definition_owner_id, tasks.definition_version_id, tasks.submission_fingerprint,
 	tasks.correlation_id, tasks.input, tasks.status, tasks.attempt_count, tasks.max_attempts, tasks.max_suspensions,
 	tasks.attempt_timeout_ms, tasks.retry_base_ms, tasks.retry_cap_ms, tasks.next_eligible_at, tasks.result, tasks.error_code,
 	tasks.created_at, tasks.updated_at, tasks.failure_count, tasks.suspension_count, tasks.checkpoint_revision, tasks.checkpoint_updated_at,

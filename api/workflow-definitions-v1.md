@@ -28,7 +28,8 @@ Each node has kind `task` and a required `input` mapping. The graph has a
 required `output` mapping. `depends_on` defaults to an empty list.
 `input_schema` and `output_schema` default to the Draft 2020-12 schema `true`.
 Explicit execution policy overrides are validated against each pinned task's
-defaults and preserved for future run admission.
+defaults and preserved for run admission. Admission revalidates them against
+the current engine limits.
 
 Use ordinary JSON values to build objects, arrays and literals. A reference has
 exactly one outer key, `$ref`, and a `source` and `pointer` inside it. The
@@ -40,8 +41,9 @@ uses `~0` for a tilde and `~1` for a slash. An object containing only
 
 The pure resolver distinguishes explicit JSON null, missing sources, missing
 paths and invalid traversal. Traversed values remain application data. Actual
-path existence and validation of mapped payloads occur when execution provides
-the source documents.
+path existence and mapped-payload validation occur when source documents become
+available. Phase 4 resolves root mappings during admission.
+[Workflow run API](workflow-runs-v1.md)
 
 ## Hashing and limits
 

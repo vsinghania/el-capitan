@@ -23,22 +23,12 @@ import (
 	"github.com/vsinghania/workflow-engine/internal/platform/postgres"
 	"github.com/vsinghania/workflow-engine/internal/platform/postgres/postgrestest"
 	"github.com/vsinghania/workflow-engine/internal/platform/telemetry"
-	"github.com/vsinghania/workflow-engine/internal/task"
-	taskServiceFactory "github.com/vsinghania/workflow-engine/internal/task/factory"
+	"github.com/vsinghania/workflow-engine/internal/task/taskpolicy"
 	"github.com/vsinghania/workflow-engine/internal/tenant"
 )
 
 func TestTaskDefinitionAPIAndSDKDuringDependencyOutages(t *testing.T) {
 	admin, databaseOptions := postgrestest.New(t, true)
-	legacy := integrationDefinition(integrationTaskType())
-	catalog, err := taskServiceFactory.NewPostgresService(admin, task.DefaultPolicyLimits())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := catalog.RegisterCatalog(t.Context(), []task.Definition{legacy}); err != nil {
-		t.Fatal(err)
-	}
-
 	databaseProxy := newTCPPartition(t, databaseOptions.URL, "5432")
 	databaseOptions.URL = databaseProxy.url
 	database, err := postgres.Open(t.Context(), databaseOptions)
@@ -64,12 +54,11 @@ func TestTaskDefinitionAPIAndSDKDuringDependencyOutages(t *testing.T) {
 		awaitCleanupSignal(t, publisherDone)
 	}()
 	options := serverOptions{
-		Runtime:                  config.Server{LegacyExecution: true, RequestTimeout: 2 * time.Second, Lifecycle: execution.DefaultLifecycleOptions()},
-		Definitions:              []task.Definition{legacy},
-		PolicyLimits:             task.DefaultPolicyLimits(),
-		DefinitionPolicyDefaults: task.DefaultPolicy(),
+		Runtime:                  config.Server{RequestTimeout: 2 * time.Second, Lifecycle: execution.DefaultLifecycleOptions()},
+		PolicyLimits:             taskpolicy.DefaultPolicyLimits(),
+		DefinitionPolicyDefaults: taskpolicy.DefaultPolicy(),
 	}
-	handler, err := buildHandler(database, publisher, options, telemetry.New())
+	handler, err := buildHandler(database, options, telemetry.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,14 +81,14 @@ func TestTaskDefinitionAPIAndSDKDuringDependencyOutages(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	body, _ := registryHTTP(t, server.URL, http.MethodGet, "/readyz", "", "", "", http.StatusServiceUnavailable)
-	if !strings.Contains(body, "not_ready") {
+	body, _ := registryHTTP(t, server.URL, http.MethodGet, "/readyz", "", "", "", http.StatusOK)
+	if !strings.Contains(body, "ready") {
 		t.Fatalf("unexpected readiness response: %s", body)
 	}
 
 	empty, err := client.ListTaskDefinitions(t.Context(), workflow.ListTaskDefinitionsOptions{})
 	if err != nil || empty.Items == nil || len(empty.Items) != 0 {
-		t.Fatalf("registry should start empty with a registered legacy catalog: %+v, %v", empty, err)
+		t.Fatalf("registry should start empty: %+v, %v", empty, err)
 	}
 	firstRequest := workflow.RegisterTaskDefinitionRequest{
 		IdempotencyKey: "parse-first", Name: "repository.parse",

@@ -8,14 +8,21 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	amqp "github.com/rabbitmq/amqp091-go"
 	"github.com/vsinghania/workflow-engine"
+	"github.com/vsinghania/workflow-engine/internal/authentication"
+	authenticationServiceFactory "github.com/vsinghania/workflow-engine/internal/authentication/factory"
 	"github.com/vsinghania/workflow-engine/internal/execution"
+	"github.com/vsinghania/workflow-engine/internal/tenant"
+	"github.com/vsinghania/workflow-engine/internal/workerwire"
 )
 
 func TestWorkerRenewsAndRetryQueuesWhileBrokerDisconnected(t *testing.T) {
@@ -30,9 +37,11 @@ func TestWorkerRenewsAndRetryQueuesWhileBrokerDisconnected(t *testing.T) {
 	fixture := newLifecycleHTTPFixture(t, options, definition, proxy.url)
 
 	firstAttempt := make(chan workflow.Task, 1)
+	var offlineID atomic.Value
+	offlineID.Store("")
 	finish := make(chan struct{})
 	_, _ = startLifecycleWorker(t, fixture, proxy.url, "partition-worker", time.Second, func(ctx context.Context, assignment workflow.Task) (json.RawMessage, error) {
-		if assignment.FencingToken != 1 {
+		if assignment.FencingToken != 1 || assignment.TaskID == offlineID.Load() {
 			return json.RawMessage(`{"sum":6}`), nil
 		}
 		firstAttempt <- assignment
@@ -43,12 +52,12 @@ func TestWorkerRenewsAndRetryQueuesWhileBrokerDisconnected(t *testing.T) {
 			return nil, ctx.Err()
 		}
 	})
-	accepted := submitIntegrationJob(t, fixture.ctx, fixture.endpoint, definition.Type)
+	accepted := submitIntegrationTask(t, fixture.ctx, fixture.endpoint, fixture.actor.key, definition.Name)
 	assignment := receiveAssignment(t, fixture.ctx, firstAttempt)
 	proxy.setOnline(false)
 
-	awaitWorkerCondition(t, fixture.ctx, "admission readiness to reflect the network outage", func() bool {
-		request, err := http.NewRequestWithContext(fixture.ctx, http.MethodGet, fixture.endpoint+"/readyz", nil)
+	awaitWorkerCondition(t, fixture.ctx, "publisher to reflect the network outage", func() bool {
+		request, err := http.NewRequestWithContext(fixture.ctx, http.MethodGet, fixture.endpoint+"/metrics", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -56,11 +65,16 @@ func TestWorkerRenewsAndRetryQueuesWhileBrokerDisconnected(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_ = response.Body.Close()
-		return response.StatusCode == http.StatusServiceUnavailable
+		defer response.Body.Close()
+		body, err := io.ReadAll(response.Body)
+		return err == nil && bytes.Contains(body, []byte("workflow_publisher_ready 0"))
 	})
-	submitLifecycleJob(t, fixture, "new-key-during-outage", http.StatusServiceUnavailable)
-	duplicate := submitLifecycleJob(t, fixture, definition.Type, http.StatusOK)
+	workerHTTP(t, fixture.ctx, fixture.endpoint, "", http.MethodGet, "/readyz", nil, http.StatusOK, nil)
+	admittedOffline := submitLifecycleTask(t, fixture, "new-key-during-outage", http.StatusAccepted)
+	if admittedOffline.Status != "queued" {
+		t.Fatalf("offline task: %+v", admittedOffline)
+	}
+	duplicate := submitLifecycleTask(t, fixture, definition.Name, http.StatusOK)
 	if duplicate.ID != accepted.ID {
 		t.Fatalf("duplicate during outage returned %+v, want %s", duplicate, accepted.ID)
 	}
@@ -70,15 +84,17 @@ func TestWorkerRenewsAndRetryQueuesWhileBrokerDisconnected(t *testing.T) {
 		return len(history) == 1 && history[0].LastHeartbeatAt != nil && history[0].LastHeartbeatAt.After(assignment.LeaseExpiresAt)
 	})
 	close(finish)
-	queued := fixture.awaitJobStatus(t, accepted.ID, "queued")
+	queued := fixture.awaitTaskStatus(t, accepted.ID, "queued")
 	var pending bool
 	if err := fixture.database.ORM().Raw(`
 		SELECT o.published_at IS NULL FROM tasks t JOIN outbox o ON o.id = t.current_dispatch_id WHERE t.id = ?
-	`, queued.TaskID).Row().Scan(&pending); err != nil || !pending || queued.AttemptCount != 1 {
+	`, queued.ID).Row().Scan(&pending); err != nil || !pending || queued.AttemptCount != 1 {
 		t.Fatalf("retry was not durably queued during broker outage: %+v, %t, %v", queued, pending, err)
 	}
+	offlineID.Store(admittedOffline.ID)
 	proxy.setOnline(true)
-	finished := fixture.awaitJobStatus(t, accepted.ID, "succeeded")
+	finished := fixture.awaitTaskStatus(t, accepted.ID, "succeeded")
+	fixture.awaitTaskStatus(t, admittedOffline.ID, "succeeded")
 	history := fixture.readHistory(t, accepted.ID)
 	if finished.AttemptCount != 2 || len(history) != 2 || history[0].ErrorCode != execution.RetryableFailure || history[1].FencingToken != 2 {
 		t.Fatalf("publication did not resume after broker reconnection: %+v, %+v", finished, history)
@@ -109,12 +125,12 @@ func TestWorkerDrainsWithRenewalsAndJoinsBeforeIgnoringHandlerReturns(t *testing
 		return json.RawMessage(`{"sum":99}`), nil
 	})
 
-	firstJob := submitIntegrationJob(t, fixture.ctx, fixture.endpoint, definition.Type)
+	firstTask := submitIntegrationTask(t, fixture.ctx, fixture.endpoint, fixture.actor.key, definition.Name)
 	assignment := receiveAssignment(t, fixture.ctx, started)
-	waiting := submitLifecycleJob(t, fixture, "waiting-during-drain", http.StatusAccepted)
+	waiting := submitLifecycleTask(t, fixture, "waiting-during-drain", http.StatusAccepted)
 	stop()
 	awaitWorkerCondition(t, fixture.ctx, "draining worker renewed past initial lease", func() bool {
-		history := fixture.readHistory(t, firstJob.ID)
+		history := fixture.readHistory(t, firstTask.ID)
 		return len(history) == 1 && history[0].LastHeartbeatAt != nil && history[0].LastHeartbeatAt.After(assignment.LeaseExpiresAt)
 	})
 	select {
@@ -140,25 +156,26 @@ func TestWorkerDrainsWithRenewalsAndJoinsBeforeIgnoringHandlerReturns(t *testing
 	_, _ = startLifecycleWorker(t, fixture, fixture.brokerURL, "replacement-worker", time.Second, func(context.Context, workflow.Task) (json.RawMessage, error) {
 		return json.RawMessage(`{"sum":6}`), nil
 	})
-	recovered := fixture.awaitJobStatus(t, firstJob.ID, "succeeded")
-	fixture.awaitJobStatus(t, waiting.ID, "succeeded")
+	recovered := fixture.awaitTaskStatus(t, firstTask.ID, "succeeded")
+	fixture.awaitTaskStatus(t, waiting.ID, "succeeded")
 	if recovered.AttemptCount != 2 || string(recovered.Result) != `{"sum":6}` {
 		t.Fatalf("abandoned handler output affected recovery: %+v", recovered)
 	}
 }
 
-func submitLifecycleJob(t *testing.T, fixture lifecycleHTTPFixture, key string, status int) integrationJob {
+func submitLifecycleTask(t *testing.T, fixture lifecycleHTTPFixture, key string, status int) integrationTask {
 	t.Helper()
-	body := []byte(fmt.Sprintf(`{"type":%q,"input":{"numbers":[1,2,3]}}`, fixture.taskType))
-	request, err := http.NewRequestWithContext(fixture.ctx, http.MethodPost, fixture.endpoint+"/v1/jobs", bytes.NewReader(body))
+	body := []byte(fmt.Sprintf(`{"definition":{"name":%q,"version":1},"input":{"numbers":[1,2,3]}}`, fixture.taskName))
+	request, err := http.NewRequestWithContext(fixture.ctx, http.MethodPost, fixture.endpoint+"/v1/tasks", bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Idempotency-Key", key)
-	var job integrationJob
-	integrationHTTP(t, request, status, &job)
-	return job
+	request.Header.Set("Authorization", "Bearer "+fixture.actor.key)
+	var snapshot integrationTask
+	integrationHTTP(t, request, status, &snapshot)
+	return snapshot
 }
 
 func receiveAssignment(t *testing.T, ctx context.Context, assignments <-chan workflow.Task) workflow.Task {
@@ -175,8 +192,8 @@ func receiveAssignment(t *testing.T, ctx context.Context, assignments <-chan wor
 func startLifecycleWorker(t *testing.T, fixture lifecycleHTTPFixture, brokerURL, workerID string, drain time.Duration, handler workflow.Handler) (context.CancelFunc, <-chan struct{}) {
 	t.Helper()
 	worker, err := workflow.NewWorker(workflow.WorkerOptions{
-		ServiceURL: fixture.endpoint, BrokerURL: brokerURL, WorkerID: workerID, ShutdownDrain: drain,
-		Handlers: map[string]workflow.Handler{fixture.taskType: handler},
+		ServiceURL: fixture.endpoint, APIKey: fixture.actor.key, BrokerURL: brokerURL, WorkerID: workerID, ShutdownDrain: drain,
+		Handlers: map[workflow.DefinitionReference]workflow.HandlerRegistration{{Name: fixture.taskName, Version: 1}: {Handler: handler}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -191,4 +208,148 @@ func startLifecycleWorker(t *testing.T, fixture lifecycleHTTPFixture, brokerURL,
 	}()
 	t.Cleanup(func() { cancel(); <-done })
 	return cancel, done
+}
+
+func TestRevokedWorkerReturnsDeliveryToHealthyWorker(t *testing.T) {
+	options := execution.DefaultLifecycleOptions()
+	definition := integrationDefinition(integrationTaskType())
+	fixture := newLifecycleHTTPFixture(t, options, definition, os.Getenv("TEST_BROKER_URL"))
+	channel := fixture.openBrokerChannel(t)
+
+	active := make(chan workflow.Task, 1)
+	// A separate gate holds the healthy worker's only execution slot while
+	// RabbitMQ fills its one-message prefetch buffer.
+	healthyGate := make(chan struct{})
+	releaseHealthy := sync.OnceFunc(func() { close(healthyGate) })
+	defer releaseHealthy()
+	var handlerStarted atomic.Bool
+	_, _ = startLifecycleWorker(t, fixture, fixture.brokerURL, "healthy-worker", time.Second, func(ctx context.Context, assignment workflow.Task) (json.RawMessage, error) {
+		if handlerStarted.CompareAndSwap(false, true) {
+			active <- assignment
+			select {
+			case <-healthyGate:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		return json.RawMessage(`{"sum":6}`), nil
+	})
+	first := submitLifecycleTask(t, fixture, "occupy-healthy-worker", http.StatusAccepted)
+	if assignment := receiveAssignment(t, fixture.ctx, active); assignment.TaskID != first.ID {
+		t.Fatalf("healthy worker started the wrong task: %s", assignment.TaskID)
+	}
+	buffered := submitLifecycleTask(t, fixture, "fill-healthy-prefetch", http.StatusAccepted)
+	awaitWorkerCondition(t, fixture.ctx, "dispatch prefetched by the healthy worker", func() bool {
+		var published bool
+		err := fixture.database.ORM().Raw(
+			"SELECT published_at IS NOT NULL FROM outbox WHERE task_id = ?", buffered.ID,
+		).Scan(&published).Error
+		if err != nil {
+			t.Fatal(err)
+		}
+		queue, err := channel.QueueInspect(fixture.queue)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return published && queue.Messages == 0 && queue.Consumers == 1
+	})
+
+	nearLimit := submitLifecycleTask(t, fixture, "at-quorum-delivery-limit", http.StatusAccepted)
+	fixture.awaitQueue(t, channel, func(queue amqp.Queue) bool { return queue.Messages == 1 })
+	held := holdDeliveryAtLimit(t, fixture, channel, nearLimit.ID)
+
+	credentials, err := authenticationServiceFactory.NewPostgresService(fixture.database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revokedKey, err := credentials.CreateTenantKey(fixture.ctx, fixture.actor.scope.TenantID, authentication.CreateKeyRequest{Name: "revoked-worker"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	revokedWorker, err := workflow.NewWorker(workflow.WorkerOptions{
+		ServiceURL: fixture.endpoint, APIKey: revokedKey.Token, BrokerURL: fixture.brokerURL,
+		WorkerID: "revoked-worker", ShutdownDrain: time.Second,
+		Handlers: map[workflow.DefinitionReference]workflow.HandlerRegistration{
+			{Name: fixture.taskName, Version: 1}: {Handler: func(context.Context, workflow.Task) (json.RawMessage, error) {
+				t.Error("worker ran a handler after its API key was revoked")
+				return nil, workflow.Permanent(errors.New("revoked worker ran a handler"))
+			}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	revokedCtx, cancelRevoked := context.WithCancel(fixture.ctx)
+	revokedResult := make(chan error, 1)
+	revokedExited := make(chan struct{})
+	go func() {
+		defer close(revokedExited)
+		revokedResult <- revokedWorker.Run(revokedCtx)
+	}()
+	t.Cleanup(func() { cancelRevoked(); <-revokedExited })
+	fixture.awaitQueue(t, channel, func(queue amqp.Queue) bool { return queue.Consumers == 2 })
+
+	if err := credentials.RevokeTenantKey(fixture.ctx, fixture.actor.scope.TenantID, tenant.APIKeyID(revokedKey.Metadata.ID)); err != nil {
+		t.Fatal(err)
+	}
+	// Nack the held delivery without charging the quorum delivery count.
+	// Only the revoked worker has spare prefetch capacity.
+	if err := held.Nack(false, true); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-revokedResult:
+		if !errors.Is(err, workflow.ErrWorkerAuthentication) {
+			t.Fatalf("revoked worker returned %v, want authentication error", err)
+		}
+	case <-fixture.ctx.Done():
+		t.Fatal("revoked worker did not stop after its claim was rejected")
+	}
+	fixture.awaitQueue(t, channel, func(queue amqp.Queue) bool { return queue.Consumers == 1 && queue.Messages == 1 })
+	quarantine, err := channel.QueueInspect(workerwire.QuarantineQueue(string(fixture.actor.scope.TenantID)))
+	if err != nil || quarantine.Messages != 0 {
+		t.Fatalf("unclaimed delivery went to quarantine: messages=%d, err=%v", quarantine.Messages, err)
+	}
+
+	releaseHealthy()
+	followup := submitLifecycleTask(t, fixture, "submitted-after-revoked-worker-exit", http.StatusAccepted)
+	for _, accepted := range []integrationTask{first, buffered, nearLimit, followup} {
+		snapshot := fixture.awaitTaskStatus(t, accepted.ID, "succeeded")
+		history := fixture.readHistory(t, accepted.ID)
+		if snapshot.AttemptCount != 1 || len(history) != 1 || history[0].WorkerID != "healthy-worker" {
+			t.Fatalf("task was not completed once by the healthy worker: %+v, %+v", snapshot, history)
+		}
+	}
+}
+
+func holdDeliveryAtLimit(t *testing.T, fixture lifecycleHTTPFixture, channel *amqp.Channel, expectedTaskID string) amqp.Delivery {
+	t.Helper()
+	// A connection failure or Reject would consume the next delivery count
+	// and dead-letter this message. This verifies that auth shutdown uses Nack.
+	const deliveryLimit = 20
+	var delivery amqp.Delivery
+	for count := 0; count <= deliveryLimit; count++ {
+		if count > 0 {
+			if err := delivery.Reject(true); err != nil {
+				t.Fatal(err)
+			}
+		}
+		awaitWorkerCondition(t, fixture.ctx, "quorum delivery", func() bool {
+			var ready bool
+			var err error
+			delivery, ready, err = channel.Get(fixture.queue, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return ready
+		})
+		var notification workerwire.Notification
+		if err := json.Unmarshal(delivery.Body, &notification); err != nil || notification.TaskID != expectedTaskID {
+			t.Fatalf("unexpected held notification: %+v, %v", notification, err)
+		}
+	}
+	if fmt.Sprint(delivery.Headers["x-delivery-count"]) != "20" {
+		t.Fatalf("delivery count was not at the quorum limit: %v", delivery.Headers["x-delivery-count"])
+	}
+	return delivery
 }

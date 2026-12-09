@@ -1,0 +1,38 @@
+info:
+  name: Submit task
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/tasks"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{idempotencyKey}}"
+  body:
+    type: json
+    data: |-
+      {"definition":{"scope":"global","name":"data.sha256","version":1},"input":{"value":"hello"}}
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        bru.setVar("idempotencyKey", "bruno-sha256-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2));
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 202) bru.setVar("taskId", res.getBody().id);
+    - type: tests
+      code: |-
+        test("Submit task returns 202", function () {
+          expect(res.getStatus()).to.equal(202);
+          expect(res.getBody().definition.name).to.equal("data.sha256");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

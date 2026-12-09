@@ -3,6 +3,7 @@ package execution
 
 import (
 	"errors"
+	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
 	"time"
 )
 
@@ -23,30 +24,28 @@ var (
 	ErrInvalidRequest = errors.New("invalid worker request")
 	ErrInvalidResult  = errors.New("invalid task result")
 	ErrStaleOwner     = errors.New("stale attempt ownership")
-	ErrJobNotFound    = errors.New("job not found")
 )
 
 type Registration struct {
-	WorkerID           string
-	SupportedTaskTypes []string
+	WorkerID     string
+	Capabilities []taskdefinition.VersionReference
 }
 
 type Claim struct {
-	WorkerID   string
-	RequestID  string
-	DispatchID string
-	TaskID     string
-	TaskType   string
+	WorkerID            string
+	RequestID           string
+	DispatchID          string
+	TaskID              string
+	DefinitionVersionID string
 }
 
 type Assignment struct {
-	JobID         string
-	TaskID        string
-	AttemptID     string
-	TaskType      string
-	Input         []byte
-	CorrelationID string
-	FencingToken  int64
+	TaskID              string
+	AttemptID           string
+	DefinitionVersionID string
+	Input               []byte
+	CorrelationID       string
+	FencingToken        int64
 	LeaseTiming
 	HeartbeatInterval time.Duration
 }
@@ -87,4 +86,14 @@ type Attempt struct {
 	LastHeartbeatAt *time.Time
 	FinishedAt      *time.Time
 	ErrorCode       string
+}
+
+type AttemptQuery struct {
+	AfterNumber int
+	Limit       int
+}
+
+type AttemptPage struct {
+	Items           []Attempt
+	NextAfterNumber int
 }

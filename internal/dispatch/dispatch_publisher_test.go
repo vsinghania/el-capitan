@@ -3,7 +3,6 @@ package dispatch
 import (
 	"context"
 	"errors"
-	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -19,9 +18,9 @@ func TestPublisherMarksOutboxOnlyAfterConfirmedDelivery(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			publication := Publication{
-				DispatchID:    "dispatch-1",
-				TaskID:        "task-1",
-				TaskType:      "test.task.v1",
+				DispatchID:          "dispatch-1",
+				TaskID:              "task-1",
+				DefinitionVersionID: "definition-1", TenantID: "tenant-1",
 				ReservationID: "reservation-1",
 			}
 			outbox := &publisherTestOutbox{
@@ -34,8 +33,8 @@ func TestPublisherMarksOutboxOnlyAfterConfirmedDelivery(t *testing.T) {
 				done:           make(chan struct{}),
 			}
 			transport := &publisherTestTransport{
-				session:        session,
-				setupTaskTypes: make(chan []string, 1),
+				session: session,
+				opened:  make(chan struct{}, 1),
 			}
 			publisher, err := NewPublisher(outbox, transport)
 			if err != nil {
@@ -54,19 +53,16 @@ func TestPublisherMarksOutboxOnlyAfterConfirmedDelivery(t *testing.T) {
 			}()
 
 			select {
-			case registeredTypes := <-transport.setupTaskTypes:
-				if !slices.Equal(registeredTypes, []string{publication.TaskType}) {
-					t.Fatalf("transport opened for %v, want %s", registeredTypes, publication.TaskType)
-				}
+			case <-transport.opened:
 			case <-ctx.Done():
 				t.Fatal("publisher did not open the transport")
 			}
 			select {
 			case notification := <-session.started:
 				want := TaskReadyNotification{
-					DispatchID: publication.DispatchID,
-					TaskID:     publication.TaskID,
-					TaskType:   publication.TaskType,
+					DispatchID:          publication.DispatchID,
+					TaskID:              publication.TaskID,
+					DefinitionVersionID: publication.DefinitionVersionID, TenantID: publication.TenantID,
 				}
 				if notification != want {
 					t.Fatalf("notification = %+v, want %+v", notification, want)
@@ -118,10 +114,6 @@ type publisherTestOutbox struct {
 	marked      chan Publication
 }
 
-func (outbox *publisherTestOutbox) ListRegisteredTaskTypes(context.Context) ([]string, error) {
-	return []string{"test.task.v1"}, nil
-}
-
 func (outbox *publisherTestOutbox) ReserveNextPublication(context.Context) (*Publication, error) {
 	reservedPublication := outbox.publication
 	outbox.publication = nil
@@ -138,13 +130,13 @@ func (outbox *publisherTestOutbox) MarkPublished(ctx context.Context, publicatio
 }
 
 type publisherTestTransport struct {
-	session        *publisherTestSession
-	setupTaskTypes chan []string
+	session *publisherTestSession
+	opened  chan struct{}
 }
 
-func (transport *publisherTestTransport) OpenPublisher(ctx context.Context, taskTypes []string) (IPublishingSession, error) {
+func (transport *publisherTestTransport) OpenPublisher(ctx context.Context) (IPublishingSession, error) {
 	select {
-	case transport.setupTaskTypes <- taskTypes:
+	case transport.opened <- struct{}{}:
 		return transport.session, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()

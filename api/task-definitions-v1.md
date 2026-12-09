@@ -7,7 +7,7 @@ Register an executable contract while the service is running. Each case-sensitiv
 name within the owning tenant has a separate, monotonically increasing
 sequence starting at version `1`. Names contain 1–128 ASCII characters, start with a letter or digit,
 and continue with letters, digits, underscores, hyphens or dots. Trailing
-`.v` or `.V` followed by digits is reserved for legacy task types. A logical
+`.v` or `.V` followed by digits is reserved because the version is a separate field. A logical
 name such as `repository.parse` goes in the request and the service assigns
 the version.
 
@@ -88,8 +88,7 @@ Malformed or invalid parameters return `400`; validation codes include
 schemas return `413` and unsupported media types return `415`.
 Invalid, missing, expired and revoked credentials return a generic `401`.
 PostgreSQL unavailability returns `503`. Registry operations continue without
-RabbitMQ. Dynamic definitions become executable through standalone task admission
-in Phase 2.
+RabbitMQ. Submit a registered version through the [standalone task API](tasks-v1.md).
 
 ## Go client
 

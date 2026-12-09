@@ -1,0 +1,27 @@
+info:
+  name: Reject unauthenticated claim
+  type: http
+  seq: 2
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workers/claim"
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {}
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Reject unauthenticated claim returns 401", function () {
+          expect(res.getStatus()).to.equal(401);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

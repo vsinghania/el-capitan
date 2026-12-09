@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/vsinghania/workflow-engine/internal/execution"
+	"github.com/vsinghania/workflow-engine/internal/tenant"
 	"gorm.io/gorm"
 )
 
@@ -21,6 +22,7 @@ func NewLifecycleRepository(database *gorm.DB, newDispatchID func() string) exec
 }
 
 type sweepCandidate struct {
+	TenantID   tenant.TenantID
 	TaskID     string
 	DispatchID string
 	DueAt      time.Time
@@ -47,7 +49,7 @@ func (repository *lifecycleRepository) Sweep(ctx context.Context, kind execution
 			return result, errors.Join(sweepErr, ctx.Err())
 		}
 		result.Lag = max(result.Lag, candidate.ScannedAt.Sub(candidate.DueAt))
-		outcome, err := repository.processCandidate(database, kind, candidate, staleAge)
+		outcome, err := repository.processCandidate(database, tenant.TenantContext{TenantID: candidate.TenantID}, kind, candidate, staleAge)
 		if err != nil {
 			sweepErr = errors.Join(sweepErr, err)
 			continue
@@ -75,21 +77,21 @@ func findCandidates(database *gorm.DB, kind execution.SweepKind, limit int, stal
 	switch kind {
 	case execution.RecoverExpired:
 		result = database.Raw(`
-			SELECT task_id, dispatch_id, lease_expires_at AS due_at, statement_timestamp() AS scanned_at
+			SELECT tenant_id, task_id, dispatch_id, lease_expires_at AS due_at, statement_timestamp() AS scanned_at
 			FROM attempts
 			WHERE status = 'running' AND lease_expires_at <= statement_timestamp()
 			ORDER BY lease_expires_at, task_id LIMIT ?
 		`, limit).Scan(&candidates)
 	case execution.ActivateRetries:
 		result = database.Raw(`
-			SELECT id AS task_id, current_dispatch_id AS dispatch_id, next_eligible_at AS due_at, statement_timestamp() AS scanned_at
+			SELECT tenant_id, id AS task_id, current_dispatch_id AS dispatch_id, next_eligible_at AS due_at, statement_timestamp() AS scanned_at
 			FROM tasks
 			WHERE status = 'retry_wait' AND next_eligible_at <= statement_timestamp()
 			ORDER BY next_eligible_at, id LIMIT ?
 		`, limit).Scan(&candidates)
 	case execution.ReconcileDispatches:
 		result = database.Raw(`
-			SELECT task_id, id AS dispatch_id, GREATEST(published_at, reconciliation_anchor) + (? * interval '1 millisecond') AS due_at,
+			SELECT tenant_id, task_id, id AS dispatch_id, GREATEST(published_at, reconciliation_anchor) + (? * interval '1 millisecond') AS due_at,
 			       statement_timestamp() AS scanned_at
 			FROM outbox
 			WHERE published_at IS NOT NULL AND claimed_at IS NULL
@@ -102,10 +104,10 @@ func findCandidates(database *gorm.DB, kind execution.SweepKind, limit int, stal
 	return candidates, result.Error
 }
 
-func (repository *lifecycleRepository) processCandidate(database *gorm.DB, kind execution.SweepKind, candidate sweepCandidate, staleAge time.Duration) (sweepOutcome, error) {
+func (repository *lifecycleRepository) processCandidate(database *gorm.DB, scope tenant.TenantContext, kind execution.SweepKind, candidate sweepCandidate, staleAge time.Duration) (sweepOutcome, error) {
 	var outcome sweepOutcome
 	err := database.Transaction(func(transaction *gorm.DB) error {
-		lockedTask, err := lockTask(transaction, candidate.TaskID, true)
+		lockedTask, err := lockTask(transaction, scope, candidate.TaskID, true)
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil
 		}
@@ -131,7 +133,7 @@ func recoverAttempt(transaction *gorm.DB, lockedTask taskSnapshot) (execution.Tr
 	if lockedTask.Status != "running" {
 		return execution.Transition{}, attempt, nil
 	}
-	err := transaction.Where("task_id = ? AND dispatch_id = ?", lockedTask.ID, lockedTask.CurrentDispatchID).Take(&attempt).Error
+	err := transaction.Where("tenant_id = ? AND task_id = ? AND dispatch_id = ?", lockedTask.TenantID, lockedTask.ID, lockedTask.CurrentDispatchID).Take(&attempt).Error
 	if err != nil {
 		return execution.Transition{}, attempt, err
 	}
@@ -160,11 +162,11 @@ func activateRetry(transaction *gorm.DB, lockedTask taskSnapshot, newDispatchID 
 	}
 	dispatchID := newDispatchID()
 	if err := transaction.Exec(`
-		INSERT INTO outbox (id, task_id, task_type, created_at) VALUES (?, ?, ?, ?)
-	`, dispatchID, lockedTask.ID, lockedTask.Type, now).Error; err != nil {
+		INSERT INTO outbox (id, tenant_id, task_id, definition_version_id, created_at) VALUES (?, ?, ?, ?, ?)
+	`, dispatchID, lockedTask.TenantID, lockedTask.ID, lockedTask.DefinitionVersionID, now).Error; err != nil {
 		return execution.Transition{}, err
 	}
-	err = updateTaskAndJobStatus(transaction, lockedTask, "queued", now, map[string]any{
+	err = updateTaskStatus(transaction, lockedTask, "queued", now, map[string]any{
 		"current_dispatch_id": dispatchID, "next_eligible_at": nil,
 	})
 	return execution.Transition{Status: "queued"}, err
@@ -186,10 +188,10 @@ func reconcileDispatch(transaction *gorm.DB, lockedTask taskSnapshot, staleAge t
 	row := transaction.Raw(`
 		SELECT published_at, reconciliation_anchor, replay_count, created_at
 		FROM outbox
-		WHERE id = ? AND task_id = ? AND claimed_at IS NULL AND reserved_until IS NULL AND published_at IS NOT NULL
+		WHERE tenant_id = ? AND id = ? AND task_id = ? AND claimed_at IS NULL AND reserved_until IS NULL AND published_at IS NOT NULL
 		  AND NOT EXISTS (SELECT 1 FROM attempts WHERE attempts.dispatch_id = outbox.id)
 		FOR UPDATE SKIP LOCKED
-	`, lockedTask.CurrentDispatchID, lockedTask.ID).Scan(&dispatch)
+	`, lockedTask.TenantID, lockedTask.CurrentDispatchID, lockedTask.ID).Scan(&dispatch)
 	if row.Error != nil || row.RowsAffected == 0 {
 		return execution.Transition{}, 0, row.Error
 	}
@@ -212,20 +214,20 @@ func reconcileDispatch(transaction *gorm.DB, lockedTask taskSnapshot, staleAge t
 	err = transaction.Exec(`
 		UPDATE outbox SET published_at = NULL, last_confirmed_at = published_at,
 		                  replay_count = replay_count + 1, reconciliation_anchor = ?
-		WHERE id = ?
-	`, nextAnchor, lockedTask.CurrentDispatchID).Error
+		WHERE tenant_id = ? AND id = ?
+	`, nextAnchor, lockedTask.TenantID, lockedTask.CurrentDispatchID).Error
 	return execution.Transition{Status: "reconciled"}, now.Sub(dispatch.CreatedAt), err
 }
 
 func logSweepOutcome(ctx context.Context, kind execution.SweepKind, outcome sweepOutcome) {
 	if kind == execution.RecoverExpired {
-		slog.InfoContext(ctx, "task attempt recovered", "job_id", outcome.task.JobID, "task_id", outcome.task.ID,
+		slog.InfoContext(ctx, "task attempt recovered", "tenant_id", outcome.task.TenantID, "task_id", outcome.task.ID,
 			"attempt_id", outcome.attempt.ID, "worker_id", outcome.attempt.WorkerID,
 			"fencing_token", outcome.attempt.FencingToken, "correlation_id", outcome.task.CorrelationID,
 			"status", outcome.transition.Status, "error_code", outcome.transition.Reason,
 			"attempt_error_code", outcome.attempt.ErrorCode)
 		return
 	}
-	slog.InfoContext(ctx, "task dispatch transitioned", "job_id", outcome.task.JobID, "task_id", outcome.task.ID,
+	slog.InfoContext(ctx, "task dispatch transitioned", "tenant_id", outcome.task.TenantID, "task_id", outcome.task.ID,
 		"correlation_id", outcome.task.CorrelationID, "operation", kind, "status", outcome.transition.Status)
 }

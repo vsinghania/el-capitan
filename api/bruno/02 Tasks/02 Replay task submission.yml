@@ -1,0 +1,32 @@
+info:
+  name: Replay task submission
+  type: http
+  seq: 2
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/tasks"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{idempotencyKey}}"
+  body:
+    type: json
+    data: |-
+      {"definition":{"scope":"global","name":"data.sha256","version":1},"input":{"value":"hello"}}
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Replay task submission returns 200", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().id).to.equal(bru.getVar("taskId"));
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

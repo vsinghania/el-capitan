@@ -1,30 +1,28 @@
-// Package factory constructs the task catalog service and its input validator.
 package factory
 
 import (
-	"github.com/vsinghania/workflow-engine/internal/execution"
-	"github.com/vsinghania/workflow-engine/internal/job"
+	"context"
+	"errors"
+
+	"github.com/vsinghania/workflow-engine/internal/platform/identity"
+	"github.com/vsinghania/workflow-engine/internal/platform/jsonschema"
 	platformpostgres "github.com/vsinghania/workflow-engine/internal/platform/postgres"
 	"github.com/vsinghania/workflow-engine/internal/task"
 	"github.com/vsinghania/workflow-engine/internal/task/internal/postgres"
-	"github.com/vsinghania/workflow-engine/internal/task/internal/schema"
+	"github.com/vsinghania/workflow-engine/internal/task/taskpolicy"
 )
 
-// NewPostgresService constructs a catalog service using the caller's database pool.
-func NewPostgresService(database *platformpostgres.Database, limits task.PolicyLimits) (*task.Service, error) {
-	repository := postgres.NewRepository(database.ORM())
-	return task.NewService(repository, schema.Validate, limits)
+func NewPostgresService(database *platformpostgres.Database, definitions task.IDefinitionResolver, observer task.ISubmissionObserver, limits taskpolicy.PolicyLimits) (task.IService, error) {
+	return task.NewService(task.Dependencies{
+		Repository: postgres.NewRepository(database.ORM()), Definitions: definitions,
+		ValidateInput: validateInput, NewID: identity.NewID, Observer: observer,
+	}, limits)
 }
 
-// NewInputValidator compiles the task definitions before requests can use them.
-func NewInputValidator(definitions []task.Definition) (job.ITaskInputValidator, error) {
-	inputValidator, err := schema.NewInputValidator(definitions)
-	if err != nil {
-		return nil, err
+func validateInput(ctx context.Context, schema, input []byte) error {
+	_, err := jsonschema.ValidateValue(ctx, schema, input)
+	if errors.Is(err, jsonschema.ErrInvalidValue) {
+		return task.ErrInvalidInput
 	}
-	return inputValidator, nil
-}
-
-func NewResultValidator() execution.IResultValidator {
-	return schema.ResultValidator{}
+	return err
 }

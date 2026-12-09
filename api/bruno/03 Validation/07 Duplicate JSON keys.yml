@@ -1,0 +1,31 @@
+info:
+  name: Duplicate JSON keys
+  type: http
+  seq: 7
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/tasks"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "validation-duplicate-json"
+  body:
+    type: json
+    data: |-
+      {"definition":{"scope":"global","name":"data.sha256","version":1},"input":{"value":"hello","value":"world"}}
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Duplicate JSON keys returns 400", function () {
+          expect(res.getStatus()).to.equal(400);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

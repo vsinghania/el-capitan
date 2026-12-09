@@ -3,7 +3,7 @@ package postgres
 import (
 	"time"
 
-	"github.com/vsinghania/workflow-engine/internal/task"
+	"github.com/vsinghania/workflow-engine/internal/task/taskpolicy"
 	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
 	"github.com/vsinghania/workflow-engine/internal/tenant"
 )
@@ -43,7 +43,7 @@ func (record versionRecord) summary(name string) taskdefinition.VersionSummary {
 		Name:             name,
 		Version:          record.Version,
 		ContentHash:      record.ContentHash,
-		Policy: task.Policy{
+		Policy: taskpolicy.Policy{
 			MaxAttempts:    record.MaxAttempts,
 			AttemptTimeout: time.Duration(record.AttemptTimeoutMS) * time.Millisecond,
 			RetryBase:      time.Duration(record.RetryBaseMS) * time.Millisecond,

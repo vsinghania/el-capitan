@@ -1,0 +1,23 @@
+info:
+  name: Unknown task
+  type: http
+  seq: 6
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/tasks/bruno-nonexistent-task"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Unknown task returns 404", function () {
+          expect(res.getStatus()).to.equal(404);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

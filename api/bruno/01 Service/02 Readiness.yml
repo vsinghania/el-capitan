@@ -11,7 +11,7 @@ runtime:
   scripts:
     - type: tests
       code: |-
-        test("Dependencies are ready for admission", function () {
+        test("PostgreSQL is ready for admission", function () {
           expect(res.getStatus()).to.equal(200);
           expect(res.getBody().status).to.equal("ready");
         });
@@ -23,4 +23,4 @@ settings:
   maxRedirects: 5
   forwardAuthorizationHeader: true
 
-docs: The normal run expects healthy PostgreSQL and RabbitMQ. A known outage returns 503 with error.code = not_ready.
+docs: PostgreSQL readiness gates admission. Publisher health is available on the metrics endpoint.

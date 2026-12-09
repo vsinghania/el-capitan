@@ -11,9 +11,9 @@ request:
 
 docs:
   content: |-
-    Workflow Engine authenticated registry and operator API.
+    Workflow Engine tenant task execution, registry and operator API.
     Use private environment values for the API keys.
-    Jobs and validation folders require trusted-development legacy mode.
+    The Tasks, Validation and Workers folders use the installed global SHA-256 contract.
   type: text/markdown
 bundled: false
 extensions:

@@ -13,23 +13,17 @@ import (
 	"github.com/vsinghania/workflow-engine/internal/config"
 	dispatchPublisherFactory "github.com/vsinghania/workflow-engine/internal/dispatch/factory"
 	executionServiceFactory "github.com/vsinghania/workflow-engine/internal/execution/factory"
-	"github.com/vsinghania/workflow-engine/internal/job"
 	"github.com/vsinghania/workflow-engine/internal/platform/postgres"
 	"github.com/vsinghania/workflow-engine/internal/platform/telemetry"
 )
 
 func serve(ctx context.Context, database *postgres.Database, options serverOptions) error {
 	metrics := telemetry.New()
-	var readiness job.IBrokerAvailability
-	var legacyProcesses []func(context.Context)
-	if options.Runtime.LegacyExecution {
-		var err error
-		readiness, legacyProcesses, err = assembleLegacyProcesses(database, options, metrics)
-		if err != nil {
-			return err
-		}
+	processes, err := assembleExecutionProcesses(database, options, metrics)
+	if err != nil {
+		return err
 	}
-	handler, err := buildHandler(database, readiness, options, metrics)
+	handler, err := buildHandler(database, options, metrics)
 	if err != nil {
 		return err
 	}
@@ -43,10 +37,7 @@ func serve(ctx context.Context, database *postgres.Database, options serverOptio
 
 	backgroundCtx, stopBackground := context.WithCancel(ctx)
 	var background sync.WaitGroup
-	if options.Runtime.LegacyExecution {
-		slog.WarnContext(ctx, "trusted-development legacy execution enabled")
-	}
-	for _, process := range legacyProcesses {
+	for _, process := range processes {
 		background.Go(func() { process(backgroundCtx) })
 	}
 	defer func() {
@@ -57,16 +48,17 @@ func serve(ctx context.Context, database *postgres.Database, options serverOptio
 	return serveHTTP(ctx, server, listener, options.Runtime.ShutdownTimeout)
 }
 
-func assembleLegacyProcesses(database *postgres.Database, options serverOptions, metrics *telemetry.Metrics) (job.IBrokerAvailability, []func(context.Context), error) {
+func assembleExecutionProcesses(database *postgres.Database, options serverOptions, metrics *telemetry.Metrics) ([]func(context.Context), error) {
 	dispatchPublisher, err := dispatchPublisherFactory.NewRabbitMQPublisher(database, options.Runtime.BrokerURL)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	maintenance, err := executionServiceFactory.NewPostgresMaintenance(database, options.Runtime.Lifecycle, metrics)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	return dispatchPublisher, []func(context.Context){dispatchPublisher.Run, maintenance.Run}, nil
+	metrics.ObservePublisherReadiness(dispatchPublisher.Ready)
+	return []func(context.Context){dispatchPublisher.Run, maintenance.Run}, nil
 }
 
 func openListener(configuration config.Server) (net.Listener, error) {

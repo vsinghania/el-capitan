@@ -33,8 +33,10 @@ func run(ctx context.Context) error {
 		ServiceURL: serviceURL,
 		BrokerURL:  os.Getenv("BROKER_URL"),
 		WorkerID:   os.Getenv("WORKER_ID"),
-		Handlers: map[string]workflow.Handler{
-			"demo.sum.v1": sum,
+		APIKey:     os.Getenv("WORKFLOW_API_KEY"),
+		Handlers: map[workflow.DefinitionReference]workflow.HandlerRegistration{
+			{Name: "demo.sum", Version: 1}: {Handler: sum},
+			{Name: "demo.sum", Version: 2}: {Handler: sumV2},
 		},
 	})
 	if err != nil {
@@ -47,11 +49,28 @@ func sum(ctx context.Context, task workflow.Task) (json.RawMessage, error) {
 	var sumInput struct {
 		Numbers []json.RawMessage `json:"numbers"`
 	}
-	if err := json.Unmarshal(task.Input, &sumInput); err != nil || sumInput.Numbers == nil || len(sumInput.Numbers) > 1000 {
+	if err := json.Unmarshal(task.Input, &sumInput); err != nil {
+		return nil, workflow.Permanent(errors.New("expected an object containing numbers"))
+	}
+	return sumNumbers(ctx, sumInput.Numbers)
+}
+
+func sumV2(ctx context.Context, task workflow.Task) (json.RawMessage, error) {
+	var input struct {
+		Values []json.RawMessage `json:"values"`
+	}
+	if err := json.Unmarshal(task.Input, &input); err != nil {
+		return nil, workflow.Permanent(errors.New("expected an object containing values"))
+	}
+	return sumNumbers(ctx, input.Values)
+}
+
+func sumNumbers(ctx context.Context, numbers []json.RawMessage) (json.RawMessage, error) {
+	if numbers == nil || len(numbers) > 1000 {
 		return nil, workflow.Permanent(errors.New("expected an array of up to 1000 integers"))
 	}
 	var total big.Int
-	for _, numberJSON := range sumInput.Numbers {
+	for _, numberJSON := range numbers {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}

@@ -12,7 +12,7 @@ import (
 
 	"github.com/vsinghania/workflow-engine"
 	"github.com/vsinghania/workflow-engine/internal/platform/jsondocument"
-	"github.com/vsinghania/workflow-engine/internal/task"
+	"github.com/vsinghania/workflow-engine/internal/task/taskpolicy"
 	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
 	"github.com/vsinghania/workflow-engine/internal/tenant"
 	"github.com/vsinghania/workflow-engine/stdlib"
@@ -119,7 +119,7 @@ func cliPolicy(input *workflow.TaskDefinitionPolicyOverrides) (taskdefinition.Po
 			continue
 		}
 		if *field.milliseconds < 0 || *field.milliseconds > math.MaxInt64/int64(time.Millisecond) {
-			return taskdefinition.PolicyOverrides{}, task.ErrInvalidPolicy
+			return taskdefinition.PolicyOverrides{}, taskpolicy.ErrInvalidPolicy
 		}
 		*field.duration = new(time.Duration(*field.milliseconds) * time.Millisecond)
 	}

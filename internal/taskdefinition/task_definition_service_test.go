@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/vsinghania/workflow-engine/internal/platform/jsonschema"
-	"github.com/vsinghania/workflow-engine/internal/task"
+	"github.com/vsinghania/workflow-engine/internal/task/taskpolicy"
 	"github.com/vsinghania/workflow-engine/internal/tenant"
 )
 
@@ -51,11 +51,11 @@ func TestRegistrationValidatesSchemasAndResolvedPolicy(t *testing.T) {
 		{name: "invalid keyword", input: `{"type":"unknown"}`, output: "{}", err: ErrInvalidSchema},
 		{name: "external output", input: "true", output: `{"$ref":"https://example.invalid/schema"}`, err: ErrInvalidSchema},
 		{name: "duplicate keys", input: `{"const":1,"const":2}`, output: "false", err: ErrInvalidSchema},
-		{name: "too large", input: "true", output: strings.Repeat(" ", task.MaxSchemaBytes) + "true", err: ErrSchemaTooLarge},
-		{name: "zero", input: "true", output: "false", policy: PolicyOverrides{MaxAttempts: new(0)}, err: task.ErrInvalidPolicy},
-		{name: "attempt limit", input: "true", output: "false", policy: PolicyOverrides{MaxAttempts: new(11)}, err: task.ErrInvalidPolicy},
-		{name: "timeout limit", input: "true", output: "false", policy: PolicyOverrides{AttemptTimeout: new(2 * time.Hour)}, err: task.ErrInvalidPolicy},
-		{name: "retry ordering", input: "true", output: "false", policy: PolicyOverrides{RetryCap: new(time.Millisecond)}, err: task.ErrInvalidPolicy},
+		{name: "too large", input: "true", output: strings.Repeat(" ", MaxSchemaBytes) + "true", err: ErrSchemaTooLarge},
+		{name: "zero", input: "true", output: "false", policy: PolicyOverrides{MaxAttempts: new(0)}, err: taskpolicy.ErrInvalidPolicy},
+		{name: "attempt limit", input: "true", output: "false", policy: PolicyOverrides{MaxAttempts: new(11)}, err: taskpolicy.ErrInvalidPolicy},
+		{name: "timeout limit", input: "true", output: "false", policy: PolicyOverrides{AttemptTimeout: new(2 * time.Hour)}, err: taskpolicy.ErrInvalidPolicy},
+		{name: "retry ordering", input: "true", output: "false", policy: PolicyOverrides{RetryCap: new(time.Millisecond)}, err: taskpolicy.ErrInvalidPolicy},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			store := &registrationStore{}
@@ -72,7 +72,7 @@ func TestRegistrationValidatesSchemasAndResolvedPolicy(t *testing.T) {
 	request := definitionRequest()
 	request.Policy = PolicyOverrides{RetryBase: new(2 * time.Second)}
 	version, _, err := service.Register(t.Context(), tenant.TenantContext{TenantID: "test-owner"}, request)
-	expected := task.DefaultPolicy()
+	expected := taskpolicy.DefaultPolicy()
 	expected.RetryBase = 2 * time.Second
 	if err != nil || version.Policy != expected {
 		t.Fatalf("partially specified policy resolved incorrectly: %+v, %v", version.Policy, err)
@@ -96,7 +96,7 @@ func TestRequestFingerprintAndContentHash(t *testing.T) {
 	if !strings.Contains(string(replay.InputSchema), "9223372036854775807") {
 		t.Fatal("canonical schema lost numeric precision")
 	}
-	formatted.Policy.MaxAttempts = new(task.DefaultPolicy().MaxAttempts)
+	formatted.Policy.MaxAttempts = new(taskpolicy.DefaultPolicy().MaxAttempts)
 	if _, _, err := service.Register(t.Context(), tenant.TenantContext{TenantID: "test-owner"}, formatted); !errors.Is(err, ErrRegistrationConflict) {
 		t.Fatalf("explicit policy default changed request identity: %v", err)
 	}
@@ -165,7 +165,7 @@ func definitionTestService(t *testing.T, store *registrationStore) IService {
 			}
 			return err
 		},
-	}, Options{Defaults: task.DefaultPolicy(), Limits: task.DefaultPolicyLimits()})
+	}, Options{Defaults: taskpolicy.DefaultPolicy(), Limits: taskpolicy.DefaultPolicyLimits()})
 	if err != nil {
 		t.Fatal(err)
 	}

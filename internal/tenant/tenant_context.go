@@ -26,3 +26,7 @@ func (scope TenantContext) Valid() bool {
 		(scope.APIKeyID == "" || identity.ValidDurableIdentifier(string(scope.APIKeyID))) &&
 		(scope.TenantID != SystemID || scope.APIKeyID == "")
 }
+
+func (scope TenantContext) ValidExecutionTenant() bool {
+	return scope.Valid() && scope.TenantID != SystemID
+}

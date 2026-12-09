@@ -1,12 +1,9 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"strings"
 	"testing"
-
-	"github.com/vsinghania/workflow-engine/internal/task"
 )
 
 func TestCommandValidationPrecedesConfiguration(t *testing.T) {
@@ -19,18 +16,10 @@ func TestCommandValidationPrecedesConfiguration(t *testing.T) {
 	}
 }
 
-func TestCatalogCommandErrorsPreserveIdentityAndSanitizeDiagnostics(t *testing.T) {
+func TestCommandErrorPreservesIdentityAndSanitizesDiagnostics(t *testing.T) {
 	private := errors.New("private database diagnostic")
-	failure := catalogRegistrationError(private)
+	failure := &commandError{message: "storage unavailable", cause: private}
 	if !errors.Is(failure, private) || strings.Contains(failure.Error(), private.Error()) {
-		t.Fatal("catalog command lost error identity or exposed an internal diagnostic")
-	}
-	validation := catalogRegistrationError(task.ErrInvalidPolicy)
-	if !errors.Is(validation, task.ErrInvalidPolicy) || validation.Error() != task.ErrInvalidPolicy.Error() {
-		t.Fatal("catalog validation error was not retained")
-	}
-	cancelled := catalogRegistrationError(context.Canceled)
-	if !errors.Is(cancelled, context.Canceled) {
-		t.Fatal("command error lost cancellation identity")
+		t.Fatal("command lost error identity or exposed an internal diagnostic")
 	}
 }

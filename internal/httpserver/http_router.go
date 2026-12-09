@@ -56,8 +56,6 @@ func NewHandler(readiness IReadiness, options Options, routes ...IRoutes) (http.
 	}
 	handler.registerOperationalRoutes(router)
 	router.NotFound(handler.notFound)
-	// Operational method mismatches previously used the shared 404 fallback.
-	// Job controllers register their own endpoint-specific method responses.
 	router.MethodNotAllowed(handler.notFound)
 	return router, nil
 }
@@ -81,7 +79,7 @@ func (handler *handler) live(writer http.ResponseWriter, _ *http.Request) {
 
 func (handler *handler) ready(writer http.ResponseWriter, request *http.Request) {
 	if err := handler.readiness.Check(request.Context()); err != nil {
-		writeError(writer, http.StatusServiceUnavailable, "not_ready", "database or broker is unavailable")
+		writeError(writer, http.StatusServiceUnavailable, "not_ready", "database is unavailable")
 		return
 	}
 	writeJSON(writer, http.StatusOK, map[string]string{"status": "ready"})

@@ -14,13 +14,13 @@ import (
 	dispatchServiceFactory "github.com/vsinghania/workflow-engine/internal/dispatch/factory"
 	"github.com/vsinghania/workflow-engine/internal/execution"
 	executionServiceFactory "github.com/vsinghania/workflow-engine/internal/execution/factory"
-	"github.com/vsinghania/workflow-engine/internal/job"
-	jobServiceFactory "github.com/vsinghania/workflow-engine/internal/job/factory"
 	"github.com/vsinghania/workflow-engine/internal/platform/postgres"
 	"github.com/vsinghania/workflow-engine/internal/platform/postgres/postgrestest"
-	"github.com/vsinghania/workflow-engine/internal/platform/telemetry"
 	"github.com/vsinghania/workflow-engine/internal/task"
 	taskServiceFactory "github.com/vsinghania/workflow-engine/internal/task/factory"
+	"github.com/vsinghania/workflow-engine/internal/task/taskpolicy"
+	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
+	"github.com/vsinghania/workflow-engine/internal/tenant"
 	"gorm.io/gorm"
 )
 
@@ -30,63 +30,74 @@ func TestRetryEligibilityDispatchGenerationAndCompletionReplay(t *testing.T) {
 	firstClaim, first := fixture.claim(t, accepted, "worker-1")
 	failure := completionFor(firstClaim, first)
 	failure.ErrorCode = execution.RetryableFailure
-	if err := fixture.execution.CompleteAttempt(t.Context(), failure); err != nil {
+	if err := fixture.execution.CompleteAttempt(t.Context(), fixture.scope, failure); err != nil {
 		t.Fatal(err)
 	}
-	waiting := fixture.job(t, accepted.ID, job.RetryWait)
+	waiting := fixture.readTask(t, accepted.ID, task.RetryWait)
 	history := fixture.history(t, accepted.ID)
 	if waiting.NextEligibleAt == nil || len(history) != 1 || history[0].FinishedAt == nil ||
 		waiting.NextEligibleAt.Before(*history[0].FinishedAt) ||
 		waiting.NextEligibleAt.After(history[0].FinishedAt.Add(fixture.definition.Policy.RetryBase)) ||
 		history[0].ErrorCode != execution.RetryableFailure || waiting.ErrorCode != "" {
-		t.Fatalf("invalid retry state: job=%+v attempts=%+v", waiting, history)
+		t.Fatalf("invalid retry state: task=%+v attempts=%+v", waiting, history)
 	}
 
 	// Reopen a fresh pool/service against the retained schema. Pin eligibility
 	// in the future for the deterministic early-activation check.
-	fixture.exec(t, "UPDATE tasks SET next_eligible_at = clock_timestamp() + interval '1 hour' WHERE id = ?", accepted.TaskID)
+	fixture.exec(t, "UPDATE tasks SET next_eligible_at = clock_timestamp() + interval '1 hour' WHERE id = ?", accepted.ID)
 	reopened, err := postgres.Open(t.Context(), fixture.dbOptions)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = reopened.Close() })
 	reopenedFixture := buildLifecycleDatabaseFixture(t, reopened, fixture.dbOptions, fixture.definition, fixture.options)
-	reopenedJob := reopenedFixture.job(t, accepted.ID, job.RetryWait)
+	reopenedTask := reopenedFixture.readTask(t, accepted.ID, task.RetryWait)
 	reopenedFixture.sweepTogether(t)
-	if snapshot := reopenedFixture.job(t, accepted.ID, job.RetryWait); !snapshot.NextEligibleAt.Equal(*reopenedJob.NextEligibleAt) {
+	if snapshot := reopenedFixture.readTask(t, accepted.ID, task.RetryWait); !snapshot.NextEligibleAt.Equal(*reopenedTask.NextEligibleAt) {
 		t.Fatalf("an ineligible retry changed on restart: %+v", snapshot)
 	}
-	fixture.exec(t, "UPDATE tasks SET next_eligible_at = clock_timestamp() - interval '1 second' WHERE id = ?", accepted.TaskID)
+	fixture.exec(t, "UPDATE tasks SET next_eligible_at = clock_timestamp() - interval '1 second' WHERE id = ?", accepted.ID)
 	reopenedFixture.sweepTogether(t)
-	queued := reopenedFixture.job(t, accepted.ID, job.Queued)
-	if queued.NextEligibleAt != nil || queued.AttemptCount != 1 || reopenedFixture.dispatchCount(t, accepted.TaskID) != 2 {
+	queued := reopenedFixture.readTask(t, accepted.ID, task.Queued)
+	if queued.NextEligibleAt != nil || queued.AttemptCount != 1 || reopenedFixture.dispatchCount(t, accepted.ID) != 2 {
 		t.Fatalf("retry activation was not unique and atomic: %+v", queued)
 	}
-	if oldAssignment, err := reopenedFixture.execution.ClaimDispatch(t.Context(), firstClaim); err != nil || oldAssignment != nil {
+	if oldAssignment, err := reopenedFixture.execution.ClaimDispatch(t.Context(), reopenedFixture.scope, firstClaim); err != nil || oldAssignment != nil {
 		t.Fatalf("old dispatch created a new attempt: %+v, %v", oldAssignment, err)
 	}
 	secondClaim, second := reopenedFixture.claim(t, accepted, "worker-2")
 	if secondClaim.DispatchID == firstClaim.DispatchID || second.FencingToken != 2 {
 		t.Fatalf("retry did not advance dispatch and fencing token: %+v %+v", secondClaim, second)
 	}
-	if err := reopenedFixture.execution.CompleteAttempt(t.Context(), failure); err != nil {
+	if err := reopenedFixture.execution.CompleteAttempt(t.Context(), reopenedFixture.scope, failure); err != nil {
 		t.Fatalf("matching previous failure did not replay after reassignment: %v", err)
 	}
 	conflicting := completionFor(firstClaim, first)
 	conflicting.Result = []byte(`{"wrong":true}`)
-	if err := reopenedFixture.execution.CompleteAttempt(t.Context(), conflicting); !errors.Is(err, execution.ErrStaleOwner) {
+	if err := reopenedFixture.execution.CompleteAttempt(t.Context(), reopenedFixture.scope, conflicting); !errors.Is(err, execution.ErrStaleOwner) {
 		t.Fatalf("stale fresh completion returned %v", err)
 	}
 	completion := completionFor(secondClaim, second)
 	completion.Result = []byte(`{"sum":6}`)
-	if err := reopenedFixture.execution.CompleteAttempt(t.Context(), completion); err != nil {
+	if err := reopenedFixture.execution.CompleteAttempt(t.Context(), reopenedFixture.scope, completion); err != nil {
 		t.Fatal(err)
 	}
 	reopenedFixture.sweepTogether(t)
-	succeeded := reopenedFixture.job(t, accepted.ID, job.Succeeded)
-	if succeeded.Result != `{"sum":6}` || succeeded.ErrorCode != "" || succeeded.AttemptCount != 2 {
+	succeeded := reopenedFixture.readTask(t, accepted.ID, task.Succeeded)
+	if string(succeeded.Result) != `{"sum":6}` || succeeded.ErrorCode != "" || succeeded.AttemptCount != 2 {
 		t.Fatalf("success changed or retained intermediate failure: %+v", succeeded)
 	}
+	firstPage, err := reopenedFixture.execution.ListTaskAttempts(t.Context(), reopenedFixture.scope, succeeded.ID, execution.AttemptQuery{Limit: 1})
+	if err != nil || len(firstPage.Items) != 1 || firstPage.Items[0].Number != 1 || firstPage.NextAfterNumber != 1 {
+		t.Fatalf("first attempt page: %+v, %v", firstPage, err)
+	}
+	nextPage, err := reopenedFixture.execution.ListTaskAttempts(t.Context(), reopenedFixture.scope, succeeded.ID, execution.AttemptQuery{
+		Limit: 1, AfterNumber: firstPage.NextAfterNumber,
+	})
+	if err != nil || len(nextPage.Items) != 1 || nextPage.Items[0].Number != 2 || nextPage.NextAfterNumber != 0 {
+		t.Fatalf("next attempt page: %+v, %v", nextPage, err)
+	}
+
 }
 
 func TestPermanentFailureAndCrashExhaustion(t *testing.T) {
@@ -95,10 +106,10 @@ func TestPermanentFailureAndCrashExhaustion(t *testing.T) {
 	claim, assignment := fixture.claim(t, permanent, "permanent-worker")
 	completion := completionFor(claim, assignment)
 	completion.ErrorCode = execution.PermanentFailure
-	if err := fixture.execution.CompleteAttempt(t.Context(), completion); err != nil {
+	if err := fixture.execution.CompleteAttempt(t.Context(), fixture.scope, completion); err != nil {
 		t.Fatal(err)
 	}
-	failed := fixture.job(t, permanent.ID, job.Failed)
+	failed := fixture.readTask(t, permanent.ID, task.Failed)
 	if failed.ErrorCode != execution.PermanentFailure || failed.AttemptCount != 1 {
 		t.Fatalf("permanent failure was retried: %+v", failed)
 	}
@@ -107,11 +118,11 @@ func TestPermanentFailureAndCrashExhaustion(t *testing.T) {
 	legacyCompletion := completionFor(legacyClaim, legacyAssignment)
 	legacyCompletion.ErrorCode = execution.HandlerFailed
 	for range 2 {
-		if err := fixture.execution.CompleteAttempt(t.Context(), legacyCompletion); err != nil {
+		if err := fixture.execution.CompleteAttempt(t.Context(), fixture.scope, legacyCompletion); err != nil {
 			t.Fatalf("legacy completion failed: %v", err)
 		}
 	}
-	if snapshot := fixture.job(t, legacy.ID, job.Failed); snapshot.ErrorCode != execution.HandlerFailed || snapshot.AttemptCount != 1 {
+	if snapshot := fixture.readTask(t, legacy.ID, task.Failed); snapshot.ErrorCode != execution.HandlerFailed || snapshot.AttemptCount != 1 {
 		t.Fatalf("legacy terminal outcome changed: %+v", snapshot)
 	}
 
@@ -119,20 +130,20 @@ func TestPermanentFailureAndCrashExhaustion(t *testing.T) {
 	for number := 1; number <= fixture.definition.Policy.MaxAttempts; number++ {
 		claim, assignment := fixture.claim(t, exhausted, fmt.Sprintf("expiring-worker-%d", number))
 		fixture.expireLease(t, assignment.AttemptID)
-		if _, err := fixture.execution.RenewLease(t.Context(), ownerFor(claim, assignment)); !errors.Is(err, execution.ErrStaleOwner) {
+		if _, err := fixture.execution.RenewLease(t.Context(), fixture.scope, ownerFor(claim, assignment)); !errors.Is(err, execution.ErrStaleOwner) {
 			t.Fatalf("expired owner revived: %v", err)
 		}
 		fixture.sweepTogether(t)
 		if number < fixture.definition.Policy.MaxAttempts {
-			fixture.exec(t, "UPDATE tasks SET next_eligible_at = clock_timestamp() WHERE id = ? AND status = 'retry_wait'", exhausted.TaskID)
+			fixture.exec(t, "UPDATE tasks SET next_eligible_at = clock_timestamp() WHERE id = ? AND status = 'retry_wait'", exhausted.ID)
 			fixture.sweepTogether(t)
-			fixture.job(t, exhausted.ID, job.Queued)
+			fixture.readTask(t, exhausted.ID, task.Queued)
 		}
 	}
-	failed = fixture.job(t, exhausted.ID, job.Failed)
+	failed = fixture.readTask(t, exhausted.ID, task.Failed)
 	history := fixture.history(t, exhausted.ID)
 	if failed.ErrorCode != execution.AttemptsExhausted || failed.AttemptCount != fixture.definition.Policy.MaxAttempts ||
-		len(history) != failed.AttemptCount || fixture.dispatchCount(t, exhausted.TaskID) != failed.AttemptCount {
+		len(history) != failed.AttemptCount || fixture.dispatchCount(t, exhausted.ID) != failed.AttemptCount {
 		t.Fatalf("unexpected exhaustion state: %+v, %+v", failed, history)
 	}
 	for index, attempt := range history {
@@ -147,17 +158,17 @@ func TestHeartbeatCannotExtendDeadlineAndCompetesWithRecovery(t *testing.T) {
 	accepted := fixture.submit(t, "deadline")
 	claim, assignment := fixture.claim(t, accepted, "deadline-worker")
 	owner := ownerFor(claim, assignment)
-	renewed, err := fixture.execution.RenewLease(t.Context(), owner)
+	renewed, err := fixture.execution.RenewLease(t.Context(), fixture.scope, owner)
 	if err != nil || !renewed.DeadlineAt.Equal(assignment.DeadlineAt) || renewed.LeaseExpiresAt.Before(assignment.LeaseExpiresAt) {
 		t.Fatalf("renewal changed the deadline or shortened lease: %+v, %v", renewed, err)
 	}
 
 	shorterPolicy := execution.LeasePolicy{Duration: 900 * time.Millisecond, Heartbeat: 200 * time.Millisecond}
-	shorterService, err := executionServiceFactory.NewPostgresService(fixture.database, taskServiceFactory.NewResultValidator(), shorterPolicy, nil)
+	shorterService, err := executionServiceFactory.NewPostgresService(fixture.database, fixture.registry, shorterPolicy, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	nonRegressive, err := shorterService.RenewLease(t.Context(), owner)
+	nonRegressive, err := shorterService.RenewLease(t.Context(), fixture.scope, owner)
 	if err != nil || !nonRegressive.LeaseExpiresAt.Equal(renewed.LeaseExpiresAt) {
 		t.Fatalf("shorter lease setting shortened existing ownership: %+v, %v", nonRegressive, err)
 	}
@@ -181,10 +192,10 @@ func TestHeartbeatCannotExtendDeadlineAndCompetesWithRecovery(t *testing.T) {
 	completion := completionFor(claim, assignment)
 	completion.Result = []byte(`{"sum":6}`)
 	go func() {
-		_, err := fixture.execution.RenewLease(t.Context(), owner)
+		_, err := fixture.execution.RenewLease(t.Context(), fixture.scope, owner)
 		outcomes <- err
 	}()
-	go func() { outcomes <- fixture.execution.CompleteAttempt(t.Context(), completion) }()
+	go func() { outcomes <- fixture.execution.CompleteAttempt(t.Context(), fixture.scope, completion) }()
 	awaitWorkerCondition(t, t.Context(), "database deadline under task lock", func() bool {
 		var due bool
 		if err := tx.Raw("SELECT clock_timestamp() >= ?", deadline).Scan(&due).Error; err != nil {
@@ -208,19 +219,19 @@ func TestHeartbeatCannotExtendDeadlineAndCompetesWithRecovery(t *testing.T) {
 
 	healthy := fixture.submit(t, "completion-wins")
 	claim, assignment = fixture.claim(t, healthy, "healthy-worker")
-	if _, err := fixture.execution.RenewLease(t.Context(), ownerFor(claim, assignment)); err != nil {
+	if _, err := fixture.execution.RenewLease(t.Context(), fixture.scope, ownerFor(claim, assignment)); err != nil {
 		t.Fatal(err)
 	}
 	completion = completionFor(claim, assignment)
 	completion.Result = []byte(`{"sum":6}`)
 	var race sync.WaitGroup
 	race.Go(func() { fixture.sweepTogether(t) })
-	err = fixture.execution.CompleteAttempt(t.Context(), completion)
+	err = fixture.execution.CompleteAttempt(t.Context(), fixture.scope, completion)
 	race.Wait()
 	if err != nil {
 		t.Fatal(err)
 	}
-	fixture.job(t, healthy.ID, job.Succeeded)
+	fixture.readTask(t, healthy.ID, task.Succeeded)
 }
 
 func TestReconciliationIsBoundedDuringBacklogAndClaimRace(t *testing.T) {
@@ -243,24 +254,20 @@ func TestReconciliationIsBoundedDuringBacklogAndClaimRace(t *testing.T) {
 	// alongside the small set created through public service operations.
 	if err := fixture.database.ORM().WithContext(t.Context()).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Exec(`
-			INSERT INTO jobs (id, submission_key, fingerprint, correlation_id, status, created_at, updated_at)
-			SELECT 'backlog-job-' || n, 'backlog-key-' || n, repeat('a', 64), 'backlog', 'queued', now(), now()
-			FROM generate_series(1, 5000) AS n
-		`).Error; err != nil {
-			return err
-		}
-		if err := tx.Exec(`
-			INSERT INTO tasks (id, job_id, type, input, status, max_attempts, attempt_timeout_ms, retry_base_ms, retry_cap_ms, current_dispatch_id)
-			SELECT 'backlog-task-' || n, 'backlog-job-' || n, ?, '{}', 'queued', 3, 1000, 1000, 30000, 'backlog-dispatch-' || n
-			FROM generate_series(1, 5000) AS n
-		`, fixture.definition.Type).Error; err != nil {
+            INSERT INTO tasks (id, tenant_id, definition_owner_id, definition_version_id, submission_key,
+                submission_fingerprint, correlation_id, input, status, max_attempts, attempt_timeout_ms,
+                retry_base_ms, retry_cap_ms, current_dispatch_id, created_at, updated_at)
+            SELECT 'backlog-task-' || n, ?, ?, ?, 'backlog-key-' || n, repeat('a', 64),
+                'backlog', '{}', 'queued', 3, 1000, 1000, 30000, 'backlog-dispatch-' || n, now(), now()
+            FROM generate_series(1, 5000) AS n
+        `, fixture.scope.TenantID, fixture.scope.TenantID, fixture.versionID).Error; err != nil {
 			return err
 		}
 		return tx.Exec(`
-			INSERT INTO outbox (id, task_id, task_type, created_at, published_at, last_confirmed_at)
-			SELECT 'backlog-dispatch-' || n, 'backlog-task-' || n, ?, now(), now(), now()
-			FROM generate_series(1, 5000) AS n
-		`, fixture.definition.Type).Error
+            INSERT INTO outbox (id, tenant_id, task_id, definition_version_id, created_at, published_at, last_confirmed_at)
+            SELECT 'backlog-dispatch-' || n, ?, 'backlog-task-' || n, ?, now(), now(), now()
+            FROM generate_series(1, 5000) AS n
+        `, fixture.scope.TenantID, fixture.versionID).Error
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -291,10 +298,10 @@ func TestReconciliationIsBoundedDuringBacklogAndClaimRace(t *testing.T) {
 		UPDATE outbox SET reconciliation_anchor = clock_timestamp() - interval '2 hours',
 		                  published_at = clock_timestamp() - interval '2 hours' WHERE id = ?
 	`, publication.DispatchID)
-	accepted := job.Job{TaskID: publication.TaskID, Type: fixture.definition.Type}
+	accepted := task.Task{ID: publication.TaskID, DefinitionVersionID: fixture.versionID}
 	var race sync.WaitGroup
 	race.Go(func() { fixture.sweepTogether(t) })
-	_, _ = raceNamedClaims(t, fixture.execution, accepted, publication.DispatchID)
+	_, _ = raceNamedClaims(t, fixture.execution, fixture.scope, accepted, publication.DispatchID)
 	race.Wait()
 	var confirmed, claimed bool
 	if err := fixture.database.ORM().Raw(`
@@ -307,9 +314,12 @@ func TestReconciliationIsBoundedDuringBacklogAndClaimRace(t *testing.T) {
 type lifecycleDatabaseFixture struct {
 	database   *postgres.Database
 	dbOptions  postgres.Options
-	definition task.Definition
+	definition integrationContract
 	options    execution.LifecycleOptions
-	jobs       job.IService
+	tasks      task.IService
+	scope      tenant.TenantContext
+	registry   taskdefinition.IService
+	versionID  string
 	execution  execution.IService
 }
 
@@ -328,38 +338,29 @@ func newLifecycleDatabaseFixture(t *testing.T) lifecycleDatabaseFixture {
 	return buildLifecycleDatabaseFixture(t, database, dbOptions, definition, options)
 }
 
-func buildLifecycleDatabaseFixture(t *testing.T, database *postgres.Database, dbOptions postgres.Options, definition task.Definition, options execution.LifecycleOptions) lifecycleDatabaseFixture {
+func buildLifecycleDatabaseFixture(t *testing.T, database *postgres.Database, dbOptions postgres.Options, definition integrationContract, options execution.LifecycleOptions) lifecycleDatabaseFixture {
 	t.Helper()
-	limits := task.DefaultPolicyLimits()
-	catalog, err := taskServiceFactory.NewPostgresService(database, limits)
+	scope := tenant.TenantContext{TenantID: tenant.MigrationID}
+	registry := testDefinitionService(t, database)
+	version := registerIntegrationDefinition(t, registry, scope, definition)
+	tasks, err := taskServiceFactory.NewPostgresService(database, registry, nil, taskpolicy.DefaultPolicyLimits())
 	if err != nil {
 		t.Fatal(err)
 	}
-	definitions := []task.Definition{definition}
-	if err := catalog.RegisterCatalog(t.Context(), definitions); err != nil {
-		t.Fatal(err)
-	}
-	inputValidator, err := taskServiceFactory.NewInputValidator(definitions)
+	service, err := executionServiceFactory.NewPostgresService(database, registry, options.Lease, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	jobs, err := jobServiceFactory.NewPostgresService(database, inputValidator, readyIntegrationBroker{}, telemetry.New(), job.Options{
-		Definitions: definitions, PolicyLimits: limits,
-	})
-	if err != nil {
-		t.Fatal(err)
+	return lifecycleDatabaseFixture{
+		database: database, dbOptions: dbOptions, definition: definition, options: options,
+		scope: scope, tasks: tasks, registry: registry, versionID: version.ID, execution: service,
 	}
-	service, err := executionServiceFactory.NewPostgresService(database, taskServiceFactory.NewResultValidator(), options.Lease, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return lifecycleDatabaseFixture{database: database, dbOptions: dbOptions, definition: definition, options: options, jobs: jobs, execution: service}
 }
 
-func (fixture lifecycleDatabaseFixture) submit(t *testing.T, key string) job.Job {
+func (fixture lifecycleDatabaseFixture) submit(t *testing.T, key string) task.Task {
 	t.Helper()
-	accepted, _, err := fixture.jobs.Submit(t.Context(), job.SubmitRequest{
-		Key: key, Type: fixture.definition.Type, Input: []byte(`{"numbers":[1,2,3]}`),
+	accepted, _, err := fixture.tasks.Submit(t.Context(), fixture.scope, task.SubmitRequest{
+		Key: key, Definition: taskdefinition.VersionReference{Name: fixture.definition.Name, Version: 1}, Input: []byte(`{"numbers":[1,2,3]}`),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -367,36 +368,36 @@ func (fixture lifecycleDatabaseFixture) submit(t *testing.T, key string) job.Job
 	return accepted
 }
 
-func (fixture lifecycleDatabaseFixture) claim(t *testing.T, accepted job.Job, workerID string) (execution.Claim, *execution.Assignment) {
+func (fixture lifecycleDatabaseFixture) claim(t *testing.T, accepted task.Task, workerID string) (execution.Claim, *execution.Assignment) {
 	t.Helper()
 	var dispatchID string
-	if err := fixture.database.ORM().Raw("SELECT current_dispatch_id FROM tasks WHERE id = ?", accepted.TaskID).Row().Scan(&dispatchID); err != nil {
+	if err := fixture.database.ORM().Raw("SELECT current_dispatch_id FROM tasks WHERE id = ?", accepted.ID).Row().Scan(&dispatchID); err != nil {
 		t.Fatal(err)
 	}
-	claim := execution.Claim{WorkerID: workerID, RequestID: workerID, TaskID: accepted.TaskID, TaskType: accepted.Type, DispatchID: dispatchID}
-	assignment, err := fixture.execution.ClaimDispatch(t.Context(), claim)
+	claim := execution.Claim{WorkerID: workerID, RequestID: workerID, TaskID: accepted.ID, DefinitionVersionID: accepted.DefinitionVersionID, DispatchID: dispatchID}
+	assignment, err := fixture.execution.ClaimDispatch(t.Context(), fixture.scope, claim)
 	if err != nil || assignment == nil {
 		t.Fatalf("claim returned %+v, %v", assignment, err)
 	}
 	return claim, assignment
 }
 
-func (fixture lifecycleDatabaseFixture) job(t *testing.T, id string, status job.Status) job.Job {
+func (fixture lifecycleDatabaseFixture) readTask(t *testing.T, id string, status task.Status) task.Task {
 	t.Helper()
-	snapshot, err := fixture.jobs.GetJob(t.Context(), id)
+	snapshot, err := fixture.tasks.GetTask(t.Context(), fixture.scope, id)
 	if err != nil || snapshot.Status != status {
-		t.Fatalf("job = %+v, %v, want %s", snapshot, err, status)
+		t.Fatalf("task = %+v, %v, want %s", snapshot, err, status)
 	}
 	return snapshot
 }
 
 func (fixture lifecycleDatabaseFixture) history(t *testing.T, id string) []execution.Attempt {
 	t.Helper()
-	history, err := fixture.execution.ListJobAttempts(t.Context(), id)
+	history, err := fixture.execution.ListTaskAttempts(t.Context(), fixture.scope, id, execution.AttemptQuery{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return history
+	return history.Items
 }
 
 func (fixture lifecycleDatabaseFixture) dispatchCount(t *testing.T, taskID string) int {
@@ -478,4 +479,47 @@ func (observer *oneLifecycleSweep) ObserveExecutionSweep(kind execution.SweepKin
 	if _, seen := observer.seen.LoadOrStore(kind, true); !seen {
 		observer.done <- struct{}{}
 	}
+}
+
+func TestSharedLifecycleRecoversBothTenants(t *testing.T) {
+	fixture := newLifecycleDatabaseFixture(t)
+	other := newIntegrationActor(t, fixture.database, "second-sweep-owner")
+	version := registerIntegrationDefinition(t, fixture.registry, other.scope, fixture.definition)
+	firstTask := fixture.submit(t, "same-submission")
+	secondTask, _, err := fixture.tasks.Submit(t.Context(), other.scope, task.SubmitRequest{
+		Key: "same-submission", Definition: taskdefinition.VersionReference{Name: version.Name, Version: version.Version},
+		Input: []byte(`{}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	secondFixture := fixture
+	secondFixture.scope = other.scope
+	for _, ownership := range []struct {
+		tenant lifecycleDatabaseFixture
+		task   task.Task
+	}{
+		{fixture, firstTask},
+		{secondFixture, secondTask},
+	} {
+		_, assignment := ownership.tenant.claim(t, ownership.task, "shared-worker")
+		fixture.expireLease(t, assignment.AttemptID)
+	}
+	fixture.sweepTogether(t)
+	first := fixture.readTask(t, firstTask.ID, task.RetryWait)
+	second := secondFixture.readTask(t, secondTask.ID, task.RetryWait)
+	fixture.exec(t, "UPDATE tasks SET next_eligible_at = clock_timestamp() WHERE id IN ?", []string{first.ID, second.ID})
+	fixture.sweepTogether(t)
+	for _, accepted := range []task.Task{first, second} {
+		var tenantMatches, dispatches int64
+		if err := fixture.database.ORM().Raw(`
+			SELECT count(*) FILTER (WHERE tenant_id = ?), count(*) FROM outbox WHERE task_id = ?
+		`, accepted.TenantID, accepted.ID).Row().Scan(&tenantMatches, &dispatches); err != nil ||
+			tenantMatches != 2 || dispatches != 2 {
+			t.Fatalf("retry dispatch ownership for %s: %d scoped of %d total, %v", accepted.ID, tenantMatches, dispatches, err)
+		}
+	}
+	fixture.readTask(t, first.ID, task.Queued)
+	secondFixture.readTask(t, second.ID, task.Queued)
 }

@@ -21,7 +21,7 @@ func TestTransportOpensAndClosesPublishingSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	openCtx, cancelOpen := context.WithTimeout(t.Context(), 10*time.Second)
-	session, err := transport.OpenPublisher(openCtx, nil)
+	session, err := transport.OpenPublisher(openCtx)
 	cancelOpen()
 	if err != nil {
 		t.Fatal(err)

@@ -1,32 +1,33 @@
 package workflow
 
 import (
+	"cmp"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/url"
-	"sort"
-	"strings"
+	"slices"
 	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
 	"github.com/vsinghania/workflow-engine/internal/platform/identity"
-	"github.com/vsinghania/workflow-engine/internal/task"
+	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
 	"github.com/vsinghania/workflow-engine/internal/workerwire"
 )
 
 // Task describes a claimed task. TaskID is stable across attempts and may be
 // used as an idempotency key by a consumer's external side effects.
 type Task struct {
-	JobID          string
-	TaskID         string
-	AttemptID      string
-	Type           string
-	Input          json.RawMessage
-	CorrelationID  string
-	FencingToken   int64
-	DeadlineAt     time.Time
-	LeaseExpiresAt time.Time // Initial lease expiry as reported by the engine.
+	TaskID              string
+	AttemptID           string
+	Definition          DefinitionReference
+	DefinitionVersionID string
+	Input               json.RawMessage
+	CorrelationID       string
+	FencingToken        int64
+	DeadlineAt          time.Time
+	LeaseExpiresAt      time.Time // Initial lease expiry as reported by the engine.
 }
 
 // Handler executes consumer code. The context signals loss of ownership or shutdown.
@@ -34,24 +35,25 @@ type Task struct {
 // Ordinary errors are retryable. Use Permanent for an error that cannot succeed on retry.
 type Handler func(context.Context, Task) (json.RawMessage, error)
 
-// WorkerOptions configures a single worker process. WorkerID must be unique
-// among live workers. Concurrency defaults to one and is limited to 64.
+// WorkerOptions configures one tenant worker. WorkerID must be unique
+// among live workers in the same tenant. Concurrency defaults to one and is limited to 64.
 type WorkerOptions struct {
 	ServiceURL    string
+	APIKey        string
 	BrokerURL     string
 	WorkerID      string
 	Concurrency   int
 	ShutdownDrain time.Duration // Defaults to five seconds when zero.
-	Handlers      map[string]Handler
+	Handlers      map[DefinitionReference]HandlerRegistration
 }
 
-func (options WorkerOptions) validate() (WorkerOptions, []string, error) {
-	serviceURL, err := url.Parse(options.ServiceURL)
-	if err != nil || serviceURL.Hostname() == "" || serviceURL.User != nil ||
-		serviceURL.RawQuery != "" || serviceURL.ForceQuery || serviceURL.Fragment != "" ||
-		(serviceURL.Scheme != "http" && serviceURL.Scheme != "https") {
-		return options, nil, errors.New("worker service URL must be an HTTP or HTTPS base URL")
-	}
+// HandlerRegistration can pin a handler to the full immutable contract hash.
+type HandlerRegistration struct {
+	Handler             Handler
+	ExpectedContentHash string
+}
+
+func (options WorkerOptions) validate() (WorkerOptions, []DefinitionReference, error) {
 	brokerURL, err := url.Parse(options.BrokerURL)
 	if err != nil || brokerURL.Hostname() == "" {
 		return options, nil, errors.New("worker broker URL must be a valid AMQP URL")
@@ -78,17 +80,33 @@ func (options WorkerOptions) validate() (WorkerOptions, []string, error) {
 		return options, nil, errors.New("worker requires between 1 and 32 task handlers")
 	}
 
-	supportedTaskTypes := make([]string, 0, len(options.Handlers))
-	handlersByTaskType := make(map[string]Handler, len(options.Handlers))
-	for taskType, handler := range options.Handlers {
-		if task.ValidateType(taskType) != nil || handler == nil {
-			return options, nil, errors.New("worker requires a non-nil handler per valid versioned task type")
+	references := make([]DefinitionReference, 0, len(options.Handlers))
+	handlers := make(map[DefinitionReference]HandlerRegistration, len(options.Handlers))
+	for reference, registration := range options.Handlers {
+		normalized, err := (taskdefinition.VersionReference{
+			Scope: taskdefinition.Scope(reference.Scope), Name: reference.Name, Version: reference.Version,
+		}).Normalize()
+		if err != nil || registration.Handler == nil || (registration.ExpectedContentHash != "" && !validContentHash(registration.ExpectedContentHash)) {
+			return options, nil, errors.New("worker requires a non-nil handler and valid exact definition reference")
 		}
-		supportedTaskTypes = append(supportedTaskTypes, taskType)
-		handlersByTaskType[taskType] = handler
+		reference.Scope = DefinitionScope(normalized.Scope)
+		if _, duplicate := handlers[reference]; duplicate {
+			return options, nil, errors.New("worker handlers contain a duplicate definition reference")
+		}
+		references = append(references, reference)
+		handlers[reference] = registration
 	}
-	sort.Strings(supportedTaskTypes)
-	options.Handlers = handlersByTaskType
-	options.ServiceURL = strings.TrimRight(options.ServiceURL, "/")
-	return options, supportedTaskTypes, nil
+	slices.SortFunc(references, func(a, b DefinitionReference) int {
+		return cmp.Or(cmp.Compare(a.Scope, b.Scope), cmp.Compare(a.Name, b.Name), cmp.Compare(a.Version, b.Version))
+	})
+	options.Handlers = handlers
+	return options, references, nil
+}
+
+func validContentHash(hash string) bool {
+	if len(hash) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(hash)
+	return err == nil
 }

@@ -32,3 +32,13 @@ func TestSumValidatesExactIntegersAndOverflow(t *testing.T) {
 		})
 	}
 }
+
+func TestSumV2HandlerUsesItsOwnInputContract(t *testing.T) {
+	result, err := sumV2(t.Context(), workflow.Task{Input: []byte(`{"values":[1,2,3]}`)})
+	if err != nil || string(result) != `{"sum":6}` {
+		t.Fatalf("v2 sum returned %s, %v", result, err)
+	}
+	if _, err := sumV2(t.Context(), workflow.Task{Input: []byte(`{"numbers":[1,2,3]}`)}); err == nil {
+		t.Fatal("v2 handler accepted the v1 input field")
+	}
+}

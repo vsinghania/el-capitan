@@ -16,12 +16,6 @@ func NewRepository(database *gorm.DB) dispatch.IPublicationRepository {
 	return &repository{database: database}
 }
 
-func (repository *repository) ListRegisteredTaskTypes(ctx context.Context) ([]string, error) {
-	var taskTypes []string
-	err := repository.database.WithContext(ctx).Table("legacy_task_definitions").Order("type").Pluck("type", &taskTypes).Error
-	return taskTypes, err
-}
-
 func (repository *repository) ReserveNextPublication(ctx context.Context, reservationID string, reservationDuration time.Duration) (*dispatch.Publication, error) {
 	var publication dispatch.Publication
 	// SKIP LOCKED lets service instances select distinct unpublished rows.
@@ -41,7 +35,7 @@ func (repository *repository) ReserveNextPublication(ctx context.Context, reserv
 		    reserved_until = clock_timestamp() + (? * interval '1 millisecond')
 		FROM next_dispatch
 		WHERE pending.id = next_dispatch.id
-		RETURNING pending.id AS dispatch_id, pending.task_id, pending.task_type, pending.reservation_id
+		RETURNING pending.id AS dispatch_id, pending.task_id, pending.definition_version_id, pending.tenant_id, pending.reservation_id
 	`, reservationID, reservationDuration.Milliseconds()).Scan(&publication)
 	if reservationQuery.Error != nil || reservationQuery.RowsAffected == 0 {
 		return nil, reservationQuery.Error
@@ -54,6 +48,6 @@ func (repository *repository) MarkPublished(ctx context.Context, publication dis
 		UPDATE outbox
 		SET published_at = statement_timestamp(), last_confirmed_at = statement_timestamp(),
 		    reservation_id = NULL, reserved_until = NULL
-		WHERE id = ? AND reservation_id = ? AND published_at IS NULL
-	`, publication.DispatchID, publication.ReservationID).Error
+		WHERE tenant_id = ? AND id = ? AND reservation_id = ? AND published_at IS NULL
+	`, publication.TenantID, publication.DispatchID, publication.ReservationID).Error
 }

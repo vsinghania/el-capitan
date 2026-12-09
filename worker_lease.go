@@ -9,14 +9,15 @@ import (
 
 type claimedAssignment struct {
 	wire              workerwire.Assignment
+	definition        DefinitionReference
 	window            ownershipWindow
 	heartbeatInterval time.Duration
 }
 
 func (assignment claimedAssignment) task() Task {
 	return Task{
-		JobID: assignment.wire.JobID, TaskID: assignment.wire.TaskID, AttemptID: assignment.wire.AttemptID,
-		Type: assignment.wire.Type, Input: assignment.wire.Input, CorrelationID: assignment.wire.CorrelationID,
+		TaskID: assignment.wire.TaskID, AttemptID: assignment.wire.AttemptID,
+		Definition: assignment.definition, DefinitionVersionID: assignment.wire.DefinitionVersionID, Input: assignment.wire.Input, CorrelationID: assignment.wire.CorrelationID,
 		FencingToken: assignment.wire.FencingToken, DeadlineAt: assignment.wire.DeadlineAt,
 		LeaseExpiresAt: assignment.wire.LeaseExpiresAt,
 	}

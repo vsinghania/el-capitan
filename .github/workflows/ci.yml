@@ -39,14 +39,14 @@ jobs:
         with:
           go-version: '1.27.x'
           cache: false
-      - name: Start dependencies and verify the registry and legacy catalog
-        run: |
-          make env infra-up migrate startup-check
-          ENABLE_LEGACY_EXECUTION=true make startup-check
+      - name: Initialize and check the consolidated schema
+        run: make env infra-up migrate startup-check
       - name: Run persistence, broker and HTTP lifecycle tests with race detector
         run: make test-integration
       - name: Verify retained retry state across PostgreSQL restart
         run: make test-phase4-restart
+      - name: Verify tenant broker permissions and RabbitMQ restart
+        run: make test-phase2-broker
       - name: Stop local dependencies without removing volumes
         if: always()
         run: docker compose stop

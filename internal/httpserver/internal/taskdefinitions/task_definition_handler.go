@@ -10,7 +10,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	httpauth "github.com/vsinghania/workflow-engine/internal/httpserver/internal/authentication"
-	"github.com/vsinghania/workflow-engine/internal/task"
+	"github.com/vsinghania/workflow-engine/internal/task/taskpolicy"
 	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
 	"github.com/vsinghania/workflow-engine/internal/tenant"
 )
@@ -241,7 +241,7 @@ func writeOperationError(writer http.ResponseWriter, request *http.Request, err 
 	case errors.Is(err, taskdefinition.ErrInvalidSchema):
 		writeError(writer, http.StatusBadRequest, "invalid_schema", "input and output must be valid Draft 2020-12 schemas")
 		return "invalid_schema"
-	case errors.Is(err, task.ErrInvalidPolicy):
+	case errors.Is(err, taskpolicy.ErrInvalidPolicy):
 		writeError(writer, http.StatusBadRequest, "invalid_policy", "default execution policy is invalid")
 		return "invalid_policy"
 	case errors.Is(err, taskdefinition.ErrRegistrationConflict):

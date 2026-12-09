@@ -1,4 +1,4 @@
-.PHONY: fmt fmt-check vet test build check env db-up db-stop infra-up infra-stop migrate startup-check serve test-integration test-phase4-restart
+.PHONY: fmt fmt-check vet test build check env db-up db-stop infra-up infra-stop migrate startup-check serve test-integration test-phase4-restart test-phase2-broker
 
 fmt:
 	gofmt -w .
@@ -53,7 +53,7 @@ test-integration:
 		TEST_DATABASE_URL="$${TEST_DATABASE_URL:-$$DATABASE_URL}" \
 		TEST_BROKER_URL="$${TEST_BROKER_URL:-$$BROKER_URL}" \
 		go test -race -tags=integration -count=1 -timeout=60s \
-		./internal/job/internal/postgres ./internal/task/internal/postgres ./internal/taskdefinition/internal/postgres \
+		./internal/taskdefinition/internal/postgres \
 		./internal/platform/postgres ./internal/dispatch/internal/rabbitmq ./cmd/workflow-engine
 
 # Restart only a PostgreSQL container created by this test. The configured
@@ -63,3 +63,10 @@ test-phase4-restart:
 		TEST_BROKER_URL="$${TEST_BROKER_URL:-$$BROKER_URL}" PHASE4_TEST_DATABASE_RESTART=1 \
 		go test -race -tags=integration -count=1 -timeout=60s \
 		-run '^TestRetrySurvivesIsolatedPostgresServiceAndWorkerRestart$$' ./cmd/workflow-engine
+
+# Use an isolated RabbitMQ container for permission checks and broker restart.
+test-phase2-broker:
+	@if [ -f .env ]; then set -a; . ./.env; set +a; fi; \
+		TEST_DATABASE_URL="$${TEST_DATABASE_URL:-$$DATABASE_URL}" PHASE2_TEST_BROKER_RESTART=1 \
+		go test -race -tags=integration -count=1 -timeout=90s \
+		-run '^TestRestrictedWorkerCredentialsAndRabbitMQRestart$$' ./cmd/workflow-engine

@@ -1,0 +1,31 @@
+info:
+  name: Unsupported media type
+  type: http
+  seq: 5
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/tasks"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
+    - name: Content-Type
+      value: "text/plain"
+    - name: Idempotency-Key
+      value: "validation-media-type"
+  body:
+    type: text
+    data: |-
+      wrong media type
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Unsupported media type returns 415", function () {
+          expect(res.getStatus()).to.equal(415);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

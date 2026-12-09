@@ -496,9 +496,11 @@ the pending reference atomically and records the timestamp in history.
 
 The SDK serializes checkpoint writes across copies of a task value and
 reconciles uncertain responses with the same operation identity. Outgoing
-suspensions and completions wait for active checkpoint operations. The
-assignment's checkpoint, pending input and counters describe the state seen
-when that attempt was claimed. The public task API exposes bounded history
+suspensions and completions wait for active checkpoint operations to drain.
+A suspension requires a confirmed revision. Ordinary success and failure
+completion can proceed under valid ownership even if the revision remains
+uncertain. The assignment's checkpoint, pending input and counters describe the
+state seen when that attempt was claimed. The public task API exposes bounded history
 pagination, exact resume and termination, and a status filter.
 
 | Criteria | Status | Verification |
@@ -510,7 +512,7 @@ pagination, exact resume and termination, and a status filter.
 | P3B.14–P3B.16 | Passed | A failed checkpoint left input pending, a persisted acknowledgement survived replacement, and history retained the original input. A later suspension acknowledged earlier input in the same transaction. |
 | P3B.17–P3B.18 | Passed | Actual registered schemas validated checkpoints and suspension requests. Resume required both the registered and dynamic schemas. |
 | P3B.19–P3B.21 | Passed | Tests checked expiration derived from PostgreSQL time, conflicting transitions, resume versus terminate, duplicate expiration sweepers, and termination replay. Expired or terminated tasks gained no attempt or dispatch. |
-| P3B.22–P3B.24 | Passed | Fault injection dropped committed checkpoint and suspension responses. Suspension replay worked after a stale heartbeat and after later execution finished. SDK tests covered serial writes, handler-return coordination, unreconciled revisions and 401 handling. |
+| P3B.22–P3B.24 | Passed | Fault injection dropped committed checkpoint and suspension responses. Suspension replay worked after a stale heartbeat and after later execution finished. SDK tests covered serial writes, handler-return coordination, suspension rejection for unreconciled revisions, ordinary completion after lost checkpoint acknowledgements, and 401 handling. |
 | P3B.25–P3B.26 | Passed | Authenticated SDK inspection and filtering, cross-tenant denial and composite foreign-key checks ran on PostgreSQL. Resume succeeded with the publication connection offline. |
 | P3B.27–P3B.28 | Passed | Worker-replacement and isolated PostgreSQL restart tests retained checkpoints and suspension history. Existing claim, retry, fencing, connection-loss and broker-restart regressions passed. |
 | P3B.29 | Passed | Fresh schemas initialized through version 9. A clean schema 8 upgrade preserved tenant credentials. An older schema seeded with legacy immutable hashes was refused before any schema 9 changes. |
@@ -524,9 +526,12 @@ test partitions the publisher, commits resume and restarts the engine
 against its retained database. The restart check restarts PostgreSQL while a
 task is suspended. The worker tests kill child OS processes before and after
 durable writes. The SDK tests inject credential rejection at the checkpoint
-and suspension endpoints. The suite does not kill an engine process at the
-exact commit instruction or restart RabbitMQ in the middle of a resume
-transaction. The new Bruno requests were syntax-checked and the corresponding
+and suspension endpoints. An integration test withholds checkpoint responses
+after PostgreSQL commits and verifies that success, retryable failure and
+permanent failure finish on their original attempts. Only the retryable
+failure consumes the failure budget. Exact engine termination at commit and a RabbitMQ
+restart during resume are tracked in [Phase 6](plan.md#d02-phase-6-fault-injection-follow-up).
+The new Bruno requests were syntax-checked and the corresponding
 API paths were exercised through the Go SDK and HTTP tests.
 
 Review [the migration](../internal/platform/postgres/migrations/000009_task_suspensions.up.sql)

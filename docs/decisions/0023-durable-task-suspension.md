@@ -32,8 +32,10 @@ attempt, dispatch and suspension identities within their tenant.
 The Go worker accepts explicit success, error or suspension outcomes. Copies of
 one task value share a revision manager. The SDK serializes checkpoint operations,
 retries the same request when a response is uncertain, and waits for outstanding
-checkpoint operations before sending a terminal outcome. If the committed
-revision remains unknown, the attempt can recover through the lease lifecycle.
+checkpoint operations before sending a terminal outcome. A suspension
+requires a known revision. Once checkpoint requests have drained, a valid
+owner can complete successfully or with a failure even if checkpoint
+reconciliation could not determine the revision.
 The worker reconciles a sent suspension using a bounded worker-lifecycle context.
 
 ## Consequences

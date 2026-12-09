@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/vsinghania/workflow-engine/internal/workerwire"
 )
@@ -68,8 +70,8 @@ func TestCheckpointCopiesSerializeAndReplayIdentically(t *testing.T) {
 			*a.ExpectedRevision != 7 || *b.ExpectedRevision != 8 || a.OperationID == b.OperationID {
 			t.Fatalf("checkpoint revisions or identities did not advance: %+v, %+v", a, b)
 		}
-		if revision, known := manager.finish(t.Context()); !known || revision != 9 {
-			t.Fatalf("finished attempt has revision %d, confirmed=%t", revision, known)
+		if revision, known, err := manager.finish(t.Context()); err != nil || !known || revision != 9 {
+			t.Fatalf("finished attempt has revision %d, confirmed=%t, drain error=%v", revision, known, err)
 		}
 		if err := copyOfTask.Checkpoint(t.Context(), CheckpointRequest{State: json.RawMessage("null")}); !errors.Is(err, ErrCheckpointClosed) {
 			t.Fatalf("checkpoint after finish: %v", err)
@@ -100,8 +102,8 @@ func TestUncertainCheckpointPreventsFurtherWritesAndSuspension(t *testing.T) {
 				t.Fatalf("checkpoint %s returned %v", input, err)
 			}
 		}
-		if revision, known := manager.finish(t.Context()); known || revision != 0 {
-			t.Fatalf("unknown checkpoint falsely advanced to %d, confirmed=%t", revision, known)
+		if revision, known, err := manager.finish(t.Context()); err != nil || known || revision != 0 {
+			t.Fatalf("expected a drained but unknown revision, got %d, confirmed=%t, drain error=%v", revision, known, err)
 		}
 	})
 }
@@ -128,9 +130,9 @@ func TestHandlerFinishWaitsForActiveCheckpoint(t *testing.T) {
 		go func() { written <- manager.checkpoint(t.Context(), CheckpointRequest{State: json.RawMessage("null")}) }()
 		<-started
 		go func() {
-			revision, known := manager.finish(t.Context())
-			if !known {
-				t.Error("handler completion could not resolve the checkpoint")
+			revision, known, err := manager.finish(t.Context())
+			if err != nil || !known {
+				t.Errorf("handler completion could not resolve the checkpoint: %v", err)
 			}
 			finished <- revision
 		}()
@@ -151,4 +153,84 @@ func TestHandlerFinishWaitsForActiveCheckpoint(t *testing.T) {
 			t.Fatalf("finish returned the wrong revision: %d", revision)
 		}
 	})
+}
+
+func TestHandlerOutcomesAfterUnreconciledCheckpoint(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		result     HandlerResult
+		handlerErr error
+		errorCode  string
+	}{
+		{name: "success", result: Success(json.RawMessage(`{"completed":true}`))},
+		{name: "retryable failure", handlerErr: errors.New("temporarily unavailable"), errorCode: workerwire.RetryableFailure},
+		{name: "permanent failure", handlerErr: Permanent(errors.New("invalid configuration")), errorCode: workerwire.PermanentFailure},
+		{name: "suspension", result: Suspend(Suspension{Checkpoint: json.RawMessage("null"), Request: json.RawMessage("null")})},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				started := time.Now()
+				reference := DefinitionReference{Name: "checkpoint-test", Version: 1}
+				checkpointAttempts := 0
+				var completions []workerwire.Completion
+				worker := &Worker{
+					options: WorkerOptions{
+						WorkerID: "test-worker", Handlers: map[DefinitionReference]HandlerRegistration{
+							reference: {Handler: func(ctx context.Context, task Task) (HandlerResult, error) {
+								err := task.Checkpoint(ctx, CheckpointRequest{State: json.RawMessage("null")})
+								if !errors.Is(err, ErrCheckpointUncertain) {
+									t.Errorf("checkpoint returned %v, want uncertain revision", err)
+								}
+								return test.result, test.handlerErr
+							}},
+						},
+					},
+					apiClient: workerAPIClient{baseURL: "http://worker.test", httpClient: &http.Client{
+						Transport: workerTestTransport(func(request *http.Request) (*http.Response, error) {
+							switch request.URL.Path {
+							case workerwire.CheckpointPath:
+								checkpointAttempts++
+								return nil, errors.New("checkpoint response lost")
+							case workerwire.CompletePath:
+								var completion workerwire.Completion
+								if err := json.NewDecoder(request.Body).Decode(&completion); err != nil {
+									t.Errorf("decode completion: %v", err)
+								}
+								completions = append(completions, completion)
+								return &http.Response{StatusCode: http.StatusNoContent, Body: http.NoBody}, nil
+							default:
+								t.Errorf("unexpected request to %s", request.URL.Path)
+								return &http.Response{StatusCode: http.StatusConflict, Body: http.NoBody}, nil
+							}
+						}),
+					}},
+				}
+				// Both reconciliation windows fit within the execution lease,
+				// and the first heartbeat is due only after they elapse.
+				worker.executeAssignment(t.Context(), claimedAssignment{
+					wire:              workerwire.Assignment{TaskID: "task", AttemptID: "attempt", FencingToken: 4},
+					definition:        reference,
+					window:            ownershipWindow{leaseUntil: started.Add(time.Minute), deadline: started.Add(time.Minute)},
+					heartbeatInterval: 20 * time.Second,
+				}, func() { t.Error("unexpected authentication failure") })
+				if checkpointAttempts < 2 || time.Since(started) != 2*checkpointWindow {
+					t.Fatalf("checkpoint did not exhaust bounded reconciliation: %d requests, %s", checkpointAttempts, time.Since(started))
+				}
+				if test.result.Suspension != nil {
+					if len(completions) != 0 {
+						t.Fatalf("unreconciled suspension sent completion: %+v", completions)
+					}
+					return
+				}
+				if len(completions) != 1 {
+					t.Fatalf("received %d completions, want one", len(completions))
+				}
+				completion := completions[0]
+				if completion.AttemptID != "attempt" || completion.TaskID != "task" || completion.FencingToken != 4 ||
+					completion.ErrorCode != test.errorCode || !bytes.Equal(completion.Result, test.result.Output) {
+					t.Fatalf("unexpected fenced completion: %+v", completion)
+				}
+			})
+		})
+	}
 }

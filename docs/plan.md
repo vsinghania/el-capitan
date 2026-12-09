@@ -282,6 +282,11 @@ submission idempotency are tenant-scoped.
 Resource quotas, fair scheduling, billing, RLS, RBAC and OAuth remain
 deferred. [Phase 1B ownership decisions](decisions/0017-tenant-ownership.md)
 
+### D0.2 Phase 6 fault-injection follow-up
+
+- Kill the engine immediately after the suspension or resume transaction commits and before it replies or publishes. Verify the suspended snapshot or queued dispatch obligation after restart, then replay the same operation.
+- Restart RabbitMQ during a resume transaction. Verify that PostgreSQL commits one dispatch obligation and that the publisher delivers it after the broker returns.
+
 ## Open architecture and later decisions
 
 - Remaining D0.1 release work covers packaging and final observability and acceptance verification. ADR 0003 records persistence, catalog and dispatch. ADR 0015 records the durable execution lifecycle.

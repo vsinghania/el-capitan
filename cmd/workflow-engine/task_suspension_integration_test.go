@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 	"github.com/vsinghania/workflow-engine/internal/task"
 	"github.com/vsinghania/workflow-engine/internal/task/taskpolicy"
 	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
+	"github.com/vsinghania/workflow-engine/internal/workerwire"
 )
 
 func TestCheckpointAndSuspensionTransactions(t *testing.T) {
@@ -776,5 +778,125 @@ func TestCheckpointAndAcknowledgementSurviveWorkerProcessDeath(t *testing.T) {
 	history, err := client.GetTaskSuspension(fixture.ctx, accepted.ID, suspensionID)
 	if err != nil || history.ResumeInputAcknowledgedAt == nil || string(history.ResumeInput) != "true" {
 		t.Fatalf("resume history changed after worker death: %+v, %v", history, err)
+	}
+}
+
+func TestHandlerCompletionSurvivesUnreconciledCheckpoint(t *testing.T) {
+	options := execution.DefaultLifecycleOptions()
+	options.Lease = execution.LeasePolicy{Duration: 2 * time.Second, Heartbeat: 200 * time.Millisecond}
+	options.RecoveryInterval = 50 * time.Millisecond
+	options.RetryInterval = time.Hour
+	fixture := newLifecycleHTTPFixture(t, options, integrationDefinition(integrationTaskType()), os.Getenv("TEST_BROKER_URL"))
+
+	handler, err := buildHandler(fixture.database, serverOptions{
+		DefinitionPolicyDefaults: taskpolicy.DefaultPolicy(), PolicyLimits: taskpolicy.DefaultPolicyLimits(),
+		Runtime: config.Server{RequestTimeout: 3 * time.Second, Lifecycle: options},
+	}, telemetry.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var checkpointReplies atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != workerwire.CheckpointPath {
+			handler.ServeHTTP(w, r)
+			return
+		}
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, r)
+		if response.Code == http.StatusOK {
+			// Store each checkpoint in PostgreSQL while withholding its
+			// acknowledgement for the entire SDK reconciliation window.
+			checkpointReplies.Add(1)
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(response.Code)
+	}))
+	t.Cleanup(server.Close)
+
+	reference := workflow.DefinitionReference{Name: fixture.taskName, Version: 1}
+	var invocations atomic.Int64
+	worker, err := workflow.NewWorker(workflow.WorkerOptions{
+		ServiceURL: server.URL, APIKey: fixture.actor.key, BrokerURL: fixture.brokerURL,
+		WorkerID: "unreconciled-checkpoint-worker", Concurrency: 3,
+		Handlers: map[workflow.DefinitionReference]workflow.HandlerRegistration{
+			reference: {Handler: func(ctx context.Context, assignment workflow.Task) (workflow.HandlerResult, error) {
+				invocations.Add(1)
+				err := assignment.Checkpoint(ctx, workflow.CheckpointRequest{State: json.RawMessage(`{"saved":true}`)})
+				if !errors.Is(err, workflow.ErrCheckpointUncertain) {
+					message := fmt.Errorf("checkpoint returned %v, want uncertain revision", err)
+					t.Error(message)
+					return workflow.HandlerResult{}, workflow.Permanent(message)
+				}
+				var input struct {
+					Outcome string `json:"outcome"`
+				}
+				if err := json.Unmarshal(assignment.Input, &input); err != nil {
+					return workflow.HandlerResult{}, workflow.Permanent(err)
+				}
+				switch input.Outcome {
+				case "retry":
+					return workflow.HandlerResult{}, errors.New("retry this application operation")
+				case "permanent":
+					return workflow.HandlerResult{}, workflow.Permanent(errors.New("stop this application operation"))
+				default:
+					return workflow.Success(json.RawMessage(`{"sum":6}`)), nil
+				}
+			}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	workerCtx, cancelWorker := context.WithCancel(fixture.ctx)
+	workerDone := make(chan error, 1)
+	go func() { workerDone <- worker.Run(workerCtx) }()
+	t.Cleanup(func() {
+		cancelWorker()
+		if err := <-workerDone; err != nil {
+			t.Errorf("worker exited: %v", err)
+		}
+	})
+
+	client, err := workflow.NewClient(workflow.ClientOptions{Endpoint: fixture.endpoint, APIKey: fixture.actor.key})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		input         string
+		status        string
+		attemptStatus string
+		attemptError  string
+		failureCount  int
+		taskID        string
+	}{
+		{input: "success", status: "succeeded", attemptStatus: "succeeded"},
+		{input: "retry", status: "retry_wait", attemptStatus: "failed", attemptError: execution.RetryableFailure, failureCount: 1},
+		{input: "permanent", status: "failed", attemptStatus: "failed", attemptError: execution.PermanentFailure},
+	}
+	for index := range cases {
+		test := &cases[index]
+		accepted, _, err := client.SubmitTask(fixture.ctx, workflow.SubmitTaskRequest{
+			IdempotencyKey: test.input, Definition: reference, Input: json.RawMessage(fmt.Sprintf(`{"outcome":%q}`, test.input)),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		test.taskID = accepted.ID
+	}
+	for _, test := range cases {
+		snapshot := fixture.awaitTaskStatus(t, test.taskID, test.status)
+		attempts := fixture.readHistory(t, test.taskID)
+		if snapshot.CheckpointRevision != 1 || snapshot.AttemptCount != 1 || snapshot.FailureCount != test.failureCount ||
+			len(attempts) != 1 || attempts[0].Status != test.attemptStatus || attempts[0].ErrorCode != test.attemptError ||
+			attempts[0].LastHeartbeatAt == nil {
+			t.Fatalf("%s did not complete on its original attempt: task=%+v attempts=%+v", test.input, snapshot, attempts)
+		}
+		if test.status == "succeeded" && string(snapshot.Result) != `{"sum":6}` {
+			t.Fatalf("successful output was lost: %s", snapshot.Result)
+		}
+	}
+	if invocations.Load() != int64(len(cases)) || checkpointReplies.Load() <= int64(len(cases)) {
+		t.Fatalf("unexpected replay or execution counts: %d handler calls, %d checkpoint replies", invocations.Load(), checkpointReplies.Load())
 	}
 }

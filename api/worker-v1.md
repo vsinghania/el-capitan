@@ -168,6 +168,7 @@ A Go handler returns `workflow.Success(output), nil`,
 `workflow.Suspend(suspension), nil`, or an empty `workflow.HandlerResult`
 with an error. Use `task.Checkpoint(ctx, request)` to persist recoverable
 application state during execution. The SDK shares revision tracking across
-task copies and retries the same request within bounded contexts. If it
-cannot establish the revision, the engine can recover the attempt from the
-persisted state. [SDK example](../examples/planning-worker/README.md)
+task copies and retries the same request within bounded contexts. An
+unreconciled revision blocks further checkpoints and suspension on that
+attempt. Once the checkpoint operation has drained, a valid owner can still
+submit ordinary success or failure completion. [SDK example](../examples/planning-worker/README.md)

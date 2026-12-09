@@ -146,14 +146,16 @@ func (manager *checkpointManager) sendCheckpoint(ctx context.Context, operation 
 	return status, response.Revision, err
 }
 
-func (manager *checkpointManager) finish(ctx context.Context) (int64, bool) {
+// finish closes checkpointing and waits for an active operation to drain.
+// An unknown revision is independent of whether the drain completed.
+func (manager *checkpointManager) finish(ctx context.Context) (revision int64, known bool, err error) {
 	manager.closed.Store(true)
 	select {
 	case manager.gate <- struct{}{}:
 		defer func() { <-manager.gate }()
-		return manager.revision, !manager.uncertain
+		return manager.revision, !manager.uncertain, ctx.Err()
 	case <-ctx.Done():
-		return 0, false
+		return 0, false, ctx.Err()
 	}
 }
 

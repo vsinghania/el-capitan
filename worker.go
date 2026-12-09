@@ -279,12 +279,14 @@ func (worker *Worker) executeAssignment(ctx context.Context, assignment claimedA
 
 	select {
 	case outcome := <-handled:
-		revision, checkpointKnown := checkpoints.finish(attemptCtx)
-		if !checkpointKnown || attemptCtx.Err() != nil {
+		revision, checkpointKnown, err := checkpoints.finish(attemptCtx)
+		if err != nil || attemptCtx.Err() != nil {
 			return
 		}
-		var err error
 		if outcome.result.Suspension != nil {
+			if !checkpointKnown {
+				return
+			}
 			invalid := len(outcome.result.Output) != 0 || outcome.err != nil
 			err = worker.suspendAssignment(ctx, owner, revision, *outcome.result.Suspension, invalid)
 		} else {

@@ -19,6 +19,9 @@ func loadOrchestrationOptions() (orchestration.Options, error) {
 		{"ORCHESTRATION_POLL_INTERVAL_MS", &options.PollInterval},
 		{"ORCHESTRATION_RETRY_BASE_MS", &options.RetryBase},
 		{"ORCHESTRATION_RETRY_CAP_MS", &options.RetryCap},
+		{"ORCHESTRATION_DISCOVERY_TIMEOUT_MS", &options.DiscoveryTimeout},
+		{"ORCHESTRATION_EVENT_TIMEOUT_MS", &options.EventTimeout},
+		{"ORCHESTRATION_RETRY_WRITE_TIMEOUT_MS", &options.RetryWriteTimeout},
 	} {
 		value := os.Getenv(setting.name)
 		if value == "" {

@@ -63,6 +63,14 @@ updating. Retrying has no attempt budget. If the retry write fails,
 the event remains discoverable. Application failures and skips are
 committed outcomes and acknowledge their triggering event normally.
 
+Discovery, each event transaction and each retry write have independent
+deadlines. A timed-out event transaction rolls back any uncommitted work.
+Its retry write starts with a fresh deadline and applies the same generation
+and pending-state guards. When a commit result is uncertain, the persisted
+event acknowledgement determines whether any work remains. A timed-out
+retry write leaves the event pending. Service shutdown cancels all three
+operations and skips retry writes for interrupted event transactions.
+
 Replicas can discover the same candidates. An event on a busy run can appear
 in repeated batches until the run unlocks. A large backlog from busy runs
 can delay discovery of later candidates. Monitor the bounded backlog, oldest

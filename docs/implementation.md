@@ -688,7 +688,10 @@ policy and failure budget.
 ### Operations
 
 The default poll interval is 250 ms, with a batch size of 100. Retry windows
-start at 250 ms and cap at 60 seconds. The event counter includes
+start at 250 ms and cap at 60 seconds. Discovery, each event transaction and
+retry metadata writes have separate deadlines of 5, 10 and 5 seconds by
+default. A timed-out transaction schedules its retry under a fresh deadline.
+The event counter includes
 acknowledgements, processing and retry-write errors, lock contention, task
 activations and skips, and workflow outcomes. The duration histogram
 measures candidate transactions. The pending gauge samples up to 1,000
@@ -728,3 +731,12 @@ and build), `go vet -tags=integration ./...`, `go test -race ./...`,
 three consecutive repetitions. The schema upgrade was tested on retained
 test data in isolated schemas. The restart targets restarted disposable
 database and broker containers.
+
+The deadline regression tests held PostgreSQL locks during discovery,
+event acknowledgement and retry writes. An unrelated run finalized in the
+same poll while the advisory lock still blocked the first event. The blocked transaction
+rolled back its activation and dispatch, and the event recovered through
+ordinary polling after lock release. Cancelling the service during a
+blocked retry write preserved the pending event and returned promptly.
+The focused race-enabled timeout, replay guard and shutdown tests passed
+five consecutive repetitions.

@@ -55,13 +55,16 @@ func (service *Service) Poll(ctx context.Context) {
 	if ctx.Err() != nil {
 		return
 	}
-	events, backlog, err := service.repository.Discover(ctx, service.options.BatchSize)
+	discoveryCtx, cancel := context.WithTimeout(ctx, service.options.DiscoveryTimeout)
+	events, backlog, err := service.repository.Discover(discoveryCtx, service.options.BatchSize)
+	classification := classifyOperationError(discoveryCtx, err)
+	cancel()
 	if ctx.Err() != nil {
 		return
 	}
 	service.observer.ObserveOrchestrationDiscovery(backlog, err != nil)
 	if err != nil {
-		slog.WarnContext(ctx, "orchestration discovery failed", "error", classify(err))
+		slog.WarnContext(ctx, "orchestration discovery failed", "error", classification)
 		return
 	}
 	for _, event := range events {
@@ -74,7 +77,10 @@ func (service *Service) Poll(ctx context.Context) {
 
 func (service *Service) process(ctx context.Context, key EventKey) {
 	started := time.Now()
-	result, generation, err := service.repository.Process(ctx, key, service.apply)
+	eventCtx, cancel := context.WithTimeout(ctx, service.options.EventTimeout)
+	result, generation, err := service.repository.Process(eventCtx, key, service.apply)
+	classification := classifyOperationError(eventCtx, err)
+	cancel()
 	if err != nil && ctx.Err() != nil {
 		return
 	}
@@ -82,7 +88,6 @@ func (service *Service) process(ctx context.Context, key EventKey) {
 	if err == nil {
 		return
 	}
-	classification := classify(err)
 	fields := []any{
 		"tenant_id", key.TenantID, "workflow_run_id", key.RunID, "event_id", key.ID,
 		"error", classification,
@@ -96,19 +101,34 @@ func (service *Service) process(ctx context.Context, key EventKey) {
 		fields = append(fields, "sql_state", databaseError.SQLState())
 	}
 	slog.WarnContext(ctx, "orchestration event processing failed", fields...)
+	service.recordFailure(ctx, key, *generation, classification)
+}
+
+func (service *Service) recordFailure(ctx context.Context, key EventKey, generation int64, classification string) {
 	// The retry window reaches its cap well before 64 failures at supported
 	// settings. Bound the conversion while preserving the durable counter.
 	delay := backoff.Delay(service.options.RetryBase.Milliseconds(), service.options.RetryCap.Milliseconds(),
-		int(min(*generation, 63))+1, rand.Int64N)
-	if err := service.repository.RecordFailure(ctx, key, *generation, delay, classification); err != nil && ctx.Err() == nil {
+		int(min(generation, 63))+1, rand.Int64N)
+
+	// The event transaction has already ended. Give the retry write its own
+	// deadline while still honoring service shutdown.
+	retryCtx, cancel := context.WithTimeout(ctx, service.options.RetryWriteTimeout)
+	err := service.repository.RecordFailure(retryCtx, key, generation, delay, classification)
+	retryError := classifyOperationError(retryCtx, err)
+	cancel()
+	if err != nil && ctx.Err() == nil {
 		service.observer.ObserveOrchestrationRetryWriteFailure()
 		slog.WarnContext(ctx, "orchestration retry recording failed",
-			"tenant_id", key.TenantID, "workflow_run_id", key.RunID, "event_id", key.ID, "error", classify(err))
+			"tenant_id", key.TenantID, "workflow_run_id", key.RunID, "event_id", key.ID, "error", retryError)
 	}
 }
 
-func classify(err error) string {
+func classifyOperationError(ctx context.Context, err error) string {
 	switch {
+	case err == nil:
+		return ""
+	case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.Is(err, context.DeadlineExceeded):
+		return "operation_timeout"
 	case errors.Is(err, ErrInvariant):
 		return "invariant_violation"
 	case errors.Is(err, ErrStoredSchema):

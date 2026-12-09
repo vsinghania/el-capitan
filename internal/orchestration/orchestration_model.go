@@ -30,21 +30,29 @@ var (
 )
 
 type Options struct {
-	PollInterval time.Duration
-	BatchSize    int
-	RetryBase    time.Duration
-	RetryCap     time.Duration
+	PollInterval      time.Duration
+	BatchSize         int
+	RetryBase         time.Duration
+	RetryCap          time.Duration
+	DiscoveryTimeout  time.Duration
+	EventTimeout      time.Duration
+	RetryWriteTimeout time.Duration
 }
 
 func DefaultOptions() Options {
 	return Options{
 		PollInterval: 250 * time.Millisecond, BatchSize: 100,
 		RetryBase: 250 * time.Millisecond, RetryCap: time.Minute,
+		DiscoveryTimeout: 5 * time.Second, EventTimeout: 10 * time.Second,
+		RetryWriteTimeout: 5 * time.Second,
 	}
 }
 
 func (options Options) Validate() error {
-	for _, duration := range []time.Duration{options.PollInterval, options.RetryBase, options.RetryCap} {
+	for _, duration := range []time.Duration{
+		options.PollInterval, options.RetryBase, options.RetryCap,
+		options.DiscoveryTimeout, options.EventTimeout, options.RetryWriteTimeout,
+	} {
 		if duration < time.Millisecond || duration > 24*time.Hour || duration%time.Millisecond != 0 {
 			return errors.New("orchestration durations must be whole milliseconds between 1ms and 24h")
 		}

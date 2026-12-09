@@ -18,6 +18,9 @@ ignored `.env`. See [the template](../.env.example) for defaults and units.
 | `ORCHESTRATION_POLL_INTERVAL_MS` | Delay after each event discovery pass, including an unsuccessful pass. Default 250 ms. |
 | `ORCHESTRATION_BATCH_SIZE` | Maximum candidates discovered per pass. Default 100, range 1–1,000. |
 | `ORCHESTRATION_RETRY_BASE_MS`, `ORCHESTRATION_RETRY_CAP_MS` | Base and cap for exponential retry with full jitter. Defaults 250 ms and 60,000 ms. The cap must be at least the base. |
+| `ORCHESTRATION_DISCOVERY_TIMEOUT_MS` | Deadline for one event discovery pass, including the backlog sample. Default 5,000 ms. |
+| `ORCHESTRATION_EVENT_TIMEOUT_MS` | Deadline for one event processing transaction, including lock waits and commit. Default 10,000 ms. |
+| `ORCHESTRATION_RETRY_WRITE_TIMEOUT_MS` | Deadline for recording failure and retry eligibility after an event transaction fails. Default 5,000 ms. |
 | `EXECUTION_RECOVERY_INTERVAL`, `EXECUTION_RETRY_INTERVAL`, `EXECUTION_RECONCILE_INTERVAL`, `EXECUTION_RECONCILE_STALE_AGE`, `EXECUTION_BATCH_SIZE` | Shared bounded lifecycle scan intervals, eligibility age and batch size. |
 
 Each worker uses the tenant's API key and restricted AMQP credentials.
@@ -29,6 +32,12 @@ Orchestration settings with the `_MS` suffix accept whole milliseconds from
 1 to 86,400,000. The processor runs with `serve` and uses the same connection
 pool as the API. Each engine replica can run its processor against the same
 PostgreSQL database.
+
+A processing timeout rolls back uncommitted changes and schedules a retry
+under a fresh deadline. A retry write timeout leaves the event pending for
+later discovery. The processor logs deadline failures as `operation_timeout`.
+Service shutdown cancels in-flight operations and leaves unacknowledged
+events available for recovery.
 
 ## Upgrade to durable workflow orchestration
 

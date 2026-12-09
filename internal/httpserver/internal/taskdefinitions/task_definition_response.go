@@ -21,6 +21,7 @@ type definitionPageResponse struct {
 }
 
 type policyResponse struct {
+	MaxSuspensions   int   `json:"max_suspensions"`
 	MaxAttempts      int   `json:"max_attempts"`
 	AttemptTimeoutMS int64 `json:"attempt_timeout_ms"`
 	RetryBaseMS      int64 `json:"retry_base_ms"`
@@ -40,8 +41,10 @@ type versionSummaryResponse struct {
 
 type versionResponse struct {
 	versionSummaryResponse
-	InputSchema  json.RawMessage `json:"input_schema"`
-	OutputSchema json.RawMessage `json:"output_schema"`
+	InputSchema      json.RawMessage        `json:"input_schema"`
+	OutputSchema     json.RawMessage        `json:"output_schema"`
+	CheckpointSchema json.RawMessage        `json:"checkpoint_schema,omitempty"`
+	Suspension       suspensionSchemaFields `json:"suspension,omitzero"`
 }
 
 type versionPageResponse struct {
@@ -60,6 +63,7 @@ func toVersionSummary(version taskdefinition.VersionSummary) versionSummaryRespo
 		CreatedAt:        version.CreatedAt,
 		Policy: policyResponse{
 			MaxAttempts:      version.Policy.MaxAttempts,
+			MaxSuspensions:   version.Policy.MaxSuspensions,
 			AttemptTimeoutMS: version.Policy.AttemptTimeout.Milliseconds(),
 			RetryBaseMS:      version.Policy.RetryBase.Milliseconds(),
 			RetryCapMS:       version.Policy.RetryCap.Milliseconds(),

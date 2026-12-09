@@ -8,22 +8,25 @@ import (
 )
 
 type attemptRecord struct {
-	ID                    string
-	TaskID                string
-	TenantID              tenant.TenantID
-	DispatchID            string
-	WorkerID              string
-	RequestID             string
-	Number                int
-	FencingToken          int64
-	Status                string
-	StartedAt             time.Time
-	DeadlineAt            time.Time
-	LeaseExpiresAt        time.Time
-	LastHeartbeatAt       *time.Time
-	FinishedAt            *time.Time
-	ErrorCode             string
-	CompletionFingerprint string
+	ID                             string
+	TaskID                         string
+	TenantID                       tenant.TenantID
+	DispatchID                     string
+	WorkerID                       string
+	RequestID                      string
+	Number                         int
+	FencingToken                   int64
+	Status                         string
+	StartedAt                      time.Time
+	DeadlineAt                     time.Time
+	LeaseExpiresAt                 time.Time
+	LastHeartbeatAt                *time.Time
+	FinishedAt                     *time.Time
+	ErrorCode                      string
+	CompletionFingerprint          string
+	SuspensionOperationID          string
+	SuspensionOperationFingerprint string
+	SuspensionOutcomeID            string
 }
 
 func (attemptRecord) TableName() string {
@@ -39,19 +42,28 @@ func (attempt attemptRecord) toDomain() execution.Attempt {
 }
 
 type taskSnapshot struct {
-	ID                  string
-	TenantID            tenant.TenantID
-	DefinitionVersionID string
-	Input               []byte
-	Status              string
-	AttemptCount        int
-	MaxAttempts         int
-	AttemptTimeoutMS    int64
-	RetryBaseMS         int64
-	RetryCapMS          int64
-	CurrentDispatchID   string
-	NextEligibleAt      *time.Time
-	CorrelationID       string
+	ID                             string
+	TenantID                       tenant.TenantID
+	DefinitionVersionID            string
+	Input                          []byte
+	Status                         string
+	AttemptCount                   int
+	FailureCount                   int
+	SuspensionCount                int
+	MaxSuspensions                 int
+	CheckpointRevision             int64
+	CheckpointOperationID          string
+	CheckpointOperationFingerprint string
+	CheckpointAttemptID            string
+	ActiveSuspensionID             string
+	PendingResumeSuspensionID      string
+	MaxAttempts                    int
+	AttemptTimeoutMS               int64
+	RetryBaseMS                    int64
+	RetryCapMS                     int64
+	CurrentDispatchID              string
+	NextEligibleAt                 *time.Time
+	CorrelationID                  string
 }
 
 func (lockedTask taskSnapshot) toAssignment(attempt attemptRecord, now time.Time, heartbeat time.Duration) *execution.Assignment {
@@ -59,6 +71,9 @@ func (lockedTask taskSnapshot) toAssignment(attempt attemptRecord, now time.Time
 		TaskID: lockedTask.ID, AttemptID: attempt.ID, DefinitionVersionID: lockedTask.DefinitionVersionID,
 		Input: lockedTask.Input, CorrelationID: lockedTask.CorrelationID, FencingToken: attempt.FencingToken,
 		LeaseTiming: attempt.timing(now), HeartbeatInterval: heartbeat,
+		CheckpointRevision: lockedTask.CheckpointRevision,
+		SuspensionCount:    lockedTask.SuspensionCount, MaxSuspensions: lockedTask.MaxSuspensions,
+		FailureCount: lockedTask.FailureCount, MaxAttempts: lockedTask.MaxAttempts,
 	}
 }
 

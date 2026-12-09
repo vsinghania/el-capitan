@@ -17,7 +17,7 @@ import (
 	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
 )
 
-const maxBodyBytes = 256 * 1024
+const maxBodyBytes = 5*taskdefinition.MaxSchemaBytes + 8*1024
 
 var (
 	errBodyTooLarge = errors.New("task definition request exceeded size limit")
@@ -25,13 +25,21 @@ var (
 )
 
 type registrationBody struct {
-	Name         string          `json:"name"`
-	InputSchema  json.RawMessage `json:"input_schema"`
-	OutputSchema json.RawMessage `json:"output_schema"`
-	Policy       json.RawMessage `json:"default_execution_policy"`
+	Name             string                 `json:"name"`
+	InputSchema      json.RawMessage        `json:"input_schema"`
+	OutputSchema     json.RawMessage        `json:"output_schema"`
+	Policy           json.RawMessage        `json:"default_execution_policy"`
+	CheckpointSchema json.RawMessage        `json:"checkpoint_schema"`
+	Suspension       suspensionSchemaFields `json:"suspension"`
+}
+
+type suspensionSchemaFields struct {
+	RequestSchema     json.RawMessage `json:"request_schema,omitempty"`
+	ResumeInputSchema json.RawMessage `json:"resume_input_schema,omitempty"`
 }
 
 type policyRequest struct {
+	MaxSuspensions   *int   `json:"max_suspensions,omitempty"`
 	MaxAttempts      *int   `json:"max_attempts"`
 	AttemptTimeoutMS *int64 `json:"attempt_timeout_ms"`
 	RetryBaseMS      *int64 `json:"retry_base_ms"`
@@ -39,7 +47,7 @@ type policyRequest struct {
 }
 
 func (policy policyRequest) overrides() (taskdefinition.PolicyOverrides, error) {
-	overrides := taskdefinition.PolicyOverrides{MaxAttempts: policy.MaxAttempts}
+	overrides := taskdefinition.PolicyOverrides{MaxAttempts: policy.MaxAttempts, MaxSuspensions: policy.MaxSuspensions}
 	for _, field := range []struct {
 		source *int64
 		target **time.Duration
@@ -82,8 +90,14 @@ func decodeRegistration(writer http.ResponseWriter, request *http.Request) (task
 	}
 	document, err := jsondocument.Decode(raw)
 	fields, object := document.(map[string]any)
-	if err != nil || !object || !onlyFields(fields, "name", "input_schema", "output_schema", "default_execution_policy") {
+	if err != nil || !object || !onlyFields(fields, "name", "input_schema", "output_schema", "default_execution_policy", "checkpoint_schema", "suspension") {
 		return taskdefinition.RegisterRequest{}, taskdefinition.ErrInvalidRequest
+	}
+	if suspension, supplied := fields["suspension"]; supplied {
+		schemas, ok := suspension.(map[string]any)
+		if !ok || !onlyFields(schemas, "request_schema", "resume_input_schema") {
+			return taskdefinition.RegisterRequest{}, taskdefinition.ErrInvalidRequest
+		}
 	}
 	var body registrationBody
 	if err := json.Unmarshal(raw, &body); err != nil {
@@ -99,6 +113,10 @@ func decodeRegistration(writer http.ResponseWriter, request *http.Request) (task
 		InputSchema:  body.InputSchema,
 		OutputSchema: body.OutputSchema,
 		Policy:       policy,
+		InteractionSchemas: taskdefinition.InteractionSchemas{
+			CheckpointSchema: body.CheckpointSchema, SuspensionRequestSchema: body.Suspension.RequestSchema,
+			ResumeInputSchema: body.Suspension.ResumeInputSchema,
+		},
 	}, nil
 }
 
@@ -107,7 +125,7 @@ func decodePolicy(document map[string]any, raw json.RawMessage) (taskdefinition.
 		return taskdefinition.PolicyOverrides{}, nil
 	}
 	fields, object := document["default_execution_policy"].(map[string]any)
-	if !object || !onlyFields(fields, "max_attempts", "attempt_timeout_ms", "retry_base_ms", "retry_cap_ms") {
+	if !object || !onlyFields(fields, "max_attempts", "max_suspensions", "attempt_timeout_ms", "retry_base_ms", "retry_cap_ms") {
 		return taskdefinition.PolicyOverrides{}, taskpolicy.ErrInvalidPolicy
 	}
 	var policy policyRequest

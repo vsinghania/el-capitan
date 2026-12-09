@@ -5,7 +5,6 @@ package postgres_test
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -17,7 +16,7 @@ import (
 	"github.com/vsinghania/workflow-engine/internal/tenant"
 )
 
-func TestRegistryCarryoverRetainsContractIdentityAndReplay(t *testing.T) {
+func TestRetainedRegistryContractHashesAreNeverRewritten(t *testing.T) {
 	database, _ := postgrestest.New(t, true)
 
 	const input = `{"const":9.223372036854775807e18}`
@@ -25,8 +24,8 @@ func TestRegistryCarryoverRetainsContractIdentityAndReplay(t *testing.T) {
 	const name = "preserved.parse"
 	timestamp := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	defaultPolicy := taskpolicy.DefaultPolicy()
-	contentHash := phase1AHash(t, name, input, output, defaultPolicy)
-	fingerprint := phase1AHash(t, name, input, output, taskdefinition.PolicyOverrides{})
+	contentHash := phase1AHash(name, input, output, `{"MaxAttempts":3,"AttemptTimeout":120000000000,"RetryBase":1000000000,"RetryCap":30000000000}`)
+	fingerprint := phase1AHash(name, input, output, `{"MaxAttempts":null,"AttemptTimeout":null,"RetryBase":null,"RetryCap":null}`)
 	ctx := t.Context()
 	orm := database.ORM().WithContext(ctx)
 	if err := orm.Exec(`
@@ -69,12 +68,16 @@ func TestRegistryCarryoverRetainsContractIdentityAndReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	owner := tenant.TenantContext{TenantID: tenant.MigrationID}
-	replayed, created, err := service.Register(ctx, owner, taskdefinition.RegisterRequest{
+	preserved, err := service.GetVersion(ctx, owner, taskdefinition.VersionReference{Name: name, Version: 1})
+	if err != nil || preserved.ID != "preserved-version" || preserved.Version != 1 || preserved.Policy != defaultPolicy ||
+		preserved.ContentHash != contentHash || !preserved.CreatedAt.Equal(timestamp) || string(preserved.InputSchema) != input {
+		t.Fatalf("stored contract did not preserve identity: %+v, %v", preserved, err)
+	}
+	_, _, err = service.Register(ctx, owner, taskdefinition.RegisterRequest{
 		Name: name, Key: "preserved-key", InputSchema: []byte(input), OutputSchema: []byte(output),
 	})
-	if err != nil || created || replayed.ID != "preserved-version" || replayed.Version != 1 || replayed.Policy != defaultPolicy ||
-		replayed.ContentHash != contentHash || !replayed.CreatedAt.Equal(timestamp) || string(replayed.InputSchema) != input {
-		t.Fatalf("migration tenant did not recover the original contract: %+v, %t, %v", replayed, created, err)
+	if !errors.Is(err, taskdefinition.ErrRegistrationConflict) {
+		t.Fatalf("registration guessed compatibility with a legacy fingerprint: %v", err)
 	}
 	_, err = service.GetVersion(ctx, owner, taskdefinition.VersionReference{Scope: taskdefinition.GlobalScope, Name: name, Version: 1})
 	if !errors.Is(err, taskdefinition.ErrNotFound) {
@@ -82,14 +85,9 @@ func TestRegistryCarryoverRetainsContractIdentityAndReplay(t *testing.T) {
 	}
 }
 
-func phase1AHash(t *testing.T, name, input, output string, policy any) string {
-	t.Helper()
-	encoded, err := json.Marshal(policy)
-	if err != nil {
-		t.Fatal(err)
-	}
+func phase1AHash(name, input, output, encodedPolicy string) string {
 	hash := sha256.New()
-	for _, field := range []string{name, input, output, string(encoded)} {
+	for _, field := range []string{name, input, output, encodedPolicy} {
 		_, _ = hash.Write([]byte(field))
 		_, _ = hash.Write([]byte{0})
 	}

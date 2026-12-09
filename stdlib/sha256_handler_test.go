@@ -49,7 +49,7 @@ func TestSHA256HandlerMatchesManifest(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		response, err := jsondocument.Decode(raw)
+		response, err := jsondocument.Decode(raw.Output)
 		if err != nil {
 			t.Fatal(err)
 		}

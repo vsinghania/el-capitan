@@ -48,7 +48,7 @@ func (client workerAPIClient) claimDispatch(ctx context.Context, claimRequest wo
 		if wire.TaskID != claimRequest.TaskID || wire.DefinitionVersionID != claimRequest.DefinitionVersionID ||
 			!identity.ValidDurableIdentifier(wire.AttemptID) ||
 			wire.FencingToken < 1 || len(wire.Input) == 0 ||
-			wire.HeartbeatIntervalMS < 1 || wire.HeartbeatIntervalMS > time.Hour.Milliseconds() {
+			!validCheckpointAssignment(wire) || wire.HeartbeatIntervalMS < 1 || wire.HeartbeatIntervalMS > time.Hour.Milliseconds() {
 			return errors.New("invalid worker assignment")
 		}
 		window, err := localOwnershipWindow(wire.LeaseTiming, sentAt)
@@ -128,12 +128,16 @@ func (client workerAPIClient) sendRequest(ctx context.Context, path string, requ
 	if response.StatusCode == http.StatusUnauthorized {
 		return response.StatusCode, false
 	}
-	responseBody, err := io.ReadAll(io.LimitReader(response.Body, 1024*1024+1))
+	limit := int64(96 << 10)
+	if path == workerwire.ClaimPath {
+		limit = workerwire.AssignmentResponseLimit
+	}
+	responseBody, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
 	if err != nil || response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= 500 {
 		return response.StatusCode, true
 	}
 	if response.StatusCode == http.StatusOK && decodeResponse != nil {
-		if len(responseBody) > 1024*1024 || decodeResponse(responseBody, sentAt) != nil {
+		if int64(len(responseBody)) > limit || decodeResponse(responseBody, sentAt) != nil {
 			return response.StatusCode, true
 		}
 	}
@@ -147,4 +151,14 @@ func pause(ctx context.Context, duration time.Duration) {
 	case <-ctx.Done():
 	case <-timer.C:
 	}
+}
+
+func validCheckpointAssignment(assignment workerwire.Assignment) bool {
+	if assignment.CheckpointRevision < 0 || (assignment.CheckpointRevision > 0) != (len(assignment.Checkpoint) > 0) ||
+		assignment.FailureCount < 0 || assignment.SuspensionCount < 0 || assignment.SuspensionCount > assignment.MaxSuspensions ||
+		assignment.MaxSuspensions > 100 || assignment.FailureCount >= assignment.MaxAttempts || assignment.MaxAttempts < 1 || assignment.MaxAttempts > 100 {
+		return false
+	}
+	return assignment.PendingResume == nil ||
+		(identity.ValidDurableIdentifier(assignment.PendingResume.SuspensionID) && len(assignment.PendingResume.Input) > 0)
 }

@@ -4,10 +4,16 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"log/slog"
+	"math"
+	"strings"
+	"time"
+	"unicode/utf8"
 
 	"github.com/vsinghania/workflow-engine/internal/platform/identity"
+	"github.com/vsinghania/workflow-engine/internal/platform/jsondocument"
 	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
 	"github.com/vsinghania/workflow-engine/internal/tenant"
 )
@@ -15,20 +21,22 @@ import (
 type Service struct {
 	executionRepository IExecutionRepository
 	resultValidator     ResultValidator
+	schemaValidator     taskdefinition.SchemaValidator
 	definitions         IDefinitionResolver
-	newAttemptID        func() string
+	newID               func() string
 	observer            ILifecycleObserver
 }
 
-func NewService(executionRepository IExecutionRepository, definitions IDefinitionResolver, resultValidator ResultValidator, newAttemptID func() string, observer ILifecycleObserver) (*Service, error) {
-	if executionRepository == nil || definitions == nil || resultValidator == nil || newAttemptID == nil {
+func NewService(executionRepository IExecutionRepository, definitions IDefinitionResolver, resultValidator ResultValidator, schemaValidator taskdefinition.SchemaValidator, newID func() string, observer ILifecycleObserver) (*Service, error) {
+	if executionRepository == nil || definitions == nil || resultValidator == nil || schemaValidator == nil || newID == nil {
 		return nil, errors.New("execution requires a repository, definition resolver, result validator and ID generator")
 	}
 	return &Service{
 		executionRepository: executionRepository,
 		resultValidator:     resultValidator,
+		schemaValidator:     schemaValidator,
 		definitions:         definitions,
-		newAttemptID:        newAttemptID,
+		newID:               newID,
 		observer:            observer,
 	}, nil
 }
@@ -62,7 +70,7 @@ func (executionService *Service) ClaimDispatch(ctx context.Context, scope tenant
 	if !scope.ValidExecutionTenant() || !validDurableIdentifiers(claimRequest.WorkerID, claimRequest.RequestID, claimRequest.DispatchID, claimRequest.TaskID, claimRequest.DefinitionVersionID) {
 		return nil, ErrInvalidRequest
 	}
-	attemptID := executionService.newAttemptID()
+	attemptID := executionService.newID()
 	if !identity.ValidDurableIdentifier(attemptID) {
 		return nil, errors.New("attempt ID generator returned an invalid identifier")
 	}
@@ -177,4 +185,195 @@ func validDurableIdentifiers(identifiers ...string) bool {
 		}
 	}
 	return true
+}
+
+// Checkpoint validates opaque payloads before the repository commits the fenced write.
+func (executionService *Service) Checkpoint(ctx context.Context, scope tenant.TenantContext, request CheckpointOperation) (int64, error) {
+	if !validInteractionOperation(scope, request) {
+		return 0, ErrInvalidRequest
+	}
+	schemas, err := executionService.executionRepository.GetInteractionSchemas(ctx, scope, request.TaskID)
+	if err != nil {
+		return 0, err
+	}
+	state, valid, err := executionService.validateDocument(ctx, request.State, schemas.CheckpointSchema, MaxCheckpointBytes)
+	if err != nil {
+		return 0, err
+	}
+	request.State = state
+	fingerprint := interactionFingerprint("checkpoint", request)
+	revision, err := executionService.executionRepository.Checkpoint(ctx, scope, request, fingerprint, valid)
+	if err == nil {
+		executionService.observe("checkpoint_accepted")
+	}
+	return revision, err
+}
+
+func (executionService *Service) Suspend(ctx context.Context, scope tenant.TenantContext, request SuspensionOperation) (SuspensionResult, error) {
+	if !validInteractionOperation(scope, request.CheckpointOperation) {
+		return SuspensionResult{}, ErrInvalidRequest
+	}
+	schemas, err := executionService.executionRepository.GetInteractionSchemas(ctx, scope, request.TaskID)
+	if err != nil {
+		return SuspensionResult{}, err
+	}
+	request, validationErr := executionService.prepareSuspension(ctx, request, schemas)
+	if validationErr != nil {
+		return SuspensionResult{}, validationErr
+	}
+	fingerprint := interactionFingerprint("suspend", request)
+	result, committed, err := executionService.executionRepository.Suspend(ctx, scope, request, fingerprint, executionService.newID())
+	if committed && err == nil {
+		event := "task_suspended"
+		if result.ErrorCode != "" {
+			event = result.ErrorCode
+		}
+		executionService.observe(event)
+		slog.InfoContext(ctx, "task suspension resolved", "task_id", request.TaskID, "tenant_id", scope.TenantID, "attempt_id", request.AttemptID,
+			"suspension_id", result.SuspensionID, "error_code", result.ErrorCode)
+	}
+	return result, err
+}
+
+func (executionService *Service) prepareSuspension(ctx context.Context, request SuspensionOperation, schemas taskdefinition.InteractionSchemas) (SuspensionOperation, error) {
+	state, checkpointValid, err := executionService.validateDocument(ctx, request.State, schemas.CheckpointSchema, MaxCheckpointBytes)
+	if err != nil {
+		return request, err
+	}
+	payload, requestValid, err := executionService.validateDocument(ctx, request.Request, schemas.SuspensionRequestSchema, MaxInteractionBytes)
+	if err != nil {
+		return request, err
+	}
+	request.State, request.Request = state, payload
+	request.InvalidPayload = request.InvalidPayload || !checkpointValid || !requestValid
+	if request.TimeoutMS != nil && (*request.TimeoutMS < 1 || *request.TimeoutMS > math.MaxInt64/int64(time.Millisecond)) {
+		request.InvalidPayload = true
+	}
+	if len(request.ResumeInputSchema) > 0 {
+		schema, canonical := canonicalInteraction(request.ResumeInputSchema, MaxInteractionBytes)
+		request.ResumeInputSchema = schema
+		request.InvalidPayload = request.InvalidPayload || !canonical
+		if canonical {
+			err := executionService.schemaValidator(ctx, schema)
+			if err != nil && !errors.Is(err, ErrInvalidResumeInput) {
+				return request, err
+			}
+			request.InvalidPayload = request.InvalidPayload || err != nil
+		}
+	}
+	return request, nil
+}
+
+func (executionService *Service) validateDocument(ctx context.Context, raw, schema []byte, limit int) ([]byte, bool, error) {
+	canonical, valid := canonicalInteraction(raw, limit)
+	if !valid || len(schema) == 0 {
+		return canonical, valid, nil
+	}
+	_, err := executionService.resultValidator(ctx, schema, canonical)
+	if errors.Is(err, ErrInvalidResult) {
+		return canonical, false, nil
+	}
+	return canonical, err == nil, err
+}
+
+func (executionService *Service) GetSuspension(ctx context.Context, scope tenant.TenantContext, target SuspensionTarget) (SuspensionHistory, error) {
+	if !validSuspensionTarget(scope, target) {
+		return SuspensionHistory{}, ErrInvalidRequest
+	}
+	return executionService.executionRepository.GetSuspension(ctx, scope, target)
+}
+
+func (executionService *Service) ListSuspensions(ctx context.Context, scope tenant.TenantContext, taskID string, query SuspensionQuery) (SuspensionPage, error) {
+	if !scope.ValidExecutionTenant() || !validDurableIdentifiers(taskID) || query.AfterNumber < 0 || query.Limit < 0 || query.Limit > 100 {
+		return SuspensionPage{}, ErrInvalidRequest
+	}
+	if query.Limit == 0 {
+		query.Limit = 25
+	}
+	limit := query.Limit
+	query.Limit++
+	items, err := executionService.executionRepository.ListSuspensions(ctx, scope, taskID, query)
+	if err != nil {
+		return SuspensionPage{}, err
+	}
+	page := SuspensionPage{Items: items}
+	if len(items) > limit {
+		page.Items = items[:limit]
+		page.NextAfterNumber = items[limit-1].Number
+	}
+	return page, nil
+}
+
+func (executionService *Service) Resume(ctx context.Context, scope tenant.TenantContext, request ResumeRequest) (SuspensionTransition, error) {
+	if !validSuspensionTarget(scope, request.SuspensionTarget) || !identity.ValidIdempotencyKey(request.Key) {
+		return SuspensionTransition{}, ErrInvalidRequest
+	}
+	suspension, err := executionService.executionRepository.GetSuspension(ctx, scope, request.SuspensionTarget)
+	if err != nil {
+		return SuspensionTransition{}, err
+	}
+	schemas, err := executionService.executionRepository.GetInteractionSchemas(ctx, scope, request.TaskID)
+	if err != nil {
+		return SuspensionTransition{}, err
+	}
+	input, valid, err := executionService.validateDocument(ctx, request.Input, schemas.ResumeInputSchema, MaxInteractionBytes)
+	if err != nil {
+		return SuspensionTransition{}, err
+	}
+	if valid {
+		input, valid, err = executionService.validateDocument(ctx, input, suspension.ResumeInputSchema, MaxInteractionBytes)
+		if err != nil {
+			return SuspensionTransition{}, err
+		}
+	}
+	request.Input = input
+	result, committed, err := executionService.executionRepository.Resume(ctx, scope, request,
+		interactionFingerprint("resume", request.Input), executionService.newID(), valid)
+	if committed && err == nil {
+		executionService.observe("task_resumed")
+		slog.InfoContext(ctx, "task resumed", "task_id", request.TaskID, "tenant_id", scope.TenantID, "suspension_id", request.SuspensionID)
+	}
+	return result, err
+}
+
+func (executionService *Service) Terminate(ctx context.Context, scope tenant.TenantContext, request TerminateRequest) (SuspensionTransition, error) {
+	if !validSuspensionTarget(scope, request.SuspensionTarget) || !identity.ValidIdempotencyKey(request.Key) ||
+		request.Reason == "" || len(request.Reason) > MaxTerminationReasonBytes || !utf8.ValidString(request.Reason) ||
+		strings.ContainsRune(request.Reason, 0) {
+		return SuspensionTransition{}, ErrInvalidRequest
+	}
+	result, committed, err := executionService.executionRepository.Terminate(ctx, scope, request, interactionFingerprint("terminate", request.Reason))
+	if committed && err == nil {
+		executionService.observe(SuspensionTerminated)
+		slog.InfoContext(ctx, "task suspension terminated", "task_id", request.TaskID, "tenant_id", scope.TenantID, "suspension_id", request.SuspensionID)
+	}
+	return result, err
+}
+
+func validInteractionOperation(scope tenant.TenantContext, request CheckpointOperation) bool {
+	return scope.ValidExecutionTenant() &&
+		validDurableIdentifiers(request.WorkerID, request.TaskID, request.AttemptID, request.OperationID) &&
+		request.FencingToken > 0 && request.ExpectedRevision >= 0
+}
+
+func validSuspensionTarget(scope tenant.TenantContext, target SuspensionTarget) bool {
+	return scope.ValidExecutionTenant() && validDurableIdentifiers(target.TaskID, target.SuspensionID)
+}
+
+func canonicalInteraction(raw []byte, limit int) ([]byte, bool) {
+	if len(raw) > limit {
+		return raw, false
+	}
+	canonical, err := jsondocument.Canonicalize(raw)
+	if err != nil || len(canonical) > limit {
+		return raw, false
+	}
+	return canonical, true
+}
+
+func interactionFingerprint[T CheckpointOperation | SuspensionOperation | []byte | string](operation string, payload T) string {
+	// The payload types contain only JSON-safe scalars and byte slices.
+	encoded, _ := json.Marshal(payload)
+	fingerprint := sha256.Sum256(append(append([]byte(operation), 0), encoded...))
+	return hex.EncodeToString(fingerprint[:])
 }

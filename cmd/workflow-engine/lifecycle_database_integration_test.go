@@ -429,8 +429,8 @@ func (fixture lifecycleDatabaseFixture) sweepTogether(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	var swept sync.WaitGroup
-	first := &oneLifecycleSweep{done: make(chan struct{}, 3)}
-	second := &oneLifecycleSweep{done: make(chan struct{}, 3)}
+	first := &oneLifecycleSweep{done: make(chan struct{}, 4)}
+	second := &oneLifecycleSweep{done: make(chan struct{}, 4)}
 	firstMaintenance, err := executionServiceFactory.NewPostgresMaintenance(fixture.database, fixture.options, first)
 	if err != nil {
 		t.Fatal(err)
@@ -441,7 +441,7 @@ func (fixture lifecycleDatabaseFixture) sweepTogether(t *testing.T) {
 	}
 	swept.Go(func() { firstMaintenance.Run(ctx) })
 	swept.Go(func() { secondMaintenance.Run(ctx) })
-	for range 3 {
+	for range 4 {
 		<-first.done
 		<-second.done
 	}

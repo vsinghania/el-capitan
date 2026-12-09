@@ -1,0 +1,19 @@
+info:
+  name: Terminate suspension
+  type: http
+  seq: 5
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/tasks/{{taskId}}/suspensions/{{suspensionId}}/terminate"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
+    - name: Content-Type
+      value: application/json
+    - name: Idempotency-Key
+      value: "{{terminateKey}}"
+  body:
+    type: json
+    data: |-
+      {"reason":"consumer abandoned the interaction"}

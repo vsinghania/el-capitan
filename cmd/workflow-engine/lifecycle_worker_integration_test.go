@@ -40,16 +40,16 @@ func TestWorkerRenewsAndRetryQueuesWhileBrokerDisconnected(t *testing.T) {
 	var offlineID atomic.Value
 	offlineID.Store("")
 	finish := make(chan struct{})
-	_, _ = startLifecycleWorker(t, fixture, proxy.url, "partition-worker", time.Second, func(ctx context.Context, assignment workflow.Task) (json.RawMessage, error) {
+	_, _ = startLifecycleWorker(t, fixture, proxy.url, "partition-worker", time.Second, func(ctx context.Context, assignment workflow.Task) (workflow.HandlerResult, error) {
 		if assignment.FencingToken != 1 || assignment.TaskID == offlineID.Load() {
-			return json.RawMessage(`{"sum":6}`), nil
+			return workflow.Success(json.RawMessage(`{"sum":6}`)), nil
 		}
 		firstAttempt <- assignment
 		select {
 		case <-finish:
-			return nil, errors.New("transient dependency failure")
+			return workflow.HandlerResult{}, errors.New("transient dependency failure")
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return workflow.HandlerResult{}, ctx.Err()
 		}
 	})
 	accepted := submitIntegrationTask(t, fixture.ctx, fixture.endpoint, fixture.actor.key, definition.Name)
@@ -117,12 +117,12 @@ func TestWorkerDrainsWithRenewalsAndJoinsBeforeIgnoringHandlerReturns(t *testing
 	cleanupHandler := sync.OnceFunc(func() { close(releaseHandler) })
 	defer cleanupHandler()
 	const drain = 1100 * time.Millisecond
-	stop, done := startLifecycleWorker(t, fixture, fixture.brokerURL, "draining-worker", drain, func(ctx context.Context, assignment workflow.Task) (json.RawMessage, error) {
+	stop, done := startLifecycleWorker(t, fixture, fixture.brokerURL, "draining-worker", drain, func(ctx context.Context, assignment workflow.Task) (workflow.HandlerResult, error) {
 		started <- assignment
 		<-ctx.Done()
 		cancelled <- struct{}{}
 		<-releaseHandler
-		return json.RawMessage(`{"sum":99}`), nil
+		return workflow.Success(json.RawMessage(`{"sum":99}`)), nil
 	})
 
 	firstTask := submitIntegrationTask(t, fixture.ctx, fixture.endpoint, fixture.actor.key, definition.Name)
@@ -153,8 +153,8 @@ func TestWorkerDrainsWithRenewalsAndJoinsBeforeIgnoringHandlerReturns(t *testing
 	}
 	cleanupHandler()
 
-	_, _ = startLifecycleWorker(t, fixture, fixture.brokerURL, "replacement-worker", time.Second, func(context.Context, workflow.Task) (json.RawMessage, error) {
-		return json.RawMessage(`{"sum":6}`), nil
+	_, _ = startLifecycleWorker(t, fixture, fixture.brokerURL, "replacement-worker", time.Second, func(context.Context, workflow.Task) (workflow.HandlerResult, error) {
+		return workflow.Success(json.RawMessage(`{"sum":6}`)), nil
 	})
 	recovered := fixture.awaitTaskStatus(t, firstTask.ID, "succeeded")
 	fixture.awaitTaskStatus(t, waiting.ID, "succeeded")
@@ -223,16 +223,16 @@ func TestRevokedWorkerReturnsDeliveryToHealthyWorker(t *testing.T) {
 	releaseHealthy := sync.OnceFunc(func() { close(healthyGate) })
 	defer releaseHealthy()
 	var handlerStarted atomic.Bool
-	_, _ = startLifecycleWorker(t, fixture, fixture.brokerURL, "healthy-worker", time.Second, func(ctx context.Context, assignment workflow.Task) (json.RawMessage, error) {
+	_, _ = startLifecycleWorker(t, fixture, fixture.brokerURL, "healthy-worker", time.Second, func(ctx context.Context, assignment workflow.Task) (workflow.HandlerResult, error) {
 		if handlerStarted.CompareAndSwap(false, true) {
 			active <- assignment
 			select {
 			case <-healthyGate:
 			case <-ctx.Done():
-				return nil, ctx.Err()
+				return workflow.HandlerResult{}, ctx.Err()
 			}
 		}
-		return json.RawMessage(`{"sum":6}`), nil
+		return workflow.Success(json.RawMessage(`{"sum":6}`)), nil
 	})
 	first := submitLifecycleTask(t, fixture, "occupy-healthy-worker", http.StatusAccepted)
 	if assignment := receiveAssignment(t, fixture.ctx, active); assignment.TaskID != first.ID {
@@ -270,9 +270,9 @@ func TestRevokedWorkerReturnsDeliveryToHealthyWorker(t *testing.T) {
 		ServiceURL: fixture.endpoint, APIKey: revokedKey.Token, BrokerURL: fixture.brokerURL,
 		WorkerID: "revoked-worker", ShutdownDrain: time.Second,
 		Handlers: map[workflow.DefinitionReference]workflow.HandlerRegistration{
-			{Name: fixture.taskName, Version: 1}: {Handler: func(context.Context, workflow.Task) (json.RawMessage, error) {
+			{Name: fixture.taskName, Version: 1}: {Handler: func(context.Context, workflow.Task) (workflow.HandlerResult, error) {
 				t.Error("worker ran a handler after its API key was revoked")
-				return nil, workflow.Permanent(errors.New("revoked worker ran a handler"))
+				return workflow.HandlerResult{}, workflow.Permanent(errors.New("revoked worker ran a handler"))
 			}},
 		},
 	})

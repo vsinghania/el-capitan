@@ -8,6 +8,12 @@ import (
 )
 
 type IService interface {
+	Checkpoint(context.Context, tenant.TenantContext, CheckpointOperation) (int64, error)
+	Suspend(context.Context, tenant.TenantContext, SuspensionOperation) (SuspensionResult, error)
+	GetSuspension(context.Context, tenant.TenantContext, SuspensionTarget) (SuspensionHistory, error)
+	ListSuspensions(context.Context, tenant.TenantContext, string, SuspensionQuery) (SuspensionPage, error)
+	Resume(context.Context, tenant.TenantContext, ResumeRequest) (SuspensionTransition, error)
+	Terminate(context.Context, tenant.TenantContext, TerminateRequest) (SuspensionTransition, error)
 	RegisterWorker(ctx context.Context, scope tenant.TenantContext, registration Registration) ([]taskdefinition.VersionSummary, error)
 	ClaimDispatch(ctx context.Context, scope tenant.TenantContext, claimRequest Claim) (*Assignment, error)
 	RenewLease(ctx context.Context, scope tenant.TenantContext, owner Ownership) (LeaseTiming, error)
@@ -19,6 +25,13 @@ type IService interface {
 // A nil assignment denotes an obsolete dispatch. ClaimDispatch and FinalizeAttempt replay
 // committed requests and check deadlines using the authoritative store's clock.
 type IExecutionRepository interface {
+	Checkpoint(ctx context.Context, owner tenant.TenantContext, request CheckpointOperation, fingerprint string, validPayload bool) (int64, error)
+	Suspend(ctx context.Context, owner tenant.TenantContext, request SuspensionOperation, fingerprint, suspensionID string) (SuspensionResult, bool, error)
+	GetInteractionSchemas(context.Context, tenant.TenantContext, string) (taskdefinition.InteractionSchemas, error)
+	GetSuspension(context.Context, tenant.TenantContext, SuspensionTarget) (SuspensionHistory, error)
+	ListSuspensions(context.Context, tenant.TenantContext, string, SuspensionQuery) ([]SuspensionSummary, error)
+	Resume(ctx context.Context, owner tenant.TenantContext, request ResumeRequest, fingerprint, dispatchID string, validPayload bool) (SuspensionTransition, bool, error)
+	Terminate(ctx context.Context, owner tenant.TenantContext, request TerminateRequest, fingerprint string) (SuspensionTransition, bool, error)
 	ClaimDispatch(ctx context.Context, scope tenant.TenantContext, claimRequest Claim, attemptID string) (*Assignment, error)
 	GetTaskOutputSchema(ctx context.Context, scope tenant.TenantContext, taskID string) ([]byte, error)
 	CheckAttemptOwnership(ctx context.Context, scope tenant.TenantContext, owner Ownership) error

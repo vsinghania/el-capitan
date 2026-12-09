@@ -133,6 +133,8 @@ func TestWorkerStopsOnAuthenticationRejectionDuringExecution(t *testing.T) {
 	}{
 		{"heartbeat", workerwire.HeartbeatPath},
 		{"completion", workerwire.CompletePath},
+		{"checkpoint", workerwire.CheckpointPath},
+		{"suspension", workerwire.SuspendPath},
 	} {
 		t.Run(operation.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -147,14 +149,20 @@ func TestWorkerStopsOnAuthenticationRejectionDuringExecution(t *testing.T) {
 				var stopped bool
 				worker := &Worker{
 					options: WorkerOptions{WorkerID: "worker", Handlers: map[DefinitionReference]HandlerRegistration{
-						reference: {Handler: func(ctx context.Context, _ Task) (json.RawMessage, error) {
+						reference: {Handler: func(ctx context.Context, task Task) (HandlerResult, error) {
 							if operation.path == workerwire.HeartbeatPath {
 								<-ctx.Done()
 								close(handlerCancelled)
 								// Simulate an application handler which ignores cancellation.
 								<-releaseHandler
 							}
-							return json.RawMessage(`{"sum":6}`), nil
+							if operation.path == workerwire.CheckpointPath {
+								return HandlerResult{}, task.Checkpoint(ctx, CheckpointRequest{State: json.RawMessage("null")})
+							}
+							if operation.path == workerwire.SuspendPath {
+								return Suspend(Suspension{Checkpoint: json.RawMessage("null"), Request: json.RawMessage("null")}), nil
+							}
+							return Success(json.RawMessage(`{"sum":6}`)), nil
 						}},
 					}},
 					apiClient: workerAPIClient{baseURL: "http://worker.test", httpClient: &http.Client{

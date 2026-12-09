@@ -12,8 +12,8 @@ ignored `.env`. See [the template](../.env.example) for defaults and units.
 | `BROKER_URL` | Trusted AMQP or AMQPS publisher credentials for `serve`. Required as configuration. A reachable broker is unnecessary for startup, tenant provisioning or admission. The publisher reconnects in the background. |
 | `HTTP_ADDRESS`, `HTTP_TLS_CERT_FILE`, `HTTP_TLS_KEY_FILE` | HTTP listener and direct TLS. Non-loopback addresses require a certificate and key. |
 | `HTTP_REQUEST_TIMEOUT`, `HTTP_SHUTDOWN_TIMEOUT` | HTTP request and server drain bounds. |
-| `DEFAULT_MAX_ATTEMPTS`, `DEFAULT_ATTEMPT_TIMEOUT`, `DEFAULT_RETRY_BASE`, `DEFAULT_RETRY_CAP` | Defaults for new definition registrations. Persisted definitions supply admission defaults. |
-| `MAX_ATTEMPTS`, `MAX_ATTEMPT_TIMEOUT`, `MAX_RETRY_CAP` | Hard limits for new version registrations and task admissions. Existing submission replays use their original snapshot. |
+| `DEFAULT_MAX_ATTEMPTS`, `DEFAULT_MAX_SUSPENSIONS`, `DEFAULT_ATTEMPT_TIMEOUT`, `DEFAULT_RETRY_BASE`, `DEFAULT_RETRY_CAP` | Defaults for new definition registrations. Persisted definitions supply admission defaults. |
+| `MAX_ATTEMPTS`, `MAX_SUSPENSIONS`, `MAX_ATTEMPT_TIMEOUT`, `MAX_RETRY_CAP` | Hard limits for new version registrations and task admissions. Existing submission replays use their original snapshot. |
 | `EXECUTION_LEASE`, `EXECUTION_HEARTBEAT_INTERVAL` | Ownership lease and suggested worker heartbeat. Heartbeats cannot exceed one third of the lease interval. |
 | `EXECUTION_RECOVERY_INTERVAL`, `EXECUTION_RETRY_INTERVAL`, `EXECUTION_RECONCILE_INTERVAL`, `EXECUTION_RECONCILE_STALE_AGE`, `EXECUTION_BATCH_SIZE` | Shared bounded lifecycle scan intervals, eligibility age and batch size. |
 
@@ -22,7 +22,27 @@ The examples read `WORKFLOW_API_KEY`, `BROKER_URL`, `WORKFLOW_SERVICE_URL`
 and `WORKER_ID`. Set worker credentials separately from the engine's
 `.env`. Use HTTPS and AMQPS for remote deployments.
 
-## Initialize alongside a retained development database
+## Phase 3B upgrade
+
+Stop the engine and workers before migrating. Run `make migrate startup-check`
+against a supported schema 7 or 8 database. Migration 8 adds the workflow
+registry. Migration 9 adds task suspension and checkpoint state. Existing
+tenant and API key records are preserved. Deploy the new SDK and server
+together because worker assignment fields and definition hashes have evolved.
+
+The migration command checks for existing task definition versions before
+applying schema 9. Their previous hashes are incompatible with the new contract.
+If any exist, the command stops before applying migrations. Retain that database
+and resolve its contract and execution history before planning an upgrade. For
+a fresh development instance, choose an empty database and install the current
+contracts explicitly. The command never resets or rewrites existing contracts.
+
+`DEFAULT_MAX_SUSPENSIONS` defaults to 10 and `MAX_SUSPENSIONS` defaults to
+100. Both allow zero. Existing task snapshots continue to govern retries and
+suspension. The expiration scan uses `EXECUTION_RECOVERY_INTERVAL` and the
+common batch size.
+
+## Initialize alongside a retained legacy development database
 
 Schema 7 is a consolidated baseline for this unreleased milestone. It is
 initialized on an empty database or isolated schema. The engine rejects schema
@@ -50,7 +70,7 @@ queues intact. Older ready queues contain the old notification format and can
 be archived or retired independently by the operator. Phase 2 uses distinct
 queue names. The migration refuses a destructive downgrade.
 
-## Data carryover
+## Historical Phase 2 data carryover
 
 | Can be copied under operator control | Required mapping |
 | --- | --- |
@@ -59,13 +79,12 @@ queue names. The migration refuses a destructive downgrade.
 | Phase 1A task definitions and versions | Assign both tables to the reserved `phase1a` tenant and preserve the original identities and contract metadata. |
 | Phase 1B tenant and operator key metadata | Optionally copy key IDs, hashes, expiry and revocation timestamps with the tenant records first. A hash cannot recover a lost token. Issue replacement keys if the original credentials are unavailable. |
 
-For a manual import, export only the selected public-schema tables from the
+For an import into a retained Phase 2 environment, export only the selected public-schema tables from the
 retained database, restore into staging tables, and copy the listed columns
 in an explicit transaction with constraints enabled. Exported credential rows
 are sensitive. Test the transaction against a disposable copy. Verify exact
 version reads and registration replay before routing consumers to the new
-database. The integration suite checks preserved contract identity and replay
-for copied rows.
+database. Preserved old hashes have no matching registration replay on the current contract. Keep legacy rows in their retained database when using Phase 3B.
 
 The prior jobs, task executions, attempts, outbox records, submission keys and
 static catalog have no import mapping. Archive them with the old database.

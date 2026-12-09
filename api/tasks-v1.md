@@ -33,7 +33,7 @@ include the task URI in `Location` and return its original correlation ID.
 Scope defaults to `tenant`. The reference supplies a name and positive exact
 version. Global references resolve only in the system registry. The registry
 version supplies input validation and the base policy. Overrides may set
-`max_attempts`, `attempt_timeout_ms`, `retry_base_ms` and `retry_cap_ms`.
+`max_attempts`, `attempt_timeout_ms`, `retry_base_ms`, `retry_cap_ms` and `max_suspensions`.
 The engine validates the complete policy against operator limits and stores it
 on the task. Input may be any JSON value admitted by the schema. The body is
 limited to 68 KiB and input to 64 KiB before and after canonicalization. Unknown
@@ -88,3 +88,42 @@ accepted, created, err := client.SubmitTask(ctx, workflow.SubmitTaskRequest{
 Use `GetTask(ctx, accepted.ID)`, `ListTasks(ctx, options)`, and
 `ListTaskAttempts(ctx, accepted.ID, options)` to inspect state. After an
 uncertain submission response, reuse the exact request and key.
+
+## Suspensions
+
+A handler can leave a task waiting for external input. The attempt ends with
+status `suspended` and its lease becomes inactive. The same task ID is queued
+when an external consumer resumes the relevant suspension.
+
+Task inspection reports `attempt_count`, `failure_count`, `suspension_count`,
+`checkpoint_revision`, optional `checkpoint_updated_at`, and
+`has_pending_resume`. The effective limit is in
+`execution_policy.max_suspensions`. A suspended task exposes its current
+`suspension` metadata and the exact task response includes its request.
+Use `GET /v1/tasks?status=suspended` to find waiting tasks.
+
+| Method and suffix after `/v1/tasks/{task_id}` | Purpose |
+| --- | --- |
+| `GET /suspensions` | History summaries with `limit` (default 25, maximum 100) and an exclusive `after_number` cursor. |
+| `GET /suspensions/{suspension_id}` | Exact record with snapshot, request, optional dynamic schema, resume input and lifecycle timestamps. |
+| `POST /suspensions/{suspension_id}/resume` | Body `{"input": <JSON value>}`. Returns the committed dispatch ID. |
+| `POST /suspensions/{suspension_id}/terminate` | Body `{"reason":"abandoned"}`. Fails the task with `suspension_terminated`. |
+
+Resume and termination require one `Idempotency-Key` and return HTTP 200 on
+commit or matching replay. Replays use the same key and content for the exact
+suspension. Competing or expired operations return 409. A missing or inaccessible
+task or suspension returns 404. Input may be explicit JSON null and is limited
+to 64 KiB. Invalid inputs return 422 and leave the suspension waiting. Both the
+registered schema and the suspension-specific schema apply when present.
+Termination reasons are limited to 4 KiB. Expiration marks the task failed with
+`suspension_timeout`. Expiration and termination create no attempt or dispatch.
+
+Resume commits the new dispatch before publication. It succeeds with PostgreSQL
+available while RabbitMQ is offline. A replacement worker receives pending
+input until its handler explicitly acknowledges that input through a
+checkpoint or another suspension. History retains the original input and its
+acknowledgement timestamp. Consumers can poll the inspection APIs and manage
+human authorization in their own application.
+
+The Go client exposes `ListTaskSuspensions`, `GetTaskSuspension`, `ResumeTask`
+and `TerminateTaskSuspension`. [Two-interaction example](../examples/planning-worker/README.md)

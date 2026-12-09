@@ -5,6 +5,9 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
+	"fmt"
+	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
@@ -12,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	workflow "github.com/vsinghania/workflow-engine"
 	"github.com/vsinghania/workflow-engine/internal/execution"
 	"github.com/vsinghania/workflow-engine/internal/platform/postgres"
 )
@@ -52,6 +56,18 @@ func TestRetrySurvivesIsolatedPostgresServiceAndWorkerRestart(t *testing.T) {
 		t.Fatalf("retry state before restart: %+v", waiting)
 	}
 	failing.kill(t)
+
+	suspendedTask := submitLifecycleTask(t, before, "suspension-across-restart", http.StatusAccepted)
+	stopSuspending, suspendingDone := startLifecycleWorker(t, before, brokerURL, "suspension-before-restart", time.Second,
+		func(context.Context, workflow.Task) (workflow.HandlerResult, error) {
+			return workflow.Suspend(workflow.Suspension{
+				Checkpoint: json.RawMessage(`{"retained":true}`),
+				Request:    json.RawMessage(`{"question":"resume after restart"}`),
+			}), nil
+		})
+	suspended := before.awaitTaskStatus(t, suspendedTask.ID, "suspended")
+	stopSuspending()
+	awaitCleanupSignal(t, suspendingDone)
 	before.stop()
 	if err := database.Close(); err != nil {
 		t.Fatal(err)
@@ -80,7 +96,7 @@ func TestRetrySurvivesIsolatedPostgresServiceAndWorkerRestart(t *testing.T) {
 
 	options.RetryInterval = 20 * time.Millisecond
 	after := startLifecycleHTTPFixture(t, reopened, actor, options, definition, brokerURL)
-	_, assignment := startWorkerProcess(t, after, "after-worker", "fast")
+	fastAfterRestart, assignment := startWorkerProcess(t, after, "after-worker", "fast")
 	finished := after.awaitTaskStatus(t, accepted.ID, "succeeded")
 	history := after.readHistory(t, accepted.ID)
 	terminal := after.awaitTaskStatus(t, success.ID, "succeeded")
@@ -90,6 +106,29 @@ func TestRetrySurvivesIsolatedPostgresServiceAndWorkerRestart(t *testing.T) {
 		len(after.readHistory(t, success.ID)) != 1 {
 		t.Fatalf("incorrect state after retained-data restart: task=%+v attempts=%+v original=%+v", finished, history, terminal)
 	}
+	fastAfterRestart.kill(t)
+	snapshot := after.awaitTaskStatus(t, suspendedTask.ID, "suspended")
+	if snapshot.ActiveSuspension == nil || snapshot.ActiveSuspension.ID != suspended.ActiveSuspension.ID || snapshot.CheckpointRevision != 1 {
+		t.Fatalf("suspension did not survive the PostgreSQL restart: %+v", snapshot)
+	}
+	client, err := workflow.NewClient(workflow.ClientOptions{Endpoint: after.endpoint, APIKey: actor.key})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.ResumeTask(after.ctx, suspendedTask.ID, snapshot.ActiveSuspension.ID, workflow.ResumeTaskRequest{
+		IdempotencyKey: "resume-after-database-restart", Input: json.RawMessage("null"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	startLifecycleWorker(t, after, brokerURL, "replacement-after-restart", time.Second,
+		func(_ context.Context, task workflow.Task) (workflow.HandlerResult, error) {
+			if task.TaskID != suspendedTask.ID || string(task.CheckpointState) != `{"retained":true}` ||
+				task.PendingResume == nil || string(task.PendingResume.Input) != "null" {
+				return workflow.HandlerResult{}, workflow.Permanent(fmt.Errorf("restart did not preserve the execution snapshot"))
+			}
+			return workflow.Success(json.RawMessage(`{"sum":6}`)), nil
+		})
+	after.awaitTaskStatus(t, suspendedTask.ID, "succeeded")
 }
 
 func startRestartTestDatabase(t *testing.T) (postgres.Options, string) {

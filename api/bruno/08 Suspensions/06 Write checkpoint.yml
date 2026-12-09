@@ -1,0 +1,17 @@
+info:
+  name: Write checkpoint
+  type: http
+  seq: 6
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workers/checkpoint"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
+    - name: Content-Type
+      value: application/json
+  body:
+    type: json
+    data: |-
+      {"worker_id":"{{workerId}}","task_id":"{{taskId}}","attempt_id":"{{attemptId}}","fencing_token":{{fencingToken}},"expected_checkpoint_revision":{{checkpointRevision}},"operation_id":"{{checkpointOperationId}}","state":null}

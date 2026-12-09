@@ -14,12 +14,20 @@ type claimedAssignment struct {
 	heartbeatInterval time.Duration
 }
 
-func (assignment claimedAssignment) task() Task {
+func (assignment claimedAssignment) task(checkpoints *checkpointManager) Task {
+	var pending *PendingResume
+	if assignment.wire.PendingResume != nil {
+		pending = &PendingResume{SuspensionID: assignment.wire.PendingResume.SuspensionID, Input: assignment.wire.PendingResume.Input}
+	}
 	return Task{
 		TaskID: assignment.wire.TaskID, AttemptID: assignment.wire.AttemptID,
 		Definition: assignment.definition, DefinitionVersionID: assignment.wire.DefinitionVersionID, Input: assignment.wire.Input, CorrelationID: assignment.wire.CorrelationID,
 		FencingToken: assignment.wire.FencingToken, DeadlineAt: assignment.wire.DeadlineAt,
-		LeaseExpiresAt: assignment.wire.LeaseExpiresAt,
+		LeaseExpiresAt:  assignment.wire.LeaseExpiresAt,
+		CheckpointState: assignment.wire.Checkpoint, CheckpointRevision: assignment.wire.CheckpointRevision,
+		PendingResume: pending, SuspensionCount: assignment.wire.SuspensionCount, MaxSuspensions: assignment.wire.MaxSuspensions,
+		FailureCount: assignment.wire.FailureCount, MaxAttempts: assignment.wire.MaxAttempts,
+		checkpoints: checkpoints,
 	}
 }
 

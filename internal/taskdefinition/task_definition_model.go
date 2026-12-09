@@ -44,6 +44,7 @@ type Version struct {
 	VersionSummary
 	InputSchema  []byte
 	OutputSchema []byte
+	InteractionSchemas
 }
 
 type PolicyOverrides = taskpolicy.Overrides
@@ -53,7 +54,8 @@ type RegisterRequest struct {
 	Name         string
 	InputSchema  []byte
 	OutputSchema []byte
-	Policy       PolicyOverrides
+	InteractionSchemas
+	Policy PolicyOverrides
 }
 
 type DefinitionQuery struct {
@@ -107,4 +109,11 @@ func (reference VersionReference) Normalize() (VersionReference, error) {
 		return VersionReference{}, ErrInvalidRequest
 	}
 	return reference, nil
+}
+
+// InteractionSchemas optionally constrain opaque application documents.
+type InteractionSchemas struct {
+	CheckpointSchema        []byte
+	SuspensionRequestSchema []byte
+	ResumeInputSchema       []byte
 }

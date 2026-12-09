@@ -28,12 +28,31 @@ type Task struct {
 	FencingToken        int64
 	DeadlineAt          time.Time
 	LeaseExpiresAt      time.Time // Initial lease expiry as reported by the engine.
+	CheckpointState     json.RawMessage
+	CheckpointRevision  int64
+	PendingResume       *PendingResume
+	SuspensionCount     int
+	MaxSuspensions      int
+	FailureCount        int
+	MaxAttempts         int
+
+	checkpoints *checkpointManager
 }
 
 // Handler executes consumer code. The context signals loss of ownership or shutdown.
-// Return a JSON value conforming to the configured output schema or an error.
+// Return Success, Suspend, or a zero HandlerResult with an error.
 // Ordinary errors are retryable. Use Permanent for an error that cannot succeed on retry.
-type Handler func(context.Context, Task) (json.RawMessage, error)
+type Handler func(context.Context, Task) (HandlerResult, error)
+
+// Checkpoint persists a new application snapshot with the current revision.
+// Copies of Task share the same manager. CheckpointState and PendingResume
+// describe the assignment as received by the handler.
+func (task Task) Checkpoint(ctx context.Context, request CheckpointRequest) error {
+	if task.checkpoints == nil {
+		return ErrCheckpointClosed
+	}
+	return task.checkpoints.checkpoint(ctx, request)
+}
 
 // WorkerOptions configures one tenant worker. WorkerID must be unique
 // among live workers in the same tenant. Concurrency defaults to one and is limited to 64.

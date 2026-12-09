@@ -16,7 +16,12 @@ import (
 	"time"
 )
 
-const taskDefinitionsPath = "/v1/task-definitions"
+const (
+	taskDefinitionsPath          = "/v1/task-definitions"
+	workflowDefinitionsPath      = "/v1/workflow-definitions"
+	defaultResponseLimit         = 1 << 20
+	workflowVersionResponseLimit = defaultResponseLimit + 256<<10
+)
 
 // Client manages definitions and executions through the engine's HTTP API.
 type Client struct {
@@ -111,16 +116,24 @@ func pageParameters(scope DefinitionScope, limit int) url.Values {
 }
 
 func (client *Client) get(ctx context.Context, path string, query url.Values, target any) error {
+	return client.getBounded(ctx, path, query, target, defaultResponseLimit)
+}
+
+func (client *Client) getBounded(ctx context.Context, path string, query url.Values, target any, limit int64) error {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, client.baseURL+path, nil)
 	if err != nil {
 		return err
 	}
 	request.URL.RawQuery = query.Encode()
-	_, err = client.send(request, target, http.StatusOK)
+	_, err = client.sendBounded(request, target, limit, http.StatusOK)
 	return err
 }
 
 func (client *Client) send(request *http.Request, target any, successStatuses ...int) (int, error) {
+	return client.sendBounded(request, target, defaultResponseLimit, successStatuses...)
+}
+
+func (client *Client) sendBounded(request *http.Request, target any, limit int64, successStatuses ...int) (int, error) {
 	request.Header.Set("Accept", "application/json")
 	request.Header.Set("Authorization", "Bearer "+client.apiKey)
 	response, err := client.httpClient.Do(request)
@@ -129,16 +142,15 @@ func (client *Client) send(request *http.Request, target any, successStatuses ..
 	}
 	defer response.Body.Close()
 
-	const maxResponseBytes = 1 << 20
-	body, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes+1))
+	body, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
 	if !slices.Contains(successStatuses, response.StatusCode) {
 		return response.StatusCode, client.readAPIError(response.StatusCode, body)
 	}
 	if err != nil {
 		return response.StatusCode, client.requestError("read engine API response", err)
 	}
-	if len(body) > maxResponseBytes {
-		return response.StatusCode, errors.New("engine API response exceeded 1 MiB")
+	if int64(len(body)) > limit {
+		return response.StatusCode, fmt.Errorf("engine API response exceeded %d bytes", limit)
 	}
 	if err := json.Unmarshal(body, target); err != nil {
 		return response.StatusCode, fmt.Errorf("decode engine API response: %w", err)
@@ -225,6 +237,9 @@ func (client *Client) ListTasks(ctx context.Context, options ListTasksOptions) (
 	if options.AfterID != "" {
 		query.Set("after_id", options.AfterID)
 	}
+	if options.Status != "" {
+		query.Set("status", options.Status)
+	}
 	var page TaskPage
 	err := client.get(ctx, tasksPath, query, &page)
 	return page, err
@@ -238,4 +253,101 @@ func (client *Client) ListTaskAttempts(ctx context.Context, taskID string, optio
 	var page TaskAttemptPage
 	err := client.get(ctx, tasksPath+"/"+url.PathEscape(taskID)+"/attempts", query, &page)
 	return page, err
+}
+
+// RegisterWorkflowDefinition allocates an immutable version. Retry an
+// uncertain response using the same request and idempotency key.
+func (client *Client) RegisterWorkflowDefinition(ctx context.Context, registration RegisterWorkflowDefinitionRequest) (WorkflowDefinitionVersionSummary, bool, error) {
+	var version WorkflowDefinitionVersionSummary
+	body, err := json.Marshal(registration)
+	if err != nil {
+		return version, false, err
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, client.baseURL+workflowDefinitionsPath, bytes.NewReader(body))
+	if err != nil {
+		return version, false, err
+	}
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Idempotency-Key", registration.IdempotencyKey)
+	status, err := client.send(request, &version, http.StatusCreated, http.StatusOK)
+	return version, status == http.StatusCreated && err == nil, err
+}
+
+func (client *Client) ListWorkflowDefinitions(ctx context.Context, options ListWorkflowDefinitionsOptions) (WorkflowDefinitionPage, error) {
+	query := pageParameters("", options.Limit)
+	if options.AfterName != "" {
+		query.Set("after_name", options.AfterName)
+	}
+	var page WorkflowDefinitionPage
+	err := client.get(ctx, workflowDefinitionsPath, query, &page)
+	return page, err
+}
+
+func (client *Client) ListWorkflowDefinitionVersions(ctx context.Context, name string, options ListWorkflowDefinitionVersionsOptions) (WorkflowDefinitionVersionPage, error) {
+	query := pageParameters("", options.Limit)
+	if options.AfterVersion != 0 {
+		query.Set("after_version", strconv.FormatInt(options.AfterVersion, 10))
+	}
+	var page WorkflowDefinitionVersionPage
+	err := client.get(ctx, workflowDefinitionsPath+"/"+url.PathEscape(name)+"/versions", query, &page)
+	return page, err
+}
+
+func (client *Client) GetWorkflowDefinitionVersion(ctx context.Context, name string, version int64) (WorkflowDefinitionVersion, error) {
+	path := workflowDefinitionsPath + "/" + url.PathEscape(name) + "/versions/" + strconv.FormatInt(version, 10)
+	var contract WorkflowDefinitionVersion
+	err := client.getBounded(ctx, path, nil, &contract, workflowVersionResponseLimit)
+	return contract, err
+}
+
+func (client *Client) ListTaskSuspensions(ctx context.Context, taskID string, options ListTaskSuspensionsOptions) (TaskSuspensionPage, error) {
+	query := pageParameters("", options.Limit)
+	if options.AfterNumber != 0 {
+		query.Set("after_number", strconv.Itoa(options.AfterNumber))
+	}
+	var page TaskSuspensionPage
+	err := client.get(ctx, taskSuspensionsPath(taskID), query, &page)
+	return page, err
+}
+
+func (client *Client) GetTaskSuspension(ctx context.Context, taskID, suspensionID string) (TaskSuspension, error) {
+	var result TaskSuspension
+	const historyResponseLimit = 448<<10 + 32<<10
+	err := client.getBounded(ctx, taskSuspensionsPath(taskID)+"/"+url.PathEscape(suspensionID), nil, &result, historyResponseLimit)
+	return result, err
+}
+
+// ResumeTask submits input to an exact suspension. Reuse the key and input
+// when retrying an uncertain outcome.
+func (client *Client) ResumeTask(ctx context.Context, taskID, suspensionID string, input ResumeTaskRequest) (TaskSuspensionTransition, error) {
+	if len(input.Input) == 0 {
+		return TaskSuspensionTransition{}, errors.New("resume input must contain a JSON value")
+	}
+	return client.postSuspensionTransition(ctx, taskID, suspensionID, "resume", input.IdempotencyKey, input)
+}
+
+// TerminateTaskSuspension ends a waiting suspension with a consumer-supplied reason.
+func (client *Client) TerminateTaskSuspension(ctx context.Context, taskID, suspensionID string, input TerminateTaskSuspensionRequest) (TaskSuspensionTransition, error) {
+	return client.postSuspensionTransition(ctx, taskID, suspensionID, "terminate", input.IdempotencyKey, input)
+}
+
+func (client *Client) postSuspensionTransition(ctx context.Context, taskID, suspensionID, action, key string, input any) (TaskSuspensionTransition, error) {
+	var result TaskSuspensionTransition
+	body, err := json.Marshal(input)
+	if err != nil {
+		return result, err
+	}
+	target := client.baseURL + taskSuspensionsPath(taskID) + "/" + url.PathEscape(suspensionID) + "/" + action
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
+	if err != nil {
+		return result, err
+	}
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Idempotency-Key", key)
+	_, err = client.sendBounded(request, &result, 4<<10, http.StatusOK)
+	return result, err
+}
+
+func taskSuspensionsPath(taskID string) string {
+	return tasksPath + "/" + url.PathEscape(taskID) + "/suspensions"
 }

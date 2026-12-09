@@ -13,15 +13,17 @@ import (
 	"github.com/vsinghania/workflow-engine/internal/httpserver/internal/taskdefinitions"
 	"github.com/vsinghania/workflow-engine/internal/httpserver/internal/tasks"
 	"github.com/vsinghania/workflow-engine/internal/httpserver/internal/workers"
+	"github.com/vsinghania/workflow-engine/internal/httpserver/internal/workflowdefinitions"
 	"github.com/vsinghania/workflow-engine/internal/task"
 	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
 	"github.com/vsinghania/workflow-engine/internal/tenant"
+	"github.com/vsinghania/workflow-engine/internal/workflowdefinition"
 )
 
 // TaskHandlerDependencies supplies the dependencies used by the task controller.
 type TaskHandlerDependencies struct {
 	TaskService    task.IService
-	AttemptHistory tasks.IAttemptHistory
+	AttemptHistory tasks.IExecutionInspection
 }
 
 type WorkerHandlerDependencies struct {
@@ -31,6 +33,10 @@ type WorkerHandlerDependencies struct {
 type TaskDefinitionHandlerDependencies struct {
 	Service              taskdefinition.IService
 	RegistrationObserver taskdefinitions.IRegistrationObserver
+}
+
+type WorkflowDefinitionHandlerDependencies struct {
+	Service workflowdefinition.IService
 }
 
 type AdministrationHandlerDependencies struct {
@@ -46,13 +52,14 @@ type AuthenticationDependencies struct {
 
 // HandlerFactory assembles feature controllers and the shared HTTP router.
 type HandlerFactory struct {
-	Tasks           TaskHandlerDependencies
-	Workers         WorkerHandlerDependencies
-	TaskDefinitions TaskDefinitionHandlerDependencies
-	Administration  AdministrationHandlerDependencies
-	Authentication  AuthenticationDependencies
-	Readiness       httpserver.IReadiness
-	Options         httpserver.Options
+	Tasks               TaskHandlerDependencies
+	Workers             WorkerHandlerDependencies
+	TaskDefinitions     TaskDefinitionHandlerDependencies
+	WorkflowDefinitions WorkflowDefinitionHandlerDependencies
+	Administration      AdministrationHandlerDependencies
+	Authentication      AuthenticationDependencies
+	Readiness           httpserver.IReadiness
+	Options             httpserver.Options
 }
 
 // Build creates the root handler for the caller's HTTP server.
@@ -94,6 +101,13 @@ func (factory HandlerFactory) buildProtectedRoutes() ([]httpserver.IRoutes, erro
 			return nil, err
 		}
 		routes = append(routes, definitions, global)
+	}
+	if factory.WorkflowDefinitions.Service != nil {
+		handler, err := workflowdefinitions.NewHandler(factory.WorkflowDefinitions.Service, middleware)
+		if err != nil {
+			return nil, err
+		}
+		routes = append(routes, handler)
 	}
 	if factory.Administration.TenantService != nil {
 		admin, err := administration.NewHandler(factory.Administration.TenantService, factory.Administration.KeyService, middleware, factory.Administration.Observer)

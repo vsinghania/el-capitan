@@ -250,7 +250,9 @@ Publishing a useful development release does not imply production readiness. Ide
 | 1A — Foundation | Implemented | PostgreSQL-backed logical task names and immutable versions, idempotent registration, bounded discovery, exact retrieval, and the Go management client. The original job execution path continues during this phase. |
 | 1B — Multi-tenancy foundation | Implemented | Flat tenants, tenant-scoped registry, separate tenant/operator API keys, administration and an explicitly installed global capability. Legacy execution becomes development-only. |
 | 2 — Standalone task execution | Implemented | Authenticate standalone task and worker operations, pin exact versions, snapshot policy, isolate tenant execution and queues, and consolidate the development schema. See [verification](implementation.md#d02-phase-2--tenant-aware-standalone-task-execution). |
-| Later — Workflow definitions and DAG execution | Planned | Register immutable workflow definitions, pin referenced definitions, and persist runs, runtime nodes, and atomic dependency readiness. |
+| 3A — Workflow definition management | Implemented | Tenant-private versioned DAGs, pinned task definitions, explicit policy overrides and declarative JSON mappings. [ADR 0022](decisions/0022-workflow-definition-management.md) |
+| 3B — Durable task suspension | Implemented | Fenced checkpoints, worker suspension outcomes, exact external resumption, acknowledgement, history, expiration and termination. [ADR 0023](decisions/0023-durable-task-suspension.md) |
+| Later — Workflow admission and DAG execution | Planned | Persist runs and runtime nodes, resolve mappings and transition dependency readiness atomically. |
 | Workflow composition | Deferred | A node may reference a task definition version or a workflow definition version. Child workflow execution and its runtime lifecycle are deferred beyond Phase 1. |
 
 [ADR 0016](decisions/0016-dynamic-task-definitions.md) records the registry and

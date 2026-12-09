@@ -17,6 +17,7 @@ import (
 	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
 	taskDefinitionServiceFactory "github.com/vsinghania/workflow-engine/internal/taskdefinition/factory"
 	tenantServiceFactory "github.com/vsinghania/workflow-engine/internal/tenant/factory"
+	workflowDefinitionServiceFactory "github.com/vsinghania/workflow-engine/internal/workflowdefinition/factory"
 )
 
 type serverOptions struct {
@@ -30,6 +31,10 @@ func buildHandler(database *postgres.Database, options serverOptions, metrics *t
 		Defaults: options.DefinitionPolicyDefaults,
 		Limits:   options.PolicyLimits,
 	})
+	if err != nil {
+		return nil, err
+	}
+	workflowDefinitionService, err := workflowDefinitionServiceFactory.NewPostgresService(database, definitionService, options.PolicyLimits)
 	if err != nil {
 		return nil, err
 	}
@@ -59,6 +64,7 @@ func buildHandler(database *postgres.Database, options serverOptions, metrics *t
 		TaskDefinitions: httpHandlerFactory.TaskDefinitionHandlerDependencies{
 			Service: definitionService, RegistrationObserver: metrics,
 		},
+		WorkflowDefinitions: httpHandlerFactory.WorkflowDefinitionHandlerDependencies{Service: workflowDefinitionService},
 		Administration: httpHandlerFactory.AdministrationHandlerDependencies{
 			TenantService: tenants, KeyService: credentials, Observer: metrics,
 		},

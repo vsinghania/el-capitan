@@ -221,6 +221,8 @@ func (handler *Handler) getVersion(writer http.ResponseWriter, request *http.Req
 		versionSummaryResponse: toVersionSummary(version.VersionSummary),
 		InputSchema:            version.InputSchema,
 		OutputSchema:           version.OutputSchema,
+		CheckpointSchema:       version.CheckpointSchema,
+		Suspension:             suspensionSchemaFields{RequestSchema: version.SuspensionRequestSchema, ResumeInputSchema: version.ResumeInputSchema},
 	})
 }
 
@@ -239,7 +241,7 @@ func writeOperationError(writer http.ResponseWriter, request *http.Request, err 
 		writeError(writer, http.StatusBadRequest, "invalid_input", "task definition request is invalid")
 		return "invalid_input"
 	case errors.Is(err, taskdefinition.ErrInvalidSchema):
-		writeError(writer, http.StatusBadRequest, "invalid_schema", "input and output must be valid Draft 2020-12 schemas")
+		writeError(writer, http.StatusBadRequest, "invalid_schema", "schema declarations must be valid Draft 2020-12 schemas")
 		return "invalid_schema"
 	case errors.Is(err, taskpolicy.ErrInvalidPolicy):
 		writeError(writer, http.StatusBadRequest, "invalid_policy", "default execution policy is invalid")

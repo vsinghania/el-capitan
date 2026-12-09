@@ -10,37 +10,56 @@ import (
 )
 
 type taskRecord struct {
-	ID                    string
-	TenantID              tenant.TenantID
-	DefinitionVersionID   string
-	DefinitionOwnerID     tenant.TenantID
-	DefinitionName        string
-	DefinitionVersion     int64
-	SubmissionFingerprint string
-	CorrelationID         string
-	Input                 []byte
-	Status                task.Status
-	AttemptCount          int
-	MaxAttempts           int
-	AttemptTimeoutMS      int64
-	RetryBaseMS           int64
-	RetryCapMS            int64
-	NextEligibleAt        *time.Time
-	Result                []byte
-	ErrorCode             string
-	CreatedAt             time.Time
-	UpdatedAt             time.Time
+	ID                        string
+	TenantID                  tenant.TenantID
+	DefinitionVersionID       string
+	DefinitionOwnerID         tenant.TenantID
+	DefinitionName            string
+	DefinitionVersion         int64
+	SubmissionFingerprint     string
+	CorrelationID             string
+	Input                     []byte
+	Status                    task.Status
+	AttemptCount              int
+	FailureCount              int
+	SuspensionCount           int
+	CheckpointRevision        int64
+	CheckpointUpdatedAt       *time.Time
+	ActiveSuspensionID        string
+	SuspensionRequest         []byte
+	SuspendedAt               *time.Time
+	SuspensionExpiresAt       *time.Time
+	PendingResumeSuspensionID string
+	MaxSuspensions            int
+	MaxAttempts               int
+	AttemptTimeoutMS          int64
+	RetryBaseMS               int64
+	RetryCapMS                int64
+	NextEligibleAt            *time.Time
+	Result                    []byte
+	ErrorCode                 string
+	CreatedAt                 time.Time
+	UpdatedAt                 time.Time
 }
 
 func (record taskRecord) toDomain() task.Task {
+	var active *task.ActiveSuspension
+	if record.ActiveSuspensionID != "" && record.SuspendedAt != nil {
+		active = &task.ActiveSuspension{
+			ID: record.ActiveSuspensionID, Request: record.SuspensionRequest,
+			SuspendedAt: *record.SuspendedAt, ExpiresAt: record.SuspensionExpiresAt,
+		}
+	}
 	return task.Task{
 		ID: record.ID, TenantID: record.TenantID, DefinitionVersionID: record.DefinitionVersionID,
 		Definition: taskdefinition.VersionReference{
 			Scope: taskdefinition.ScopeOf(record.DefinitionOwnerID), Name: record.DefinitionName, Version: record.DefinitionVersion,
 		},
 		CorrelationID: record.CorrelationID, Input: record.Input, Status: record.Status, AttemptCount: record.AttemptCount,
+		FailureCount: record.FailureCount, SuspensionCount: record.SuspensionCount, CheckpointRevision: record.CheckpointRevision,
+		CheckpointUpdatedAt: record.CheckpointUpdatedAt, ActiveSuspension: active, HasPendingResume: record.PendingResumeSuspensionID != "",
 		Policy: taskpolicy.Policy{
-			MaxAttempts: record.MaxAttempts, AttemptTimeout: time.Duration(record.AttemptTimeoutMS) * time.Millisecond,
+			MaxAttempts: record.MaxAttempts, MaxSuspensions: record.MaxSuspensions, AttemptTimeout: time.Duration(record.AttemptTimeoutMS) * time.Millisecond,
 			RetryBase: time.Duration(record.RetryBaseMS) * time.Millisecond, RetryCap: time.Duration(record.RetryCapMS) * time.Millisecond,
 		},
 		NextEligibleAt: record.NextEligibleAt, Result: record.Result, ErrorCode: record.ErrorCode,

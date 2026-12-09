@@ -45,6 +45,9 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 
+	if err := configuration.DefinitionPolicyDefaults.Validate(configuration.PolicyLimits); err != nil {
+		return Config{}, err
+	}
 	if configuration.MaxIdleConns > configuration.MaxOpenConns {
 		return Config{}, errors.New("DATABASE_MAX_IDLE_CONNS must not exceed DATABASE_MAX_OPEN_CONNS")
 	}
@@ -101,13 +104,16 @@ func (configuration *Config) loadDurationOverrides() error {
 
 func (configuration *Config) loadIntegerOverrides() error {
 	fields := []struct {
-		name   string
-		target *int
+		name    string
+		minimum int
+		target  *int
 	}{
-		{"DATABASE_MAX_OPEN_CONNS", &configuration.MaxOpenConns},
-		{"DATABASE_MAX_IDLE_CONNS", &configuration.MaxIdleConns},
-		{"MAX_ATTEMPTS", &configuration.PolicyLimits.MaxAttempts},
-		{"DEFAULT_MAX_ATTEMPTS", &configuration.DefinitionPolicyDefaults.MaxAttempts},
+		{"DATABASE_MAX_OPEN_CONNS", 1, &configuration.MaxOpenConns},
+		{"DATABASE_MAX_IDLE_CONNS", 1, &configuration.MaxIdleConns},
+		{"MAX_ATTEMPTS", 1, &configuration.PolicyLimits.MaxAttempts},
+		{"DEFAULT_MAX_ATTEMPTS", 1, &configuration.DefinitionPolicyDefaults.MaxAttempts},
+		{"MAX_SUSPENSIONS", 0, &configuration.PolicyLimits.MaxSuspensions},
+		{"DEFAULT_MAX_SUSPENSIONS", 0, &configuration.DefinitionPolicyDefaults.MaxSuspensions},
 	}
 
 	for _, field := range fields {
@@ -117,8 +123,8 @@ func (configuration *Config) loadIntegerOverrides() error {
 		}
 
 		number, err := strconv.Atoi(value)
-		if err != nil || number < 1 || number > 100 {
-			return fmt.Errorf("%s must be an integer between 1 and 100", field.name)
+		if err != nil || number < field.minimum || number > 100 {
+			return fmt.Errorf("%s must be an integer between %d and 100", field.name, field.minimum)
 		}
 		*field.target = number
 	}

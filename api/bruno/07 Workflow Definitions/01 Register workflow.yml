@@ -1,0 +1,42 @@
+info:
+  name: Register workflow
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workflow-definitions"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
+    - name: Content-Type
+      value: application/json
+    - name: Idempotency-Key
+      value: "{{workflowName}}"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "{{workflowName}}",
+        "nodes": [
+          {
+            "key": "digest",
+            "kind": "task",
+            "definition": {"scope":"global","name":"data.sha256","version":1},
+            "input": {"$ref":{"source":"workflow_input","pointer":""}}
+          }
+        ],
+        "output": {"$ref":{"source":"node_output","node":"digest","pointer":""}}
+      }
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        bru.setVar("workflowName", "bruno.workflow." + Date.now().toString(36));
+    - type: tests
+      code: |-
+        test("Created version one", function () {
+          expect(res.getStatus()).to.equal(201);
+          expect(res.getBody().version).to.equal(1);
+        });

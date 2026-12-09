@@ -7,6 +7,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"time"
 
@@ -80,11 +81,15 @@ func decodePolicy(raw jsontext.Value) (taskpolicy.Overrides, error) {
 		if err != nil {
 			return taskpolicy.Overrides{}, taskpolicy.ErrInvalidPolicy
 		}
-		if name == "max_attempts" {
+		if name == "max_attempts" || name == "max_suspensions" {
 			if value < math.MinInt || value > math.MaxInt {
 				return taskpolicy.Overrides{}, taskpolicy.ErrInvalidPolicy
 			}
-			policy.MaxAttempts = new(int(value))
+			if name == "max_suspensions" {
+				policy.MaxSuspensions = new(int(value))
+			} else {
+				policy.MaxAttempts = new(int(value))
+			}
 			continue
 		}
 		if value < math.MinInt64/int64(time.Millisecond) || value > math.MaxInt64/int64(time.Millisecond) {
@@ -105,13 +110,13 @@ func decodePolicy(raw jsontext.Value) (taskpolicy.Overrides, error) {
 	return policy, nil
 }
 
-func readPageQuery(request *http.Request, cursor string) (url.Values, int, error) {
+func readPageQuery(request *http.Request, allowed ...string) (url.Values, int, error) {
 	query, err := url.ParseQuery(request.URL.RawQuery)
 	if err != nil {
 		return nil, 0, task.ErrInvalidRequest
 	}
 	for key, values := range query {
-		if (key != "limit" && key != cursor) || len(values) != 1 || values[0] == "" {
+		if (key != "limit" && !slices.Contains(allowed, key)) || len(values) != 1 || values[0] == "" {
 			return nil, 0, task.ErrInvalidRequest
 		}
 	}
@@ -128,4 +133,37 @@ func positiveField(query url.Values, field string) (int, error) {
 		return 0, task.ErrInvalidRequest
 	}
 	return int(value), nil
+}
+
+type resumeBody struct {
+	Input jsontext.Value `json:"input"`
+}
+
+type terminationBody struct {
+	Reason string `json:"reason"`
+}
+
+func decodeSuspensionTransition(writer http.ResponseWriter, request *http.Request, body any, limit int64) (string, error) {
+	keys := request.Header.Values("Idempotency-Key")
+	if request.URL.RawQuery != "" || len(keys) != 1 {
+		return "", task.ErrInvalidRequest
+	}
+	mediaType, _, err := mime.ParseMediaType(request.Header.Get("Content-Type"))
+	if err != nil || mediaType != "application/json" {
+		return "", errMediaType
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(writer, request.Body, limit))
+	var limitErr *http.MaxBytesError
+	if errors.As(err, &limitErr) {
+		return "", task.ErrPayloadTooLarge
+	}
+	if err != nil {
+		return "", task.ErrInvalidRequest
+	}
+	document, err := jsondocument.Decode(raw)
+	_, object := document.(map[string]any)
+	if err != nil || !object || json.Unmarshal(raw, body, json.RejectUnknownMembers(true)) != nil {
+		return "", task.ErrInvalidRequest
+	}
+	return keys[0], nil
 }

@@ -18,10 +18,17 @@ func decodeWorkerRequest(writer http.ResponseWriter, request *http.Request, work
 		return false
 	}
 
-	requestBody, err := io.ReadAll(http.MaxBytesReader(writer, request.Body, workerwire.MaxWorkerRequestBytes))
+	maxBytes := int64(workerwire.MaxWorkerRequestBytes)
+	switch request.URL.Path {
+	case workerwire.CheckpointPath:
+		maxBytes = workerwire.CheckpointBodyLimit
+	case workerwire.SuspendPath:
+		maxBytes = workerwire.SuspensionBodyLimit
+	}
+	requestBody, err := io.ReadAll(http.MaxBytesReader(writer, request.Body, maxBytes))
 	var bodyLimitError *http.MaxBytesError
 	if errors.As(err, &bodyLimitError) {
-		writeError(writer, http.StatusRequestEntityTooLarge, "payload_too_large", "worker request exceeded 96 KiB")
+		writeError(writer, http.StatusRequestEntityTooLarge, "payload_too_large", "worker request exceeded size limit")
 		return false
 	}
 	if err == nil {

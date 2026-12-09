@@ -383,38 +383,46 @@ func TestPhaseFourWorkerProcess(t *testing.T) {
 	if marker == "" {
 		t.Skip("worker process helper")
 	}
-	handler := func(ctx context.Context, assignment workflow.Task) (json.RawMessage, error) {
+	handler := func(ctx context.Context, assignment workflow.Task) (workflow.HandlerResult, error) {
 		data, err := json.Marshal(assignment)
 		if err != nil {
-			return nil, workflow.Permanent(err)
+			return workflow.HandlerResult{}, workflow.Permanent(err)
 		}
 		if err := os.WriteFile(marker+".tmp", data, 0600); err != nil {
-			return nil, workflow.Permanent(err)
+			return workflow.HandlerResult{}, workflow.Permanent(err)
 		}
 		if err := os.Rename(marker+".tmp", marker); err != nil {
-			return nil, workflow.Permanent(err)
+			return workflow.HandlerResult{}, workflow.Permanent(err)
 		}
 		switch os.Getenv("PHASE4_CHILD_MODE") {
 		case "retry":
-			return nil, errors.New("retryable test failure")
+			return workflow.HandlerResult{}, errors.New("retryable test failure")
+		case "checkpoint":
+			if err := assignment.Checkpoint(ctx, workflow.CheckpointRequest{
+				State: json.RawMessage(`{"committed":true}`), ConsumeResumeInput: assignment.PendingResume != nil,
+			}); err != nil {
+				return workflow.HandlerResult{}, err
+			}
+			<-ctx.Done()
+			return workflow.HandlerResult{}, ctx.Err()
 		case "block", "pause":
 			<-ctx.Done()
 			if os.Getenv("PHASE4_CHILD_MODE") == "pause" {
 				if err := os.WriteFile(marker+".lost", nil, 0600); err != nil {
-					return nil, workflow.Permanent(err)
+					return workflow.HandlerResult{}, workflow.Permanent(err)
 				}
 			}
-			return nil, ctx.Err()
+			return workflow.HandlerResult{}, ctx.Err()
 		case "slow":
 			timer := time.NewTimer(1800 * time.Millisecond)
 			defer timer.Stop()
 			select {
 			case <-timer.C:
 			case <-ctx.Done():
-				return nil, ctx.Err()
+				return workflow.HandlerResult{}, ctx.Err()
 			}
 		}
-		return json.RawMessage(`{"sum":6}`), nil
+		return workflow.Success(json.RawMessage(`{"sum":6}`)), nil
 	}
 	worker, err := workflow.NewWorker(workflow.WorkerOptions{
 		ServiceURL: os.Getenv("PHASE4_CHILD_API"), BrokerURL: os.Getenv("TEST_BROKER_URL"),

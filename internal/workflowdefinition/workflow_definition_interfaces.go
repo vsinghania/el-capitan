@@ -1,0 +1,30 @@
+package workflowdefinition
+
+import (
+	"context"
+
+	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
+	"github.com/vsinghania/workflow-engine/internal/tenant"
+)
+
+type IService interface {
+	Register(context.Context, tenant.TenantContext, RegisterRequest) (VersionSummary, bool, error)
+	ListDefinitions(context.Context, tenant.TenantContext, DefinitionQuery) (DefinitionPage, error)
+	ListVersions(context.Context, tenant.TenantContext, VersionQuery) (VersionPage, error)
+	GetVersion(context.Context, tenant.TenantContext, string, int64) (Version, error)
+	// Validate resolves an anonymous graph for callers that do not need registration.
+	Validate(context.Context, tenant.TenantContext, Spec) (ValidatedSpec, error)
+}
+
+type ITaskDefinitionReader interface {
+	GetVersion(context.Context, tenant.TenantContext, taskdefinition.VersionReference) (taskdefinition.Version, error)
+}
+
+type IDefinitionRepository interface {
+	FindRegistration(context.Context, tenant.TenantContext, string) (RegisteredVersion, bool, error)
+	// Register allocates a version and commits its complete graph atomically.
+	Register(context.Context, tenant.TenantContext, Registration) (VersionSummary, error)
+	ListDefinitions(context.Context, tenant.TenantContext, DefinitionQuery) ([]Definition, error)
+	ListVersions(context.Context, tenant.TenantContext, VersionQuery) ([]VersionSummary, error)
+	GetVersion(context.Context, tenant.TenantContext, string, int64) (Version, error)
+}

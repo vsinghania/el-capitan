@@ -52,7 +52,9 @@ func migrateDatabase(ctx context.Context, configuration config.Config) error {
 	startedAt := time.Now()
 	if err := postgres.Migrate(ctx, databaseOptions(configuration), configuration.MigrationTimeout); err != nil {
 		message := "database migration failed"
-		if errors.Is(err, postgres.ErrSchemaVersion) {
+		if errors.Is(err, postgres.ErrImmutableContractUpgrade) {
+			message = "database migration stopped because existing task definitions use the previous hash; see the Phase 3B upgrade guide"
+		} else if errors.Is(err, postgres.ErrSchemaVersion) {
 			message = "database schema version is incompatible or dirty; see the development initialization guide"
 		}
 		return &commandError{message: message, cause: err}

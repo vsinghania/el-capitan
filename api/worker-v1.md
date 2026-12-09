@@ -8,7 +8,9 @@ are issued separately. [Provisioning](administration-v1.md#provision-rabbitmq-wo
 ## Registration and HTTP ownership
 
 Send `Authorization: Bearer <tenant_api_key>` and `Content-Type: application/json`
-on all four POST endpoints. Each request is limited to 96 KiB of strict JSON.
+on all POST endpoints. Registration, claim, heartbeat and completion requests
+are limited to 96 KiB of strict JSON. Checkpoint and suspension have larger
+operation-specific limits.
 Unknown or duplicate fields, including a supplied execution tenant ID, are
 rejected. Durable identifiers allow 1–128 ASCII letters, digits, underscores
 and hyphens. Definition version IDs returned for execution use up to 100.
@@ -19,6 +21,8 @@ and hyphens. Definition version IDs returned for execution use up to 100.
 | `/v1/workers/claim` | `worker_id`, `request_id`, `dispatch_id`, `task_id`, `definition_version_id` | 200 with an assignment, or 204 for an obsolete or inaccessible dispatch |
 | `/v1/workers/heartbeat` | `worker_id`, `task_id`, `attempt_id`, positive `fencing_token` | 200 with renewed timing |
 | `/v1/workers/complete` | Same ownership fields as heartbeat and either `result` or `error_code` | 204 for a committed or replayed outcome |
+| `/v1/workers/checkpoint` | Ownership, operation identity, expected revision and state | 200 with the committed checkpoint revision |
+| `/v1/workers/suspend` | Ownership, operation identity, expected revision, checkpoint and request | 200 with a suspension ID or committed terminal outcome |
 
 The engine resolves every capability in the authenticated tenant's registry
 scope. A capability specifies scope, name, and exact positive version. Omitted
@@ -45,8 +49,8 @@ An assignment carries `task_id`, `attempt_id`, `definition_version_id`,
 `input`, `correlation_id`, `fencing_token`, `heartbeat_interval_ms`, and timing
 fields. A claim must match the task's tenant, current dispatch and definition
 version. Replaying the same worker and claim request against the same current
-dispatch returns the original assignment with fresh relative timing while
-ownership is valid. The outbox publication marker may arrive after the claim.
+dispatch returns the same attempt, current checkpoint and pending input,
+and fresh relative timing while ownership is valid. The outbox publication marker may arrive after the claim.
 
 ## RabbitMQ delivery
 
@@ -99,7 +103,7 @@ owner able to report a definitive failure. Use one of these sanitized codes:
 
 | Completion code | Effect |
 | --- | --- |
-| `retryable_failure` | Retry if the saved attempt budget permits. |
+| `retryable_failure` | Retry if the saved failure budget permits. |
 | `permanent_failure` | Terminal failure, including `workflow.Permanent(err)`. |
 | `invalid_result` | Terminal failure for malformed, oversized or schema-invalid output. |
 | `handler_panicked` | Terminal failure when the SDK recovers a panic. |
@@ -125,3 +129,45 @@ Operational failures use the shared error envelope with sanitized messages.
 Phase 2 changes the prerelease v1 worker wire and SDK contracts. Start the new
 server and SDK together using the consolidated baseline.
 [Migration and initialization](../docs/configuration.md)
+
+## Checkpoints and suspension
+
+Assignments carry `checkpoint_revision`, `failure_count`, `max_attempts`,
+`suspension_count` and `max_suspensions`. An absent checkpoint is revision
+zero and omits `checkpoint`. A committed JSON null checkpoint includes
+`"checkpoint": null`. A `pending_resume` envelope has a `suspension_id` and
+`input` even when the input is JSON null.
+
+Both new endpoints require the same fenced ownership tuple as heartbeat,
+an `operation_id`, and an `expected_checkpoint_revision`. Use a fresh
+operation ID for each new write and retain the original request on retries.
+
+- Checkpoint body adds `state` and optional `consume_resume_input`. The
+  response includes the committed `checkpoint_revision`. The state limit is
+  256 KiB and the endpoint body limit is 260 KiB. A schema or acknowledgement
+  failure returns 422 and leaves the attempt running. Matching replay of the
+  latest checkpoint returns its revision. A superseded write or conflicting
+  replay returns 409. This operation preserves both lease and deadline.
+- Suspension body adds `checkpoint`, `request`, optional `timeout_ms`,
+  optional `resume_input_schema` and optional `consume_resume_input`. The
+  checkpoint limit is 256 KiB, request and dynamic schema are limited to
+  64 KiB each, and the endpoint body limit is 388 KiB. Omit the timeout for
+  indefinite waiting. If the task has pending resume input, a new suspension
+  must set `consume_resume_input` so acknowledgement and suspension commit
+  together.
+
+Successful suspension returns `{"suspension_id":"..."}`. An authorized
+attempt that commits a terminal rejection returns `{"error_code":
+"invalid_suspension"}` or `{"error_code":"suspension_budget_exhausted"}`
+in a 200 response so the worker can reconcile the outcome. Retrying the
+same committed suspension returns the original ID or terminal code even
+after subsequent execution. Other conflicting or stale writes return 409.
+Both operations terminate SDK consumption on HTTP 401.
+
+A Go handler returns `workflow.Success(output), nil`,
+`workflow.Suspend(suspension), nil`, or an empty `workflow.HandlerResult`
+with an error. Use `task.Checkpoint(ctx, request)` to persist recoverable
+application state during execution. The SDK shares revision tracking across
+task copies and retries the same request within bounded contexts. If it
+cannot establish the revision, the engine can recover the attempt from the
+persisted state. [SDK example](../examples/planning-worker/README.md)

@@ -44,10 +44,28 @@ func registrationVersion(request RegisterRequest) (Version, error) {
 	if err != nil {
 		return Version{}, fmt.Errorf("output schema: %w", err)
 	}
+	schemas := request.InteractionSchemas
+	for _, field := range []struct {
+		name   string
+		schema *[]byte
+	}{
+		{"checkpoint", &schemas.CheckpointSchema},
+		{"suspension request", &schemas.SuspensionRequestSchema},
+		{"resume input", &schemas.ResumeInputSchema},
+	} {
+		if len(*field.schema) == 0 {
+			continue
+		}
+		*field.schema, err = canonicalSchema(*field.schema)
+		if err != nil {
+			return Version{}, fmt.Errorf("%s schema: %w", field.name, err)
+		}
+	}
 	return Version{
-		VersionSummary: VersionSummary{Name: request.Name},
-		InputSchema:    input,
-		OutputSchema:   output,
+		InteractionSchemas: schemas,
+		VersionSummary:     VersionSummary{Name: request.Name},
+		InputSchema:        input,
+		OutputSchema:       output,
 	}, nil
 }
 

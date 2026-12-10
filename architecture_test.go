@@ -1,4 +1,4 @@
-package workflow_test
+package engine_test
 
 import (
 	"go/ast"
@@ -223,4 +223,52 @@ func checkPrivateRepositoryTypes(t *testing.T, path string, file *ast.File) {
 		}
 		return true
 	})
+}
+
+// Integration tests may exercise the public client and worker through the
+// workspace. Scan source files directly so build tags cannot hide violations.
+func TestServerSDKBoundary(t *testing.T) {
+	const sdk = modulePath + "worker-sdk/go"
+	err := filepath.WalkDir(".", func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			if path != "." && (strings.HasPrefix(entry.Name(), ".") || path == "worker-sdk" || entry.Name() == "vendor") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") {
+			return nil
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly|parser.ParseComments)
+		if err != nil {
+			return err
+		}
+		integration := slices.ContainsFunc(file.Comments, func(group *ast.CommentGroup) bool {
+			return slices.ContainsFunc(group.List, func(comment *ast.Comment) bool {
+				return comment.Text == "//go:build integration"
+			})
+		})
+		for _, imported := range file.Imports {
+			name, err := strconv.Unquote(imported.Path.Value)
+			if err != nil {
+				return err
+			}
+			switch {
+			case name == strings.TrimSuffix(modulePath, "/"), name == modulePath+"stdlib":
+				t.Errorf("%s imported obsolete SDK package %s", path, name)
+			case name == sdk, strings.HasPrefix(name, sdk+"/"):
+				if !strings.HasSuffix(path, "_test.go") || !integration ||
+					(name != sdk && name != sdk+"/stdlib") {
+					t.Errorf("%s imported SDK package outside the public integration boundary: %s", path, name)
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 }

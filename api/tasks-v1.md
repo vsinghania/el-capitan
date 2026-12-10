@@ -126,7 +126,7 @@ acknowledgement timestamp. Consumers can poll the inspection APIs and manage
 human authorization in their own application.
 
 The Go client exposes `ListTaskSuspensions`, `GetTaskSuspension`, `ResumeTask`
-and `TerminateTaskSuspension`. [Two-interaction example](../examples/planning-worker/README.md)
+and `TerminateTaskSuspension`. [Two-interaction example](../worker-sdk/go/examples/planning-worker/README.md)
 
 ## Workflow ownership
 

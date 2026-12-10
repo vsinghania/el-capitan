@@ -13,13 +13,13 @@ import (
 	"testing"
 	"time"
 
-	workflow "github.com/vsinghania/workflow-engine"
 	"github.com/vsinghania/workflow-engine/internal/config"
 	"github.com/vsinghania/workflow-engine/internal/execution"
 	"github.com/vsinghania/workflow-engine/internal/platform/postgres"
 	"github.com/vsinghania/workflow-engine/internal/platform/postgres/postgrestest"
 	"github.com/vsinghania/workflow-engine/internal/platform/telemetry"
 	"github.com/vsinghania/workflow-engine/internal/task/taskpolicy"
+	workflow "github.com/vsinghania/workflow-engine/worker-sdk/go"
 )
 
 func TestWorkflowRunAdmissionAndInspection(t *testing.T) {

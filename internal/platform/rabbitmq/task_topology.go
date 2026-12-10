@@ -31,9 +31,9 @@ func (topology *TaskTopology) Declare(tenantID, queue string) error {
 		return err
 	}
 	_, err := topology.channel.QueueDeclare(queue, true, false, false, false, amqp.Table{
-		"x-queue-type": "quorum", "x-delivery-limit": int32(20),
+		"x-queue-type": workerwire.QuorumQueueType, "x-delivery-limit": int32(workerwire.DeliveryLimit),
 		"x-dead-letter-exchange": exchange, "x-dead-letter-routing-key": quarantine,
-		"x-overflow": "reject-publish", "x-dead-letter-strategy": "at-least-once",
+		"x-overflow": workerwire.QueueOverflow, "x-dead-letter-strategy": workerwire.DeadLetterStrategy,
 	})
 	if err == nil {
 		topology.ready[queue] = struct{}{}
@@ -45,10 +45,10 @@ func (topology *TaskTopology) declareQuarantine(tenantID, exchange, queue string
 	if _, ok := topology.tenants[tenantID]; ok {
 		return nil
 	}
-	if err := topology.channel.ExchangeDeclare(exchange, "direct", true, false, false, false, nil); err != nil {
+	if err := topology.channel.ExchangeDeclare(exchange, workerwire.DeadLetterExchangeType, true, false, false, false, nil); err != nil {
 		return err
 	}
-	if _, err := topology.channel.QueueDeclare(queue, true, false, false, false, amqp.Table{"x-queue-type": "quorum"}); err != nil {
+	if _, err := topology.channel.QueueDeclare(queue, true, false, false, false, amqp.Table{"x-queue-type": workerwire.QuorumQueueType}); err != nil {
 		return err
 	}
 	if err := topology.channel.QueueBind(queue, queue, exchange, false, nil); err != nil {

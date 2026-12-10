@@ -12,12 +12,12 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 
 	"testing"
 	"time"
 
-	workflow "github.com/vsinghania/workflow-engine"
 	"github.com/vsinghania/workflow-engine/internal/config"
 	"github.com/vsinghania/workflow-engine/internal/execution"
 	"github.com/vsinghania/workflow-engine/internal/orchestration"
@@ -31,6 +31,7 @@ import (
 	workflowDefinitionServiceFactory "github.com/vsinghania/workflow-engine/internal/workflowdefinition/factory"
 	"github.com/vsinghania/workflow-engine/internal/workflowrun"
 	workflowRunServiceFactory "github.com/vsinghania/workflow-engine/internal/workflowrun/factory"
+	workflow "github.com/vsinghania/workflow-engine/worker-sdk/go"
 )
 
 func TestWorkflowTaskTerminalEvents(t *testing.T) {
@@ -455,22 +456,23 @@ func TestWorkflowRunReferenceConsumer(t *testing.T) {
 		background.Wait()
 		cleanupContext, cancelCleanup := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancelCleanup()
-		version, err := testDefinitionService(t, database).GetVersion(cleanupContext, actor.scope,
-			taskdefinition.VersionReference{Name: "example.workflow.echo", Version: 1})
-		if err == nil {
+		service := testDefinitionService(t, database)
+		definitions, err := service.ListDefinitions(cleanupContext, actor.scope, taskdefinition.DefinitionQuery{})
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		for _, definition := range definitions.Items {
+			version, err := service.GetVersion(cleanupContext, actor.scope,
+				taskdefinition.VersionReference{Name: definition.Name, Version: 1})
+			if err != nil {
+				t.Error(err)
+				continue
+			}
 			removeOwnedQueues(t, brokerURL, string(actor.scope.TenantID), version.ID)
 		}
 	})
-	binary := buildIndependentWorkflowExample(t, ctx)
-	command := exec.CommandContext(ctx, binary)
-	command.Env = append(os.Environ(),
-		"WORKFLOW_API_KEY="+actor.key, "WORKFLOW_SERVICE_URL="+server.URL, "BROKER_URL="+brokerURL,
-	)
-	if output, err := command.CombinedOutput(); err != nil {
-		t.Fatalf("reference consumer failed: %v\n%s", err, output)
-	} else {
-		t.Logf("reference consumer:\n%s", output)
-	}
+	runIndependentExample(t, ctx, server.URL, actor.key, brokerURL, "workflow-runs", "main.go", "scenarios.go")
 	assertRunTableCounts(t, database, 3, 12, 10, 12, 12, 12)
 	var succeeded, failed, skipped, pending int
 	awaitWorkerCondition(t, ctx, "acknowledge all example workflow events", func() bool {
@@ -489,19 +491,33 @@ func TestWorkflowRunReferenceConsumer(t *testing.T) {
 	if succeeded != 2 || failed != 1 || skipped != 1 {
 		t.Fatalf("example outcomes: %d succeeded, %d failed, %d skipped", succeeded, failed, skipped)
 	}
+	runIndependentExample(t, ctx, server.URL, actor.key, brokerURL, "planning-worker", "main.go")
 }
 
-func buildIndependentWorkflowExample(t *testing.T, ctx context.Context) string {
+func runIndependentExample(t *testing.T, ctx context.Context, endpoint, key, brokerURL, example string, sourceNames ...string) {
+	t.Helper()
+	binary := buildIndependentExample(t, ctx, example, sourceNames)
+	command := exec.CommandContext(ctx, binary)
+	command.Env = append(os.Environ(), "WORKFLOW_API_KEY="+key, "WORKFLOW_SERVICE_URL="+endpoint, "BROKER_URL="+brokerURL)
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("independent %s example failed: %v\n%s", example, err, output)
+	} else {
+		t.Logf("independent %s example:\n%s", example, output)
+	}
+}
+
+func buildIndependentExample(t *testing.T, ctx context.Context, example string, sourceNames []string) string {
+
 	t.Helper()
 	repository, err := filepath.Abs("../..")
 	if err != nil {
 		t.Fatal(err)
 	}
+	sdk := filepath.Join(repository, "worker-sdk", "go")
 	directory := t.TempDir()
-	sourceFiles := map[string]string{
-		"main.go":      filepath.Join(repository, "examples", "workflow-runs", "main.go"),
-		"scenarios.go": filepath.Join(repository, "examples", "workflow-runs", "scenarios.go"),
-		"go.sum":       filepath.Join(repository, "go.sum"),
+	sourceFiles := map[string]string{"go.sum": filepath.Join(sdk, "go.sum")}
+	for _, name := range sourceNames {
+		sourceFiles[name] = filepath.Join(sdk, "examples", example, name)
 	}
 	for name, path := range sourceFiles {
 		source, err := os.ReadFile(path)
@@ -513,8 +529,8 @@ func buildIndependentWorkflowExample(t *testing.T, ctx context.Context) string {
 		}
 	}
 	module := "module example.com/workflow-consumer\n\ngo 1.27.0\n\n" +
-		"require github.com/vsinghania/workflow-engine v0.0.0\n" +
-		"replace github.com/vsinghania/workflow-engine => " + strconv.Quote(repository) + "\n"
+		"require github.com/vsinghania/workflow-engine/worker-sdk/go v0.0.0\n" +
+		"replace github.com/vsinghania/workflow-engine/worker-sdk/go => " + strconv.Quote(sdk) + "\n"
 	if err := os.WriteFile(filepath.Join(directory, "go.mod"), []byte(module), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -526,7 +542,18 @@ func buildIndependentWorkflowExample(t *testing.T, ctx context.Context) string {
 	command.Dir = directory
 	command.Env = append(os.Environ(), "GOWORK=off", "GOPROXY=off")
 	if output, err := command.CombinedOutput(); err != nil {
-		t.Fatalf("build workflow example as independent consumer: %v\n%s", err, output)
+		t.Fatalf("build %s as independent consumer: %v\n%s", example, err, output)
+	}
+	graph := exec.CommandContext(ctx, "go", "list", "-m", "-f", "{{.Path}}", "all")
+	graph.Dir, graph.Env = command.Dir, command.Env
+	output, err := graph.CombinedOutput()
+	if err != nil {
+		t.Fatalf("inspect independent consumer graph: %v\n%s", err, output)
+	}
+	for _, module := range strings.Fields(string(output)) {
+		if module == "github.com/vsinghania/workflow-engine" {
+			t.Fatal("independent consumer depends on the engine module")
+		}
 	}
 	return binary
 }

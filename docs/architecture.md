@@ -29,6 +29,21 @@ flowchart LR
     Worker --> API
 ```
 
+## SDK modules and protocol ownership
+
+The root Go module builds the server. The Go client and worker live in the
+independent `worker-sdk/go` module. The SDK uses private AMQP connectivity,
+identity and JSON handling. The server keeps its own HTTP transport mappings,
+broker adapter and durable execution state.
+
+The language-independent contracts live under `api/`. OpenAPI describes
+authenticated HTTP operations, JSON Schema describes AMQP notifications and
+topology, and the worker protocol documents ownership, acknowledgements and
+replay. Generation produces the Go worker wire models and TypeScript protocol
+models. Public Go types, HTTP orchestration and worker lifecycle logic are
+handwritten. Server integration tests resolve the public SDK through `go.work`.
+[ADR 0026](decisions/0026-sdk-modules-and-protocol.md)
+
 ## Capability ownership
 
 | Capability | Responsibility |

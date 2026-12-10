@@ -51,7 +51,7 @@ the outbox and exposes its state in `workflow_publisher_ready` and
    Both processes can use the same worker ID.
 
    ```sh
-   WORKER_ID=sha256-1 go run ./examples/sha256-worker
+   WORKER_ID=sha256-1 go run ./worker-sdk/go/examples/sha256-worker
    ```
 
 4. Submit the following request with each tenant's API key. Using the same
@@ -71,7 +71,7 @@ the outbox and exposes its state in `workflow_publisher_ready` and
    digest of `hello`. Swapping tenant keys returns 404. The list endpoint
    shows the caller's own tasks. [Task API and Go client examples](api/tasks-v1.md)
 
-The [sum worker example](examples/sum-worker/README.md) demonstrates private
+The [sum worker example](worker-sdk/go/examples/sum-worker/README.md) demonstrates private
 task definitions and exact version handlers. See the
 [worker protocol](api/worker-v1.md) and [OpenAPI contract](api/openapi.json) for
 transport details, or import the [Bruno collection](api/bruno/README.md).
@@ -79,17 +79,17 @@ transport details, or import the [Bruno collection](api/bruno/README.md).
 ## Register a workflow definition
 
 After installing the global SHA-256 contract, run
-`go run ./examples/workflow-definitions` with a tenant `WORKFLOW_API_KEY`.
+`go run ./worker-sdk/go/examples/workflow-definitions` with a tenant `WORKFLOW_API_KEY`.
 The example registers and inspects an immutable fan-out/fan-in graph.
 [Workflow definition API](api/workflow-definitions-v1.md)
 
 ## Execute a workflow run
 
-Run `go run ./examples/workflow-runs` with a tenant API key and its worker's
+Run `go run ./worker-sdk/go/examples/workflow-runs` with a tenant API key and its worker's
 broker credentials. The example executes a registered fan-out/fan-in workflow,
 an anonymous workflow with a failed branch, and an anonymous workflow that
 resumes after external clarification. Inspect the completed results or error
-codes through the same Go SDK. [Workflow run example](examples/workflow-runs/README.md)
+codes through the same Go SDK. [Workflow run example](worker-sdk/go/examples/workflow-runs/README.md)
 
 The engine activates dependent tasks after every direct predecessor succeeds.
 A failed branch skips its descendants and lets independent work finish.
@@ -99,16 +99,17 @@ status converge as terminal events are processed. [Workflow run API](api/workflo
 
 ## Pause and resume a task
 
-The [planning worker example](examples/planning-worker/README.md) runs one task
+The [planning worker example](worker-sdk/go/examples/planning-worker/README.md) runs one task
 through two external interactions and three different workers. It saves
 application checkpoints and acknowledges resume input before proceeding.
 [Task suspension API](api/tasks-v1.md#suspensions)
 
-## Verify the phase
+## Development checks
 
 ```sh
+npm ci --prefix worker-sdk/typescript
 make check
-go test -race ./...
+make test-race
 make test-integration
 make test-phase4-restart
 make test-phase2-broker
@@ -117,8 +118,16 @@ make test-phase2-broker
 Integration tests create generated PostgreSQL schemas and RabbitMQ queues. The
 restart targets each start their own disposable container and restart only that
 instance. `TEST_DATABASE_URL` and `TEST_BROKER_URL` can select other dependencies.
-[Acceptance evidence](docs/implementation.md#d02-phase-5--durable-workflow-orchestration)
+[D0.3 Phase 1 verification](docs/d03-phase1-evidence.md)
 
-The module is `github.com/vsinghania/workflow-engine` and the public Go package
-is `workflow`. See the [architecture](docs/architecture.md) and
-[project plan](docs/plan.md) for the current boundaries and later milestones.
+The server is the root Go module. Import the client and worker as
+`workflow "github.com/vsinghania/workflow-engine/worker-sdk/go"`.
+The SDK module requires Go 1.27.0. The private TypeScript package contains
+protocol models and a lossless JSON codec for Node.js 22 or newer.
+
+- [Go SDK usage and examples](worker-sdk/go/README.md)
+- [TypeScript protocol development](worker-sdk/typescript/README.md)
+- [Protocol generation and CI](docs/sdk-development.md)
+- [Architecture](docs/architecture.md) and [roadmap](docs/plan.md)
+
+The project uses [Apache License 2.0](LICENSE).

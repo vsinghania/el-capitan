@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	workflow "github.com/vsinghania/workflow-engine"
 	"github.com/vsinghania/workflow-engine/internal/execution"
 	"github.com/vsinghania/workflow-engine/internal/orchestration"
 	orchestrationServiceFactory "github.com/vsinghania/workflow-engine/internal/orchestration/factory"
@@ -28,6 +27,7 @@ import (
 	"github.com/vsinghania/workflow-engine/internal/workflowdefinition"
 	workflowDefinitionServiceFactory "github.com/vsinghania/workflow-engine/internal/workflowdefinition/factory"
 	"github.com/vsinghania/workflow-engine/internal/workflowrun"
+	workflow "github.com/vsinghania/workflow-engine/worker-sdk/go"
 )
 
 func TestOrchestrationSerializesRunAndUsesAuthoritativePredecessors(t *testing.T) {

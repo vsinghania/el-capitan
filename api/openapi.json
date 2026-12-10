@@ -7,6 +7,7 @@
   },
   "externalDocs": {"description": "Worker protocol v1", "url": "worker-v1.md"},
   "servers": [{"url": "http://127.0.0.1:8080"}],
+  "x-worker-limits": {"MaxWorkerRequestBytes": 98304, "CheckpointBodyLimit": 266240, "SuspensionBodyLimit": 397312, "AssignmentResponseLimit": 401408, "MaxResultBytes": 65536},
   "paths": {
     "/v1/workers/checkpoint": {
       "post": {
@@ -1199,7 +1200,7 @@
           "attempt_id": {"$ref": "#/components/schemas/ID"},
           "number": {"type": "integer", "minimum": 1},
           "status": {"type": "string", "enum": ["waiting", "resumed", "expired", "terminated"]},
-          "checkpoint_revision": {"type": "integer", "minimum": 1},
+          "checkpoint_revision": {"type": "integer", "format": "int64", "minimum": 1},
           "suspended_at": {"type": "string", "format": "date-time"},
           "expires_at": {"type": ["string", "null"], "format": "date-time"},
           "resumed_at": {"type": "string", "format": "date-time"},
@@ -1225,7 +1226,7 @@
           "attempt_id": {"$ref": "#/components/schemas/ID"},
           "number": {"type": "integer", "minimum": 1},
           "status": {"type": "string", "enum": ["waiting", "resumed", "expired", "terminated"]},
-          "checkpoint_revision": {"type": "integer", "minimum": 1},
+          "checkpoint_revision": {"type": "integer", "format": "int64", "minimum": 1},
           "suspended_at": {"type": "string", "format": "date-time"},
           "expires_at": {"type": ["string", "null"], "format": "date-time"},
           "resumed_at": {"type": "string", "format": "date-time"},
@@ -1295,9 +1296,9 @@
           "worker_id": {"$ref": "#/components/schemas/ID"},
           "task_id": {"$ref": "#/components/schemas/ID"},
           "attempt_id": {"$ref": "#/components/schemas/ID"},
-          "fencing_token": {"type": "integer", "minimum": 1},
+          "fencing_token": {"type": "integer", "format": "int64", "minimum": 1},
           "operation_id": {"$ref": "#/components/schemas/ID"},
-          "expected_checkpoint_revision": {"type": "integer", "minimum": 0},
+          "expected_checkpoint_revision": {"type": "integer", "format": "int64", "minimum": 0},
           "consume_resume_input": {"type": "boolean", "default": false},
           "state": {}
         },
@@ -1314,7 +1315,7 @@
       },
       "WorkerCheckpointResult": {
         "type": "object",
-        "properties": {"checkpoint_revision": {"type": "integer", "minimum": 1}},
+        "properties": {"checkpoint_revision": {"type": "integer", "format": "int64", "minimum": 1}},
         "required": ["checkpoint_revision"],
         "additionalProperties": false
       },
@@ -1324,14 +1325,14 @@
           "worker_id": {"$ref": "#/components/schemas/ID"},
           "task_id": {"$ref": "#/components/schemas/ID"},
           "attempt_id": {"$ref": "#/components/schemas/ID"},
-          "fencing_token": {"type": "integer", "minimum": 1},
+          "fencing_token": {"type": "integer", "format": "int64", "minimum": 1},
           "operation_id": {"$ref": "#/components/schemas/ID"},
-          "expected_checkpoint_revision": {"type": "integer", "minimum": 0},
+          "expected_checkpoint_revision": {"type": "integer", "format": "int64", "minimum": 0},
           "consume_resume_input": {"type": "boolean", "default": false},
           "checkpoint": {},
           "request": {},
           "resume_input_schema": {"$ref": "#/components/schemas/TaskDefinitionSchema"},
-          "timeout_ms": {"type": "integer", "minimum": 1, "maximum": 9223372036854},
+          "timeout_ms": {"type": "integer", "format": "int64", "minimum": 1, "maximum": 9223372036854},
           "invalid_payload": {
             "type": "boolean",
             "description": "SDK signals that a recognized handler outcome could not be serialized safely."
@@ -1837,7 +1838,7 @@
           "worker_id": {"$ref": "#/components/schemas/ID"},
           "task_id": {"$ref": "#/components/schemas/ID"},
           "attempt_id": {"$ref": "#/components/schemas/ID"},
-          "fencing_token": {"type": "integer", "minimum": 1}
+          "fencing_token": {"type": "integer", "format": "int64", "minimum": 1}
         }
       },
       "WorkerLeaseTiming": {
@@ -1847,8 +1848,8 @@
         "properties": {
           "lease_expires_at": {"type": "string", "format": "date-time"},
           "deadline_at": {"type": "string", "format": "date-time"},
-          "lease_remaining_ms": {"type": "integer", "minimum": 0},
-          "deadline_remaining_ms": {"type": "integer", "minimum": 0}
+          "lease_remaining_ms": {"type": "integer", "format": "int64", "minimum": 0},
+          "deadline_remaining_ms": {"type": "integer", "format": "int64", "minimum": 0}
         }
       },
       "WorkerAssignment": {
@@ -1877,14 +1878,14 @@
           "attempt_id": {"$ref": "#/components/schemas/ID"},
           "input": {},
           "correlation_id": {"type": "string"},
-          "fencing_token": {"type": "integer", "minimum": 1},
+          "fencing_token": {"type": "integer", "format": "int64", "minimum": 1},
           "lease_expires_at": {"type": "string", "format": "date-time"},
           "deadline_at": {"type": "string", "format": "date-time"},
-          "lease_remaining_ms": {"type": "integer", "minimum": 0},
-          "deadline_remaining_ms": {"type": "integer", "minimum": 0},
-          "heartbeat_interval_ms": {"type": "integer", "minimum": 1},
+          "lease_remaining_ms": {"type": "integer", "format": "int64", "minimum": 0},
+          "deadline_remaining_ms": {"type": "integer", "format": "int64", "minimum": 0},
+          "heartbeat_interval_ms": {"type": "integer", "format": "int64", "minimum": 1},
           "definition_version_id": {"type": "string", "minLength": 1, "maxLength": 100, "pattern": "^[A-Za-z0-9_-]+$"},
-          "checkpoint_revision": {"type": "integer", "minimum": 0},
+          "checkpoint_revision": {"type": "integer", "format": "int64", "minimum": 0},
           "failure_count": {"type": "integer", "minimum": 0},
           "suspension_count": {"type": "integer", "minimum": 0},
           "checkpoint": {},
@@ -1901,7 +1902,7 @@
           "worker_id": {"$ref": "#/components/schemas/ID"},
           "task_id": {"$ref": "#/components/schemas/ID"},
           "attempt_id": {"$ref": "#/components/schemas/ID"},
-          "fencing_token": {"type": "integer", "minimum": 1},
+          "fencing_token": {"type": "integer", "format": "int64", "minimum": 1},
           "result": {},
           "error_code": {"enum": ["handler_failed", "retryable_failure", "permanent_failure", "invalid_result", "handler_panicked"]}
         },
@@ -1923,9 +1924,9 @@
         "required": ["max_attempts", "attempt_timeout_ms", "retry_base_ms", "retry_cap_ms", "max_suspensions"],
         "properties": {
           "max_attempts": {"type": "integer", "minimum": 1, "maximum": 100},
-          "attempt_timeout_ms": {"type": "integer", "minimum": 1},
-          "retry_base_ms": {"type": "integer", "minimum": 1},
-          "retry_cap_ms": {"type": "integer", "minimum": 1},
+          "attempt_timeout_ms": {"type": "integer", "format": "int64", "minimum": 1},
+          "retry_base_ms": {"type": "integer", "format": "int64", "minimum": 1},
+          "retry_cap_ms": {"type": "integer", "format": "int64", "minimum": 1},
           "max_suspensions": {"type": "integer", "minimum": 0, "maximum": 100}
         }
       },
@@ -1980,7 +1981,7 @@
           "definition_version_id": {"type": "string", "minLength": 1, "maxLength": 100, "pattern": "^[A-Za-z0-9_-]+$"},
           "execution_policy": {"$ref": "#/components/schemas/Policy"},
           "input": {},
-          "checkpoint_revision": {"type": "integer", "minimum": 0},
+          "checkpoint_revision": {"type": "integer", "format": "int64", "minimum": 0},
           "failure_count": {"type": "integer", "minimum": 0},
           "suspension_count": {"type": "integer", "minimum": 0},
           "checkpoint_updated_at": {"type": "string", "format": "date-time"},
@@ -2031,7 +2032,7 @@
           "id": {"$ref": "#/components/schemas/ID"},
           "number": {"type": "integer", "minimum": 1},
           "worker_id": {"$ref": "#/components/schemas/ID"},
-          "fencing_token": {"type": "integer", "minimum": 1},
+          "fencing_token": {"type": "integer", "format": "int64", "minimum": 1},
           "status": {
             "type": "string",
             "enum": ["running", "succeeded", "failed", "lease_expired", "timed_out", "suspended"]

@@ -68,8 +68,8 @@ Only D0.1 is the initial implementation scope. Durable multi-task workflows are 
 | --- | --- | --- |
 | D0.1 — Distributed Job Processor | Durable single-task jobs, submission/inspection API, versioned worker protocol, Go SDK, RabbitMQ dispatch/outbox, per-task-type execution policies, attempts, leases, fencing, retries, timeouts, recovery and telemetry. | Submit and inspect a job; run two consumer-owned Go workers through the service and broker; kill an owner; recover it; reject a stale result. |
 | D0.2 — Dynamic Definitions and Durable DAGs | Dynamic task registry, standalone task admission, versioned workflow definitions and durable DAG execution. | Register contracts at runtime, pin exact versions, and verify sequential, fan-out and fan-in work across restart. |
-| Later — Cross-language Workers | Additional SDKs using the worker protocol, initially demonstrated with a minimal Python example. | Go and Python workers obey the same ownership rules without direct consumer access to engine tables. |
-| D0.4 — Scheduling and Events | Persisted delayed/recurring starts, deduplicated triggers and external publication when needed. | Restart across a due time with a documented missed-run policy; duplicate triggers do not duplicate a logical job. |
+| D0.3 — Cross-language SDKs | Independent Go SDK and canonical protocol, followed by a TypeScript client and worker. | Go and TypeScript consumers use the same wire contracts and execution guarantees. |
+| Later — Scheduling and Events | Persisted delayed/recurring starts, deduplicated triggers and external publication when needed. | Restart across a due time with a documented missed-run policy; duplicate triggers do not duplicate a logical job. |
 | D0.5 — Controls and Artifacts | Cooperative cancellation, approval waits/signals, explicit reruns and artifact references. | Defined cancellation/completion races, durable waits, rejected stale signals and output provenance. |
 | D0.6 — Operational Interface | Job/run inspection, attempts, failures, artifacts and supported operator actions. | A generic end-to-end demo exposes progress, recovery and supported controls. |
 
@@ -288,13 +288,25 @@ deferred. [Phase 1B ownership decisions](decisions/0017-tenant-ownership.md)
 - Kill the engine immediately after the suspension or resume transaction commits and before it replies or publishes. Verify the suspended snapshot or queued dispatch obligation after restart, then replay the same operation.
 - Restart RabbitMQ during a resume transaction. Verify that PostgreSQL commits one dispatch obligation and that the publisher delivers it after the broker returns.
 
+## D0.3 SDK phases
+
+| Phase | Scope |
+| --- | --- |
+| 1 — Go SDK extraction and protocol foundation | Extract the Go module, preserve behavior, establish OpenAPI and AMQP generation, and verify Go consumers against the integrated D0.2 Phase 6 baseline. |
+| 2 — TypeScript client | Implement the public HTTP client against the same protocol, with idiomatic interfaces and exact wire number handling. |
+| 3 — TypeScript worker | Implement RabbitMQ consumption and worker lifecycle parity, including leases, checkpoints, suspension and shutdown. |
+
+The server, Go SDK and TypeScript SDK adopt synchronized semantic release
+versions with independent distribution. Public release and branding decisions
+are handled in D0.4. [SDK architecture decisions](decisions/0026-sdk-modules-and-protocol.md)
+
 ## Open architecture and later decisions
 
 - Remaining D0.1 release work covers packaging and final observability and acceptance verification. ADR 0003 records persistence, catalog and dispatch. ADR 0015 records the durable execution lifecycle.
 - D0.2 child workflow lifecycle and composition.
 - Cross-language SDK packaging and worker compatibility testing. Extend
   capability negotiation where consumer use cases require it.
-- D0.4: timezone/missed-run rules, trigger deduplication and external event contracts. Public event publication can build on the D0.1 outbox but requires stable public event IDs and consumer deduplication; notifications cannot be the only durable record of work.
+- Scheduling: timezone/missed-run rules, trigger deduplication and external event contracts. Public event publication can build on the D0.1 outbox but requires stable public event IDs and consumer deduplication; notifications cannot be the only durable record of work.
 - D0.5: cancellation/completion races, approval authorization, linked reruns and artifact storage/retention.
 - D0.6: operator interface and deployment-specific access controls.
 

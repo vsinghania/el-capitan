@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/vsinghania/workflow-engine"
 	"github.com/vsinghania/workflow-engine/internal/authentication"
 	authenticationServiceFactory "github.com/vsinghania/workflow-engine/internal/authentication/factory"
 	"github.com/vsinghania/workflow-engine/internal/config"
@@ -27,6 +26,7 @@ import (
 	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
 	"github.com/vsinghania/workflow-engine/internal/tenant"
 	"github.com/vsinghania/workflow-engine/internal/workerwire"
+	"github.com/vsinghania/workflow-engine/worker-sdk/go"
 )
 
 func TestStandaloneTaskAdmissionAndTenantIsolation(t *testing.T) {

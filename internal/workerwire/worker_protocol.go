@@ -1,29 +1,10 @@
 // Package workerwire defines the v1 transport representations shared by the
-// HTTP worker adapter, AMQP publisher and Go SDK.
+// server HTTP worker adapter and AMQP publisher.
 package workerwire
 
 import (
 	"encoding/json"
 	"time"
-)
-
-const (
-	RegisterPath            = "/v1/workers/register"
-	ClaimPath               = "/v1/workers/claim"
-	HeartbeatPath           = "/v1/workers/heartbeat"
-	CheckpointPath          = "/v1/workers/checkpoint"
-	SuspendPath             = "/v1/workers/suspend"
-	CheckpointBodyLimit     = 256<<10 + 4<<10
-	SuspensionBodyLimit     = 384<<10 + 4<<10
-	AssignmentResponseLimit = 384<<10 + 8<<10
-	CompletePath            = "/v1/workers/complete"
-	MaxWorkerTaskTypes      = 32
-	MaxResultBytes          = 64 * 1024
-	MaxWorkerRequestBytes   = 96 * 1024
-	RetryableFailure        = "retryable_failure"
-	PermanentFailure        = "permanent_failure"
-	InvalidResult           = "invalid_result"
-	HandlerPanicked         = "handler_panicked"
 )
 
 type Notification struct {

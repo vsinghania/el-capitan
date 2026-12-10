@@ -20,7 +20,6 @@ import (
 	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
-	"github.com/vsinghania/workflow-engine"
 	"github.com/vsinghania/workflow-engine/internal/config"
 	dispatchFactory "github.com/vsinghania/workflow-engine/internal/dispatch/factory"
 	"github.com/vsinghania/workflow-engine/internal/execution"
@@ -34,6 +33,7 @@ import (
 	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
 	"github.com/vsinghania/workflow-engine/internal/tenant"
 	"github.com/vsinghania/workflow-engine/internal/workerwire"
+	"github.com/vsinghania/workflow-engine/worker-sdk/go"
 )
 
 func TestDispatchThroughTwoWorkersWithLostResponses(t *testing.T) {
@@ -488,8 +488,13 @@ func integrationHTTP(t *testing.T, request *http.Request, expectedStatus int, re
 		body, _ := io.ReadAll(io.LimitReader(response.Body, 4096))
 		t.Fatalf("%s %s returned %d, want %d (%s)", request.Method, request.URL.Path, response.StatusCode, expectedStatus, body)
 	}
+	raw, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifyProtocolResponse(t, request, response.StatusCode, raw)
 	if responseTarget != nil {
-		if err := json.NewDecoder(response.Body).Decode(responseTarget); err != nil {
+		if err := json.Unmarshal(raw, responseTarget); err != nil {
 			t.Fatal(err)
 		}
 	}

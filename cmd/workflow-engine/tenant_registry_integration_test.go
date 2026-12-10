@@ -20,7 +20,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/vsinghania/workflow-engine"
 	"github.com/vsinghania/workflow-engine/internal/config"
 	"github.com/vsinghania/workflow-engine/internal/execution"
 	"github.com/vsinghania/workflow-engine/internal/platform/postgres"
@@ -29,7 +28,8 @@ import (
 	"github.com/vsinghania/workflow-engine/internal/task/taskpolicy"
 	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
 	"github.com/vsinghania/workflow-engine/internal/tenant"
-	"github.com/vsinghania/workflow-engine/stdlib"
+	"github.com/vsinghania/workflow-engine/worker-sdk/go"
+	"github.com/vsinghania/workflow-engine/worker-sdk/go/stdlib"
 )
 
 func TestTenantIsolationAndGlobalDiscovery(t *testing.T) {
@@ -257,7 +257,7 @@ func TestBuiltinInstallationPinsVersionAndRejectsIncompatibleContract(t *testing
 		database, options := postgrestest.New(t, true)
 		first := runRegistryCLI[cliRegistration](t, options, "builtin", "install")
 		replay := runRegistryCLI[cliRegistration](t, options, "builtin", "install")
-		if first.Name != "data.sha256" || first.Version != 1 || first.Scope != workflow.GlobalScope || !first.Created ||
+		if first.Name != "data.sha256" || first.Version != 1 || first.Scope != taskdefinition.GlobalScope || !first.Created ||
 			replay.Created || replay.ID != first.ID || replay.ContentHash != first.ContentHash {
 			t.Fatalf("unexpected built-in result: %+v, %+v", first, replay)
 		}
@@ -270,7 +270,7 @@ func TestBuiltinInstallationPinsVersionAndRejectsIncompatibleContract(t *testing
 		list := runRegistryCLI[workflow.TaskDefinitionPage](t, options, "global-definition", "list")
 		exact := runRegistryCLI[cliContract](t, options, "global-definition", "get", "--name", global.Name, "--version", "1")
 		versions := runRegistryCLI[workflow.TaskDefinitionVersionPage](t, options, "global-definition", "versions", "--name", global.Name)
-		if !global.Created || global.Scope != workflow.GlobalScope || len(list.Items) != 2 ||
+		if !global.Created || global.Scope != taskdefinition.GlobalScope || len(list.Items) != 2 ||
 			exact.ID != global.ID || string(exact.OutputSchema) != "false" || len(versions.Items) != 1 || versions.Items[0].ID != global.ID {
 			t.Fatal("global definition CLI did not register and discover the same contract")
 		}

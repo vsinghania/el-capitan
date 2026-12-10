@@ -740,3 +740,46 @@ ordinary polling after lock release. Cancelling the service during a
 blocked retry write preserved the pending event and returned promptly.
 The focused race-enabled timeout, replay guard and shutdown tests passed
 five consecutive repetitions.
+
+
+## D0.2 Phase 6 — Integration and reliability verification
+
+PR #8's merge commit is the baseline. Verification exercised the complete
+workflow engine through the public Go API, PostgreSQL and RabbitMQ. All
+three deferred Phase 3B scenarios passed. The suite also exercised a
+seven-node registered and inline workflow, branch exhaustion, process
+failover with two replicas, supported migration paths and bounded Go SDK
+payloads. The phase added verification and documentation without changing
+runtime contracts or schema.
+
+The [reliability matrix](reliability.md) records all 35 criteria, the
+transaction commit boundaries, process-level cases and remaining gaps.
+[Operations](operations.md) inventories signals and recovery behavior.
+[Known limitations](known-limitations.md) records reconciliation overhead,
+discovery fairness, schema compilation and durable history growth.
+
+The [performance baseline](performance-baseline.md) measured five local
+workloads. It includes a 1,000-task burst, 100 seven-node runs with one and
+two replicas, 20 thirty-node runs and one 100-node run. The benchmark
+reports end-to-end and component latency, durable backlog and sampled
+resource consumption.
+
+### Checks executed
+
+- `make check`, `go vet -tags=integration,reliability ./...` and
+  `go test -race ./...` passed.
+- `make test-workflow-reliability`, `make test-workflow-fault-injection`,
+  `make test-integration`, `make test-phase4-restart` and
+  `make test-phase2-broker` passed on disposable PostgreSQL and RabbitMQ.
+- `make benchmark-workflow` completed all five recorded cases. The benchmark
+  uses build and process settings documented with the results.
+- `git diff --check`, local documentation link checks and the CI YAML parse
+  passed. Remote GitHub Actions execution is unverified.
+
+### Readiness and review focus
+
+No critical correctness defect surfaced in the verified scenarios. The
+Phase 6 evidence supports review for D0.2 completion and subsequent D0.3
+planning. Review the PostgreSQL and AMQP acknowledgement proxies, the
+invariant queries, and the limits of the local load measurements. Long-duration
+soak and production deployment behavior were outside the test envelope.

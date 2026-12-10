@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/vsinghania/workflow-engine/internal/config"
+	"github.com/vsinghania/workflow-engine/internal/integrationtest"
 )
 
 func TestHTTPShutdownDrainsActiveRequest(t *testing.T) {
@@ -96,7 +97,5 @@ func awaitSignal(t *testing.T, ctx context.Context, signal <-chan struct{}) {
 // bounded context so cleanup still completes after assertion failures.
 func awaitCleanupSignal(t *testing.T, signal <-chan struct{}) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	awaitSignal(t, ctx, signal)
+	integrationtest.AwaitCleanup(t, signal)
 }

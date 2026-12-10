@@ -3,16 +3,13 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"net/url"
 	"os"
-	"os/exec"
 	"strconv"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -20,6 +17,7 @@ import (
 	amqp "github.com/rabbitmq/amqp091-go"
 	"github.com/vsinghania/workflow-engine"
 	dispatchPublisherFactory "github.com/vsinghania/workflow-engine/internal/dispatch/factory"
+	"github.com/vsinghania/workflow-engine/internal/integrationtest"
 	"github.com/vsinghania/workflow-engine/internal/platform/postgres/postgrestest"
 	"github.com/vsinghania/workflow-engine/internal/platform/rabbitmq"
 	"github.com/vsinghania/workflow-engine/internal/workerwire"
@@ -206,19 +204,12 @@ func newBrokerTestWorker(t *testing.T, endpoint, brokerURL, apiKey string, regis
 
 func awaitBrokerConsumer(t *testing.T, ctx context.Context, operatorURL, queueName string) {
 	t.Helper()
-	awaitWorkerCondition(t, ctx, "consumer on "+queueName, func() bool {
-		connection, err := rabbitmq.Open(ctx, operatorURL)
-		if err != nil {
-			return false
-		}
-		defer connection.Close()
-		channel, err := rabbitmq.OpenChannel(ctx, connection)
-		if err != nil {
-			return false
-		}
-		queue, err := channel.QueueInspect(queueName)
-		return err == nil && queue.Consumers == 1
-	})
+	awaitBrokerConsumers(t, ctx, operatorURL, queueName, 1)
+}
+
+func awaitBrokerConsumers(t *testing.T, ctx context.Context, operatorURL, queueName string, count int) {
+	t.Helper()
+	integrationtest.AwaitConsumers(t, ctx, operatorURL, queueName, count)
 }
 
 func assertBrokerTenantPermissions(t *testing.T, ctx context.Context, workerURL string, other integrationActor, ready string) {
@@ -291,27 +282,7 @@ func forbiddenPublish(ctx context.Context, channel *amqp.Channel, exchange, key 
 
 func startBrokerTestContainer(t *testing.T) (string, string) {
 	t.Helper()
-	password := rand.Text()
-	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
-	defer cancel()
-	container := brokerCommand(t, ctx, nil, "run", "--detach", "--publish", "127.0.0.1::5672",
-		"--env", "RABBITMQ_DEFAULT_USER=workflow", "--env", "RABBITMQ_DEFAULT_PASS="+password, "rabbitmq:4.4.1")
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		defer cancel()
-		brokerCommand(t, ctx, nil, "rm", "-f", "-v", container)
-	})
-	address := brokerCommand(t, ctx, nil, "port", container, "5672/tcp")
-	operatorURL := (&url.URL{Scheme: "amqp", Host: address, User: url.UserPassword("workflow", password), Path: "/"}).String()
-	awaitWorkerCondition(t, ctx, "disposable RabbitMQ", func() bool {
-		connection, err := rabbitmq.Open(ctx, operatorURL)
-		if err != nil {
-			return false
-		}
-		connection.Close()
-		return true
-	})
-	return container, operatorURL
+	return integrationtest.StartBroker(t)
 }
 
 func provisionBrokerWorker(t *testing.T, container, operatorURL string, actor integrationActor) string {
@@ -335,11 +306,5 @@ func provisionBrokerWorker(t *testing.T, container, operatorURL string, actor in
 
 func brokerCommand(t *testing.T, ctx context.Context, input []byte, arguments ...string) string {
 	t.Helper()
-	command := exec.CommandContext(ctx, "docker", arguments...)
-	command.Stdin = bytes.NewReader(input)
-	output, err := command.Output()
-	if err != nil {
-		t.Fatalf("disposable RabbitMQ docker %s failed: %v", arguments[0], err)
-	}
-	return strings.TrimSpace(string(output))
+	return integrationtest.BrokerCommand(t, ctx, input, arguments...)
 }

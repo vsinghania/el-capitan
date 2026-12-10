@@ -327,11 +327,7 @@ export type WorkflowDefinition = {
 export type WorkflowDefinitionNode = {
   "key": string;
   "kind": "task";
-  "definition": {
-  "scope"?: "tenant" | "global";
-  "name": TaskDefinitionName;
-  "version": TaskDefinitionVersionNumber;
-};
+  "definition": DefinitionReference;
   "depends_on": Array<string>;
   "input": JSONValue;
   "execution_policy"?: TaskDefinitionPolicyOverrides;
@@ -343,11 +339,7 @@ export type WorkflowDefinitionNode = {
 export type WorkflowDefinitionNodeRegistration = {
   "key": string;
   "kind": "task";
-  "definition": {
-  "scope"?: "tenant" | "global";
-  "name": TaskDefinitionName;
-  "version": TaskDefinitionVersionNumber;
-};
+  "definition": DefinitionReference;
   "depends_on"?: Array<string>;
   "input": JSONValue;
   "execution_policy"?: TaskDefinitionPolicyOverrides;

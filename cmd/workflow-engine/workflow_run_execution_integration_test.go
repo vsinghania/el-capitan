@@ -507,7 +507,6 @@ func runIndependentExample(t *testing.T, ctx context.Context, endpoint, key, bro
 }
 
 func buildIndependentExample(t *testing.T, ctx context.Context, example string, sourceNames []string) string {
-
 	t.Helper()
 	repository, err := filepath.Abs("../..")
 	if err != nil {
@@ -540,7 +539,9 @@ func buildIndependentExample(t *testing.T, ctx context.Context, example string, 
 	}
 	command := exec.CommandContext(ctx, "go", "build", "-mod=mod", "-o", binary, ".")
 	command.Dir = directory
-	command.Env = append(os.Environ(), "GOWORK=off", "GOPROXY=off")
+	// The build and full module graph may resolve different subsets of the
+	// pinned dependencies. Both use the caller's normal Go proxy configuration.
+	command.Env = append(os.Environ(), "GOWORK=off")
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("build %s as independent consumer: %v\n%s", example, err, output)
 	}

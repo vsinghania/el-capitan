@@ -25,14 +25,19 @@ make test-phase2-broker
 ```
 
 The checked-in `scripts/generate-sdk.mjs` uses Node.js and the repository Go
-formatter. It follows references from SDK-facing OpenAPI operations for
-TypeScript and maps the worker operations and error envelope into private Go
-types. Go preserves opaque documents as `json.RawMessage`, including explicit
-null. The generator maps lease and ownership fields into private embedded
-types, required zero-capable revisions to pointers, and the suspension outcome
-union to a struct validated by its decoder. Go client values for task and workflow
-operations retain their existing JSON mappings. The TypeScript compiler
-version is pinned in `package-lock.json`.
+formatter. It follows SDK-facing OpenAPI references for Go and TypeScript.
+Go HTTP methods map handwritten public values to and from private generated
+request and response models. Public JSON tags remain available for callers
+that marshal SDK values directly. The client owns HTTP routing, headers and
+query serialization, while the worker owns its lifecycle. The TypeScript
+compiler version is pinned in `package-lock.json`.
+
+Go preserves opaque documents as `json.RawMessage`, including explicit null.
+Pointers carry presence for optional nested values, times and policy
+overrides. Go represents the two workflow submission modes as optional fields
+and the SDK checks that exactly one is supplied before encoding. The worker's
+suspension outcome decoder checks its separate response union. Lease and
+ownership fields are embedded in the worker wire models.
 
 The checked-in model check computes expected files and compares their contents.
 CI also runs independent build, vet, unit and race suites for both Go modules,
@@ -40,7 +45,9 @@ TypeScript compilation and fixtures, and live server/SDK integration over
 PostgreSQL and RabbitMQ. Live HTTP contract checks validate successful and error
 responses against the OpenAPI schemas. The independent Go consumer test builds
 the workflow-runs and planning examples in temporary modules, checks their
-dependency graphs and runs them against the engine.
+dependency graphs and runs them against the engine. The build and graph checks
+use `GOWORK=off` and the normal Go module proxy configuration, so a clean
+machine can fetch any pinned module metadata it needs.
 
 ## Module resolution
 

@@ -1487,16 +1487,7 @@
         "properties": {
           "key": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$"},
           "kind": {"const": "task"},
-          "definition": {
-            "type": "object",
-            "properties": {
-              "scope": {"enum": ["tenant", "global"], "default": "tenant"},
-              "name": {"$ref": "#/components/schemas/TaskDefinitionName"},
-              "version": {"$ref": "#/components/schemas/TaskDefinitionVersionNumber"}
-            },
-            "required": ["name", "version"],
-            "additionalProperties": false
-          },
+          "definition": {"$ref": "#/components/schemas/DefinitionReference"},
           "depends_on": {
             "type": "array",
             "items": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$"},
@@ -1513,16 +1504,7 @@
         "properties": {
           "key": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$"},
           "kind": {"const": "task"},
-          "definition": {
-            "type": "object",
-            "properties": {
-              "scope": {"enum": ["tenant", "global"], "default": "tenant"},
-              "name": {"$ref": "#/components/schemas/TaskDefinitionName"},
-              "version": {"$ref": "#/components/schemas/TaskDefinitionVersionNumber"}
-            },
-            "required": ["name", "version"],
-            "additionalProperties": false
-          },
+          "definition": {"$ref": "#/components/schemas/DefinitionReference"},
           "depends_on": {
             "type": "array",
             "items": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$"},

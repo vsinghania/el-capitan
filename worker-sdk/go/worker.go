@@ -148,10 +148,6 @@ func (worker *Worker) register(ctx context.Context) (string, []protocol.Subscrip
 	return result.TenantID, result.Subscriptions, nil
 }
 
-func fromWireReference(reference protocol.DefinitionReference) DefinitionReference {
-	return DefinitionReference{Scope: DefinitionScope(reference.Scope), Name: reference.Name, Version: reference.Version}
-}
-
 func (worker *Worker) consumeSubscriptions(ctx context.Context, tenantID string, definitions []protocol.Subscription, pendingDeliveries chan<- workerDelivery) error {
 	connection, err := rabbitmq.Open(ctx, worker.options.BrokerURL)
 	if err != nil {

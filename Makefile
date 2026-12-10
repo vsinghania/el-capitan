@@ -2,11 +2,13 @@
 	generate-sdk check-generated-sdk check test-race env db-up db-stop infra-up infra-stop \
 	migrate startup-check serve test-integration test-phase4-restart test-phase2-broker
 
+go_format_paths := cmd internal worker-sdk/go $(wildcard test/integration) *.go
+
 fmt:
-	gofmt -w cmd internal worker-sdk/go *.go
+	gofmt -w $(go_format_paths)
 
 fmt-check:
-	@unformatted="$$(gofmt -l cmd internal worker-sdk/go *.go)" || exit $$?; \
+	@unformatted="$$(gofmt -l $(go_format_paths))" || exit $$?; \
 	if [ -n "$$unformatted" ]; then \
 		printf 'Run make fmt to format these files:\n%s\n' "$$unformatted"; \
 		exit 1; \

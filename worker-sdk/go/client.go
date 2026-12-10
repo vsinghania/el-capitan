@@ -64,19 +64,19 @@ func NewClient(options ClientOptions) (*Client, error) {
 // RegisterTaskDefinition returns created=false when the engine replays a key.
 // Retry an uncertain outcome with the same request and IdempotencyKey.
 func (client *Client) RegisterTaskDefinition(ctx context.Context, request RegisterTaskDefinitionRequest) (TaskDefinitionVersionSummary, bool, error) {
-	var version TaskDefinitionVersionSummary
-	body, err := json.Marshal(request)
+	var version protocol.TaskDefinitionVersionSummary
+	body, err := json.Marshal(taskDefinitionRegistrationWire(request))
 	if err != nil {
-		return version, false, fmt.Errorf("encode task definition registration: %w", err)
+		return TaskDefinitionVersionSummary{}, false, fmt.Errorf("encode task definition registration: %w", err)
 	}
 	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodPost, client.baseURL+taskDefinitionsPath, bytes.NewReader(body))
 	if err != nil {
-		return version, false, err
+		return TaskDefinitionVersionSummary{}, false, err
 	}
 	httpRequest.Header.Set("Content-Type", "application/json")
 	httpRequest.Header.Set("Idempotency-Key", request.IdempotencyKey)
 	status, err := client.send(httpRequest, &version, http.StatusCreated, http.StatusOK)
-	return version, status == http.StatusCreated && err == nil, err
+	return taskDefinitionSummaryFromWire(version), status == http.StatusCreated && err == nil, err
 }
 
 func (client *Client) ListTaskDefinitions(ctx context.Context, options ListTaskDefinitionsOptions) (TaskDefinitionPage, error) {
@@ -84,9 +84,9 @@ func (client *Client) ListTaskDefinitions(ctx context.Context, options ListTaskD
 	if options.AfterName != "" {
 		query.Set("after_name", options.AfterName)
 	}
-	var page TaskDefinitionPage
+	var page protocol.TaskDefinitionPage
 	err := client.get(ctx, taskDefinitionsPath, query, &page)
-	return page, err
+	return TaskDefinitionPage{Items: mapWireItems(page.Items, taskDefinitionFromWire), NextAfterName: page.NextAfterName}, err
 }
 
 func (client *Client) ListTaskDefinitionVersions(ctx context.Context, name string, options ListTaskDefinitionVersionsOptions) (TaskDefinitionVersionPage, error) {
@@ -94,16 +94,16 @@ func (client *Client) ListTaskDefinitionVersions(ctx context.Context, name strin
 	if options.AfterVersion != 0 {
 		query.Set("after_version", strconv.FormatInt(options.AfterVersion, 10))
 	}
-	var page TaskDefinitionVersionPage
+	var page protocol.TaskDefinitionVersionPage
 	err := client.get(ctx, taskDefinitionsPath+"/"+url.PathEscape(name)+"/versions", query, &page)
-	return page, err
+	return TaskDefinitionVersionPage{Items: mapWireItems(page.Items, taskDefinitionSummaryFromWire), NextAfterVersion: page.NextAfterVersion}, err
 }
 
 func (client *Client) GetTaskDefinitionVersion(ctx context.Context, name string, version int64, options GetTaskDefinitionVersionOptions) (TaskDefinitionVersion, error) {
 	path := taskDefinitionsPath + "/" + url.PathEscape(name) + "/versions/" + strconv.FormatInt(version, 10)
-	var contract TaskDefinitionVersion
+	var contract protocol.TaskDefinitionVersion
 	err := client.get(ctx, path, pageParameters(options.Scope, 0), &contract)
-	return contract, err
+	return taskDefinitionVersionFromWire(contract), err
 }
 
 func pageParameters(scope DefinitionScope, limit int) url.Values {
@@ -205,14 +205,14 @@ func (client *Client) requestError(operation string, err error) error {
 
 // SubmitTask returns created=false when the engine replays a committed key.
 func (client *Client) SubmitTask(ctx context.Context, submission SubmitTaskRequest) (TaskExecution, bool, error) {
-	var accepted TaskExecution
-	body, err := json.Marshal(submission)
+	var accepted protocol.TaskExecution
+	body, err := json.Marshal(taskSubmissionWire(submission))
 	if err != nil {
-		return accepted, false, err
+		return TaskExecution{}, false, err
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, client.baseURL+tasksPath, bytes.NewReader(body))
 	if err != nil {
-		return accepted, false, err
+		return TaskExecution{}, false, err
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Idempotency-Key", submission.IdempotencyKey)
@@ -220,13 +220,13 @@ func (client *Client) SubmitTask(ctx context.Context, submission SubmitTaskReque
 		request.Header.Set("X-Correlation-ID", submission.CorrelationID)
 	}
 	status, err := client.send(request, &accepted, http.StatusAccepted, http.StatusOK)
-	return accepted, status == http.StatusAccepted && err == nil, err
+	return taskExecutionFromWire(accepted), status == http.StatusAccepted && err == nil, err
 }
 
 func (client *Client) GetTask(ctx context.Context, taskID string) (TaskExecution, error) {
-	var task TaskExecution
+	var task protocol.TaskExecution
 	err := client.get(ctx, tasksPath+"/"+url.PathEscape(taskID), nil, &task)
-	return task, err
+	return taskExecutionFromWire(task), err
 }
 
 func (client *Client) ListTasks(ctx context.Context, options ListTasksOptions) (TaskPage, error) {
@@ -237,9 +237,9 @@ func (client *Client) ListTasks(ctx context.Context, options ListTasksOptions) (
 	if options.Status != "" {
 		query.Set("status", options.Status)
 	}
-	var page TaskPage
+	var page protocol.TaskPage
 	err := client.get(ctx, tasksPath, query, &page)
-	return page, err
+	return TaskPage{Items: mapWireItems(page.Items, taskExecutionFromWire), NextAfterID: page.NextAfterID}, err
 }
 
 func (client *Client) ListTaskAttempts(ctx context.Context, taskID string, options ListTaskAttemptsOptions) (TaskAttemptPage, error) {
@@ -247,27 +247,27 @@ func (client *Client) ListTaskAttempts(ctx context.Context, taskID string, optio
 	if options.AfterNumber != 0 {
 		query.Set("after_number", strconv.Itoa(options.AfterNumber))
 	}
-	var page TaskAttemptPage
+	var page protocol.TaskAttemptPage
 	err := client.get(ctx, tasksPath+"/"+url.PathEscape(taskID)+"/attempts", query, &page)
-	return page, err
+	return TaskAttemptPage{Items: mapWireItems(page.Items, func(wire protocol.Attempt) TaskAttempt { return TaskAttempt(wire) }), NextAfterNumber: page.NextAfterNumber}, err
 }
 
 // RegisterWorkflowDefinition allocates an immutable version. Retry an
 // uncertain response using the same request and idempotency key.
 func (client *Client) RegisterWorkflowDefinition(ctx context.Context, registration RegisterWorkflowDefinitionRequest) (WorkflowDefinitionVersionSummary, bool, error) {
-	var version WorkflowDefinitionVersionSummary
-	body, err := json.Marshal(registration)
+	var version protocol.WorkflowDefinitionVersionSummary
+	body, err := json.Marshal(workflowDefinitionRegistrationWire(registration))
 	if err != nil {
-		return version, false, err
+		return WorkflowDefinitionVersionSummary{}, false, err
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, client.baseURL+workflowDefinitionsPath, bytes.NewReader(body))
 	if err != nil {
-		return version, false, err
+		return WorkflowDefinitionVersionSummary{}, false, err
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Idempotency-Key", registration.IdempotencyKey)
 	status, err := client.send(request, &version, http.StatusCreated, http.StatusOK)
-	return version, status == http.StatusCreated && err == nil, err
+	return workflowDefinitionSummaryFromWire(version), status == http.StatusCreated && err == nil, err
 }
 
 func (client *Client) ListWorkflowDefinitions(ctx context.Context, options ListWorkflowDefinitionsOptions) (WorkflowDefinitionPage, error) {
@@ -275,9 +275,9 @@ func (client *Client) ListWorkflowDefinitions(ctx context.Context, options ListW
 	if options.AfterName != "" {
 		query.Set("after_name", options.AfterName)
 	}
-	var page WorkflowDefinitionPage
+	var page protocol.WorkflowDefinitionPage
 	err := client.get(ctx, workflowDefinitionsPath, query, &page)
-	return page, err
+	return WorkflowDefinitionPage{Items: mapWireItems(page.Items, func(wire protocol.WorkflowDefinition) WorkflowDefinition { return WorkflowDefinition(wire) }), NextAfterName: page.NextAfterName}, err
 }
 
 func (client *Client) ListWorkflowDefinitionVersions(ctx context.Context, name string, options ListWorkflowDefinitionVersionsOptions) (WorkflowDefinitionVersionPage, error) {
@@ -285,16 +285,16 @@ func (client *Client) ListWorkflowDefinitionVersions(ctx context.Context, name s
 	if options.AfterVersion != 0 {
 		query.Set("after_version", strconv.FormatInt(options.AfterVersion, 10))
 	}
-	var page WorkflowDefinitionVersionPage
+	var page protocol.WorkflowDefinitionVersionPage
 	err := client.get(ctx, workflowDefinitionsPath+"/"+url.PathEscape(name)+"/versions", query, &page)
-	return page, err
+	return WorkflowDefinitionVersionPage{Items: mapWireItems(page.Items, workflowDefinitionSummaryFromWire), NextAfterVersion: page.NextAfterVersion}, err
 }
 
 func (client *Client) GetWorkflowDefinitionVersion(ctx context.Context, name string, version int64) (WorkflowDefinitionVersion, error) {
 	path := workflowDefinitionsPath + "/" + url.PathEscape(name) + "/versions/" + strconv.FormatInt(version, 10)
-	var contract WorkflowDefinitionVersion
+	var contract protocol.WorkflowDefinitionVersion
 	err := client.getBounded(ctx, path, nil, &contract, workflowVersionResponseLimit)
-	return contract, err
+	return workflowDefinitionVersionFromWire(contract), err
 }
 
 func (client *Client) ListTaskSuspensions(ctx context.Context, taskID string, options ListTaskSuspensionsOptions) (TaskSuspensionPage, error) {
@@ -302,16 +302,16 @@ func (client *Client) ListTaskSuspensions(ctx context.Context, taskID string, op
 	if options.AfterNumber != 0 {
 		query.Set("after_number", strconv.Itoa(options.AfterNumber))
 	}
-	var page TaskSuspensionPage
+	var page protocol.TaskSuspensionPage
 	err := client.get(ctx, taskSuspensionsPath(taskID), query, &page)
-	return page, err
+	return TaskSuspensionPage{Items: mapWireItems(page.Items, func(wire protocol.TaskSuspensionSummary) TaskSuspensionSummary { return TaskSuspensionSummary(wire) }), NextAfterNumber: page.NextAfterNumber}, err
 }
 
 func (client *Client) GetTaskSuspension(ctx context.Context, taskID, suspensionID string) (TaskSuspension, error) {
-	var result TaskSuspension
+	var result protocol.TaskSuspension
 	const historyResponseLimit = 448<<10 + 32<<10
 	err := client.getBounded(ctx, taskSuspensionsPath(taskID)+"/"+url.PathEscape(suspensionID), nil, &result, historyResponseLimit)
-	return result, err
+	return taskSuspensionFromWire(result), err
 }
 
 // ResumeTask submits input to an exact suspension. Reuse the key and input
@@ -320,29 +320,29 @@ func (client *Client) ResumeTask(ctx context.Context, taskID, suspensionID strin
 	if len(input.Input) == 0 {
 		return TaskSuspensionTransition{}, errors.New("resume input must contain a JSON value")
 	}
-	return client.postSuspensionTransition(ctx, taskID, suspensionID, "resume", input.IdempotencyKey, input)
+	return client.postSuspensionTransition(ctx, taskID, suspensionID, "resume", input.IdempotencyKey, protocol.ResumeSuspensionRequest{Input: input.Input})
 }
 
 // TerminateTaskSuspension ends a waiting suspension with a consumer-supplied reason.
 func (client *Client) TerminateTaskSuspension(ctx context.Context, taskID, suspensionID string, input TerminateTaskSuspensionRequest) (TaskSuspensionTransition, error) {
-	return client.postSuspensionTransition(ctx, taskID, suspensionID, "terminate", input.IdempotencyKey, input)
+	return client.postSuspensionTransition(ctx, taskID, suspensionID, "terminate", input.IdempotencyKey, protocol.TerminateSuspensionRequest{Reason: input.Reason})
 }
 
 func (client *Client) postSuspensionTransition(ctx context.Context, taskID, suspensionID, action, key string, input any) (TaskSuspensionTransition, error) {
-	var result TaskSuspensionTransition
+	var result protocol.SuspensionTransition
 	body, err := json.Marshal(input)
 	if err != nil {
-		return result, err
+		return TaskSuspensionTransition{}, err
 	}
 	target := client.baseURL + taskSuspensionsPath(taskID) + "/" + url.PathEscape(suspensionID) + "/" + action
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
 	if err != nil {
-		return result, err
+		return TaskSuspensionTransition{}, err
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Idempotency-Key", key)
 	_, err = client.sendBounded(request, &result, 4<<10, http.StatusOK)
-	return result, err
+	return TaskSuspensionTransition(result), err
 }
 
 func taskSuspensionsPath(taskID string) string {
@@ -354,17 +354,17 @@ const workflowRunsPath = "/v1/workflow-runs"
 // SubmitWorkflow returns created=false when the engine replays a committed
 // submission. Retry an uncertain outcome with the original request and key.
 func (client *Client) SubmitWorkflow(ctx context.Context, submission SubmitWorkflowRequest) (WorkflowRunSummary, bool, error) {
-	var run WorkflowRunSummary
+	var run protocol.WorkflowRunSummary
 	if len(submission.Input) == 0 || (submission.Definition == nil) == (submission.InlineDefinition == nil) {
-		return run, false, errors.New("workflow submission requires input and exactly one definition mode")
+		return WorkflowRunSummary{}, false, errors.New("workflow submission requires input and exactly one definition mode")
 	}
-	body, err := json.Marshal(submission)
+	body, err := json.Marshal(workflowSubmissionWire(submission))
 	if err != nil {
-		return run, false, fmt.Errorf("encode workflow submission: %w", err)
+		return WorkflowRunSummary{}, false, fmt.Errorf("encode workflow submission: %w", err)
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, client.baseURL+workflowRunsPath, bytes.NewReader(body))
 	if err != nil {
-		return run, false, err
+		return WorkflowRunSummary{}, false, err
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Idempotency-Key", submission.IdempotencyKey)
@@ -372,13 +372,13 @@ func (client *Client) SubmitWorkflow(ctx context.Context, submission SubmitWorkf
 		request.Header.Set("X-Correlation-ID", submission.CorrelationID)
 	}
 	status, err := client.send(request, &run, http.StatusAccepted, http.StatusOK)
-	return run, status == http.StatusAccepted && err == nil, err
+	return workflowRunSummaryFromWire(run), status == http.StatusAccepted && err == nil, err
 }
 
 func (client *Client) GetWorkflowRun(ctx context.Context, runID string) (WorkflowRun, error) {
-	var run WorkflowRun
+	var run protocol.WorkflowRun
 	err := client.get(ctx, workflowRunsPath+"/"+url.PathEscape(runID), nil, &run)
-	return run, err
+	return workflowRunFromWire(run), err
 }
 
 func (client *Client) ListWorkflowRuns(ctx context.Context, options ListWorkflowRunsOptions) (WorkflowRunPage, error) {
@@ -386,9 +386,9 @@ func (client *Client) ListWorkflowRuns(ctx context.Context, options ListWorkflow
 	if options.AfterID != "" {
 		query.Set("after_id", options.AfterID)
 	}
-	var page WorkflowRunPage
+	var page protocol.WorkflowRunPage
 	err := client.get(ctx, workflowRunsPath, query, &page)
-	return page, err
+	return WorkflowRunPage{Items: mapWireItems(page.Items, workflowRunSummaryFromWire), NextAfterID: page.NextAfterID}, err
 }
 
 func (client *Client) ListWorkflowNodes(ctx context.Context, runID string, options ListWorkflowNodesOptions) (WorkflowRunNodePage, error) {
@@ -396,15 +396,15 @@ func (client *Client) ListWorkflowNodes(ctx context.Context, runID string, optio
 	if options.AfterKey != "" {
 		query.Set("after_key", options.AfterKey)
 	}
-	var page WorkflowRunNodePage
+	var page protocol.WorkflowRunNodePage
 	err := client.get(ctx, workflowNodesPath(runID), query, &page)
-	return page, err
+	return WorkflowRunNodePage{Items: mapWireItems(page.Items, workflowRunNodeFromWire), NextAfterKey: page.NextAfterKey}, err
 }
 
 func (client *Client) GetWorkflowNode(ctx context.Context, runID, nodeKey string) (WorkflowRunNode, error) {
-	var node WorkflowRunNode
+	var node protocol.WorkflowRunNode
 	err := client.get(ctx, workflowNodesPath(runID)+"/"+url.PathEscape(nodeKey), nil, &node)
-	return node, err
+	return workflowRunNodeFromWire(node), err
 }
 
 func workflowNodesPath(runID string) string {

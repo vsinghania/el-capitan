@@ -14,12 +14,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-
 	"testing"
 	"time"
 
 	"github.com/vsinghania/workflow-engine/internal/config"
 	"github.com/vsinghania/workflow-engine/internal/execution"
+	"github.com/vsinghania/workflow-engine/internal/integrationtest"
 	"github.com/vsinghania/workflow-engine/internal/orchestration"
 	"github.com/vsinghania/workflow-engine/internal/platform/postgres"
 	"github.com/vsinghania/workflow-engine/internal/platform/postgres/postgrestest"
@@ -276,8 +276,8 @@ func testWorkflowSuspensionEvent(t *testing.T, fixture lifecycleDatabaseFixture,
 }
 
 func TestWorkflowRunDispatchAfterBrokerRecovery(t *testing.T) {
-	broker := newTCPPartition(t, os.Getenv("TEST_BROKER_URL"), "5672")
-	fixture := newLifecycleHTTPFixture(t, execution.DefaultLifecycleOptions(), integrationDefinition(integrationTaskType()), broker.url)
+	broker := integrationtest.NewTCPPartition(t, os.Getenv("TEST_BROKER_URL"), "5672")
+	fixture := newLifecycleHTTPFixture(t, execution.DefaultLifecycleOptions(), integrationDefinition(integrationTaskType()), broker.URL)
 	startWorkflowOrchestration(t, fixture.ctx, fixture.database)
 	client := workflowRunTestClient(t, fixture.endpoint, fixture.actor)
 
@@ -308,7 +308,7 @@ func TestWorkflowRunDispatchAfterBrokerRecovery(t *testing.T) {
 			return workflow.Success(json.RawMessage(fmt.Sprintf(`{"sum":%d}`, sum))), nil
 		},
 	)
-	broker.setOnline(false)
+	broker.SetOnline(false)
 	ref := workflow.DefinitionReference{Name: fixture.taskName, Version: 1}
 	run, created, err := client.SubmitWorkflow(fixture.ctx, workflow.SubmitWorkflowRequest{
 		IdempotencyKey: "offline-workflow", Input: json.RawMessage("null"),
@@ -326,14 +326,14 @@ func TestWorkflowRunDispatchAfterBrokerRecovery(t *testing.T) {
 		t.Fatalf("admit workflow while publisher is offline: %+v, %t, %v", run, created, err)
 	}
 	assertRunTableCounts(t, fixture.database, 1, 4, 3, 4, 2, 0)
-	broker.setOnline(true)
+	broker.SetOnline(true)
 	awaitSignal(t, fixture.ctx, rootBStarted)
 	join, err := client.GetWorkflowNode(fixture.ctx, run.ID, "join")
 	if err != nil || join.Status != workflow.TaskStatusBlocked {
 		t.Fatalf("fan-in did not wait for root-b: %+v, %v", join, err)
 	}
 
-	broker.setOnline(false)
+	broker.SetOnline(false)
 	close(releaseRootB)
 	fixture.awaitTaskStatus(t, join.TaskID, workflow.TaskStatusQueued)
 	var unpublished int
@@ -342,7 +342,7 @@ func TestWorkflowRunDispatchAfterBrokerRecovery(t *testing.T) {
 		t.Fatalf("broker-independent activation created %d pending dispatches: %v", unpublished, err)
 	}
 
-	broker.setOnline(true)
+	broker.SetOnline(true)
 	final, err := client.GetWorkflowNode(fixture.ctx, run.ID, "final")
 	if err != nil {
 		t.Fatal(err)

@@ -18,10 +18,13 @@ npm ci --prefix worker-sdk/typescript
 make generate-sdk
 make check
 make test-race
-go vet -tags=integration ./...
+go vet -tags=integration,reliability ./...
 make test-integration
 make test-phase4-restart
 make test-phase2-broker
+make test-workflow-reliability
+make test-workflow-fault-injection
+make benchmark-workflow
 ```
 
 The checked-in `scripts/generate-sdk.mjs` uses Node.js and the repository Go
@@ -42,8 +45,9 @@ ownership fields are embedded in the worker wire models.
 The checked-in model check computes expected files and compares their contents.
 CI also runs independent build, vet, unit and race suites for both Go modules,
 TypeScript compilation and fixtures, and live server/SDK integration over
-PostgreSQL and RabbitMQ. Live HTTP contract checks validate successful and error
-responses against the OpenAPI schemas. The independent Go consumer test builds
+PostgreSQL and RabbitMQ. The shared integration HTTP harness checks successful
+and error responses against the OpenAPI schemas, including responses without a
+decode target. The independent Go consumer test builds
 the workflow-runs and planning examples in temporary modules, checks their
 dependency graphs and runs them against the engine. The build and graph checks
 use `GOWORK=off` and the normal Go module proxy configuration, so a clean

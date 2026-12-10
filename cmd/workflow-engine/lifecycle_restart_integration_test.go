@@ -49,7 +49,7 @@ func TestRetrySurvivesIsolatedPostgresServiceAndWorkerRestart(t *testing.T) {
 	success := submitLifecycleTask(t, before, "finished-before-restart", 202)
 	fast, _ := startWorkerProcess(t, before, "before-worker", "fast")
 	before.awaitTaskStatus(t, success.ID, "succeeded")
-	fast.kill(t)
+	fast.Kill(t)
 
 	accepted := submitLifecycleTask(t, before, "retry-across-restart", 202)
 	failing, _ := startWorkerProcess(t, before, "before-retry-worker", "retry")
@@ -57,7 +57,7 @@ func TestRetrySurvivesIsolatedPostgresServiceAndWorkerRestart(t *testing.T) {
 	if waiting.NextEligibleAt == nil || waiting.AttemptCount != 1 {
 		t.Fatalf("retry state before restart: %+v", waiting)
 	}
-	failing.kill(t)
+	failing.Kill(t)
 
 	suspendedTask := submitLifecycleTask(t, before, "suspension-across-restart", http.StatusAccepted)
 	stopSuspending, suspendingDone := startLifecycleWorker(t, before, brokerURL, "suspension-before-restart", time.Second,
@@ -143,7 +143,7 @@ func TestRetrySurvivesIsolatedPostgresServiceAndWorkerRestart(t *testing.T) {
 		len(after.readHistory(t, success.ID)) != 1 {
 		t.Fatalf("incorrect state after retained-data restart: task=%+v attempts=%+v original=%+v", finished, history, terminal)
 	}
-	fastAfterRestart.kill(t)
+	fastAfterRestart.Kill(t)
 	snapshot := after.awaitTaskStatus(t, suspendedTask.ID, "suspended")
 	if snapshot.ActiveSuspension == nil || snapshot.ActiveSuspension.ID != suspended.ActiveSuspension.ID || snapshot.CheckpointRevision != 1 {
 		t.Fatalf("suspension did not survive the PostgreSQL restart: %+v", snapshot)

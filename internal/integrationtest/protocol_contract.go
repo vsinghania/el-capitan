@@ -1,7 +1,8 @@
-package main
+//go:build integration
+
+package integrationtest
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -13,7 +14,6 @@ import (
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/vsinghania/workflow-engine/internal/platform/jsondocument"
-	"github.com/vsinghania/workflow-engine/internal/workerwire"
 )
 
 const openAPIResource = "urn:workflow:openapi"
@@ -130,7 +130,8 @@ func matchesOpenAPIPath(template, path string) bool {
 	return true
 }
 
-func verifyProtocolResponse(t *testing.T, request *http.Request, status int, raw []byte) {
+// VerifyProtocolResponse checks the status and payload of a live SDK API response.
+func VerifyProtocolResponse(t *testing.T, request *http.Request, status int, raw []byte) {
 	t.Helper()
 	if !strings.HasPrefix(request.URL.Path, "/v1/") || strings.HasPrefix(request.URL.Path, "/v1/admin/") {
 		return
@@ -154,69 +155,5 @@ func verifyProtocolResponse(t *testing.T, request *http.Request, status int, raw
 	}
 	if err := contract.validate(location, raw); err != nil {
 		t.Fatalf("%s %s HTTP %d violates OpenAPI: %v", request.Method, request.URL.Path, status, err)
-	}
-}
-
-func TestProtocolFixtures(t *testing.T) {
-	contract, err := loadProtocolContract()
-	if err != nil {
-		t.Fatal(err)
-	}
-	fixtures, err := os.ReadFile("../../api/fixtures/protocol-v1.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var cases []struct {
-		Name   string
-		Schema string
-		Valid  bool
-		Body   json.RawMessage
-		Wire   string
-	}
-	if err := json.Unmarshal(fixtures, &cases); err != nil {
-		t.Fatal(err)
-	}
-	for _, fixture := range cases {
-		t.Run(fixture.Name, func(t *testing.T) {
-			location := openAPIResource + "#/components/schemas/" + fixture.Schema
-			if fixture.Schema == "TaskReadyNotification" {
-				location = taskReadyResource
-			}
-			if _, err := contract.compile(location); err != nil {
-				t.Fatal(err)
-			}
-			raw := fixture.Body
-			if fixture.Wire != "" {
-				raw = []byte(fixture.Wire)
-			}
-			err := contract.validate(location, raw)
-			if (err == nil) != fixture.Valid {
-				t.Fatalf("valid=%t, error=%v", fixture.Valid, err)
-			}
-		})
-	}
-}
-
-func TestNotificationTopologyContract(t *testing.T) {
-	raw, err := os.ReadFile("../../api/fixtures/task-ready-routing.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var fixture struct {
-		TenantID            string `json:"tenant_id"`
-		DefinitionVersionID string `json:"definition_version_id"`
-		Ready               string
-		Quarantine          string
-		Exchange            string
-		MaxBodyBytes        int `json:"max_body_bytes"`
-	}
-	if err := json.Unmarshal(raw, &fixture); err != nil {
-		t.Fatal(err)
-	}
-	if workerwire.ReadyQueue(fixture.TenantID, fixture.DefinitionVersionID) != fixture.Ready ||
-		workerwire.QuarantineQueue(fixture.TenantID) != fixture.Quarantine ||
-		workerwire.DeadLetterExchange(fixture.TenantID) != fixture.Exchange ||
-		workerwire.MaxNotificationBytes != fixture.MaxBodyBytes {
-		t.Fatal("server worker routing differs from the v1 fixture")
 	}
 }

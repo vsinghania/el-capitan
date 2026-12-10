@@ -254,6 +254,7 @@ Publishing a useful development release does not imply production readiness. Ide
 | 3B — Durable task suspension | Implemented | Fenced checkpoints, worker suspension outcomes, exact external resumption, acknowledgement, history, expiration and termination. [ADR 0023](decisions/0023-durable-task-suspension.md) |
 | 4 — Workflow run admission | Implemented | Submit exact registered or inline workflows, snapshot the entire DAG, dispatch valid roots and persist terminal task events. [ADR 0024](decisions/0024-workflow-run-admission.md) [Verification](implementation.md#d02-phase-4--workflow-run-admission) |
 | 5 — Workflow orchestration | Implemented | Process durable terminal events, resolve dependent inputs, propagate branch failures, and finalize workflow runs. [ADR 0025](decisions/0025-durable-workflow-orchestration.md) [Verification](implementation.md#d02-phase-5--durable-workflow-orchestration) |
+| 6 — Integration and reliability verification | Verification complete locally | Cross-capability workflows, process and infrastructure faults, transaction rollback, independent Go consumer and local baseline. [Evidence](reliability.md) |
 | Workflow composition | Deferred | A future node kind will reference an exact child workflow version and own its runtime lifecycle. Phase 4 supports task-kind nodes. |
 
 [ADR 0016](decisions/0016-dynamic-task-definitions.md) records the registry and
@@ -285,8 +286,9 @@ deferred. [Phase 1B ownership decisions](decisions/0017-tenant-ownership.md)
 
 ### D0.2 Phase 6 fault-injection follow-up
 
-- Kill the engine immediately after the suspension or resume transaction commits and before it replies or publishes. Verify the suspended snapshot or queued dispatch obligation after restart, then replay the same operation.
-- Restart RabbitMQ during a resume transaction. Verify that PostgreSQL commits one dispatch obligation and that the publisher delivers it after the broker returns.
+The suspension and resume lost-response scenarios and RabbitMQ restart during
+resume passed on retained test infrastructure. The [reliability matrix](reliability.md#process-fault-injection)
+records their synchronization points, results and test limits.
 
 ## D0.3 SDK phases
 

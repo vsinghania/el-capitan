@@ -15,6 +15,7 @@ import (
 
 	"github.com/vsinghania/workflow-engine/internal/config"
 	"github.com/vsinghania/workflow-engine/internal/execution"
+	"github.com/vsinghania/workflow-engine/internal/integrationtest"
 	"github.com/vsinghania/workflow-engine/internal/platform/postgres"
 	"github.com/vsinghania/workflow-engine/internal/platform/postgres/postgrestest"
 	"github.com/vsinghania/workflow-engine/internal/platform/telemetry"
@@ -399,11 +400,7 @@ func newWorkflowRunTestServer(t *testing.T, db *postgres.Database, limits taskpo
 
 func workflowRunTestClient(t *testing.T, endpoint string, actor integrationActor) *workflow.Client {
 	t.Helper()
-	client, err := workflow.NewClient(workflow.ClientOptions{Endpoint: endpoint, APIKey: actor.key})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return client
+	return integrationtest.Client(t, endpoint, actor.key)
 }
 
 func registerRunTestTask(t *testing.T, client *workflow.Client, name, inputSchema string) workflow.DefinitionReference {
@@ -418,9 +415,7 @@ func registerRunTestTask(t *testing.T, client *workflow.Client, name, inputSchem
 }
 
 func runTestNode(key string, definition workflow.DefinitionReference, input string, dependencies ...string) workflow.WorkflowNode {
-	return workflow.WorkflowNode{
-		Key: key, Kind: workflow.WorkflowTaskNode, Definition: definition, Input: json.RawMessage(input), DependsOn: dependencies,
-	}
+	return integrationtest.WorkflowNode(key, definition, input, dependencies...)
 }
 
 func assertRunTableCounts(t *testing.T, db *postgres.Database, runs, nodes, edges, tasks, dispatches, events int64) {
@@ -439,7 +434,5 @@ func assertRunTableCounts(t *testing.T, db *postgres.Database, runs, nodes, edge
 
 func runTestSQL(t *testing.T, db *postgres.Database, query string, args ...any) {
 	t.Helper()
-	if err := db.ORM().Exec(query, args...).Error; err != nil {
-		t.Fatal(err)
-	}
+	integrationtest.ExecSQL(t, db, query, args...)
 }

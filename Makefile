@@ -2,7 +2,7 @@
 	generate-sdk check-generated-sdk check test-race env db-up db-stop infra-up infra-stop \
 	migrate startup-check serve test-integration test-phase4-restart test-phase2-broker
 
-go_format_paths := cmd internal worker-sdk/go $(wildcard test/integration) *.go
+go_format_paths := cmd internal worker-sdk/go test/integration *.go
 
 fmt:
 	gofmt -w $(go_format_paths)
@@ -79,13 +79,20 @@ serve:
 	@if [ -f .env ]; then set -a; . ./.env; set +a; fi; \
 		go run ./cmd/workflow-engine serve
 
+# Subprocess scenarios exercise real lease expiry, restart and independent
+# consumer builds. Give them their own package test deadline.
+integration_subprocess_tests = ^Test(WorkerProcessKilledAfterACKRecoversAndRenewsLease|PausedWorkerCannotResumeSupersededOwnership|ActiveHeartbeatsStopAtAbsoluteDeadline|QuarantinedValidDispatchIsReconciled|CheckpointAndAcknowledgementSurviveWorkerProcessDeath|OrchestrationRollsBackUncommittedTransaction|WorkflowRunReferenceConsumer)$$
+
 test-integration:
 	@if [ -f .env ]; then set -a; . ./.env; set +a; fi; \
-		TEST_DATABASE_URL="$${TEST_DATABASE_URL:-$$DATABASE_URL}" \
-		TEST_BROKER_URL="$${TEST_BROKER_URL:-$$BROKER_URL}" \
+		export TEST_DATABASE_URL="$${TEST_DATABASE_URL:-$$DATABASE_URL}" \
+			TEST_BROKER_URL="$${TEST_BROKER_URL:-$$BROKER_URL}"; \
 		go test -race -tags=integration -count=1 -timeout=60s \
-		./internal/taskdefinition/internal/postgres \
-		./internal/platform/postgres ./internal/dispatch/internal/rabbitmq ./cmd/workflow-engine
+			-skip '$(integration_subprocess_tests)' \
+			./internal/taskdefinition/internal/postgres \
+			./internal/platform/postgres ./internal/dispatch/internal/rabbitmq ./internal/integrationtest ./cmd/workflow-engine && \
+		go test -race -tags=integration -count=1 -timeout=60s \
+			-run '$(integration_subprocess_tests)' ./cmd/workflow-engine
 
 # Restart only a PostgreSQL container created by this test. The configured
 # integration broker remains available and sees only generated test queues.
@@ -101,3 +108,27 @@ test-phase2-broker:
 		TEST_DATABASE_URL="$${TEST_DATABASE_URL:-$$DATABASE_URL}" PHASE2_TEST_BROKER_RESTART=1 \
 		go test -race -tags=integration -count=1 -timeout=90s \
 		-run '^TestRestrictedWorkerCredentialsAndRabbitMQRestart$$' ./cmd/workflow-engine
+
+# Additional Phase 6 coverage uses owned schemas, queue names and subprocesses.
+.PHONY: test-workflow-reliability test-workflow-fault-injection benchmark-workflow
+test-workflow-reliability:
+	@if [ -f .env ]; then set -a; . ./.env; set +a; fi; \
+		TEST_DATABASE_URL="$${TEST_DATABASE_URL:-$$DATABASE_URL}" \
+		TEST_BROKER_URL="$${TEST_BROKER_URL:-$$BROKER_URL}" \
+		go test -race -tags=integration,reliability -count=1 -timeout=100s \
+		-run '^TestReliability' ./cmd/workflow-engine ./test/integration
+
+# The RabbitMQ stop/start scenario starts and removes its own broker container.
+test-workflow-fault-injection:
+	@if [ -f .env ]; then set -a; . ./.env; set +a; fi; \
+		TEST_DATABASE_URL="$${TEST_DATABASE_URL:-$$DATABASE_URL}" \
+		TEST_BROKER_URL="$${TEST_BROKER_URL:-$$BROKER_URL}" WORKFLOW_TEST_RESUME_BROKER_RESTART=1 \
+		go test -race -tags=integration,reliability -count=1 -timeout=110s \
+		-run '^Test(EngineProcessRestartsAfterSuspensionAndResumeCommit|RabbitMQRestartsWhileResumeTransactionIsOpen|PublisherRecoversLostRabbitMQConfirmation|AdmissionRecoversWhenPostgresCommitReplyIsLost)$$' ./test/integration
+
+benchmark-workflow:
+	@if [ -f .env ]; then set -a; . ./.env; set +a; fi; \
+		TEST_DATABASE_URL="$${TEST_DATABASE_URL:-$$DATABASE_URL}" \
+		TEST_BROKER_URL="$${TEST_BROKER_URL:-$$BROKER_URL}" WORKFLOW_TEST_PERFORMANCE=1 \
+		go test -tags=integration,reliability -v -count=1 -timeout=7m \
+		-run '^TestWorkflowPerformanceBaseline$$' ./test/integration

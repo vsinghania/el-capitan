@@ -5,7 +5,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,19 +12,17 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	amqp "github.com/rabbitmq/amqp091-go"
 	"github.com/vsinghania/workflow-engine/internal/config"
 	dispatchFactory "github.com/vsinghania/workflow-engine/internal/dispatch/factory"
 	"github.com/vsinghania/workflow-engine/internal/execution"
 	executionServiceFactory "github.com/vsinghania/workflow-engine/internal/execution/factory"
+	"github.com/vsinghania/workflow-engine/internal/integrationtest"
 	"github.com/vsinghania/workflow-engine/internal/platform/postgres/postgrestest"
-	"github.com/vsinghania/workflow-engine/internal/platform/rabbitmq"
 	"github.com/vsinghania/workflow-engine/internal/platform/telemetry"
 	"github.com/vsinghania/workflow-engine/internal/task"
 	taskServiceFactory "github.com/vsinghania/workflow-engine/internal/task/factory"
@@ -407,15 +404,11 @@ func (proxy *workerResponseLoss) rejectionSignal(attemptID string) chan struct{}
 }
 
 func integrationTaskType() string {
-	return "test.phase3_" + strings.ToLower(rand.Text())
+	return integrationtest.TaskName()
 }
 
 func integrationDefinition(taskType string) integrationContract {
-	return integrationContract{
-		Name: taskType, Policy: taskpolicy.DefaultPolicy(),
-		InputSchema:  []byte(`{"type":"object"}`),
-		OutputSchema: []byte(`{"type":"object","required":["sum"],"properties":{"sum":{"type":"integer"}}}`),
-	}
+	return integrationtest.DefaultContract(taskType)
 }
 
 func startIntegrationWorker(t *testing.T, ctx context.Context, endpoint, apiKey, brokerURL, taskType, workerID string, receivedTasks chan<- workflow.Task, handlerResult json.RawMessage) <-chan error {
@@ -458,124 +451,25 @@ func submitIntegrationTask(t *testing.T, ctx context.Context, endpoint, apiKey, 
 
 func workerHTTP(t *testing.T, ctx context.Context, endpoint, apiKey, method, path string, requestPayload any, expectedStatus int, responseTarget any) {
 	t.Helper()
-	var requestBody io.Reader
-	if requestPayload != nil {
-		requestJSON, err := json.Marshal(requestPayload)
-		if err != nil {
-			t.Fatal(err)
-		}
-		requestBody = bytes.NewReader(requestJSON)
-	}
-	request, err := http.NewRequestWithContext(ctx, method, endpoint+path, requestBody)
-	if err != nil {
-		t.Fatal(err)
-	}
-	request.Header.Set("Content-Type", "application/json")
-	if apiKey != "" {
-		request.Header.Set("Authorization", "Bearer "+apiKey)
-	}
-	integrationHTTP(t, request, expectedStatus, responseTarget)
+	integrationtest.Request(t, ctx, endpoint, apiKey, method, path, requestPayload, expectedStatus, responseTarget)
 }
 
 func integrationHTTP(t *testing.T, request *http.Request, expectedStatus int, responseTarget any) {
 	t.Helper()
-	response, err := http.DefaultClient.Do(request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer response.Body.Close()
-	if response.StatusCode != expectedStatus {
-		body, _ := io.ReadAll(io.LimitReader(response.Body, 4096))
-		t.Fatalf("%s %s returned %d, want %d (%s)", request.Method, request.URL.Path, response.StatusCode, expectedStatus, body)
-	}
-	raw, err := io.ReadAll(response.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	verifyProtocolResponse(t, request, response.StatusCode, raw)
-	if responseTarget != nil {
-		if err := json.Unmarshal(raw, responseTarget); err != nil {
-			t.Fatal(err)
-		}
-	}
+	integrationtest.ExpectResponse(t, request, expectedStatus, responseTarget)
 }
 
 func awaitWorkerCondition(t *testing.T, ctx context.Context, reason string, check func() bool) {
 	t.Helper()
-	ticker := time.NewTicker(20 * time.Millisecond)
-	defer ticker.Stop()
-	for !check() {
-		select {
-		case <-ticker.C:
-		case <-ctx.Done():
-			t.Fatalf("timed out waiting for %s", reason)
-		}
-	}
+	integrationtest.Await(t, ctx, reason, check)
 }
 
 func replayIntegrationDelivery(t *testing.T, ctx context.Context, brokerURL string, notification workerwire.Notification) {
 	t.Helper()
-	connection, err := rabbitmq.Open(ctx, brokerURL)
-	if err != nil {
-		t.Fatal("open AMQP test connection")
-	}
-	defer connection.Close()
-	channel, err := rabbitmq.OpenChannel(ctx, connection)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := channel.Confirm(false); err != nil {
-		t.Fatal(err)
-	}
-	publishConfirmations := channel.NotifyPublish(make(chan amqp.Confirmation, 1))
-	notificationBody, err := json.Marshal(notification)
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = channel.PublishWithContext(ctx, "", workerwire.ReadyQueue(notification.TenantID, notification.DefinitionVersionID), true, false, amqp.Publishing{
-		ContentType: "application/json", MessageId: notification.DispatchID, Body: notificationBody,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case confirmation := <-publishConfirmations:
-		if !confirmation.Ack {
-			t.Fatal("test dispatch was not confirmed")
-		}
-	case <-ctx.Done():
-		t.Fatal("timed out waiting for the test dispatch confirmation")
-	}
+	integrationtest.ReplayDelivery(t, ctx, brokerURL, notification)
 }
 
 func removeOwnedQueues(t *testing.T, brokerURL, tenantID string, versionIDs ...string) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	connection, err := rabbitmq.Open(ctx, brokerURL)
-	if err != nil {
-		t.Error("open AMQP connection for test queue cleanup")
-		return
-	}
-	defer connection.Close()
-	stopOnCancel := context.AfterFunc(ctx, connection.Close)
-	defer stopOnCancel()
-	channel, err := rabbitmq.OpenChannel(ctx, connection)
-	if err != nil {
-		t.Error(err)
-		return
-	}
-	for _, versionID := range versionIDs {
-		if _, err := channel.QueueDelete(workerwire.ReadyQueue(tenantID, versionID), false, false, false); err != nil {
-			t.Errorf("remove owned queue for %s: %v", versionID, err)
-			return
-		}
-	}
-	if _, err := channel.QueueDelete(workerwire.QuarantineQueue(tenantID), false, false, false); err != nil {
-		t.Error(err)
-	}
-	if err := channel.ExchangeDelete(workerwire.DeadLetterExchange(tenantID), false, false); err != nil {
-		t.Error(err)
-	}
-
+	integrationtest.RemoveQueues(t, brokerURL, tenantID, versionIDs...)
 }

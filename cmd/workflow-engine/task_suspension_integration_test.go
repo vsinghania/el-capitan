@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/vsinghania/workflow-engine/internal/config"
 	"github.com/vsinghania/workflow-engine/internal/execution"
+	"github.com/vsinghania/workflow-engine/internal/integrationtest"
 	"github.com/vsinghania/workflow-engine/internal/platform/postgres"
 	"github.com/vsinghania/workflow-engine/internal/platform/telemetry"
 	"github.com/vsinghania/workflow-engine/internal/task"
@@ -185,6 +186,14 @@ func TestCheckpointAndSuspensionTransactions(t *testing.T) {
 		Ownership: secondOwner, OperationID: "stale", ExpectedRevision: 3, State: []byte("true"), ConsumeResumeInput: true,
 	}); !errors.Is(err, execution.ErrStaleOwner) {
 		t.Fatalf("outdated attempt acknowledged input: %v", err)
+	}
+	if _, err := service.Suspend(ctx, fixture.scope, execution.SuspensionOperation{
+		CheckpointOperation: execution.CheckpointOperation{
+			Ownership: secondOwner, OperationID: "stale-suspension", ExpectedRevision: 3, State: []byte("true"), ConsumeResumeInput: true,
+		},
+		Request: []byte("null"),
+	}); !errors.Is(err, execution.ErrStaleOwner) {
+		t.Fatalf("outdated attempt suspended replacement work: %v", err)
 	}
 	ack := execution.CheckpointOperation{
 		Ownership: ownerFor(thirdClaim, third), OperationID: "ack", ExpectedRevision: 3, State: []byte(`{"stage":2}`), ConsumeResumeInput: true,
@@ -369,9 +378,9 @@ func TestCompetingSuspensionTransitions(t *testing.T) {
 func TestSuspensionSDKAcrossWorkersAndBrokerOutage(t *testing.T) {
 	options := execution.DefaultLifecycleOptions()
 	options.Lease.Heartbeat = 40 * time.Millisecond
-	broker := newTCPPartition(t, os.Getenv("TEST_BROKER_URL"), "5672")
+	broker := integrationtest.NewTCPPartition(t, os.Getenv("TEST_BROKER_URL"), "5672")
 	definition := integrationDefinition(integrationTaskType())
-	fixture := newLifecycleHTTPFixture(t, options, definition, broker.url)
+	fixture := newLifecycleHTTPFixture(t, options, definition, broker.URL)
 
 	credentials := workflow.ClientOptions{Endpoint: fixture.endpoint, APIKey: fixture.actor.key}
 	client, err := workflow.NewClient(credentials)
@@ -431,7 +440,7 @@ func TestSuspensionSDKAcrossWorkersAndBrokerOutage(t *testing.T) {
 	if err != nil || string(firstHistory.Request) != `{"question":"continue?"}` || firstHistory.Status != "waiting" {
 		t.Fatalf("inspect suspension: %+v, %v", firstHistory, err)
 	}
-	broker.setOnline(false)
+	broker.SetOnline(false)
 	resumption := workflow.ResumeTaskRequest{IdempotencyKey: "first-resume", Input: json.RawMessage("null")}
 	_, err = client.ResumeTask(fixture.ctx, accepted.ID, firstID, resumption)
 	checkRegistryError(t, err, http.StatusUnprocessableEntity, "invalid_resume_input")
@@ -449,8 +458,8 @@ func TestSuspensionSDKAcrossWorkersAndBrokerOutage(t *testing.T) {
 
 	// Start a new engine and worker using the same database and authenticated
 	// tenant after the resume transaction committed against an offline broker.
-	broker.setOnline(true)
-	restarted := startLifecycleHTTPFixture(t, fixture.database, fixture.actor, options, definition, broker.url)
+	broker.SetOnline(true)
+	restarted := startLifecycleHTTPFixture(t, fixture.database, fixture.actor, options, definition, broker.URL)
 	credentials.Endpoint = restarted.endpoint
 	client, err = workflow.NewClient(credentials)
 	if err != nil {
@@ -714,7 +723,7 @@ func TestCheckpointAndAcknowledgementSurviveWorkerProcessDeath(t *testing.T) {
 	if assignment.CheckpointRevision != 0 {
 		t.Fatalf("unexpected initial checkpoint: %+v", assignment)
 	}
-	uncommitted.kill(t)
+	uncommitted.Kill(t)
 	fixture.awaitTaskStatus(t, initial.ID, "queued")
 
 	checkpointed, assignment := startWorkerProcess(t, fixture, "checkpoint-committed", "checkpoint")
@@ -725,7 +734,7 @@ func TestCheckpointAndAcknowledgementSurviveWorkerProcessDeath(t *testing.T) {
 		snapshot, err := client.GetTask(fixture.ctx, initial.ID)
 		return err == nil && snapshot.CheckpointRevision == 1
 	})
-	checkpointed.kill(t)
+	checkpointed.Kill(t)
 	fixture.awaitTaskStatus(t, initial.ID, "queued")
 	finishedWorker, assignment := startWorkerProcess(t, fixture, "checkpoint-recovered", "fast")
 	if assignment.TaskID != initial.ID || assignment.FencingToken != 3 ||
@@ -733,7 +742,7 @@ func TestCheckpointAndAcknowledgementSurviveWorkerProcessDeath(t *testing.T) {
 		t.Fatalf("replacement worker lost the committed checkpoint: %+v", assignment)
 	}
 	fixture.awaitTaskStatus(t, initial.ID, "succeeded")
-	finishedWorker.kill(t)
+	finishedWorker.Kill(t)
 
 	accepted := submitLifecycleTask(t, fixture, "resume-ack-crash", http.StatusAccepted)
 	stopSuspender, drained := startLifecycleWorker(t, fixture, fixture.brokerURL, "create-interaction", time.Second,
@@ -755,7 +764,7 @@ func TestCheckpointAndAcknowledgementSurviveWorkerProcessDeath(t *testing.T) {
 	if assignment.PendingResume == nil || assignment.PendingResume.SuspensionID != suspensionID {
 		t.Fatalf("initial resume delivery: %+v", assignment)
 	}
-	unacknowledged.kill(t)
+	unacknowledged.Kill(t)
 	fixture.awaitTaskStatus(t, accepted.ID, "queued")
 
 	acknowledged, assignment := startWorkerProcess(t, fixture, "acknowledging-worker", "checkpoint")
@@ -767,7 +776,7 @@ func TestCheckpointAndAcknowledgementSurviveWorkerProcessDeath(t *testing.T) {
 		snapshot, err := client.GetTask(fixture.ctx, accepted.ID)
 		return err == nil && snapshot.CheckpointRevision == 2 && !snapshot.HasPendingResume
 	})
-	acknowledged.kill(t)
+	acknowledged.Kill(t)
 	fixture.awaitTaskStatus(t, accepted.ID, "queued")
 	_, assignment = startWorkerProcess(t, fixture, "ack-recovered", "fast")
 	if assignment.PendingResume != nil || assignment.TaskID != accepted.ID || assignment.FencingToken != 4 ||

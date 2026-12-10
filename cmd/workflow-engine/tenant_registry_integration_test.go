@@ -22,6 +22,7 @@ import (
 
 	"github.com/vsinghania/workflow-engine/internal/config"
 	"github.com/vsinghania/workflow-engine/internal/execution"
+	"github.com/vsinghania/workflow-engine/internal/integrationtest"
 	"github.com/vsinghania/workflow-engine/internal/platform/jsondocument"
 	"github.com/vsinghania/workflow-engine/internal/platform/postgres"
 	"github.com/vsinghania/workflow-engine/internal/platform/postgres/postgrestest"
@@ -367,9 +368,9 @@ func TestServerStartsDuringBrokerOutage(t *testing.T) {
 	t.Setenv("HTTP_TLS_KEY_FILE", "")
 	t.Setenv("HTTP_REQUEST_TIMEOUT", requestTimeout.String())
 	t.Setenv("HTTP_SHUTDOWN_TIMEOUT", shutdownTimeout.String())
-	broker := newTCPPartition(t, "amqp://127.0.0.1:5672/", "5672")
-	broker.setOnline(false)
-	t.Setenv("BROKER_URL", broker.url)
+	broker := integrationtest.NewTCPPartition(t, "amqp://127.0.0.1:5672/", "5672")
+	broker.SetOnline(false)
+	t.Setenv("BROKER_URL", broker.URL)
 	configuration := registryCLIConfig(database)
 	// All probes share one test-owned connection pool so an unused dial
 	// cannot outlive the client and keep the server waiting for headers.

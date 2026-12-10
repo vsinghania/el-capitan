@@ -104,7 +104,7 @@ through two external interactions and three different workers. It saves
 application checkpoints and acknowledges resume input before proceeding.
 [Task suspension API](api/tasks-v1.md#suspensions)
 
-## Development checks
+## Verify the engine
 
 ```sh
 npm ci --prefix worker-sdk/typescript
@@ -113,7 +113,14 @@ make test-race
 make test-integration
 make test-phase4-restart
 make test-phase2-broker
+make test-workflow-reliability
+make test-workflow-fault-injection
+make benchmark-workflow
 ```
+
+The Phase 6 end-to-end tests live in [test/integration](test/integration).
+Command-level tests with in-process fixtures live in
+[cmd/workflow-engine](cmd/workflow-engine).
 
 Integration tests create generated PostgreSQL schemas and RabbitMQ queues. The
 restart targets each start their own disposable container and restart only that
@@ -131,3 +138,7 @@ protocol models and a lossless JSON codec for Node.js 22 or newer.
 - [Architecture](docs/architecture.md) and [roadmap](docs/plan.md)
 
 The project uses [Apache License 2.0](LICENSE).
+
+The [Phase 6 verification report](docs/reliability.md) covers retained-state
+recovery and the verification limits. The
+[operations guide](docs/operations.md) links metrics to failure modes.

@@ -13,6 +13,7 @@ import (
 )
 
 const modulePath = "github.com/vsinghania/workflow-engine/"
+const sdkModulePath = modulePath + "worker-sdk/go"
 
 type packageBoundary struct {
 	dependencies []string
@@ -23,6 +24,10 @@ type packageBoundary struct {
 // Keep the dependency policy explicit when introducing a capability or adapter.
 func capabilityBoundaries() map[string]packageBoundary {
 	return map[string]packageBoundary{
+		"integrationtest": {dependencies: []string{
+			"authentication", "authentication/factory", "platform/jsondocument", "platform/jsonschema", "platform/postgres", "platform/rabbitmq",
+			"task/taskpolicy", "taskdefinition", "taskdefinition/factory", "tenant", "tenant/factory", "workerwire",
+		}},
 		"tenant":                             {core: true, serviceTypes: []string{"tenantService"}, dependencies: []string{"platform/identity"}},
 		"tenant/internal/postgres":           {dependencies: []string{"tenant", "platform/postgres"}},
 		"tenant/factory":                     {dependencies: []string{"tenant", "tenant/internal/postgres", "platform/identity", "platform/postgres"}},
@@ -112,15 +117,22 @@ func TestCapabilityDependencyBoundaries(t *testing.T) {
 
 func checkArchitectureFile(t *testing.T, path, packagePath string, boundary packageBoundary) error {
 	t.Helper()
-	file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+	file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ParseComments)
 	if err != nil {
 		return err
+	}
+	integrationHarness := packagePath == "integrationtest" && isIntegrationSource(file)
+	if packagePath == "integrationtest" && !integrationHarness {
+		t.Errorf("%s must be restricted to integration builds", path)
 	}
 	checkInterfaceNames(t, path, file)
 	for _, imported := range file.Imports {
 		name, err := strconv.Unquote(imported.Path.Value)
 		if err != nil {
 			return err
+		}
+		if integrationHarness && name == sdkModulePath {
+			continue
 		}
 		checkDependency(t, path, name, boundary)
 	}
@@ -228,7 +240,6 @@ func checkPrivateRepositoryTypes(t *testing.T, path string, file *ast.File) {
 // Integration tests may exercise the public client and worker through the
 // workspace. Scan source files directly so build tags cannot hide violations.
 func TestServerSDKBoundary(t *testing.T) {
-	const sdk = modulePath + "worker-sdk/go"
 	err := filepath.WalkDir(".", func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -246,11 +257,8 @@ func TestServerSDKBoundary(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		integration := slices.ContainsFunc(file.Comments, func(group *ast.CommentGroup) bool {
-			return slices.ContainsFunc(group.List, func(comment *ast.Comment) bool {
-				return comment.Text == "//go:build integration"
-			})
-		})
+		integration := isIntegrationSource(file)
+		testOrHarness := strings.HasSuffix(path, "_test.go") || filepath.ToSlash(filepath.Dir(path)) == "internal/integrationtest"
 		for _, imported := range file.Imports {
 			name, err := strconv.Unquote(imported.Path.Value)
 			if err != nil {
@@ -259,9 +267,9 @@ func TestServerSDKBoundary(t *testing.T) {
 			switch {
 			case name == strings.TrimSuffix(modulePath, "/"), name == modulePath+"stdlib":
 				t.Errorf("%s imported obsolete SDK package %s", path, name)
-			case name == sdk, strings.HasPrefix(name, sdk+"/"):
-				if !strings.HasSuffix(path, "_test.go") || !integration ||
-					(name != sdk && name != sdk+"/stdlib") {
+			case name == sdkModulePath, strings.HasPrefix(name, sdkModulePath+"/"):
+				if !testOrHarness || !integration ||
+					(name != sdkModulePath && name != sdkModulePath+"/stdlib") {
 					t.Errorf("%s imported SDK package outside the public integration boundary: %s", path, name)
 				}
 			}
@@ -271,4 +279,15 @@ func TestServerSDKBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+func isIntegrationSource(file *ast.File) bool {
+	return slices.ContainsFunc(file.Comments, func(group *ast.CommentGroup) bool {
+		if group.Pos() > file.Package {
+			return false
+		}
+		return slices.ContainsFunc(group.List, func(comment *ast.Comment) bool {
+			return comment.Text == "//go:build integration" || comment.Text == "//go:build integration && reliability"
+		})
+	})
 }

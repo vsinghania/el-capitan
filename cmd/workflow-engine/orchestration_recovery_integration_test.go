@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/vsinghania/workflow-engine/internal/execution"
+	"github.com/vsinghania/workflow-engine/internal/integrationtest"
 	"github.com/vsinghania/workflow-engine/internal/orchestration"
 	"github.com/vsinghania/workflow-engine/internal/platform/postgres"
 	"github.com/vsinghania/workflow-engine/internal/platform/telemetry"
@@ -99,15 +100,15 @@ func TestOrchestrationRecoversPropagationWhenRetryWriteAlsoFails(t *testing.T) {
 	root, child, grandchild := nodes["root"], nodes["child"], nodes["grandchild"]
 	completeWorkflowTask(t, fixture, root, execution.PermanentFailure, "")
 	fixture.exec(t, "ALTER TABLE workflow_events ADD CONSTRAINT reject_ack CHECK (processed_at IS NULL) NOT VALID")
-	partition := newTCPPartition(t, fixture.dbOptions.URL, "5432")
+	partition := integrationtest.NewTCPPartition(t, fixture.dbOptions.URL, "5432")
 	options := fixture.dbOptions
-	options.URL = partition.url
+	options.URL = partition.URL
 	proxied, err := postgres.Open(t.Context(), options)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer proxied.Close()
-	observer := &retryObserver{Metrics: telemetry.New(), failed: func() { partition.setOnline(false) }}
+	observer := &retryObserver{Metrics: telemetry.New(), failed: func() { partition.SetOnline(false) }}
 	processor := newWorkflowOrchestration(t, proxied, observer, orchestration.DefaultOptions())
 	original := readEvent(t, fixture.database, root.TaskID)
 	processor.Poll(t.Context())
@@ -122,7 +123,7 @@ func TestOrchestrationRecoversPropagationWhenRetryWriteAlsoFails(t *testing.T) {
 	requireRunOutcome(t, fixture, admission, run.ID, workflowrun.Running, "", "")
 
 	fixture.exec(t, "ALTER TABLE workflow_events DROP CONSTRAINT reject_ack")
-	partition.setOnline(true)
+	partition.SetOnline(true)
 	processor.Poll(t.Context())
 	for _, node := range []workflowrun.Node{child, grandchild} {
 		skipped := fixture.readTask(t, node.TaskID, task.Skipped)
@@ -343,11 +344,7 @@ func requireBlockedWithoutDispatch(t *testing.T, fixture lifecycleDatabaseFixtur
 
 func databaseTime(t *testing.T, database *postgres.Database) time.Time {
 	t.Helper()
-	var now time.Time
-	if err := database.ORM().WithContext(t.Context()).Raw("SELECT clock_timestamp()").Row().Scan(&now); err != nil {
-		t.Fatal(err)
-	}
-	return now
+	return integrationtest.DatabaseTime(t, database)
 }
 
 func assertRetry(t *testing.T, fixture lifecycleDatabaseFixture, taskID string, generation int64, before time.Time, cap time.Duration) {

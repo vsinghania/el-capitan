@@ -48,9 +48,11 @@ jobs:
       - name: Initialize and check the consolidated schema
         run: make env infra-up migrate startup-check
       - name: Vet integration packages in the Go workspace
-        run: go vet -tags=integration ./...
+        run: go vet -tags=integration,reliability ./...
       - name: Run persistence, broker and HTTP lifecycle tests with race detector
         run: make test-integration
+      - name: Verify workflow reliability across capabilities
+        run: make test-workflow-reliability
       - name: Verify retained retry state across PostgreSQL restart
         run: make test-phase4-restart
       - name: Verify tenant broker permissions and RabbitMQ restart

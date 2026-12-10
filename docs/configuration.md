@@ -112,3 +112,13 @@ To run old work again, review external side effects, register its contract in
 the new registry, and submit new standalone tasks as appropriate. Broker
 users and permissions are RabbitMQ configuration and are provisioned
 independently. Existing credentials from the legacy mode were deployment-wide.
+
+## Reliability verification
+
+The Phase 6 targets read `TEST_DATABASE_URL` and `TEST_BROKER_URL`, falling
+back to the configured development endpoints. Test helpers create unique
+schemas and queue names. Use disposable local services for failure testing.
+The RabbitMQ restart case starts its own broker container.
+
+See [operations](operations.md) for signal interpretation and
+[reliability verification](reliability.md#reproduce) for the commands.

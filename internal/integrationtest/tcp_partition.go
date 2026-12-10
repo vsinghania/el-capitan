@@ -1,6 +1,6 @@
 //go:build integration
 
-package main
+package integrationtest
 
 import (
 	"context"
@@ -12,18 +12,26 @@ import (
 	"time"
 )
 
-// tcpPartition interrupts only this test's proxied connections.
-type tcpPartition struct {
-	url         string
+// TCPPartition interrupts only this test's proxied connections.
+type TCPPartition struct {
+	URL         string
 	target      string
 	listener    net.Listener
 	mu          sync.Mutex
 	online      bool
 	connections map[net.Conn]struct{}
 	bridges     sync.WaitGroup
+	forward     func(io.Writer, io.Reader)
 }
 
-func newTCPPartition(t *testing.T, endpointURL, defaultPort string) *tcpPartition {
+func NewTCPPartition(t *testing.T, endpointURL, defaultPort string) *TCPPartition {
+	t.Helper()
+	return NewTCPPartitionWithForwarder(t, endpointURL, defaultPort, func(dst io.Writer, src io.Reader) {
+		_, _ = io.Copy(dst, src)
+	})
+}
+
+func NewTCPPartitionWithForwarder(t *testing.T, endpointURL, defaultPort string, forward func(io.Writer, io.Reader)) *TCPPartition {
 	t.Helper()
 	parsed, err := url.Parse(endpointURL)
 	if err != nil || parsed.Host == "" {
@@ -39,8 +47,8 @@ func newTCPPartition(t *testing.T, endpointURL, defaultPort string) *tcpPartitio
 	}
 	target := net.JoinHostPort(parsed.Hostname(), port)
 	parsed.Host = listener.Addr().String()
-	proxy := &tcpPartition{
-		url: parsed.String(), target: target, listener: listener, online: true, connections: make(map[net.Conn]struct{}),
+	proxy := &TCPPartition{
+		URL: parsed.String(), target: target, listener: listener, online: true, connections: make(map[net.Conn]struct{}), forward: forward,
 	}
 	done := make(chan struct{})
 	go func() {
@@ -49,14 +57,14 @@ func newTCPPartition(t *testing.T, endpointURL, defaultPort string) *tcpPartitio
 	}()
 	t.Cleanup(func() {
 		_ = listener.Close()
-		proxy.setOnline(false)
+		proxy.SetOnline(false)
 		<-done
 		proxy.bridges.Wait()
 	})
 	return proxy
 }
 
-func (proxy *tcpPartition) setOnline(online bool) {
+func (proxy *TCPPartition) SetOnline(online bool) {
 	proxy.mu.Lock()
 	defer proxy.mu.Unlock()
 	proxy.online = online
@@ -67,7 +75,7 @@ func (proxy *tcpPartition) setOnline(online bool) {
 	}
 }
 
-func (proxy *tcpPartition) serve(ctx context.Context) {
+func (proxy *TCPPartition) serve(ctx context.Context) {
 	for {
 		inbound, err := proxy.listener.Accept()
 		if err != nil {
@@ -84,7 +92,7 @@ func (proxy *tcpPartition) serve(ctx context.Context) {
 	}
 }
 
-func (proxy *tcpPartition) bridge(ctx context.Context, inbound net.Conn) {
+func (proxy *TCPPartition) bridge(ctx context.Context, inbound net.Conn) {
 	defer func() {
 		_ = inbound.Close()
 		proxy.mu.Lock()
@@ -99,7 +107,7 @@ func (proxy *tcpPartition) bridge(ctx context.Context, inbound net.Conn) {
 	defer outbound.Close()
 	done := make(chan struct{})
 	go func() {
-		_, _ = io.Copy(inbound, outbound)
+		proxy.forward(inbound, outbound)
 		_ = inbound.Close()
 		close(done)
 	}()

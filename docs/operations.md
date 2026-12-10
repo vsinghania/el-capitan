@@ -1,0 +1,37 @@
+# Workflow engine operations
+
+PostgreSQL is the source of truth for accepted tasks, pending dispatches and
+workflow events. Use readiness, metrics and authenticated inspection together.
+
+| Signal | Interpretation |
+| --- | --- |
+| `/readyz` and HTTP 503 | Readiness checks PostgreSQL. Unavailable registry or worker authentication requests appear as HTTP 503. Database recovery should return readiness and allow requests and background loops to reconnect. |
+| Submission failures | Inspect `workflow_http_requests_total` for task and workflow submission route/status. `workflow_submissions_total` tracks accepted standalone submissions and exact replays. Check API error codes for conflicts, schema issues and persistence errors. |
+| `workflow_publisher_ready` | A zero sample means this process has no active, unblocked publisher session. Review publisher interruption and deferred-publication warnings and check RabbitMQ availability. HTTP readiness is independent of this gauge. |
+| `workflow_pending_publications` and `workflow_reconciled_queued_age_seconds` | Unpublished backlog and reconciled queue age are sampled on the reconciliation scan. The pending count caps at 1,000. Sustained queue age with a healthy publisher can indicate worker capacity, capability or queue permission issues. |
+| `workflow_execution_events_total` and attempt history | Check claim, retry scheduling/activation, lease expiration and deadline outcomes alongside the persisted attempt and task counters. Heartbeat rejection is counted. Stale completions and unresolved worker outcomes also appear in structured logs. |
+| Checkpoints and suspensions | Inspect execution events `checkpoint_accepted`, `task_suspended`, `task_resumed` and `task_terminated`. The checkpoint accepted counter includes exact replays. Compare checkpoint revision, pending resume and history to distinguish replay from a new durable update. |
+| `workflow_orchestration_pending_events` and `workflow_orchestration_oldest_pending_event_seconds` | Pending count caps at 1,000. Oldest age includes events scheduled for retry. Check both when a run remains running after its tasks complete. |
+| `workflow_orchestration_events_total` | Check `processing_failed`, `retry_write_failed`, `run_lock_contended`, `processed` and terminal run outcomes. Some contention is expected with replicas. Use the duration histogram and age together to diagnose prolonged contention or degraded PostgreSQL. |
+| `workflow_execution_scan_errors_total` and scan lag | Inspect repeated scan failures and due-candidate age when expired leases, eligible retries or overdue suspensions remain visible. |
+
+After a lost task submission, completion, suspension or resume response,
+reconcile through the supported API and replay with the original identity and
+payload. A waiting suspension normally has no active lease or consumer slot.
+If a resumed task remains queued, inspect the publisher first, then the
+registered definition version and RabbitMQ queue authorization.
+
+API key revocation applies at the next authenticated HTTP request. The Go SDK
+stops on a definitive credential rejection. Claimed work may recover after
+its existing lease expires and consume one lost-attempt failure. Broker
+credentials remain separately managed in RabbitMQ. Coordinate broker
+permission changes or connection termination there when immediate broker
+access removal is required.
+
+Metrics use bounded route, outcome and operation labels. Use task, attempt,
+worker and workflow identifiers in correlated logs. Task details and
+suspension history can contain sensitive application data. Keep those API
+responses within the authenticated consumer boundary.
+
+[Configuration](configuration.md) describes intervals and limits.
+[Reliability evidence](reliability.md) lists the tested failure boundaries.

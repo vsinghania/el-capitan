@@ -5,7 +5,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -20,6 +19,7 @@ import (
 	"github.com/vsinghania/workflow-engine/internal/config"
 	dispatchPublisherFactory "github.com/vsinghania/workflow-engine/internal/dispatch/factory"
 	"github.com/vsinghania/workflow-engine/internal/execution"
+	"github.com/vsinghania/workflow-engine/internal/integrationtest"
 	"github.com/vsinghania/workflow-engine/internal/platform/postgres"
 	"github.com/vsinghania/workflow-engine/internal/platform/postgres/postgrestest"
 	"github.com/vsinghania/workflow-engine/internal/platform/telemetry"
@@ -29,17 +29,17 @@ import (
 
 func TestTaskDefinitionAPIAndSDKDuringDependencyOutages(t *testing.T) {
 	admin, databaseOptions := postgrestest.New(t, true)
-	databaseProxy := newTCPPartition(t, databaseOptions.URL, "5432")
-	databaseOptions.URL = databaseProxy.url
+	databaseProxy := integrationtest.NewTCPPartition(t, databaseOptions.URL, "5432")
+	databaseOptions.URL = databaseProxy.URL
 	database, err := postgres.Open(t.Context(), databaseOptions)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer database.Close()
 	// Refuse every AMQP connection, including the publisher's first attempt.
-	brokerProxy := newTCPPartition(t, "amqp://127.0.0.1:5672/", "5672")
-	brokerProxy.setOnline(false)
-	publisher, err := dispatchPublisherFactory.NewRabbitMQPublisher(database, brokerProxy.url)
+	brokerProxy := integrationtest.NewTCPPartition(t, "amqp://127.0.0.1:5672/", "5672")
+	brokerProxy.SetOnline(false)
+	publisher, err := dispatchPublisherFactory.NewRabbitMQPublisher(database, brokerProxy.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,14 +172,14 @@ func TestTaskDefinitionAPIAndSDKDuringDependencyOutages(t *testing.T) {
 		}
 	}
 
-	databaseProxy.setOnline(false)
+	databaseProxy.SetOnline(false)
 	registryHTTP(t, server.URL, http.MethodGet, "/v1/admin/tenants", operator.Token, "", "", http.StatusServiceUnavailable)
 	_, err = client.GetTaskDefinitionVersion(t.Context(), first.Name, 1, workflow.GetTaskDefinitionVersionOptions{})
 	checkRegistryError(t, err, http.StatusServiceUnavailable, "temporarily_unavailable")
 	_, _, err = client.RegisterTaskDefinition(t.Context(), firstRequest)
 	checkRegistryError(t, err, http.StatusServiceUnavailable, "temporarily_unavailable")
 
-	databaseProxy.setOnline(true)
+	databaseProxy.SetOnline(true)
 	registryHTTP(t, server.URL, http.MethodGet, "/v1/admin/tenants", operator.Token, "", "", http.StatusOK)
 	replayed, created, err = client.RegisterTaskDefinition(t.Context(), firstRequest)
 	if err != nil || created || !reflect.DeepEqual(replayed, first) {
@@ -221,8 +221,5 @@ func registryHTTPWithClient(t *testing.T, client *http.Client, endpoint, method,
 
 func checkRegistryError(t *testing.T, err error, status int, code string) {
 	t.Helper()
-	var apiError *workflow.APIError
-	if !errors.As(err, &apiError) || apiError.StatusCode != status || apiError.Code != code {
-		t.Fatalf("wanted HTTP %d (%s), got %v", status, code, err)
-	}
+	integrationtest.CheckAPIError(t, err, status, code)
 }

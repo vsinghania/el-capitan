@@ -23,6 +23,10 @@ type packageBoundary struct {
 // Keep the dependency policy explicit when introducing a capability or adapter.
 func capabilityBoundaries() map[string]packageBoundary {
 	return map[string]packageBoundary{
+		"integrationtest": {dependencies: []string{
+			"authentication", "authentication/factory", "platform/jsonschema", "platform/postgres", "platform/rabbitmq",
+			"task/taskpolicy", "taskdefinition", "taskdefinition/factory", "tenant", "tenant/factory", "workerwire",
+		}},
 		"tenant":                             {core: true, serviceTypes: []string{"tenantService"}, dependencies: []string{"platform/identity"}},
 		"tenant/internal/postgres":           {dependencies: []string{"tenant", "platform/postgres"}},
 		"tenant/factory":                     {dependencies: []string{"tenant", "tenant/internal/postgres", "platform/identity", "platform/postgres"}},

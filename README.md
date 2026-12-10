@@ -104,7 +104,7 @@ through two external interactions and three different workers. It saves
 application checkpoints and acknowledges resume input before proceeding.
 [Task suspension API](api/tasks-v1.md#suspensions)
 
-## Verify the phase
+## Verify the engine
 
 ```sh
 make check
@@ -112,13 +112,24 @@ go test -race ./...
 make test-integration
 make test-phase4-restart
 make test-phase2-broker
+make test-workflow-reliability
+make test-workflow-fault-injection
+make benchmark-workflow
 ```
+
+The Phase 6 end-to-end tests live in [test/integration](test/integration).
+Command-level tests with in-process fixtures live in
+[cmd/workflow-engine](cmd/workflow-engine).
 
 Integration tests create generated PostgreSQL schemas and RabbitMQ queues. The
 restart targets each start their own disposable container and restart only that
 instance. `TEST_DATABASE_URL` and `TEST_BROKER_URL` can select other dependencies.
-[Acceptance evidence](docs/implementation.md#d02-phase-5--durable-workflow-orchestration)
+[Acceptance evidence](docs/implementation.md#d02-phase-6--integration-and-reliability-verification)
 
 The module is `github.com/vsinghania/workflow-engine` and the public Go package
 is `workflow`. See the [architecture](docs/architecture.md) and
 [project plan](docs/plan.md) for the current boundaries and later milestones.
+
+The [Phase 6 verification report](docs/reliability.md) covers retained-state
+recovery and the verification limits. The
+[operations guide](docs/operations.md) links metrics to failure modes.

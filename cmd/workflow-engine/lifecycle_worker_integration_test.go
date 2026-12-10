@@ -21,12 +21,13 @@ import (
 	"github.com/vsinghania/workflow-engine/internal/authentication"
 	authenticationServiceFactory "github.com/vsinghania/workflow-engine/internal/authentication/factory"
 	"github.com/vsinghania/workflow-engine/internal/execution"
+	"github.com/vsinghania/workflow-engine/internal/integrationtest"
 	"github.com/vsinghania/workflow-engine/internal/tenant"
 	"github.com/vsinghania/workflow-engine/internal/workerwire"
 )
 
 func TestWorkerRenewsAndRetryQueuesWhileBrokerDisconnected(t *testing.T) {
-	proxy := newTCPPartition(t, os.Getenv("TEST_BROKER_URL"), "5672")
+	proxy := integrationtest.NewTCPPartition(t, os.Getenv("TEST_BROKER_URL"), "5672")
 	options := execution.DefaultLifecycleOptions()
 	options.Lease = execution.LeasePolicy{Duration: 600 * time.Millisecond, Heartbeat: 150 * time.Millisecond}
 	options.RecoveryInterval = 25 * time.Millisecond
@@ -34,13 +35,13 @@ func TestWorkerRenewsAndRetryQueuesWhileBrokerDisconnected(t *testing.T) {
 	definition := integrationDefinition(integrationTaskType())
 	definition.Policy.RetryBase = 100 * time.Millisecond
 	definition.Policy.RetryCap = 100 * time.Millisecond
-	fixture := newLifecycleHTTPFixture(t, options, definition, proxy.url)
+	fixture := newLifecycleHTTPFixture(t, options, definition, proxy.URL)
 
 	firstAttempt := make(chan workflow.Task, 1)
 	var offlineID atomic.Value
 	offlineID.Store("")
 	finish := make(chan struct{})
-	_, _ = startLifecycleWorker(t, fixture, proxy.url, "partition-worker", time.Second, func(ctx context.Context, assignment workflow.Task) (workflow.HandlerResult, error) {
+	_, _ = startLifecycleWorker(t, fixture, proxy.URL, "partition-worker", time.Second, func(ctx context.Context, assignment workflow.Task) (workflow.HandlerResult, error) {
 		if assignment.FencingToken != 1 || assignment.TaskID == offlineID.Load() {
 			return workflow.Success(json.RawMessage(`{"sum":6}`)), nil
 		}
@@ -54,7 +55,7 @@ func TestWorkerRenewsAndRetryQueuesWhileBrokerDisconnected(t *testing.T) {
 	})
 	accepted := submitIntegrationTask(t, fixture.ctx, fixture.endpoint, fixture.actor.key, definition.Name)
 	assignment := receiveAssignment(t, fixture.ctx, firstAttempt)
-	proxy.setOnline(false)
+	proxy.SetOnline(false)
 
 	awaitWorkerCondition(t, fixture.ctx, "publisher to reflect the network outage", func() bool {
 		request, err := http.NewRequestWithContext(fixture.ctx, http.MethodGet, fixture.endpoint+"/metrics", nil)
@@ -92,7 +93,7 @@ func TestWorkerRenewsAndRetryQueuesWhileBrokerDisconnected(t *testing.T) {
 		t.Fatalf("retry was not durably queued during broker outage: %+v, %t, %v", queued, pending, err)
 	}
 	offlineID.Store(admittedOffline.ID)
-	proxy.setOnline(true)
+	proxy.SetOnline(true)
 	finished := fixture.awaitTaskStatus(t, accepted.ID, "succeeded")
 	fixture.awaitTaskStatus(t, admittedOffline.ID, "succeeded")
 	history := fixture.readHistory(t, accepted.ID)
@@ -187,27 +188,6 @@ func receiveAssignment(t *testing.T, ctx context.Context, assignments <-chan wor
 		t.Fatal("worker did not receive an assignment")
 		return workflow.Task{}
 	}
-}
-
-func startLifecycleWorker(t *testing.T, fixture lifecycleHTTPFixture, brokerURL, workerID string, drain time.Duration, handler workflow.Handler) (context.CancelFunc, <-chan struct{}) {
-	t.Helper()
-	worker, err := workflow.NewWorker(workflow.WorkerOptions{
-		ServiceURL: fixture.endpoint, APIKey: fixture.actor.key, BrokerURL: brokerURL, WorkerID: workerID, ShutdownDrain: drain,
-		Handlers: map[workflow.DefinitionReference]workflow.HandlerRegistration{{Name: fixture.taskName, Version: 1}: {Handler: handler}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(fixture.ctx)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		if err := worker.Run(ctx); err != nil {
-			t.Errorf("worker exited: %v", err)
-		}
-	}()
-	t.Cleanup(func() { cancel(); <-done })
-	return cancel, done
 }
 
 func TestRevokedWorkerReturnsDeliveryToHealthyWorker(t *testing.T) {

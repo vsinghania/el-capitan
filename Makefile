@@ -48,13 +48,20 @@ serve:
 	@if [ -f .env ]; then set -a; . ./.env; set +a; fi; \
 		go run ./cmd/workflow-engine serve
 
+# Subprocess scenarios exercise real lease expiry, restart and independent
+# consumer builds. Give them their own package test deadline.
+integration_subprocess_tests = ^Test(WorkerProcessKilledAfterACKRecoversAndRenewsLease|PausedWorkerCannotResumeSupersededOwnership|ActiveHeartbeatsStopAtAbsoluteDeadline|QuarantinedValidDispatchIsReconciled|CheckpointAndAcknowledgementSurviveWorkerProcessDeath|OrchestrationRollsBackUncommittedTransaction|WorkflowRunReferenceConsumer)$$
+
 test-integration:
 	@if [ -f .env ]; then set -a; . ./.env; set +a; fi; \
-		TEST_DATABASE_URL="$${TEST_DATABASE_URL:-$$DATABASE_URL}" \
-		TEST_BROKER_URL="$${TEST_BROKER_URL:-$$BROKER_URL}" \
+		export TEST_DATABASE_URL="$${TEST_DATABASE_URL:-$$DATABASE_URL}" \
+			TEST_BROKER_URL="$${TEST_BROKER_URL:-$$BROKER_URL}"; \
 		go test -race -tags=integration -count=1 -timeout=60s \
-		./internal/taskdefinition/internal/postgres \
-		./internal/platform/postgres ./internal/dispatch/internal/rabbitmq ./cmd/workflow-engine
+			-skip '$(integration_subprocess_tests)' \
+			./internal/taskdefinition/internal/postgres \
+			./internal/platform/postgres ./internal/dispatch/internal/rabbitmq ./cmd/workflow-engine && \
+		go test -race -tags=integration -count=1 -timeout=60s \
+			-run '$(integration_subprocess_tests)' ./cmd/workflow-engine
 
 # Restart only a PostgreSQL container created by this test. The configured
 # integration broker remains available and sees only generated test queues.

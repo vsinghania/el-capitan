@@ -42,6 +42,7 @@ choices in ADRs; distinguish decisions from proposals. Keep plans out of this fi
 ## Repository independence and contracts
 
 - Build, test, document and release this module independently, without sibling repositories, local path replacements or consuming-product configuration. Keep its CI, release artifacts, notes and supported-version policy here.
+- Keep the server and Go SDK independently buildable with `GOWORK=off`. Use the workspace for integration tests that consume the public SDK. Keep wire contracts under `api/` and update generated models with `make generate-sdk`. Use `make check` and `make test-race` to cover both Go modules.
 - Keep task types, payloads and caller references generic. Product workflows, permissions and business behavior belong in consumer-owned handlers/adapters.
 - Own engine tables and migrations. Consumers use supported APIs or public library contracts, never tables or internal packages. Keep specifications, SDKs and examples here until extraction has a concrete benefit.
 - Version public contracts and pin released dependencies. Prefer additive changes; document breaking changes and migrations without requiring coordinated releases across repositories.

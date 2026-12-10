@@ -17,7 +17,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/vsinghania/workflow-engine"
 	"github.com/vsinghania/workflow-engine/internal/config"
 	dispatchFactory "github.com/vsinghania/workflow-engine/internal/dispatch/factory"
 	"github.com/vsinghania/workflow-engine/internal/execution"
@@ -31,6 +30,7 @@ import (
 	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
 	"github.com/vsinghania/workflow-engine/internal/tenant"
 	"github.com/vsinghania/workflow-engine/internal/workerwire"
+	"github.com/vsinghania/workflow-engine/worker-sdk/go"
 )
 
 func TestDispatchThroughTwoWorkersWithLostResponses(t *testing.T) {

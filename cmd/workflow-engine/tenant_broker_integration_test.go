@@ -15,13 +15,13 @@ import (
 	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
-	"github.com/vsinghania/workflow-engine"
 	dispatchPublisherFactory "github.com/vsinghania/workflow-engine/internal/dispatch/factory"
 	"github.com/vsinghania/workflow-engine/internal/integrationtest"
 	"github.com/vsinghania/workflow-engine/internal/platform/postgres/postgrestest"
 	"github.com/vsinghania/workflow-engine/internal/platform/rabbitmq"
 	"github.com/vsinghania/workflow-engine/internal/workerwire"
-	"github.com/vsinghania/workflow-engine/stdlib"
+	"github.com/vsinghania/workflow-engine/worker-sdk/go"
+	"github.com/vsinghania/workflow-engine/worker-sdk/go/stdlib"
 )
 
 func TestRestrictedWorkerCredentialsAndRabbitMQRestart(t *testing.T) {

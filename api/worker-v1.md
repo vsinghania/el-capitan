@@ -54,6 +54,11 @@ and fresh relative timing while ownership is valid. The outbox publication marke
 
 ## RabbitMQ delivery
 
+The [task-ready JSON Schema](schemas/task-ready-v1.json) defines the notification
+body. Its AMQP metadata defines the message size and content type, queue and
+exchange names, and declaration arguments. Both Go implementations derive their
+constants from this schema.
+
 A shared virtual host holds `workflow.v1.ready.<tenant_id>.<definition_version_id>`
 quorum queues, a `workflow.v1.dlx.<tenant_id>` direct exchange and a
 `workflow.v1.quarantine.<tenant_id>` quorum queue per execution tenant.
@@ -171,4 +176,19 @@ application state during execution. The SDK shares revision tracking across
 task copies and retries the same request within bounded contexts. An
 unreconciled revision blocks further checkpoints and suspension on that
 attempt. Once the checkpoint operation has drained, a valid owner can still
-submit ordinary success or failure completion. [SDK example](../examples/planning-worker/README.md)
+submit ordinary success or failure completion. [SDK example](../worker-sdk/go/examples/planning-worker/README.md)
+
+## Numeric values and JSON documents
+
+Definition versions and pagination cursors, fencing tokens and checkpoint
+revisions use signed 64-bit JSON integers. Duration fields carry integer
+milliseconds, and timestamps use RFC 3339. A client must preserve the exact
+integer token when it replays an ownership or checkpoint operation. Go decodes
+these fields as `int64`. The TypeScript protocol codec preserves original JSON
+number tokens and can convert an integer token to checked `bigint`.
+
+Application documents can contain any JSON value allowed by its task or workflow
+schema. Missing and explicit null have different meanings. A completion with
+`"result": null` supplies a result, while a completion without `result`
+must supply `error_code`. Server request decoders reject duplicate members and
+apply depth and body limits before execution.

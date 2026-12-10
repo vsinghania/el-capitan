@@ -142,7 +142,7 @@ func (session *publishingSession) Publish(ctx context.Context, notification disp
 		return err
 	}
 	notificationBody, err := json.Marshal(workerwire.Notification{
-		Version:    1,
+		Version:    workerwire.NotificationVersion,
 		DispatchID: notification.DispatchID,
 		TaskID:     notification.TaskID,
 		TenantID:   string(notification.TenantID), DefinitionVersionID: notification.DefinitionVersionID,
@@ -151,7 +151,7 @@ func (session *publishingSession) Publish(ctx context.Context, notification disp
 		return err
 	}
 	err = session.channel.PublishWithContext(ctx, "", queue, true, false, amqp.Publishing{
-		ContentType:  "application/json",
+		ContentType:  workerwire.NotificationContentType,
 		DeliveryMode: amqp.Persistent,
 		MessageId:    notification.DispatchID,
 		Body:         notificationBody,

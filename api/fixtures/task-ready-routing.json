@@ -1,0 +1,8 @@
+{
+  "tenant_id": "tenant",
+  "definition_version_id": "version",
+  "ready": "workflow.v1.ready.tenant.version",
+  "quarantine": "workflow.v1.quarantine.tenant",
+  "exchange": "workflow.v1.dlx.tenant",
+  "max_body_bytes": 1024
+}

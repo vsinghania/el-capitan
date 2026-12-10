@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/vsinghania/workflow-engine"
+	"github.com/vsinghania/workflow-engine/worker-sdk/go"
 )
 
 type WorkerProcess struct {

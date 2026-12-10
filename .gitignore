@@ -11,3 +11,8 @@
 
 # macOS
 .DS_Store
+
+# TypeScript SDK development artifacts
+/worker-sdk/typescript/node_modules/
+/worker-sdk/typescript/dist/
+/worker-sdk/typescript/*.tgz

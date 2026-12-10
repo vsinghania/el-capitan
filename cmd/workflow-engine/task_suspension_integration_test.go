@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
-	workflow "github.com/vsinghania/workflow-engine"
 	"github.com/vsinghania/workflow-engine/internal/config"
 	"github.com/vsinghania/workflow-engine/internal/execution"
 	"github.com/vsinghania/workflow-engine/internal/integrationtest"
@@ -26,6 +25,7 @@ import (
 	"github.com/vsinghania/workflow-engine/internal/task/taskpolicy"
 	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
 	"github.com/vsinghania/workflow-engine/internal/workerwire"
+	workflow "github.com/vsinghania/workflow-engine/worker-sdk/go"
 )
 
 func TestCheckpointAndSuspensionTransactions(t *testing.T) {

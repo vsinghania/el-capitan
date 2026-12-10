@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	workflow "github.com/vsinghania/workflow-engine"
 	"github.com/vsinghania/workflow-engine/internal/platform/postgres"
+	workflow "github.com/vsinghania/workflow-engine/worker-sdk/go"
 )
 
 func WorkflowNode(key string, definition workflow.DefinitionReference, input string, dependencies ...string) workflow.WorkflowNode {

@@ -1,25 +1,56 @@
-.PHONY: fmt fmt-check vet test build check env db-up db-stop infra-up infra-stop migrate startup-check serve test-integration test-phase4-restart test-phase2-broker
+.PHONY: fmt fmt-check vet test build check-server check-sdk-go check-sdk-typescript \
+	generate-sdk check-generated-sdk check test-race env db-up db-stop infra-up infra-stop \
+	migrate startup-check serve test-integration test-phase4-restart test-phase2-broker
+
+go_format_paths := cmd internal worker-sdk/go test/integration *.go
 
 fmt:
-	gofmt -w .
+	gofmt -w $(go_format_paths)
 
 fmt-check:
-	@unformatted="$$(gofmt -l .)" || exit $$?; \
+	@unformatted="$$(gofmt -l $(go_format_paths))" || exit $$?; \
 	if [ -n "$$unformatted" ]; then \
 		printf 'Run make fmt to format these files:\n%s\n' "$$unformatted"; \
 		exit 1; \
 	fi
 
 vet:
-	go vet ./...
+	GOWORK=off go vet ./...
+	cd worker-sdk/go && GOWORK=off go vet ./...
 
 test:
-	go test ./...
+	GOWORK=off go test ./...
+	cd worker-sdk/go && GOWORK=off go test ./...
 
 build:
-	go build ./...
+	GOWORK=off go build ./...
+	cd worker-sdk/go && GOWORK=off go build ./...
 
-check: fmt-check vet test build
+check-server:
+	GOWORK=off go vet ./...
+	GOWORK=off go test ./...
+	GOWORK=off go build ./...
+
+check-sdk-go:
+	cd worker-sdk/go && GOWORK=off go vet ./... && GOWORK=off go test ./... && GOWORK=off go build ./...
+
+check-sdk-typescript:
+	npm --prefix worker-sdk/typescript run typecheck
+	npm --prefix worker-sdk/typescript test
+
+generate-sdk:
+	node scripts/generate-sdk.mjs
+
+check-generated-sdk:
+	node scripts/generate-sdk.mjs --check
+	cmp LICENSE worker-sdk/go/LICENSE
+	cmp LICENSE worker-sdk/typescript/LICENSE
+
+check: fmt-check check-server check-sdk-go check-sdk-typescript check-generated-sdk
+
+test-race:
+	GOWORK=off go test -race ./...
+	cd worker-sdk/go && GOWORK=off go test -race ./...
 
 env:
 	@sh scripts/dev-env.sh
@@ -59,7 +90,7 @@ test-integration:
 		go test -race -tags=integration -count=1 -timeout=60s \
 			-skip '$(integration_subprocess_tests)' \
 			./internal/taskdefinition/internal/postgres \
-			./internal/platform/postgres ./internal/dispatch/internal/rabbitmq ./cmd/workflow-engine && \
+			./internal/platform/postgres ./internal/dispatch/internal/rabbitmq ./internal/integrationtest ./cmd/workflow-engine && \
 		go test -race -tags=integration -count=1 -timeout=60s \
 			-run '$(integration_subprocess_tests)' ./cmd/workflow-engine
 

@@ -21,10 +21,16 @@ jobs:
         with:
           go-version: '1.27.x'
           cache: false
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22.x'
+      - name: Install pinned TypeScript development tools
+        run: npm ci --prefix worker-sdk/typescript
       - name: Check formatting, vet, test and build
         run: make check
       - name: Check capability and adapter tests for races
-        run: go test -race ./...
+        run: make test-race
 
   integration:
     runs-on: ubuntu-latest
@@ -41,6 +47,8 @@ jobs:
           cache: false
       - name: Initialize and check the consolidated schema
         run: make env infra-up migrate startup-check
+      - name: Vet integration packages in the Go workspace
+        run: go vet -tags=integration,reliability ./...
       - name: Run persistence, broker and HTTP lifecycle tests with race detector
         run: make test-integration
       - name: Verify workflow reliability across capabilities

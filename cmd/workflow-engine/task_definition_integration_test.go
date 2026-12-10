@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/vsinghania/workflow-engine"
 	"github.com/vsinghania/workflow-engine/internal/authentication"
 	authenticationServiceFactory "github.com/vsinghania/workflow-engine/internal/authentication/factory"
 	"github.com/vsinghania/workflow-engine/internal/config"
@@ -25,6 +24,7 @@ import (
 	"github.com/vsinghania/workflow-engine/internal/platform/telemetry"
 	"github.com/vsinghania/workflow-engine/internal/task/taskpolicy"
 	"github.com/vsinghania/workflow-engine/internal/tenant"
+	"github.com/vsinghania/workflow-engine/worker-sdk/go"
 )
 
 func TestTaskDefinitionAPIAndSDKDuringDependencyOutages(t *testing.T) {
@@ -216,6 +216,7 @@ func registryHTTPWithClient(t *testing.T, client *http.Client, endpoint, method,
 	if err != nil || response.StatusCode != status {
 		t.Fatalf("%s %s: got HTTP %d, want %d: %v", method, path, response.StatusCode, status, err)
 	}
+	integrationtest.VerifyProtocolResponse(t, request, response.StatusCode, raw)
 	return string(raw), response.Header
 }
 

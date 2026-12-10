@@ -17,13 +17,13 @@ import (
 	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
-	"github.com/vsinghania/workflow-engine"
 	"github.com/vsinghania/workflow-engine/internal/authentication"
 	authenticationServiceFactory "github.com/vsinghania/workflow-engine/internal/authentication/factory"
 	"github.com/vsinghania/workflow-engine/internal/execution"
 	"github.com/vsinghania/workflow-engine/internal/integrationtest"
 	"github.com/vsinghania/workflow-engine/internal/tenant"
 	"github.com/vsinghania/workflow-engine/internal/workerwire"
+	"github.com/vsinghania/workflow-engine/worker-sdk/go"
 )
 
 func TestWorkerRenewsAndRetryQueuesWhileBrokerDisconnected(t *testing.T) {

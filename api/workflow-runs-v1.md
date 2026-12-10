@@ -102,4 +102,4 @@ the engine's own pending work and have no attempt budget.
 
 The Go SDK exposes `SubmitWorkflow`, `GetWorkflowRun`, `ListWorkflowRuns`,
 `ListWorkflowNodes` and `GetWorkflowNode`. Existing workers execute workflow
-tasks using their registered capabilities. [Runnable Go example](../examples/workflow-runs/README.md)
+tasks using their registered capabilities. [Runnable Go example](../worker-sdk/go/examples/workflow-runs/README.md)

@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	workflow "github.com/vsinghania/workflow-engine"
+	workflow "github.com/vsinghania/workflow-engine/worker-sdk/go"
 )
 
 func Request(t *testing.T, ctx context.Context, endpoint, apiKey, method, path string, requestPayload any, expectedStatus int, responseTarget any) {
@@ -47,8 +47,13 @@ func ExpectResponse(t *testing.T, request *http.Request, expectedStatus int, res
 		body, _ := io.ReadAll(io.LimitReader(response.Body, 4096))
 		t.Fatalf("%s %s returned %d, want %d (%s)", request.Method, request.URL.Path, response.StatusCode, expectedStatus, body)
 	}
+	raw, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	VerifyProtocolResponse(t, request, response.StatusCode, raw)
 	if responseTarget != nil {
-		if err := json.NewDecoder(response.Body).Decode(responseTarget); err != nil {
+		if err := json.Unmarshal(raw, responseTarget); err != nil {
 			t.Fatal(err)
 		}
 	}

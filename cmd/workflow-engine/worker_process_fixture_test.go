@@ -6,8 +6,8 @@ import (
 	"os"
 	"testing"
 
-	"github.com/vsinghania/workflow-engine"
 	"github.com/vsinghania/workflow-engine/internal/integrationtest"
+	"github.com/vsinghania/workflow-engine/worker-sdk/go"
 )
 
 func startWorkerProcess(t *testing.T, fixture lifecycleHTTPFixture, workerID, mode string) (*integrationtest.WorkerProcess, workflow.Task) {

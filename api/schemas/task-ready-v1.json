@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Task-ready notification v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "dispatch_id", "task_id", "tenant_id", "definition_version_id"],
+  "properties": {
+    "version": {"type": "integer", "const": 1},
+    "dispatch_id": {"$ref": "#/$defs/id"},
+    "task_id": {"$ref": "#/$defs/id"},
+    "tenant_id": {"$ref": "#/$defs/id"},
+    "definition_version_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]+$", "minLength": 1, "maxLength": 100}
+  },
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9_-]+$", "minLength": 1, "maxLength": 128}
+  },
+  "x-amqp": {
+    "contentType": "application/json",
+    "maxBodyBytes": 1024,
+    "readyQueue": "workflow.v1.ready.{tenant_id}.{definition_version_id}",
+    "quarantineQueue": "workflow.v1.quarantine.{tenant_id}",
+    "deadLetterExchange": "workflow.v1.dlx.{tenant_id}",
+    "quorumQueueType": "quorum",
+    "deadLetterExchangeType": "direct",
+    "deliveryLimit": 20,
+    "overflow": "reject-publish",
+    "deadLetterStrategy": "at-least-once"
+  }
+}

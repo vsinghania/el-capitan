@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	workflow "github.com/vsinghania/workflow-engine"
 	"github.com/vsinghania/workflow-engine/internal/config"
 	"github.com/vsinghania/workflow-engine/internal/execution"
 	"github.com/vsinghania/workflow-engine/internal/platform/postgres/postgrestest"
@@ -20,6 +19,7 @@ import (
 	"github.com/vsinghania/workflow-engine/internal/task/taskpolicy"
 	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
 	"github.com/vsinghania/workflow-engine/internal/tenant"
+	workflow "github.com/vsinghania/workflow-engine/worker-sdk/go"
 )
 
 func TestWorkflowDefinitionRegistryConcurrentVersionsAndIsolation(t *testing.T) {

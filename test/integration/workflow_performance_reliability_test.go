@@ -18,11 +18,11 @@ import (
 	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
-	workflow "github.com/vsinghania/workflow-engine"
 	"github.com/vsinghania/workflow-engine/internal/integrationtest"
 	"github.com/vsinghania/workflow-engine/internal/platform/postgres"
 	"github.com/vsinghania/workflow-engine/internal/platform/rabbitmq"
 	"github.com/vsinghania/workflow-engine/internal/workerwire"
+	workflow "github.com/vsinghania/workflow-engine/worker-sdk/go"
 )
 
 type reliabilityWorkload struct {

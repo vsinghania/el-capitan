@@ -1,0 +1,138 @@
+package workflow
+
+import (
+	"context"
+	json "encoding/json/v2"
+	"errors"
+	"sync"
+	"time"
+
+	amqp "github.com/rabbitmq/amqp091-go"
+	"github.com/vsinghania/workflow-engine/worker-sdk/go/internal/identity"
+	"github.com/vsinghania/workflow-engine/worker-sdk/go/internal/protocol"
+	"github.com/vsinghania/workflow-engine/worker-sdk/go/internal/rabbitmq"
+)
+
+type workerDelivery struct {
+	tenantID       string
+	subscription   protocol.Subscription
+	brokerDelivery amqp.Delivery
+	session        *workerSubscriptions
+}
+
+func (delivery workerDelivery) decodeNotification() (protocol.Notification, error) {
+	var notification protocol.Notification
+	if len(delivery.brokerDelivery.Body) > protocol.MaxNotificationBytes ||
+		delivery.brokerDelivery.ContentType != protocol.NotificationContentType ||
+		json.Unmarshal(delivery.brokerDelivery.Body, &notification, json.RejectUnknownMembers(true)) != nil ||
+		notification.Version != protocol.NotificationVersion || notification.TenantID != delivery.tenantID || notification.DefinitionVersionID != delivery.subscription.DefinitionVersionID ||
+		!identity.ValidDurableIdentifier(notification.DispatchID) || !identity.ValidDurableIdentifier(notification.TaskID) ||
+		delivery.brokerDelivery.MessageId != notification.DispatchID ||
+		delivery.brokerDelivery.RoutingKey != delivery.subscription.Queue {
+		return notification, errors.New("invalid task notification")
+	}
+	return notification, nil
+}
+
+func (delivery workerDelivery) acknowledge() error {
+	return delivery.session.settle(func() error { return delivery.brokerDelivery.Ack(false) })
+}
+
+func (delivery workerDelivery) reject(requeue bool) error {
+	return delivery.session.settle(func() error { return delivery.brokerDelivery.Reject(requeue) })
+}
+
+type workerSubscriptions struct {
+	channel    *amqp.Channel
+	deliveries map[protocol.Subscription]<-chan amqp.Delivery
+
+	settlementMu      sync.RWMutex
+	settlementStopped bool
+}
+
+func openSubscriptions(ctx context.Context, connection *rabbitmq.Connection, tenantID string, definitions []protocol.Subscription, prefetchPerConsumer int) (*workerSubscriptions, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	stopTimeout := context.AfterFunc(ctx, connection.Close)
+	defer stopTimeout()
+	channel, err := rabbitmq.OpenChannel(ctx, connection)
+	if err != nil {
+		return nil, err
+	}
+	// RabbitMQ applies per-consumer prefetch. A shared pool separately bounds
+	// active claims and handlers across all subscribed types.
+	if err := channel.Qos(prefetchPerConsumer, 0, false); err != nil {
+		return nil, err
+	}
+	subscriptions := &workerSubscriptions{
+		channel:    channel,
+		deliveries: make(map[protocol.Subscription]<-chan amqp.Delivery, len(definitions)),
+	}
+	topology := rabbitmq.NewTaskTopology(channel)
+	for _, subscription := range definitions {
+		if err := topology.Declare(tenantID, subscription.Queue); err != nil {
+			return nil, err
+		}
+		// Each queue has one consumer on this channel. Its name is also the tag
+		// used to cancel that consumer before returning outstanding deliveries.
+		deliveries, err := channel.Consume(subscription.Queue, subscription.Queue, false, false, false, false, nil)
+		if err != nil {
+			return nil, err
+		}
+		subscriptions.deliveries[subscription] = deliveries
+	}
+	return subscriptions, nil
+}
+
+func (subscriptions *workerSubscriptions) forwardDeliveries(ctx context.Context, tenantID string, subscription protocol.Subscription, deliveries <-chan amqp.Delivery, pendingDeliveries chan<- workerDelivery) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case delivery, subscriptionOpen := <-deliveries:
+			if !subscriptionOpen {
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case pendingDeliveries <- workerDelivery{
+				tenantID: tenantID, subscription: subscription, brokerDelivery: delivery, session: subscriptions,
+			}:
+			}
+		}
+	}
+}
+
+func (subscriptions *workerSubscriptions) settle(settlement func() error) error {
+	subscriptions.settlementMu.RLock()
+	defer subscriptions.settlementMu.RUnlock()
+	if subscriptions.settlementStopped {
+		return amqp.ErrClosed
+	}
+	return settlement()
+}
+
+func (subscriptions *workerSubscriptions) returnPending(ctx context.Context, connection *rabbitmq.Connection) error {
+	stopOnTimeout := context.AfterFunc(ctx, connection.Close)
+	defer stopOnTimeout()
+
+	// Finish any acknowledgement already in flight before the bulk return.
+	// Subsequent settlements must never refer to the returned delivery tags.
+	subscriptions.settlementMu.Lock()
+	subscriptions.settlementStopped = true
+	subscriptions.settlementMu.Unlock()
+
+	for subscription := range subscriptions.deliveries {
+		if err := subscriptions.channel.Cancel(subscription.Queue, false); err != nil {
+			return err
+		}
+	}
+	// Zero with multiple=true returns every outstanding delivery on the
+	// channel, including prefetched deliveries still buffered by the client.
+	// RabbitMQ 4.4 does not charge a requeued Nack to the delivery limit.
+	if err := subscriptions.channel.Nack(0, true, true); err != nil {
+		return err
+	}
+	return subscriptions.channel.Close()
+}

@@ -20,17 +20,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/vsinghania/workflow-engine"
 	"github.com/vsinghania/workflow-engine/internal/config"
 	"github.com/vsinghania/workflow-engine/internal/execution"
 	"github.com/vsinghania/workflow-engine/internal/integrationtest"
+	"github.com/vsinghania/workflow-engine/internal/platform/jsondocument"
 	"github.com/vsinghania/workflow-engine/internal/platform/postgres"
 	"github.com/vsinghania/workflow-engine/internal/platform/postgres/postgrestest"
 	"github.com/vsinghania/workflow-engine/internal/platform/telemetry"
 	"github.com/vsinghania/workflow-engine/internal/task/taskpolicy"
 	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
 	"github.com/vsinghania/workflow-engine/internal/tenant"
-	"github.com/vsinghania/workflow-engine/stdlib"
+	"github.com/vsinghania/workflow-engine/worker-sdk/go"
+	"github.com/vsinghania/workflow-engine/worker-sdk/go/stdlib"
 )
 
 func TestTenantIsolationAndGlobalDiscovery(t *testing.T) {
@@ -258,7 +259,7 @@ func TestBuiltinInstallationPinsVersionAndRejectsIncompatibleContract(t *testing
 		database, options := postgrestest.New(t, true)
 		first := runRegistryCLI[cliRegistration](t, options, "builtin", "install")
 		replay := runRegistryCLI[cliRegistration](t, options, "builtin", "install")
-		if first.Name != "data.sha256" || first.Version != 1 || first.Scope != workflow.GlobalScope || !first.Created ||
+		if first.Name != "data.sha256" || first.Version != 1 || first.Scope != taskdefinition.GlobalScope || !first.Created ||
 			replay.Created || replay.ID != first.ID || replay.ContentHash != first.ContentHash {
 			t.Fatalf("unexpected built-in result: %+v, %+v", first, replay)
 		}
@@ -271,7 +272,7 @@ func TestBuiltinInstallationPinsVersionAndRejectsIncompatibleContract(t *testing
 		list := runRegistryCLI[workflow.TaskDefinitionPage](t, options, "global-definition", "list")
 		exact := runRegistryCLI[cliContract](t, options, "global-definition", "get", "--name", global.Name, "--version", "1")
 		versions := runRegistryCLI[workflow.TaskDefinitionVersionPage](t, options, "global-definition", "versions", "--name", global.Name)
-		if !global.Created || global.Scope != workflow.GlobalScope || len(list.Items) != 2 ||
+		if !global.Created || global.Scope != taskdefinition.GlobalScope || len(list.Items) != 2 ||
 			exact.ID != global.ID || string(exact.OutputSchema) != "false" || len(versions.Items) != 1 || versions.Items[0].ID != global.ID {
 			t.Fatal("global definition CLI did not register and discover the same contract")
 		}
@@ -281,9 +282,10 @@ func TestBuiltinInstallationPinsVersionAndRejectsIncompatibleContract(t *testing
 		server := registryTestServer(t, database)
 		contract, err := registryTestClient(t, server.URL, key.APIKey).GetTaskDefinitionVersion(t.Context(), first.Name, 1,
 			workflow.GetTaskDefinitionVersionOptions{Scope: workflow.GlobalScope})
-		if err != nil || contract.ID != first.ID || !strings.Contains(string(contract.OutputSchema), "sha256") {
+		if err != nil || contract.ID != first.ID {
 			t.Fatalf("tenant could not discover the installed built-in: %+v, %v", contract, err)
 		}
+		verifyInstalledSHA256Contract(t, contract)
 	})
 	t.Run("occupied version", func(t *testing.T) {
 		database, options := postgrestest.New(t, true)
@@ -315,6 +317,38 @@ func TestBuiltinInstallationPinsVersionAndRejectsIncompatibleContract(t *testing
 		}
 
 	})
+}
+
+func verifyInstalledSHA256Contract(t *testing.T, installed workflow.TaskDefinitionVersion) {
+	t.Helper()
+	manifest := stdlib.SHA256Manifest()
+	reference, registration := stdlib.SHA256Registration()
+	const versionOneHash = "e09bface94a04f66ae7ca77093f1defc798925638b83b52f135208f3a94bee7f"
+	if reference != (workflow.DefinitionReference{Scope: installed.Scope, Name: installed.Name, Version: installed.Version}) ||
+		manifest.Name != installed.Name || manifest.Version != installed.Version ||
+		manifest.DefaultExecutionPolicy != installed.DefaultExecutionPolicy ||
+		installed.Suspension != nil || len(installed.CheckpointSchema) != 0 {
+		t.Fatalf("installed SHA-256 identity or policy disagrees with SDK registration and manifest: %+v", installed)
+	}
+	if installed.ContentHash != versionOneHash || registration.ExpectedContentHash != versionOneHash {
+		t.Fatalf("SHA-256 v1 hash mismatch: installed %s, SDK %s", installed.ContentHash, registration.ExpectedContentHash)
+	}
+	for _, pair := range []struct {
+		name           string
+		installed, sdk json.RawMessage
+	}{
+		{"input", installed.InputSchema, manifest.InputSchema},
+		{"output", installed.OutputSchema, manifest.OutputSchema},
+	} {
+		canonical, err := jsondocument.Canonicalize(pair.sdk)
+		if err != nil {
+			t.Fatalf("SDK SHA-256 %s schema is invalid: %v", pair.name, err)
+		}
+		installedSchema, err := jsondocument.Canonicalize(pair.installed)
+		if err != nil || !bytes.Equal(installedSchema, canonical) {
+			t.Fatalf("installed SHA-256 %s schema disagrees with the SDK manifest: %s, %v", pair.name, pair.installed, err)
+		}
+	}
 }
 
 func TestServerStartsDuringBrokerOutage(t *testing.T) {

@@ -43,9 +43,6 @@ func TestDefinitionClientRegistrationPreservesKeyAndRequest(t *testing.T) {
 		InputSchema: json.RawMessage(`{"const":9223372036854775807}`), OutputSchema: json.RawMessage("true"),
 		DefaultExecutionPolicy: &TaskDefinitionPolicyOverrides{MaxAttempts: new(2)},
 	}
-	if _, _, err := client.RegisterTaskDefinition(t.Context(), request); !errors.Is(err, io.ErrUnexpectedEOF) {
-		t.Fatalf("network error identity lost: %v", err)
-	}
 	version, created, err := client.RegisterTaskDefinition(t.Context(), request)
 	if err != nil || created || version.ID != "definition-version-id" || version.Version != 1 || attempts != 2 {
 		t.Fatalf("unexpected replay result: %+v %t %v", version, created, err)

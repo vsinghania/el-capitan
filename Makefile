@@ -132,3 +132,8 @@ benchmark-workflow:
 		TEST_BROKER_URL="$${TEST_BROKER_URL:-$$BROKER_URL}" WORKFLOW_TEST_PERFORMANCE=1 \
 		go test -tags=integration,reliability -v -count=1 -timeout=7m \
 		-run '^TestWorkflowPerformanceBaseline$$' ./test/integration
+
+.PHONY: test-typescript-client-integration
+test-typescript-client-integration:
+	@if [ -f .env ]; then set -a; . ./.env; set +a; fi; \
+		sh scripts/test-typescript-client.sh

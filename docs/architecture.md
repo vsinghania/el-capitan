@@ -44,6 +44,15 @@ models. Public Go types, HTTP orchestration and worker lifecycle logic are
 handwritten. Server integration tests resolve the public SDK through `go.work`.
 [ADR 0026](decisions/0026-sdk-modules-and-protocol.md)
 
+The TypeScript composition root creates five capability clients over one
+instance-bound Fetch transport. Capability interfaces and public domain models
+are handwritten. Generated wire declarations and validation metadata remain
+internal. The protocol adapter converts exact JSON tokens using the canonical
+schemas and the transport owns authentication, bounded reads, cancellation,
+and retries. Both public clients classify replay eligibility at the operation
+boundary. Go worker registration, ownership and reconciliation retain their
+dedicated HTTP paths and policies. [ADR 0027](decisions/0027-public-clients-and-http-retries.md)
+
 ## Capability ownership
 
 | Capability | Responsibility |

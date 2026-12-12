@@ -248,7 +248,11 @@ function typeScriptType(schema, document) {
     }).join(' | ')
   }
   if (schema.anyOf) return schema.anyOf.map(arm => typeScriptType(arm, document)).join(' | ')
-  if (schema.allOf) return schema.allOf.map(arm => `(${typeScriptType(arm, document)})`).join(' & ')
+  if (schema.allOf) {
+    const { allOf, ...own } = schema
+    const arms = own.properties ? [...allOf, own] : allOf
+    return arms.map(arm => `(${typeScriptType(arm, document)})`).join(' & ')
+  }
   switch (schema.type) {
     case 'string': return 'string'
     case 'integer':
@@ -288,6 +292,70 @@ function publicSchemaNames() {
   return [...used].sort()
 }
 
+function typeScriptClientContracts() {
+  const operations = {}
+  for (const [path, routes] of Object.entries(openAPI.paths)) {
+    if (!/^\/v1\/(?:tasks|task-definitions|workflow-definitions|workflow-runs)(?:\/|$)/.test(path)) continue
+    for (const method of ['get', 'post']) {
+      const operation = routes[method]
+      if (!operation) continue
+      const parameters = [...(routes.parameters ?? []), ...(operation.parameters ?? [])]
+        .map(parameter => parameter.$ref ? resolve(parameter.$ref, openAPI) : parameter)
+        .filter(parameter => parameter.in !== 'header')
+        .map(({ name, in: location, schema, required }) => ({ name, location, schema, required }))
+      const body = operation.requestBody?.content['application/json']?.schema
+      const responses = Object.fromEntries(Object.entries(operation.responses)
+        .filter(([status]) => status.startsWith('2'))
+        .map(([status, response]) => {
+          if (response.$ref) response = resolve(response.$ref, openAPI)
+          return [status, response.content['application/json'].schema]
+        }))
+      operations[operation.operationId] = { method: method.toUpperCase(), path, parameters, body, responses }
+    }
+  }
+  const referenced = new Set(['Error'])
+  function collect(object) {
+    if (!object || typeof object !== 'object') return
+    if (object.$ref) {
+      const name = object.$ref.split('/').at(-1)
+      if (referenced.has(name)) return
+      referenced.add(name)
+      collect(resolve(object.$ref, openAPI))
+    }
+    for (const value of Object.values(object)) collect(value)
+  }
+  collect(operations)
+  const clientSchemas = Object.fromEntries([...referenced].sort().map(name => [name, schemas[name]]))
+  // Keep only validation keywords consumed by the client's schema adapter.
+  // Traverse field names separately from schema keywords.
+  function constraints(schema) {
+    const keys = ['$ref', 'type', 'format', 'enum', 'const', 'required', 'additionalProperties',
+      'minimum', 'maximum', 'minLength', 'maxLength', 'pattern', 'minItems', 'maxItems', 'uniqueItems']
+    const result = Object.fromEntries(keys.filter(key => key in schema).map(key => [key, schema[key]]))
+    for (const key of ['allOf', 'oneOf']) {
+      if (schema[key]) result[key] = schema[key].map(constraints)
+    }
+    for (const key of ['items', 'not']) {
+      if (schema[key]) result[key] = constraints(schema[key])
+    }
+    if (schema.properties) {
+      result.properties = Object.fromEntries(Object.entries(schema.properties).map(([name, field]) => [name, constraints(field)]))
+    }
+    return result
+  }
+  for (const operation of Object.values(operations)) {
+    for (const parameter of operation.parameters) parameter.schema = constraints(parameter.schema)
+    if (operation.body) operation.body = constraints(operation.body)
+    for (const status in operation.responses) operation.responses[status] = constraints(operation.responses[status])
+  }
+  const compactSchemas = Object.fromEntries(Object.entries(clientSchemas).map(([name, schema]) => [name, constraints(schema)]))
+  return tsHeader + 'import type { ContractOperation, ContractSchema } from "./contract.types.js";\n\n' +
+    'export const clientOperations = ' + JSON.stringify(operations, null, 2) +
+    ' satisfies Record<string, ContractOperation>;\n\n' +
+    'export const clientSchemas: Readonly<Record<string, ContractSchema>> = ' +
+    JSON.stringify(compactSchemas, null, 2) + ';\n'
+}
+
 goModels()
 goClientModels()
 write(`${goDirectory}/constants.gen.go`, goConstants('protocol'))
@@ -295,10 +363,13 @@ write('internal/workerwire/constants.gen.go', goConstants('workerwire'))
 write(`${goDirectory}/amqp_models.gen.go`, goHeader + 'package protocol\n\n' +
   `type Notification struct {\n${goFields('Notification', notification, notification)}\n}\n`)
 write(`${typeScriptDirectory}/http-models.gen.ts`, tsHeader +
-  "import type { JSONValue, WireNumber } from './wire-json.js';\n\n" +
-  publicSchemaNames().map(name => `export type ${name} = ${typeScriptType(schemas[name], openAPI)};\n`).join('\n'))
+  "import type { JSONValue, WireNumber } from './wire_json.js';\n\n" +
+  publicSchemaNames().map(name => `export type ${name} = ${typeScriptType(schemas[name], openAPI)};\n`).join('\n') +
+  '\nexport interface WireModels {\n' + publicSchemaNames().map(name => `  ${name}: ${name};\n`).join('') + '}\n')
 write(`${typeScriptDirectory}/amqp-models.gen.ts`, tsHeader +
-  "import type { WireNumber } from './wire-json.js';\n\n" +
+  "import type { WireNumber } from './wire_json.js';\n\n" +
   `export type TaskReadyNotification = ${typeScriptType(notification, notification)};\n\n` +
   `export const taskReadyVersion = ${notification.properties.version.const};\n` +
   `export const taskReadyTopology = ${JSON.stringify(notification['x-amqp'], null, 2)} as const;\n`)
+
+write(`${typeScriptDirectory}/client-contracts.gen.ts`, typeScriptClientContracts())

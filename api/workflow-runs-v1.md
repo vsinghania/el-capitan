@@ -103,3 +103,12 @@ the engine's own pending work and have no attempt budget.
 The Go SDK exposes `SubmitWorkflow`, `GetWorkflowRun`, `ListWorkflowRuns`,
 `ListWorkflowNodes` and `GetWorkflowNode`. Existing workers execute workflow
 tasks using their registered capabilities. [Runnable Go example](../worker-sdk/go/examples/workflow-runs/README.md)
+
+## SDK submission recovery
+
+Both public SDKs reuse the original request and consumer-supplied key during
+automatic retries. Keep the same definition mode, exact version or inline
+declaration, and input when reconciling an uncertain submission. A matching
+replay returns the original workflow run and the replay status. A lost
+response can occur after the workflow and its initial dispatch obligations
+commit. [Public HTTP retry behavior](tasks-v1.md#public-sdk-retries)

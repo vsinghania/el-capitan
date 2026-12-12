@@ -6,7 +6,7 @@ api/schemas/task-ready-v1.json   RabbitMQ notification and topology constants
 api/worker-v1.md                 Ownership, replay and delivery behavior
 api/fixtures/                   Cross-language protocol examples
 worker-sdk/go/                  Go client, worker, private adapters and examples
-worker-sdk/typescript/          TypeScript wire models and JSON codec
+worker-sdk/typescript/          TypeScript HTTP client, wire models and examples
 ```
 
 ## Local checks and CI
@@ -24,6 +24,7 @@ make test-phase4-restart
 make test-phase2-broker
 make test-workflow-reliability
 make test-workflow-fault-injection
+make test-typescript-client-integration
 make benchmark-workflow
 ```
 
@@ -59,6 +60,7 @@ machine can fetch any pinned module metadata it needs.
 server (production) -> PostgreSQL, RabbitMQ and server infrastructure
 Go SDK (production) -> RabbitMQ client and Go standard library
 Go SDK (tests)      -> JSON Schema validation
+TypeScript SDK      -> Node.js Fetch and standard APIs
 server integration  -> Go SDK public packages through go.work
 ```
 
@@ -72,20 +74,23 @@ contain no local replacements.
 
 ## Wire representation
 
-Definition versions and cursors, fencing tokens, checkpoint revisions and
-duration fields are carried as JSON numeric tokens. The TypeScript decoder
-uses the original numeric token from `JSON.parse`, and the encoder uses
-`JSON.rawJSON`. This retains decimals, large integers and exponent forms in
-application inputs and outputs. `toInt64()` validates signed integer syntax
-and bounds before converting to `bigint`. Property presence distinguishes a
-missing field from explicit null, zero, false, or an empty object or array.
-Timestamps stay RFC 3339 strings in TypeScript and decode as `time.Time` in Go.
+A token-based JSON reader rejects duplicates, bad UTF-8 and excessive depth
+before mapping a TypeScript HTTP response. The generator emits both private
+TypeScript wire models and the operation and schema metadata the runtime uses.
+The mapper validates wire field types, presence, enums, timestamp syntax and
+integer bounds. Public amounts can use native numbers or `LosslessNumber`.
+Versions, cursors, fencing tokens and checkpoint revisions use `bigint`.
+Milliseconds and counts use safely bounded numbers. Application schemas and
+durable business decisions remain server-owned. [TypeScript numeric policy](../worker-sdk/typescript/README.md#numeric-values)
 
-Keep body limits and exact field semantics in the canonical contracts. The
-server validates requests and remains authoritative for task policy, schema
-compatibility and ownership. The TypeScript foundation leaves duplicate
-member rejection, document depth, schema validation and endpoint body limits
-to the future transport implementation.
+The TypeScript suite inspects the import graph with the TypeScript AST and
+checks the public export list. The live target builds and packs the private
+package, installs it into a temporary independent ESM project, checks
+declaration resolution there, then exercises the real Go engine and Go
+workers. Its HTTP proxy drops committed responses for both SDKs and the test
+checks replay identities and durable row counts. CI runs this target with
+Node.js 22. Local milestone verification also runs the comprehensive Phase 6
+fault-injection target. [Phase 2 verification](d03-phase2-evidence.md)
 
 ## Licensing
 

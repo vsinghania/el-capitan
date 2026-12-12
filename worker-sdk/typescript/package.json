@@ -4,8 +4,13 @@
   "private": true,
   "type": "module",
   "license": "Apache-2.0",
-  "engines": {"node": ">=22"},
-  "files": ["dist", "LICENSE"],
+  "engines": {
+    "node": ">=22"
+  },
+  "files": [
+    "dist",
+    "LICENSE"
+  ],
   "scripts": {
     "generate": "node ../../scripts/generate-sdk.mjs",
     "typecheck": "tsc --noEmit",
@@ -14,5 +19,11 @@
   },
   "devDependencies": {
     "typescript": "6.0.3"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
   }
 }

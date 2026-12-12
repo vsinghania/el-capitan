@@ -3,10 +3,12 @@ package workflow
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/url"
@@ -30,17 +32,23 @@ type Client struct {
 	baseURL    string
 	apiKey     string
 	httpClient *http.Client
+	retry      clientRetryPolicy
 }
 
 type ClientOptions struct {
 	Endpoint string
 	APIKey   string
+	// Retry uses the defaults when nil. Set MaxRetries to zero to disable SDK retries.
+	Retry *RetryOptions
+	// AttemptTimeout and OperationTimeout use the defaults when zero.
+	AttemptTimeout   time.Duration
+	OperationTimeout time.Duration
 }
 
 func NewClient(options ClientOptions) (*Client, error) {
 	parsed, err := url.Parse(options.Endpoint)
 	if err != nil || parsed.Hostname() == "" || parsed.User != nil ||
-		parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" ||
+		parsed.RawQuery != "" || parsed.ForceQuery || strings.Contains(options.Endpoint, "#") ||
 		(parsed.Scheme != "http" && parsed.Scheme != "https") {
 		return nil, errors.New("service URL must be an HTTP or HTTPS base URL")
 	}
@@ -51,11 +59,16 @@ func NewClient(options ClientOptions) (*Client, error) {
 	if !printableAPIKey(options.APIKey) {
 		return nil, errors.New("a valid API key is required")
 	}
+	retry, err := newClientRetryPolicy(options)
+	if err != nil {
+		return nil, err
+	}
 	return &Client{
 		baseURL: strings.TrimRight(parsed.String(), "/"),
 		apiKey:  options.APIKey,
+		retry:   retry,
 		httpClient: &http.Client{
-			Timeout:       5 * time.Second,
+			Timeout:       retry.attemptTimeout,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 	}, nil
@@ -64,6 +77,9 @@ func NewClient(options ClientOptions) (*Client, error) {
 // RegisterTaskDefinition returns created=false when the engine replays a key.
 // Retry an uncertain outcome with the same request and IdempotencyKey.
 func (client *Client) RegisterTaskDefinition(ctx context.Context, request RegisterTaskDefinitionRequest) (TaskDefinitionVersionSummary, bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, client.retry.operationTimeout)
+	defer cancel()
+
 	var version protocol.TaskDefinitionVersionSummary
 	body, err := json.Marshal(taskDefinitionRegistrationWire(request))
 	if err != nil {
@@ -75,7 +91,7 @@ func (client *Client) RegisterTaskDefinition(ctx context.Context, request Regist
 	}
 	httpRequest.Header.Set("Content-Type", "application/json")
 	httpRequest.Header.Set("Idempotency-Key", request.IdempotencyKey)
-	status, err := client.send(httpRequest, &version, http.StatusCreated, http.StatusOK)
+	status, err := client.send(httpRequest, replayMutation, &version, http.StatusCreated, http.StatusOK)
 	return taskDefinitionSummaryFromWire(version), status == http.StatusCreated && err == nil, err
 }
 
@@ -127,37 +143,115 @@ func (client *Client) getBounded(ctx context.Context, path string, query url.Val
 		return err
 	}
 	request.URL.RawQuery = query.Encode()
-	_, err = client.sendBounded(request, target, limit, http.StatusOK)
+	_, err = client.sendBounded(request, replayRead, target, limit, http.StatusOK)
 	return err
 }
 
-func (client *Client) send(request *http.Request, target any, successStatuses ...int) (int, error) {
-	return client.sendBounded(request, target, defaultResponseLimit, successStatuses...)
+func (client *Client) send(request *http.Request, replay replayClass, target any, successStatuses ...int) (int, error) {
+	return client.sendBounded(request, replay, target, defaultResponseLimit, successStatuses...)
 }
 
-func (client *Client) sendBounded(request *http.Request, target any, limit int64, successStatuses ...int) (int, error) {
+type clientAttemptResult struct {
+	status     int
+	retryable  bool
+	ambiguous  bool
+	retryAfter time.Duration
+	body       []byte
+	err        error
+}
+
+func (client *Client) sendBounded(request *http.Request, replay replayClass, target any, limit int64, successes ...int) (int, error) {
+	ctx, cancel := context.WithTimeout(request.Context(), client.retry.operationTimeout)
+	defer cancel()
+
+	key := request.Header.Get("Idempotency-Key")
+	if replay == replayMutation && !validClientOperationKey(key) {
+		return 0, errors.New("a printable Idempotency-Key of 1 to 128 bytes is required")
+	}
 	request.Header.Set("Accept", "application/json")
 	request.Header.Set("Authorization", "Bearer "+client.apiKey)
+
+	unknown := false
+	for attempt := 1; ; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return 0, &RequestError{Attempts: attempt - 1, OutcomeUnknown: unknown, err: err}
+		}
+		result := client.sendAttempt(ctx, request, limit, successes)
+		unknown = unknown || request.Method != http.MethodGet && result.ambiguous
+		if err := ctx.Err(); err != nil {
+			return result.status, &RequestError{Attempts: attempt, OutcomeUnknown: unknown ||
+				request.Method != http.MethodGet && result.err == nil, err: err}
+		}
+		if result.err == nil {
+			if err := json.Unmarshal(result.body, target); err != nil {
+				return result.status, &RequestError{Attempts: attempt, OutcomeUnknown: request.Method != http.MethodGet,
+					err: errors.New("invalid engine API success response")}
+			}
+			if err := ctx.Err(); err != nil {
+				return result.status, &RequestError{Attempts: attempt, OutcomeUnknown: request.Method != http.MethodGet, err: err}
+			}
+			return result.status, nil
+		}
+		failure := &RequestError{Attempts: attempt, OutcomeUnknown: unknown, err: result.err}
+		if replay == replayNever || !result.retryable || attempt > client.retry.MaxRetries {
+			return result.status, failure
+		}
+		delay := max(client.retry.delay(attempt-1, rand.Int64N), result.retryAfter)
+		deadline, _ := ctx.Deadline()
+		if time.Until(deadline) <= delay {
+			return result.status, failure
+		}
+		select {
+		case <-ctx.Done():
+			failure.err = ctx.Err()
+			return result.status, failure
+		case <-time.After(delay):
+		}
+	}
+}
+
+func (client *Client) sendAttempt(ctx context.Context, original *http.Request, limit int64, successes []int) clientAttemptResult {
+	request := original.Clone(ctx)
+	if original.GetBody != nil {
+		body, err := original.GetBody()
+		if err != nil {
+			return clientAttemptResult{err: client.requestError("replay engine API request", err)}
+		}
+		request.Body = body
+	}
 	response, err := client.httpClient.Do(request)
 	if err != nil {
-		return 0, client.requestError("request engine API", err)
+		var certificate *tls.CertificateVerificationError
+		return clientAttemptResult{
+			retryable: transientClientError(err),
+			ambiguous: !errors.As(err, &certificate),
+			err:       client.requestError("request engine API", err),
+		}
 	}
 	defer response.Body.Close()
 
-	body, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
-	if !slices.Contains(successStatuses, response.StatusCode) {
-		return response.StatusCode, client.readAPIError(response.StatusCode, body)
+	status := response.StatusCode
+	success := slices.Contains(successes, status)
+	retryable := retryableClientStatus(status)
+	body, readErr := io.ReadAll(io.LimitReader(response.Body, limit+1))
+	if !success {
+		return clientAttemptResult{
+			status: status, retryable: retryable, ambiguous: status >= 500 || status == http.StatusRequestTimeout || status >= 200 && status < 300,
+			retryAfter: retryAfterDelay(response.Header.Get("Retry-After"), time.Now()),
+			err:        client.readAPIError(status, body),
+		}
 	}
-	if err != nil {
-		return response.StatusCode, client.requestError("read engine API response", err)
+	if readErr != nil {
+		return clientAttemptResult{
+			status: status, retryable: transientClientError(readErr), ambiguous: true,
+			err: client.requestError("read engine API response", readErr),
+		}
 	}
 	if int64(len(body)) > limit {
-		return response.StatusCode, fmt.Errorf("engine API response exceeded %d bytes", limit)
+		return clientAttemptResult{status: status, ambiguous: true,
+			err: fmt.Errorf("engine API response exceeded %d bytes", limit)}
 	}
-	if err := json.Unmarshal(body, target); err != nil {
-		return response.StatusCode, fmt.Errorf("decode engine API response: %w", err)
-	}
-	return response.StatusCode, nil
+	return clientAttemptResult{status: status, body: body}
 }
 
 // APIError describes an unsuccessful HTTP response from the engine.
@@ -205,6 +299,9 @@ func (client *Client) requestError(operation string, err error) error {
 
 // SubmitTask returns created=false when the engine replays a committed key.
 func (client *Client) SubmitTask(ctx context.Context, submission SubmitTaskRequest) (TaskExecution, bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, client.retry.operationTimeout)
+	defer cancel()
+
 	var accepted protocol.TaskExecution
 	body, err := json.Marshal(taskSubmissionWire(submission))
 	if err != nil {
@@ -219,7 +316,7 @@ func (client *Client) SubmitTask(ctx context.Context, submission SubmitTaskReque
 	if submission.CorrelationID != "" {
 		request.Header.Set("X-Correlation-ID", submission.CorrelationID)
 	}
-	status, err := client.send(request, &accepted, http.StatusAccepted, http.StatusOK)
+	status, err := client.send(request, replayMutation, &accepted, http.StatusAccepted, http.StatusOK)
 	return taskExecutionFromWire(accepted), status == http.StatusAccepted && err == nil, err
 }
 
@@ -255,6 +352,9 @@ func (client *Client) ListTaskAttempts(ctx context.Context, taskID string, optio
 // RegisterWorkflowDefinition allocates an immutable version. Retry an
 // uncertain response using the same request and idempotency key.
 func (client *Client) RegisterWorkflowDefinition(ctx context.Context, registration RegisterWorkflowDefinitionRequest) (WorkflowDefinitionVersionSummary, bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, client.retry.operationTimeout)
+	defer cancel()
+
 	var version protocol.WorkflowDefinitionVersionSummary
 	body, err := json.Marshal(workflowDefinitionRegistrationWire(registration))
 	if err != nil {
@@ -266,7 +366,7 @@ func (client *Client) RegisterWorkflowDefinition(ctx context.Context, registrati
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Idempotency-Key", registration.IdempotencyKey)
-	status, err := client.send(request, &version, http.StatusCreated, http.StatusOK)
+	status, err := client.send(request, replayMutation, &version, http.StatusCreated, http.StatusOK)
 	return workflowDefinitionSummaryFromWire(version), status == http.StatusCreated && err == nil, err
 }
 
@@ -329,6 +429,9 @@ func (client *Client) TerminateTaskSuspension(ctx context.Context, taskID, suspe
 }
 
 func (client *Client) postSuspensionTransition(ctx context.Context, taskID, suspensionID, action, key string, input any) (TaskSuspensionTransition, error) {
+	ctx, cancel := context.WithTimeout(ctx, client.retry.operationTimeout)
+	defer cancel()
+
 	var result protocol.SuspensionTransition
 	body, err := json.Marshal(input)
 	if err != nil {
@@ -341,7 +444,7 @@ func (client *Client) postSuspensionTransition(ctx context.Context, taskID, susp
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Idempotency-Key", key)
-	_, err = client.sendBounded(request, &result, 4<<10, http.StatusOK)
+	_, err = client.sendBounded(request, replayMutation, &result, 4<<10, http.StatusOK)
 	return TaskSuspensionTransition(result), err
 }
 
@@ -354,6 +457,9 @@ const workflowRunsPath = "/v1/workflow-runs"
 // SubmitWorkflow returns created=false when the engine replays a committed
 // submission. Retry an uncertain outcome with the original request and key.
 func (client *Client) SubmitWorkflow(ctx context.Context, submission SubmitWorkflowRequest) (WorkflowRunSummary, bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, client.retry.operationTimeout)
+	defer cancel()
+
 	var run protocol.WorkflowRunSummary
 	if len(submission.Input) == 0 || (submission.Definition == nil) == (submission.InlineDefinition == nil) {
 		return WorkflowRunSummary{}, false, errors.New("workflow submission requires input and exactly one definition mode")
@@ -371,7 +477,7 @@ func (client *Client) SubmitWorkflow(ctx context.Context, submission SubmitWorkf
 	if submission.CorrelationID != "" {
 		request.Header.Set("X-Correlation-ID", submission.CorrelationID)
 	}
-	status, err := client.send(request, &run, http.StatusAccepted, http.StatusOK)
+	status, err := client.send(request, replayMutation, &run, http.StatusAccepted, http.StatusOK)
 	return workflowRunSummaryFromWire(run), status == http.StatusAccepted && err == nil, err
 }
 

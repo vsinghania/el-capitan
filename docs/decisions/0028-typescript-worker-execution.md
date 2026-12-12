@@ -1,0 +1,49 @@
+# ADR 0028 — TypeScript implementation of the durable worker protocol
+
+Status accepted for D0.3 Phase 3. The engine routes and database contract
+continue to use worker protocol v1. The existing SDK module and public retry
+decisions apply. [Worker protocol](../../api/worker-v1.md) [ADR 0027](0027-public-clients-and-http-retries.md)
+
+## Session and attempt lifetimes
+
+A worker instance registers exact capabilities over authenticated HTTP.
+Validated subscriptions authorize the adapter to declare the existing
+RabbitMQ topology. The adapter uses manual settlement on original channels.
+One fixed execution pool spans all subscriptions and reconnects. Per-consumer
+prefetch bounds delivery backlog, and a slot spans the claim and its
+assignment until the SDK finishes the lifecycle. [AMQP adapter reference](https://amqp-node.github.io/amqplib/channel_api.html#channel_prefetch)
+
+Intake, broker session, worker execution and assignment ownership use
+distinct cancellation signals. A broker reconnect leaves valid HTTP
+ownership in effect. The SDK cancels consumers and returns outstanding
+deliveries on graceful or authentication shutdown. The socket has an
+explicit cancellation boundary for stalled AMQP RPCs. The caller owns
+process signals and any handler isolation.
+
+## Ownership and replay
+
+The worker API uses generated schemas and the shared bounded HTTP response
+reader. Its retry loop is distinct from the public HTTP policy. Claim and
+checkpoint retries replay the serialized owner and operation identity.
+Lease durations are anchored to a monotonic request-send observation and
+checked before new durable work, including after an event-loop delay.
+Completion and suspension reconciliation can outlive the original lease
+under a separate window bounded by final worker shutdown.
+
+Checkpoint writes serialize per attempt and update the confirmed revision
+on a validated acknowledgement. A missing acknowledgement or conflicting
+revision can close the checkpoint sequence without forbidding ordinary
+completion from a valid owner. A finalized suspension ends the attempt.
+The next handler explicitly acknowledges pending resume input through a
+checkpoint or a further suspension.
+
+## Language-specific behavior
+
+Ordinary JavaScript exceptions represent retryable handler failures. A
+`PermanentTaskError` maps to the existing permanent-failure code.
+The Go panic failure code remains available on the wire for Go workers.
+A permanently incompatible registration response or definitive registration
+HTTP error ends initialization. Interrupted, transient responses can be
+retried until caller cancellation. Consumer work that ignores cancellation
+can outlive the SDK, so the slot stays occupied until the handler settles or
+the worker enters final shutdown.

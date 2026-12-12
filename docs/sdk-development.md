@@ -6,7 +6,7 @@ api/schemas/task-ready-v1.json   RabbitMQ notification and topology constants
 api/worker-v1.md                 Ownership, replay and delivery behavior
 api/fixtures/                   Cross-language protocol examples
 worker-sdk/go/                  Go client, worker, private adapters and examples
-worker-sdk/typescript/          TypeScript HTTP client, wire models and examples
+worker-sdk/typescript/          TypeScript HTTP client, worker, wire models and examples
 ```
 
 ## Local checks and CI
@@ -25,6 +25,7 @@ make test-phase2-broker
 make test-workflow-reliability
 make test-workflow-fault-injection
 make test-typescript-client-integration
+make test-typescript-worker-integration
 make benchmark-workflow
 ```
 
@@ -60,7 +61,7 @@ machine can fetch any pinned module metadata it needs.
 server (production) -> PostgreSQL, RabbitMQ and server infrastructure
 Go SDK (production) -> RabbitMQ client and Go standard library
 Go SDK (tests)      -> JSON Schema validation
-TypeScript SDK      -> Node.js Fetch and standard APIs
+TypeScript SDK      -> Node.js Fetch, standard APIs and amqplib
 server integration  -> Go SDK public packages through go.work
 ```
 
@@ -92,6 +93,12 @@ checks replay identities and durable row counts. CI runs this target with
 Node.js 22. Local milestone verification also runs the comprehensive Phase 6
 fault-injection target. [Phase 2 verification](d03-phase2-evidence.md)
 
+The worker target installs its own tarball consumer, provisions restricted
+credentials in a disposable RabbitMQ 4.4.1 container and runs a Go engine
+against an isolated PostgreSQL schema. It observes durable resource state
+and operation identity across AMQP and HTTP fault boundaries. The existing
+client integration remains a separate target. [Phase 3 evidence](d03-phase3-evidence.md)
+
 ## Licensing
 
 The root and both SDK directories carry Apache License 2.0. The npm package
@@ -100,5 +107,6 @@ Go SDK's production AMQP dependency carries BSD redistribution terms, including
 retention of its copyright and disclaimer for binary redistribution.
 The server also links dependencies that carry notices, including Prometheus.
 When assembling release binaries or images, collect the licenses and notices
-for the packages actually linked or bundled. The project has no additional
+for the packages actually linked or bundled. The TypeScript SDK's AMQP
+dependency carries an MIT license. The project has no additional
 first-party NOTICE content.

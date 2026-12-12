@@ -53,6 +53,14 @@ and retries. Both public clients classify replay eligibility at the operation
 boundary. Go worker registration, ownership and reconciliation retain their
 dedicated HTTP paths and policies. [ADR 0027](decisions/0027-public-clients-and-http-retries.md)
 
+The TypeScript worker composes a private AMQP adapter, a shared execution pool
+for each instance and assignment-owned HTTP services. Broker disconnects end
+subscription sessions. Valid assignments continue over HTTP with independent
+ownership signals. Checkpoints serialize at the attempt boundary. Completion
+and suspension retain their exact request when a concurrent heartbeat
+reports that their original commit ended the attempt.
+[TypeScript worker architecture](decisions/0028-typescript-worker-execution.md)
+
 ## Capability ownership
 
 | Capability | Responsibility |

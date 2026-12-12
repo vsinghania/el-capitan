@@ -61,6 +61,8 @@ jobs:
         run: make test-workflow-reliability
       - name: Verify the packed TypeScript client and cross-SDK replay
         run: make test-typescript-client-integration
+      - name: Verify the packed TypeScript worker, interoperability and durable faults
+        run: make test-typescript-worker-integration
       - name: Verify retained retry state across PostgreSQL restart
         run: make test-phase4-restart
       - name: Verify tenant broker permissions and RabbitMQ restart

@@ -137,3 +137,8 @@ benchmark-workflow:
 test-typescript-client-integration:
 	@if [ -f .env ]; then set -a; . ./.env; set +a; fi; \
 		sh scripts/test-typescript-client.sh
+
+.PHONY: test-typescript-worker-integration
+test-typescript-worker-integration:
+	@if [ -f .env ]; then set -a; . ./.env; set +a; fi; \
+		sh scripts/test-typescript-client.sh worker

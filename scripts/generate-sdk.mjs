@@ -292,10 +292,11 @@ function publicSchemaNames() {
   return [...used].sort()
 }
 
-function typeScriptClientContracts() {
+function typeScriptContracts(worker = false) {
   const operations = {}
   for (const [path, routes] of Object.entries(openAPI.paths)) {
-    if (!/^\/v1\/(?:tasks|task-definitions|workflow-definitions|workflow-runs)(?:\/|$)/.test(path)) continue
+    const paths = worker ? /^\/v1\/workers\// : /^\/v1\/(?:tasks|task-definitions|workflow-definitions|workflow-runs)(?:\/|$)/
+    if (!paths.test(path)) continue
     for (const method of ['get', 'post']) {
       const operation = routes[method]
       if (!operation) continue
@@ -308,12 +309,15 @@ function typeScriptClientContracts() {
         .filter(([status]) => status.startsWith('2'))
         .map(([status, response]) => {
           if (response.$ref) response = resolve(response.$ref, openAPI)
-          return [status, response.content['application/json'].schema]
+          return [status, response.content?.['application/json']?.schema ?? null]
         }))
       operations[operation.operationId] = { method: method.toUpperCase(), path, parameters, body, responses }
     }
   }
-  const referenced = new Set(['Error'])
+  const referenced = new Set(worker ? ['ID', 'DefinitionReference'] : ['Error'])
+  if (worker) {
+    for (const name of ['ID', 'DefinitionReference']) collect(schemas[name])
+  }
   function collect(object) {
     if (!object || typeof object !== 'object') return
     if (object.$ref) {
@@ -346,14 +350,16 @@ function typeScriptClientContracts() {
   for (const operation of Object.values(operations)) {
     for (const parameter of operation.parameters) parameter.schema = constraints(parameter.schema)
     if (operation.body) operation.body = constraints(operation.body)
-    for (const status in operation.responses) operation.responses[status] = constraints(operation.responses[status])
+    for (const status in operation.responses) if (operation.responses[status]) operation.responses[status] = constraints(operation.responses[status])
   }
   const compactSchemas = Object.fromEntries(Object.entries(clientSchemas).map(([name, schema]) => [name, constraints(schema)]))
+  const prefix = worker ? 'worker' : 'client'
   return tsHeader + 'import type { ContractOperation, ContractSchema } from "./contract.types.js";\n\n' +
-    'export const clientOperations = ' + JSON.stringify(operations, null, 2) +
+    `export const ${prefix}Operations = ` + JSON.stringify(operations, null, 2) +
     ' satisfies Record<string, ContractOperation>;\n\n' +
-    'export const clientSchemas: Readonly<Record<string, ContractSchema>> = ' +
-    JSON.stringify(compactSchemas, null, 2) + ';\n'
+    `export const ${prefix}Schemas: Readonly<Record<string, ContractSchema>> = ` +
+    JSON.stringify(compactSchemas, null, 2) + ';\n' + (worker ?
+      '\nexport const workerLimits = ' + JSON.stringify(openAPI['x-worker-limits'], null, 2) + ' as const;\n' : '')
 }
 
 goModels()
@@ -370,6 +376,10 @@ write(`${typeScriptDirectory}/amqp-models.gen.ts`, tsHeader +
   "import type { WireNumber } from './wire_json.js';\n\n" +
   `export type TaskReadyNotification = ${typeScriptType(notification, notification)};\n\n` +
   `export const taskReadyVersion = ${notification.properties.version.const};\n` +
-  `export const taskReadyTopology = ${JSON.stringify(notification['x-amqp'], null, 2)} as const;\n`)
+  `export const taskReadyTopology = ${JSON.stringify(notification['x-amqp'], null, 2)} as const;\n` +
+  `export const taskReadySchema = ${JSON.stringify({ type: notification.type, required: notification.required,
+    additionalProperties: notification.additionalProperties, properties: Object.fromEntries(
+      Object.entries(notification.properties).map(([name, schema]) => [name, schema.$ref ? resolve(schema.$ref, notification) : schema])) }, null, 2)} as const;\n`)
 
-write(`${typeScriptDirectory}/client-contracts.gen.ts`, typeScriptClientContracts())
+write(`${typeScriptDirectory}/client-contracts.gen.ts`, typeScriptContracts())
+write(`${typeScriptDirectory}/worker-contracts.gen.ts`, typeScriptContracts(true))

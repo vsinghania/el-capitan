@@ -5,7 +5,8 @@ import {
 import type { RequestDiagnostics } from '../common/errors.js';
 import type { RequestOptions } from '../common/types/request_options.types.js';
 import { ProtocolValidator } from '../protocol/protocol_validator.js';
-import { WireJson } from '../protocol/wire_json.js';
+import { HttpResponseBody, InvalidResponse, InterruptedBody } from './http_response_body.js';
+import { EngineCredentials } from './engine_credentials.js';
 import type { HttpRequest, HttpTransportInterface } from './http_transport_interface.js';
 import { RetryPolicy } from './retry_policy.js';
 import type { ClientOptions, RetryLogger } from '../common/types/client_options.types.js';
@@ -34,9 +35,6 @@ interface Failure {
 
 type Attempt<Result> = { readonly result: Result } | Failure;
 
-class InvalidResponse extends Error {}
-class InterruptedBody extends Error {}
-
 export class HttpTransport implements HttpTransportInterface {
   readonly #api_key: string;
 
@@ -54,14 +52,12 @@ export class HttpTransport implements HttpTransportInterface {
     fetch: globalThis.fetch, monotonicNow: () => performance.now(), wallNow: Date.now, random: Math.random
   }): HttpTransport {
     if (options === null || typeof options !== 'object') throw new ConfigurationError('Client options are required');
-    if (typeof options.api_key !== 'string' || !/^[!-~]{1,256}(?![\s\S])/.test(options.api_key)) {
-      throw new ConfigurationError('A valid API key is required');
-    }
+    EngineCredentials.validateKey(options.api_key);
     if (options.logger !== undefined && typeof options.logger?.debug !== 'function') {
       throw new ConfigurationError('The logger must expose a debug method');
     }
     return new HttpTransport(
-      HttpTransport.validateEndpoint(options.endpoint), options.api_key,
+      EngineCredentials.validate(options.endpoint), options.api_key,
       RetryPolicy.create(options), options.logger, runtime
     );
   }
@@ -132,7 +128,7 @@ export class HttpTransport implements HttpTransportInterface {
       response = await this.runtime.fetch(snapshot.url, { ...snapshot.init, signal: attempt_signal });
       success = snapshot.request.success_statuses.includes(response.status);
       if (!success) return await this.readFailure(response);
-      const json = await HttpTransport.readJson(response, snapshot.request.max_response_bytes);
+      const json = await HttpResponseBody.readJson(response, snapshot.request.max_response_bytes);
       let result: Result;
       try {
         result = snapshot.request.decode(response.status, json);
@@ -163,12 +159,12 @@ export class HttpTransport implements HttpTransportInterface {
     const status = response.status;
     const retryable = RetryPolicy.retryableStatus(status);
     if (status >= 300 && status < 400 || status >= 200 && status < 300) {
-      await HttpTransport.discard(response.body);
+      await HttpResponseBody.discard(response.body);
       return { kind: 'protocol', retryable: false, ambiguous: status < 300, status };
     }
     let code: string | undefined;
     try {
-      const json = await HttpTransport.readJson(response, 4096);
+      const json = await HttpResponseBody.readJson(response, 4096);
       const envelope = ProtocolValidator.decode<{ error: { code: string } }>({ $ref: '#/components/schemas/Error' }, json);
       code = envelope.error.code.replaceAll(this.#api_key, '[redacted]');
       if (!/^[a-zA-Z0-9_-]{1,128}$/.test(code) && code !== '[redacted]') code = undefined;
@@ -178,66 +174,6 @@ export class HttpTransport implements HttpTransportInterface {
     const retry_after_ms = RetryPolicy.retryAfter(response.headers.get('retry-after'), this.runtime.wallNow());
     const failure: Failure = { kind: 'api', retryable, ambiguous: status === 408 || status >= 500, status, retry_after_ms };
     return code === undefined ? failure : { ...failure, code };
-  }
-
-  private static async readJson(response: Response, max_bytes: number) {
-    const media_type = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
-    const stream = response.body;
-    if (media_type !== 'application/json' || stream === null) {
-      await HttpTransport.discard(stream);
-      throw new InvalidResponse('Expected an HTTP JSON body');
-    }
-    const reader = stream.getReader();
-    const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
-    const chunks: string[] = [];
-    let bytes = 0;
-    let complete = false;
-    try {
-      for (;;) {
-        let item: ReadableStreamReadResult<Uint8Array>;
-        try {
-          item = await reader.read();
-        } catch (error) {
-          const code = RetryPolicy.connectionCode(error);
-          if (code === undefined || RetryPolicy.transientConnection(error)) throw new InterruptedBody();
-          throw new InvalidResponse('Invalid response stream');
-        }
-        if (item.done) {
-          complete = true;
-          break;
-        }
-        bytes += item.value.byteLength;
-        if (bytes > max_bytes) throw new InvalidResponse('Engine response exceeded its byte limit');
-        try {
-          chunks.push(decoder.decode(item.value, { stream: true }));
-        } catch {
-          throw new InvalidResponse('Invalid response UTF-8');
-        }
-      }
-      try {
-        chunks.push(decoder.decode());
-      } catch {
-        throw new InvalidResponse('Invalid response UTF-8');
-      }
-      return WireJson.parse(chunks.join(''), 72);
-    } finally {
-      if (!complete) {
-        try {
-          await reader.cancel();
-        } catch {
-          // An interrupted body can already be closed.
-        }
-      }
-      reader.releaseLock();
-    }
-  }
-
-  private static async discard(stream: ReadableStream<Uint8Array> | null): Promise<void> {
-    try {
-      await stream?.cancel();
-    } catch {
-      // The connection can already be closed.
-    }
   }
 
   private checkDeadline(caller: AbortSignal | undefined, deadline_ms: number, diagnostics: RequestDiagnostics): void {
@@ -278,21 +214,4 @@ export class HttpTransport implements HttpTransportInterface {
     });
   }
 
-  private static validateEndpoint(endpoint: string): string {
-    if (typeof endpoint !== 'string' || /[\s\\?#]/u.test(endpoint) ||
-        !/^https?:\/\/[^/]+/i.test(endpoint) || /^https?:\/\/[^/]*@/i.test(endpoint)) {
-      throw new ConfigurationError('Expected an HTTP or HTTPS base URL');
-    }
-    let url: URL;
-    try {
-      url = new URL(endpoint);
-    } catch {
-      throw new ConfigurationError('Expected an HTTP or HTTPS base URL');
-    }
-    if (url.protocol === 'http:' && url.hostname !== 'localhost' && url.hostname !== '[::1]' &&
-        !/^127\.\d+\.\d+\.\d+$/.test(url.hostname)) {
-      throw new ConfigurationError('A non-loopback engine endpoint requires HTTPS');
-    }
-    return url.href.replace(/\/+$/, '');
-  }
 }

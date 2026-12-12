@@ -22,3 +22,44 @@ export const taskReadyTopology = {
   "overflow": "reject-publish",
   "deadLetterStrategy": "at-least-once"
 } as const;
+export const taskReadySchema = {
+  "type": "object",
+  "required": [
+    "version",
+    "dispatch_id",
+    "task_id",
+    "tenant_id",
+    "definition_version_id"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "type": "integer",
+      "const": 1
+    },
+    "dispatch_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "task_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "tenant_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "definition_version_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "minLength": 1,
+      "maxLength": 100
+    }
+  }
+} as const;

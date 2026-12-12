@@ -43,6 +43,15 @@ test('TypeScript import graph preserves capability and package boundaries', () =
     }
 
     function dependency(specifier, node) {
+      if (specifier.startsWith('node:') || specifier === 'amqplib') {
+        const allowed = {
+          amqplib: ['worker/broker/rabbit_broker.ts'],
+          'node:crypto': ['worker/assignment_executor.ts', 'worker/checkpoint_manager.ts', 'worker/workflow_worker.ts', 'stdlib/sha256_handler.ts'],
+          'node:timers/promises': ['worker/worker_clock.ts']
+        };
+        assert.ok(allowed[specifier]?.includes(relative(root, path).split(sep).join('/')), `${path} imports ${specifier}`);
+        return;
+      }
       assert.ok(specifier.startsWith('.') && specifier.endsWith('.js'), `${path} imports ${specifier}`);
       const target = resolve(path, '..', specifier.replace(/\.js$/, '.ts'));
       assert.ok(files.includes(target), `${path} imports outside the SDK: ${specifier}`);
@@ -59,8 +68,16 @@ test('TypeScript import graph preserves capability and package boundaries', () =
         assert.ok(!capabilities.has(target_module) && !['client', 'index.ts'].includes(target_module),
           `${path} imports public client code`);
       }
+      if (owner !== 'index.ts' && owner !== 'stdlib' && owner !== 'worker') assert.notEqual(target_module, 'worker');
+      if (owner === 'worker') assert.notEqual(target_module, 'client');
       if (owner === 'protocol') assert.notEqual(target_module, 'transport');
-      if (owner === 'index.ts') assert.ok(!private_modules.has(target_module), `package exports ${specifier}`);
+      if (owner === 'index.ts') {
+        assert.ok(!private_modules.has(target_module), `package exports ${specifier}`);
+        if (target_module === 'worker') {
+          assert.ok(/^\.\/worker\/(?:workflow_worker|worker_errors|worker_outcome|types\/worker\.types)\.js$/.test(specifier),
+            `package exports a private worker module: ${specifier}`);
+        }
+      }
     }
   }
   const visited = new Set();
@@ -77,13 +94,16 @@ test('TypeScript import graph preserves capability and package boundaries', () =
   }
 });
 
-test('package exposes only the public entry point and has no runtime dependencies', () => {
+test('package exposes only the public entry point and pins the AMQP dependency', () => {
   assert.deepEqual(Object.keys(sdk).sort(), [
     'APIError', 'ConfigurationError', 'ExactJson', 'LosslessNumber', 'ProtocolError', 'RequestCancelledError',
-    'RequestTimeoutError', 'RequestValidationError', 'TransportError', 'WorkflowClient', 'WorkflowSdkError'
+    'RequestTimeoutError', 'RequestValidationError', 'TransportError', 'WorkflowClient', 'WorkflowSdkError',
+    'WorkflowWorker', 'WorkerOutcome', 'Sha256Handler', 'WorkerAuthenticationError', 'WorkerProtocolError',
+    'CheckpointClosedError', 'CheckpointRejectedError', 'CheckpointUncertainError', 'PermanentTaskError'
   ].sort());
   const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   assert.deepEqual(Object.keys(manifest.exports), ['.']);
   assert.equal(manifest.private, true);
-  assert.deepEqual(manifest.dependencies ?? {}, {});
+  assert.deepEqual(Object.keys(manifest.dependencies), ['amqplib']);
+  assert.match(manifest.dependencies.amqplib, /^\d+\.\d+\.\d+$/);
 });

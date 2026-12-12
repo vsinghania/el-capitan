@@ -9,7 +9,7 @@ export interface ContractSchema {
   readonly type?: string | readonly string[];
   readonly format?: string;
   readonly enum?: readonly string[];
-  readonly const?: string | boolean;
+  readonly const?: string | boolean | number;
   readonly required?: readonly string[];
   readonly properties?: Readonly<Record<string, ContractSchema>>;
   readonly additionalProperties?: boolean;
@@ -39,5 +39,5 @@ export interface ContractOperation {
   readonly method: string;
   readonly parameters: readonly ContractParameter[];
   readonly body?: WireReference;
-  readonly responses: Readonly<Record<number, WireReference>>;
+  readonly responses: Readonly<Record<number, WireReference | null>>;
 }

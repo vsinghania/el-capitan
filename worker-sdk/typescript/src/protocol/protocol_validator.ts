@@ -1,3 +1,4 @@
+import { workerSchemas } from './worker-contracts.gen.js';
 import { clientSchemas } from './client-contracts.gen.js';
 import type { ContractSchema, WireReference } from './contract.types.js';
 import type { WireModels } from './http-models.gen.js';
@@ -5,7 +6,7 @@ import { WireJson, WireNumber } from './wire_json.js';
 import type { JSONValue } from './wire_json.js';
 
 type ModelName = keyof WireModels;
-type Direction = 'encode' | 'decode';
+type Direction = 'encode' | 'decode' | 'decode_strict';
 
 interface Field {
   readonly schema: ContractSchema;
@@ -28,14 +29,30 @@ export class ProtocolValidator {
     return ProtocolValidator.mapField({ schema, name: '' }, value, 'decode') as Public;
   }
 
+  static decodeStrict<Public>(schema: ContractSchema, value: JSONValue): Public {
+    return ProtocolValidator.mapField({ schema, name: '' }, value, 'decode_strict') as Public;
+  }
+
   private static mapField(field: Field, value: unknown, direction: Direction): unknown {
     const schema = ProtocolValidator.resolve(field.schema);
+    if (schema.oneOf && !schema.properties) {
+      const matches: unknown[] = [];
+      for (const arm of schema.oneOf) {
+        try {
+          matches.push(ProtocolValidator.mapField({ ...field, schema: arm }, value, direction));
+        } catch {
+          // Each arm must be independently valid.
+        }
+      }
+      if (matches.length !== 1) throw new TypeError('Expected one protocol response mode');
+      return matches[0];
+    }
     const type = Array.isArray(schema.type)
       ? schema.type.find(candidate => candidate === ProtocolValidator.jsonType(value))
       : schema.type;
     if (Array.isArray(schema.type) && type === undefined) throw new TypeError('Unexpected protocol value type');
 
-    if (schema.enum && !schema.enum.includes(value as string) || schema.const !== undefined && schema.const !== value) {
+    if (schema.enum && !schema.enum.includes(value as string) || schema.const !== undefined && typeof schema.const !== 'number' && schema.const !== value) {
       throw new TypeError('Unexpected protocol value');
     }
     if (type === 'integer') return ProtocolValidator.mapInteger(field.name, schema, value, direction);
@@ -56,7 +73,8 @@ export class ProtocolValidator {
 
   private static resolve(schema: ContractSchema): ContractSchema {
     if (schema.$ref) {
-      const reference = clientSchemas[schema.$ref.split('/').at(-1) ?? ''];
+      const name = schema.$ref.split('/').at(-1) ?? '';
+      const reference = Object.hasOwn(workerSchemas, name) ? workerSchemas[name] : clientSchemas[name];
       if (!reference) throw new Error('Unknown generated protocol schema');
       return ProtocolValidator.resolve(reference);
     }
@@ -80,7 +98,7 @@ export class ProtocolValidator {
     for (const [name, field] of Object.entries(fields)) {
       const properties = schema.properties ?? {};
       if (!Object.hasOwn(properties, name)) {
-        if (direction === 'encode' && schema.additionalProperties === false) throw new TypeError('Unexpected protocol field');
+        if (direction !== 'decode' && schema.additionalProperties === false) throw new TypeError('Unexpected protocol field');
         continue;
       }
       output.push([name, ProtocolValidator.mapField({ name, schema: properties[name]! }, field, direction)]);
@@ -108,6 +126,7 @@ export class ProtocolValidator {
     const integer = wire.toInt64();
     const safe = Number(integer);
     if ((!precise && !Number.isSafeInteger(safe)) ||
+        typeof schema.const === 'number' && integer !== BigInt(schema.const) ||
         (name.endsWith('_ms') && integer > 9223372036854n) ||
         schema.minimum !== undefined && integer < BigInt(schema.minimum) ||
         schema.maximum !== undefined && integer > BigInt(schema.maximum)) {

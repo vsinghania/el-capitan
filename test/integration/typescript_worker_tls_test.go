@@ -23,7 +23,7 @@ import (
 	workflow "github.com/vsinghania/workflow-engine/worker-sdk/go"
 )
 
-func (fixture typeScriptWorkerFaultFixture) verifySecureBroker(t *testing.T, ctx context.Context) {
+func verifySecureTypeScriptBroker(t *testing.T, ctx context.Context, fixture typeScriptWorkerFaultFixture) {
 	t.Helper()
 	endpoint, certificate := startTypeScriptBrokerTLSProxy(t, fixture.restricted)
 	untrusted := startTypeScriptWorker(t, ctx, fixture.script, fixture.endpoint, fixture.actor.Key, endpoint,

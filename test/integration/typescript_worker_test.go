@@ -145,7 +145,7 @@ func TestTypeScriptWorkerIndependentConsumer(t *testing.T) {
 	t.Run("durable_faults", func(t *testing.T) { faultFixture.verifyFaults(t, ctx) })
 	t.Run("revocation_and_shutdown", func(t *testing.T) { faultFixture.verifyRevocationAndShutdown(t, ctx) })
 	t.Run("broker_setup_cancellation", func(t *testing.T) { faultFixture.verifyInterruptedBrokerSetup(t, ctx) })
-	t.Run("verified_amqps_and_multiple_instances", func(t *testing.T) { faultFixture.verifySecureBroker(t, ctx) })
+	t.Run("verified_amqps_and_multiple_instances", func(t *testing.T) { verifySecureTypeScriptBroker(t, ctx, faultFixture) })
 	integrationtest.AssertDatabaseInvariants(t, database)
 }
 

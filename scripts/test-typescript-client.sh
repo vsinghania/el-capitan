@@ -16,7 +16,7 @@ cp "test/integration/$scenario.mjs" "test/integration/typescript_${mode}_consume
 (
   cd "$consumer"
   printf '{"name":"typescript-sdk-independent-consumer","private":true,"type":"module"}\n' > package.json
-  npm install --offline --no-audit --no-fund "./$tarball"
+  npm install --prefer-offline --no-audit --no-fund "./$tarball"
   cmp node_modules/workflow-engine-worker/LICENSE "$sdk/LICENSE"
   "$sdk/node_modules/.bin/tsc" --strict --exactOptionalPropertyTypes --noEmit \
     --target ES2023 --module NodeNext "typescript_${mode}_consumer.mts"

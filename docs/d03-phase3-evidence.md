@@ -137,7 +137,7 @@ track remote CI separately from these local results.
 | Shared protocol fixtures | Implemented and verified | Exact integers, response alternatives and notification schema parity. |
 | Standard SHA-256 parity | Implemented and verified | Same immutable global hash and result across languages. |
 | Compilation and public declarations | Implemented and verified | Strict NodeNext build and standalone consumer typecheck. |
-| Independent npm package | Implemented and verified | Offline tarball install, runtime AMQP dependency and included Apache license. |
+| Independent npm package | Implemented and verified | Tarball install in a temporary consumer, registry resolution of the pinned AMQP dependency and included Apache license. |
 | Documentation and examples | Implemented and verified | Usage and architecture review, example syntax, equivalent live scenarios. |
 | Required CI jobs | Implemented but not fully verified in this file | See the review PR for status against its latest head. |
 | Interoperability certification and release qualification | Not applicable | Reserved for Phase 4 and D0.4 respectively. |

@@ -116,7 +116,9 @@ PostgreSQL validation outages return 503. Revocation takes effect on the next
 lookup across engine instances. Already authenticated requests may finish.
 
 Set `HTTP_TLS_CERT_FILE` and `HTTP_TLS_KEY_FILE` to serve TLS directly. A
-non-loopback server address requires both. For reverse proxy deployments, bind
+non-loopback server address requires both by default. The local Compose
+service explicitly enables HTTP and publishes it on host loopback.
+For reverse proxy deployments, bind
 the engine to loopback and terminate HTTPS at the proxy. Keep raw tokens out of
 client logs and use HTTPS outside local development. Resource quotas, RLS,
 worker authentication and tenant-specific RabbitMQ permissions remain deferred.

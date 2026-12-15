@@ -27,6 +27,7 @@ func TestServerConfiguration(t *testing.T) {
 	}{
 		{"BROKER_URL", "http://hidden-user:hidden-password@localhost/"},
 		{"HTTP_ADDRESS", "localhost:999999"},
+		{"HTTP_ALLOW_INSECURE", "maybe"},
 		{"HTTP_REQUEST_TIMEOUT", "0s"},
 	} {
 		t.Run(invalid.name, func(t *testing.T) {
@@ -61,6 +62,7 @@ func TestLoadServerValidatesLifecycleOverrides(t *testing.T) {
 func TestServerRequiresTLSOnNonLoopback(t *testing.T) {
 	t.Setenv("BROKER_URL", "amqp://localhost")
 	t.Setenv("HTTP_ADDRESS", "0.0.0.0:8080")
+	t.Setenv("HTTP_ALLOW_INSECURE", "")
 	t.Setenv("HTTP_TLS_CERT_FILE", "")
 	t.Setenv("HTTP_TLS_KEY_FILE", "")
 	if _, err := config.LoadServer(); err == nil {
@@ -70,5 +72,15 @@ func TestServerRequiresTLSOnNonLoopback(t *testing.T) {
 	t.Setenv("HTTP_TLS_KEY_FILE", "/example/key.pem")
 	if _, err := config.LoadServer(); err != nil {
 		t.Fatalf("TLS-configured server rejected: %v", err)
+	}
+
+	t.Setenv("HTTP_ALLOW_INSECURE", "true")
+	t.Setenv("HTTP_TLS_CERT_FILE", "")
+	if _, err := config.LoadServer(); err == nil {
+		t.Fatal("incomplete TLS configuration accepted")
+	}
+	t.Setenv("HTTP_TLS_KEY_FILE", "")
+	if _, err := config.LoadServer(); err != nil {
+		t.Fatalf("explicit insecure listener rejected: %v", err)
 	}
 }

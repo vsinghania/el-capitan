@@ -6,19 +6,21 @@ execute handlers while the engine manages attempts, leases, retries, recovery an
 
 ## Start a fresh development environment
 
-Install Go 1.27, Make, OpenSSL and Docker with Compose.
+Install Make, OpenSSL and Docker Compose 2.24 or later. Start PostgreSQL, RabbitMQ,
+and the workflow-engine server together.
 
 ```sh
 make env
-make infra-up
-make migrate
-make serve
+docker compose up -d --build --wait
 ```
 
+Compose applies migrations before starting the server. The API is available at
+`http://127.0.0.1:8080`. Set `WORKFLOW_HTTP_PORT` if that port is in use.
+
 The defaults use PostgreSQL 18.7 and RabbitMQ 4.4.1 on loopback ports
-`54329` and `56729`. The HTTP server listens on `127.0.0.1:8080`.
-Schema 9 and 10 databases upgrade in place to schema 11 with `make migrate`. The upgrade guide
-covers earlier development databases. [Configuration and initialization](docs/configuration.md)
+`54329` and `56729`. To run the server on your host, install Go 1.27 and run
+`make env infra-up migrate` followed by `make serve`. For database compatibility
+and upgrade steps, see [Configuration and initialization](docs/configuration.md).
 
 `GET /healthz` checks process liveness. `GET /readyz` checks PostgreSQL.
 Task and workflow admission continue during broker outages. The publisher retries from

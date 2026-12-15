@@ -59,6 +59,15 @@ func LoadServer() (Server, error) {
 }
 
 func (configuration Server) validateTransport() error {
+	allowInsecure := false
+	if value := os.Getenv("HTTP_ALLOW_INSECURE"); value != "" {
+		enabled, err := strconv.ParseBool(value)
+		if err != nil {
+			return errors.New("HTTP_ALLOW_INSECURE must be a boolean")
+		}
+		allowInsecure = enabled
+	}
+
 	host, _, _ := net.SplitHostPort(configuration.Address)
 	loopback := net.ParseIP(host).IsLoopback()
 	if host == "localhost" {
@@ -67,7 +76,7 @@ func (configuration Server) validateTransport() error {
 	if (configuration.TLSCertFile == "") != (configuration.TLSKeyFile == "") {
 		return errors.New("HTTP_TLS_CERT_FILE and HTTP_TLS_KEY_FILE must be configured together")
 	}
-	if !loopback && configuration.TLSCertFile == "" {
+	if !loopback && configuration.TLSCertFile == "" && !allowInsecure {
 		return errors.New("a non-loopback HTTP_ADDRESS requires TLS")
 	}
 	return nil

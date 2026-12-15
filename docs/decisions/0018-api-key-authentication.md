@@ -24,6 +24,8 @@ revoking the key, then creating another.
 Require TLS on non-loopback listeners, or terminate HTTPS at a trusted proxy
 in front of a loopback listener. Use TLS for deployed clients. Tokens and
 credential hashes stay out of application logs and metric labels.
+The local Compose listener is covered by
+[ADR 0029](0029-development-compose-server.md).
 
 The Phase 1B trust model uses operator and tenant API keys. RBAC, scoped
 permissions, user accounts, external identity providers and credential

@@ -44,7 +44,9 @@ func (handler *Handler) registerWorker(writer http.ResponseWriter, request *http
 	capabilities := make([]taskdefinition.VersionReference, 0, len(registrationRequest.Capabilities))
 	for _, reference := range registrationRequest.Capabilities {
 		capabilities = append(capabilities, taskdefinition.VersionReference{
-			Scope: taskdefinition.Scope(reference.Scope), Name: reference.Name, Version: reference.Version,
+			Scope:   taskdefinition.Scope(reference.Scope),
+			Name:    reference.Name,
+			Version: reference.Version,
 		})
 	}
 	versions, err := handler.executionService.RegisterWorker(ctx, scope, execution.Registration{
@@ -58,8 +60,9 @@ func (handler *Handler) registerWorker(writer http.ResponseWriter, request *http
 	for _, version := range versions {
 		subscriptions = append(subscriptions, workerwire.Subscription{
 			Definition:          workerwire.DefinitionReference{Scope: string(taskdefinition.ScopeOf(version.Owner)), Name: version.Name, Version: version.Version},
-			DefinitionVersionID: version.ID, ContentHash: version.ContentHash,
-			Queue: workerwire.ReadyQueue(string(scope.TenantID), version.ID),
+			DefinitionVersionID: version.ID,
+			ContentHash:         version.ContentHash,
+			Queue:               workerwire.ReadyQueue(string(scope.TenantID), version.ID),
 		})
 	}
 	writeJSON(writer, http.StatusOK, workerwire.RegistrationResult{TenantID: string(scope.TenantID), Subscriptions: subscriptions})
@@ -71,27 +74,18 @@ func (handler *Handler) claimDispatch(writer http.ResponseWriter, request *http.
 		return
 	}
 	assignment, err := handler.executionService.ClaimDispatch(request.Context(), httpauth.TenantFrom(request.Context()), execution.Claim{
-		WorkerID: claimRequest.WorkerID, RequestID: claimRequest.RequestID,
-		DispatchID: claimRequest.DispatchID, TaskID: claimRequest.TaskID, DefinitionVersionID: claimRequest.DefinitionVersionID,
+		WorkerID:            claimRequest.WorkerID,
+		RequestID:           claimRequest.RequestID,
+		DispatchID:          claimRequest.DispatchID,
+		TaskID:              claimRequest.TaskID,
+		DefinitionVersionID: claimRequest.DefinitionVersionID,
 	})
 	if err != nil || assignment == nil {
 		writeWorkerOutcome(writer, request, err)
 		return
 	}
 	writer.Header().Set("X-Correlation-ID", assignment.CorrelationID)
-	var pendingResume *workerwire.PendingResume
-	if assignment.PendingResume != nil {
-		pendingResume = &workerwire.PendingResume{SuspensionID: assignment.PendingResume.SuspensionID, Input: assignment.PendingResume.Input}
-	}
-	writeJSON(writer, http.StatusOK, workerwire.Assignment{
-		Checkpoint: assignment.Checkpoint, CheckpointRevision: assignment.CheckpointRevision, PendingResume: pendingResume,
-		SuspensionCount: assignment.SuspensionCount, MaxSuspensions: assignment.MaxSuspensions,
-		FailureCount: assignment.FailureCount, MaxAttempts: assignment.MaxAttempts,
-		TaskID: assignment.TaskID, AttemptID: assignment.AttemptID,
-		DefinitionVersionID: assignment.DefinitionVersionID, Input: assignment.Input, CorrelationID: assignment.CorrelationID,
-		FencingToken: assignment.FencingToken, LeaseTiming: toLeaseTiming(assignment.LeaseTiming),
-		HeartbeatIntervalMS: assignment.HeartbeatInterval.Milliseconds(),
-	})
+	writeJSON(writer, http.StatusOK, toAssignmentResponse(*assignment))
 }
 
 func (handler *Handler) renewLease(writer http.ResponseWriter, request *http.Request) {
@@ -99,10 +93,7 @@ func (handler *Handler) renewLease(writer http.ResponseWriter, request *http.Req
 	if !decodeWorkerRequest(writer, request, &heartbeatRequest) {
 		return
 	}
-	timing, err := handler.executionService.RenewLease(request.Context(), httpauth.TenantFrom(request.Context()), execution.Ownership{
-		WorkerID: heartbeatRequest.WorkerID, TaskID: heartbeatRequest.TaskID, AttemptID: heartbeatRequest.AttemptID,
-		FencingToken: heartbeatRequest.FencingToken,
-	})
+	timing, err := handler.executionService.RenewLease(request.Context(), httpauth.TenantFrom(request.Context()), toOwnership(heartbeatRequest))
 	if err != nil {
 		writeWorkerOutcome(writer, request, err)
 		return
@@ -116,8 +107,12 @@ func (handler *Handler) completeAttempt(writer http.ResponseWriter, request *htt
 		return
 	}
 	err := handler.executionService.CompleteAttempt(request.Context(), httpauth.TenantFrom(request.Context()), execution.Completion{
-		WorkerID: completionRequest.WorkerID, TaskID: completionRequest.TaskID, AttemptID: completionRequest.AttemptID,
-		FencingToken: completionRequest.FencingToken, Result: completionRequest.Result, ErrorCode: completionRequest.ErrorCode,
+		WorkerID:     completionRequest.WorkerID,
+		TaskID:       completionRequest.TaskID,
+		AttemptID:    completionRequest.AttemptID,
+		FencingToken: completionRequest.FencingToken,
+		Result:       completionRequest.Result,
+		ErrorCode:    completionRequest.ErrorCode,
 	})
 	writeWorkerOutcome(writer, request, err)
 }
@@ -133,8 +128,11 @@ func (handler *Handler) checkpoint(writer http.ResponseWriter, request *http.Req
 	}
 	ctx := request.Context()
 	revision, err := handler.executionService.Checkpoint(ctx, httpauth.TenantFrom(ctx), execution.CheckpointOperation{
-		Ownership: toOwnership(operation.Heartbeat), OperationID: operation.OperationID,
-		ExpectedRevision: *operation.ExpectedRevision, State: operation.State, ConsumeResumeInput: operation.ConsumeResumeInput,
+		Ownership:          toOwnership(operation.Heartbeat),
+		OperationID:        operation.OperationID,
+		ExpectedRevision:   *operation.ExpectedRevision,
+		State:              operation.State,
+		ConsumeResumeInput: operation.ConsumeResumeInput,
 	})
 	if err != nil {
 		writeWorkerOutcome(writer, request, err)
@@ -155,11 +153,16 @@ func (handler *Handler) suspend(writer http.ResponseWriter, request *http.Reques
 	ctx := request.Context()
 	result, err := handler.executionService.Suspend(ctx, httpauth.TenantFrom(ctx), execution.SuspensionOperation{
 		CheckpointOperation: execution.CheckpointOperation{
-			Ownership: toOwnership(operation.Heartbeat), OperationID: operation.OperationID,
-			ExpectedRevision: *operation.ExpectedRevision, State: operation.Checkpoint, ConsumeResumeInput: operation.ConsumeResumeInput,
+			Ownership:          toOwnership(operation.Heartbeat),
+			OperationID:        operation.OperationID,
+			ExpectedRevision:   *operation.ExpectedRevision,
+			State:              operation.Checkpoint,
+			ConsumeResumeInput: operation.ConsumeResumeInput,
 		},
-		Request: operation.Request, ResumeInputSchema: operation.ResumeInputSchema,
-		TimeoutMS: operation.TimeoutMS, InvalidPayload: operation.InvalidPayload,
+		Request:           operation.Request,
+		ResumeInputSchema: operation.ResumeInputSchema,
+		TimeoutMS:         operation.TimeoutMS,
+		InvalidPayload:    operation.InvalidPayload,
 	})
 	if err != nil {
 		writeWorkerOutcome(writer, request, err)
@@ -169,5 +172,10 @@ func (handler *Handler) suspend(writer http.ResponseWriter, request *http.Reques
 }
 
 func toOwnership(owner workerwire.Heartbeat) execution.Ownership {
-	return execution.Ownership{WorkerID: owner.WorkerID, TaskID: owner.TaskID, AttemptID: owner.AttemptID, FencingToken: owner.FencingToken}
+	return execution.Ownership{
+		WorkerID:     owner.WorkerID,
+		TaskID:       owner.TaskID,
+		AttemptID:    owner.AttemptID,
+		FencingToken: owner.FencingToken,
+	}
 }

@@ -70,8 +70,12 @@ type checkpointManager struct {
 
 func newCheckpointManager(ctx context.Context, client workerAPIClient, owner protocol.Heartbeat, revision int64, stop func()) *checkpointManager {
 	return &checkpointManager{
-		attemptCtx: ctx, apiClient: client, owner: owner, revision: revision,
-		gate: make(chan struct{}, 1), stopForAuthenticationFailure: stop,
+		attemptCtx:                   ctx,
+		apiClient:                    client,
+		owner:                        owner,
+		revision:                     revision,
+		gate:                         make(chan struct{}, 1),
+		stopForAuthenticationFailure: stop,
 	}
 }
 
@@ -104,9 +108,17 @@ func (manager *checkpointManager) checkpoint(ctx context.Context, request Checkp
 		return ErrCheckpointRejected
 	}
 	operation := protocol.Checkpoint{
-		Heartbeat: manager.owner, OperationID: identity.NewID(), ExpectedRevision: new(manager.revision),
-		State: slices.Clone(request.State), ConsumeResumeInput: request.ConsumeResumeInput,
+		Heartbeat:          manager.owner,
+		OperationID:        identity.NewID(),
+		ExpectedRevision:   new(manager.revision),
+		State:              slices.Clone(request.State),
+		ConsumeResumeInput: request.ConsumeResumeInput,
 	}
+	status, revision, err := manager.writeCheckpoint(ctx, operation)
+	return manager.recordCheckpointResult(status, revision, err)
+}
+
+func (manager *checkpointManager) writeCheckpoint(ctx context.Context, operation protocol.Checkpoint) (int, int64, error) {
 	callCtx, cancel := context.WithTimeout(ctx, checkpointWindow)
 	stop := context.AfterFunc(manager.attemptCtx, cancel)
 	status, revision, err := manager.sendCheckpoint(callCtx, operation)
@@ -119,6 +131,11 @@ func (manager *checkpointManager) checkpoint(ctx context.Context, request Checkp
 		status, revision, err = manager.sendCheckpoint(reconcileCtx, operation)
 		cancel()
 	}
+	return status, revision, err
+}
+
+// The caller holds the gate while classifying the write and updating the revision.
+func (manager *checkpointManager) recordCheckpointResult(status int, revision int64, err error) error {
 	switch {
 	case errors.Is(err, ErrWorkerAuthentication):
 		manager.uncertain = true
@@ -161,9 +178,14 @@ func (manager *checkpointManager) finish(ctx context.Context) (revision int64, k
 
 func suspensionOperation(owner protocol.Heartbeat, revision int64, outcome Suspension, invalid bool) protocol.Suspension {
 	operation := protocol.Suspension{
-		Heartbeat: owner, ExpectedRevision: new(revision), OperationID: identity.NewID(),
-		Checkpoint: outcome.Checkpoint, Request: outcome.Request, ResumeInputSchema: outcome.ResumeInputSchema,
-		ConsumeResumeInput: outcome.ConsumeResumeInput, InvalidPayload: invalid,
+		Heartbeat:          owner,
+		ExpectedRevision:   new(revision),
+		OperationID:        identity.NewID(),
+		Checkpoint:         outcome.Checkpoint,
+		Request:            outcome.Request,
+		ResumeInputSchema:  outcome.ResumeInputSchema,
+		ConsumeResumeInput: outcome.ConsumeResumeInput,
+		InvalidPayload:     invalid,
 	}
 	if !validInteractionDocument(outcome.Checkpoint, 256<<10) {
 		operation.Checkpoint, operation.InvalidPayload = nil, true

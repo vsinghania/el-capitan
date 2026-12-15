@@ -15,6 +15,12 @@ import (
 	"github.com/vsinghania/workflow-engine/worker-sdk/go/internal/protocol"
 )
 
+const (
+	maxWorkerConcurrency = 64
+	defaultShutdownDrain = 5 * time.Second
+	maxShutdownDrain     = 5 * time.Minute
+)
+
 // Task describes a claimed task. TaskID is stable across attempts and may be
 // used as an idempotency key by a consumer's external side effects.
 type Task struct {
@@ -72,44 +78,64 @@ type HandlerRegistration struct {
 }
 
 func (options WorkerOptions) validate() (WorkerOptions, []DefinitionReference, error) {
-	brokerURL, err := url.Parse(options.BrokerURL)
-	if err != nil || brokerURL.Hostname() == "" {
-		return options, nil, errors.New("worker broker URL must be a valid AMQP URL")
-	}
-	if _, err := amqp.ParseURI(options.BrokerURL); err != nil {
+	if !validWorkerBrokerURL(options.BrokerURL) {
 		return options, nil, errors.New("worker broker URL must be a valid AMQP URL")
 	}
 	if !identity.ValidDurableIdentifier(options.WorkerID) {
 		return options, nil, errors.New("worker ID must contain 1 to 128 ASCII letters, digits, underscores or hyphens")
 	}
+	if err := options.resolveExecutionLimits(); err != nil {
+		return options, nil, err
+	}
+	handlers, references, err := normalizeHandlerRegistrations(options.Handlers)
+	if err != nil {
+		return options, nil, err
+	}
+	options.Handlers = handlers
+	return options, references, nil
+}
+
+func (options *WorkerOptions) resolveExecutionLimits() error {
 	if options.Concurrency == 0 {
 		options.Concurrency = 1
 	}
-	if options.Concurrency < 1 || options.Concurrency > 64 {
-		return options, nil, errors.New("worker concurrency must be between 1 and 64")
+	if options.Concurrency < 1 || options.Concurrency > maxWorkerConcurrency {
+		return errors.New("worker concurrency must be between 1 and 64")
 	}
 	if options.ShutdownDrain == 0 {
-		options.ShutdownDrain = 5 * time.Second
+		options.ShutdownDrain = defaultShutdownDrain
 	}
-	if options.ShutdownDrain < time.Millisecond || options.ShutdownDrain > 5*time.Minute {
-		return options, nil, errors.New("worker shutdown drain must be between 1ms and 5m")
+	if options.ShutdownDrain < time.Millisecond || options.ShutdownDrain > maxShutdownDrain {
+		return errors.New("worker shutdown drain must be between 1ms and 5m")
 	}
-	if len(options.Handlers) == 0 || len(options.Handlers) > protocol.MaxWorkerTaskTypes {
-		return options, nil, errors.New("worker requires between 1 and 32 task handlers")
+	return nil
+}
+
+func validWorkerBrokerURL(rawURL string) bool {
+	brokerURL, err := url.Parse(rawURL)
+	if err != nil || brokerURL.Hostname() == "" {
+		return false
+	}
+	_, err = amqp.ParseURI(rawURL)
+	return err == nil
+}
+
+func normalizeHandlerRegistrations(registrations map[DefinitionReference]HandlerRegistration) (map[DefinitionReference]HandlerRegistration, []DefinitionReference, error) {
+	if len(registrations) == 0 || len(registrations) > protocol.MaxWorkerTaskTypes {
+		return nil, nil, errors.New("worker requires between 1 and 32 task handlers")
 	}
 
-	references := make([]DefinitionReference, 0, len(options.Handlers))
-	handlers := make(map[DefinitionReference]HandlerRegistration, len(options.Handlers))
-	for reference, registration := range options.Handlers {
+	references := make([]DefinitionReference, 0, len(registrations))
+	handlers := make(map[DefinitionReference]HandlerRegistration, len(registrations))
+	for reference, registration := range registrations {
 		if reference.Scope == "" {
 			reference.Scope = TenantScope
 		}
-		if !protocol.ValidDefinitionReference(string(reference.Scope), reference.Name, reference.Version) ||
-			registration.Handler == nil || (registration.ExpectedContentHash != "" && !validContentHash(registration.ExpectedContentHash)) {
-			return options, nil, errors.New("worker requires a non-nil handler and valid exact definition reference")
+		if !validHandlerRegistration(reference, registration) {
+			return nil, nil, errors.New("worker requires a non-nil handler and valid exact definition reference")
 		}
 		if _, duplicate := handlers[reference]; duplicate {
-			return options, nil, errors.New("worker handlers contain a duplicate definition reference")
+			return nil, nil, errors.New("worker handlers contain a duplicate definition reference")
 		}
 		references = append(references, reference)
 		handlers[reference] = registration
@@ -117,8 +143,13 @@ func (options WorkerOptions) validate() (WorkerOptions, []DefinitionReference, e
 	slices.SortFunc(references, func(a, b DefinitionReference) int {
 		return cmp.Or(cmp.Compare(a.Scope, b.Scope), cmp.Compare(a.Name, b.Name), cmp.Compare(a.Version, b.Version))
 	})
-	options.Handlers = handlers
-	return options, references, nil
+	return handlers, references, nil
+}
+
+func validHandlerRegistration(reference DefinitionReference, registration HandlerRegistration) bool {
+	return protocol.ValidDefinitionReference(string(reference.Scope), reference.Name, reference.Version) &&
+		registration.Handler != nil &&
+		(registration.ExpectedContentHash == "" || validContentHash(registration.ExpectedContentHash))
 }
 
 func validContentHash(hash string) bool {

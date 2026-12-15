@@ -91,36 +91,54 @@ func (service *runService) prepareAdmission(ctx context.Context, scope tenant.Te
 	if run.CorrelationID == "" {
 		run.CorrelationID = service.dependencies.NewID()
 	}
-	admission := Admission{
-		Run: Run{
-			Summary: run, Input: request.Input, InputSchema: spec.InputSchema, OutputSchema: spec.OutputSchema, Output: spec.Output,
-		},
-		Key: request.Key, Fingerprint: fingerprint, Nodes: make([]NodeAdmission, 0, len(spec.Nodes)),
+	snapshot := Run{
+		Summary:      run,
+		Input:        request.Input,
+		InputSchema:  spec.InputSchema,
+		OutputSchema: spec.OutputSchema,
+		Output:       spec.Output,
 	}
+	nodes, err := service.prepareRunNodes(ctx, scope, snapshot, spec.Nodes)
+	if err != nil {
+		return Admission{}, err
+	}
+	return Admission{
+		Run:         snapshot,
+		Key:         request.Key,
+		Fingerprint: fingerprint,
+		Nodes:       nodes,
+	}, nil
+}
+
+func (service *runService) prepareRunNodes(ctx context.Context, scope tenant.TenantContext, run Run, nodes []workflowdefinition.Node) ([]NodeAdmission, error) {
+	preparedNodes := make([]NodeAdmission, 0, len(nodes))
 	resolved := make(map[taskdefinition.VersionReference]taskdefinition.Version)
-	for _, node := range spec.Nodes {
+	for _, node := range nodes {
 		definition, exists := resolved[node.Definition]
 		if !exists {
+			var err error
 			definition, err = service.dependencies.TaskDefinitions.GetVersion(ctx, scope, node.Definition)
 			if err != nil {
-				return Admission{}, err
+				return nil, err
 			}
 			resolved[node.Definition] = definition
 		}
-		prepared, err := service.prepareNode(ctx, scope, admission.Run, node, definition)
+		prepared, err := service.prepareNode(ctx, scope, run, node, definition)
 		if err != nil {
-			return Admission{}, fmt.Errorf("prepare node %q: %w", node.Key, err)
+			return nil, fmt.Errorf("prepare node %q: %w", node.Key, err)
 		}
-		admission.Nodes = append(admission.Nodes, prepared)
+		preparedNodes = append(preparedNodes, prepared)
 	}
-	return admission, nil
+	return preparedNodes, nil
 }
 
 func (service *runService) resolveDefinition(ctx context.Context, scope tenant.TenantContext, request SubmitRequest) (workflowdefinition.ValidatedSpec, Summary, error) {
 	if reference := request.Definition; reference != nil {
 		version, err := service.dependencies.WorkflowDefinitions.GetVersion(ctx, scope, reference.Name, reference.Version)
 		return version.ValidatedSpec, Summary{
-			Definition: reference, DefinitionVersionID: version.ID, DefinitionContentHash: version.ContentHash,
+			Definition:            reference,
+			DefinitionVersionID:   version.ID,
+			DefinitionContentHash: version.ContentHash,
 		}, err
 	}
 
@@ -143,12 +161,21 @@ func (service *runService) prepareNode(ctx context.Context, scope tenant.TenantC
 	}
 	prepared := NodeAdmission{
 		Node: Node{
-			ID: service.dependencies.NewID(), Key: node.Key, Kind: node.Kind, TaskID: service.dependencies.NewID(),
-			Input: node.Input, DependsOn: node.DependsOn,
+			ID:        service.dependencies.NewID(),
+			Key:       node.Key,
+			Kind:      node.Kind,
+			TaskID:    service.dependencies.NewID(),
+			Input:     node.Input,
+			DependsOn: node.DependsOn,
 		},
 		Task: task.Task{
-			TenantID: scope.TenantID, WorkflowRunID: run.ID, DefinitionVersionID: definition.ID,
-			Definition: node.Definition, CorrelationID: run.CorrelationID, Status: task.Blocked, Policy: policy,
+			TenantID:            scope.TenantID,
+			WorkflowRunID:       run.ID,
+			DefinitionVersionID: definition.ID,
+			Definition:          node.Definition,
+			CorrelationID:       run.CorrelationID,
+			Status:              task.Blocked,
+			Policy:              policy,
 		},
 		DefinitionOwner: definition.Owner,
 	}

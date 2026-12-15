@@ -41,24 +41,9 @@ func (client workerAPIClient) registerWorker(ctx context.Context, registration p
 func (client workerAPIClient) claimDispatch(ctx context.Context, claimRequest protocol.Claim) (*claimedAssignment, bool, error) {
 	var assignment claimedAssignment
 	status, err := client.postWithRetry(ctx, protocol.ClaimPath, claimRequest, func(responseBody []byte, sentAt time.Time) error {
-		var wire protocol.Assignment
-		if err := json.Unmarshal(responseBody, &wire); err != nil {
-			return err
-		}
-		if wire.TaskID != claimRequest.TaskID || wire.DefinitionVersionID != claimRequest.DefinitionVersionID ||
-			!identity.ValidDurableIdentifier(wire.AttemptID) ||
-			wire.FencingToken < 1 || len(wire.Input) == 0 ||
-			!validCheckpointAssignment(wire) || wire.HeartbeatIntervalMS < 1 || wire.HeartbeatIntervalMS > time.Hour.Milliseconds() {
-			return errors.New("invalid worker assignment")
-		}
-		window, err := localOwnershipWindow(wire.LeaseTiming, sentAt)
-		if err != nil {
-			return err
-		}
-		assignment = claimedAssignment{
-			wire: wire, window: window, heartbeatInterval: time.Duration(wire.HeartbeatIntervalMS) * time.Millisecond,
-		}
-		return nil
+		var err error
+		assignment, err = decodeClaimAssignment(responseBody, sentAt, claimRequest)
+		return err
 	})
 	if err != nil || status == http.StatusNoContent {
 		return nil, false, err
@@ -67,6 +52,36 @@ func (client workerAPIClient) claimDispatch(ctx context.Context, claimRequest pr
 		return nil, status == http.StatusBadRequest, fmt.Errorf("worker claim returned HTTP %d", status)
 	}
 	return &assignment, false, nil
+}
+
+func decodeClaimAssignment(body []byte, sentAt time.Time, claimRequest protocol.Claim) (claimedAssignment, error) {
+	var wire protocol.Assignment
+	if err := json.Unmarshal(body, &wire); err != nil {
+		return claimedAssignment{}, err
+	}
+	if !validClaimAssignment(wire, claimRequest) {
+		return claimedAssignment{}, errors.New("invalid worker assignment")
+	}
+	window, err := localOwnershipWindow(wire.LeaseTiming, sentAt)
+	if err != nil {
+		return claimedAssignment{}, err
+	}
+	return claimedAssignment{
+		wire:              wire,
+		window:            window,
+		heartbeatInterval: time.Duration(wire.HeartbeatIntervalMS) * time.Millisecond,
+	}, nil
+}
+
+func validClaimAssignment(assignment protocol.Assignment, claimRequest protocol.Claim) bool {
+	return assignment.TaskID == claimRequest.TaskID &&
+		assignment.DefinitionVersionID == claimRequest.DefinitionVersionID &&
+		identity.ValidDurableIdentifier(assignment.AttemptID) &&
+		assignment.FencingToken > 0 &&
+		len(assignment.Input) > 0 &&
+		validCheckpointAssignment(assignment) &&
+		assignment.HeartbeatIntervalMS >= 1 &&
+		assignment.HeartbeatIntervalMS <= time.Hour.Milliseconds()
 }
 
 func (client workerAPIClient) renewLease(ctx context.Context, heartbeat protocol.Heartbeat) (ownershipWindow, error) {

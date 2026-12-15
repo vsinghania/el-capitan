@@ -156,7 +156,9 @@ func recoverAttempt(transaction *gorm.DB, lockedTask taskSnapshot) (execution.Tr
 		return execution.Transition{}, attempt, nil
 	}
 	transition, err := persistAttemptOutcome(transaction, lockedTask, attempt, attemptOutcome{
-		status: reason, reason: reason, retryable: true,
+		status:    reason,
+		reason:    reason,
+		retryable: true,
 	}, now)
 	attempt.ErrorCode = reason
 	return transition, attempt, err
@@ -187,6 +189,23 @@ type reconciliationRecord struct {
 	CreatedAt            time.Time
 }
 
+func (dispatch reconciliationRecord) replayEligible(now time.Time, staleAge time.Duration) bool {
+	anchor := *dispatch.PublishedAt
+	if dispatch.ReconciliationAnchor != nil && dispatch.ReconciliationAnchor.After(anchor) {
+		anchor = *dispatch.ReconciliationAnchor
+	}
+	return !anchor.Add(staleAge).After(now)
+}
+
+func (dispatch reconciliationRecord) nextReconciliationAnchor(now time.Time, staleAge time.Duration) time.Time {
+	// The next scan waits one stale window after confirmation and at least a
+	// growing cooldown from this reset. The first replay doubles the cooldown.
+	const maxCooldownExponent = 3
+	extraWindows := (1 << min(dispatch.ReplayCount+1, maxCooldownExponent)) - 1
+	staleWindow := time.Duration(staleAge.Milliseconds()) * time.Millisecond
+	return now.Add(time.Duration(extraWindows) * staleWindow)
+}
+
 func reconcileDispatch(transaction *gorm.DB, lockedTask taskSnapshot, staleAge time.Duration) (execution.Transition, time.Duration, error) {
 	if lockedTask.Status != "queued" {
 		return execution.Transition{}, 0, nil
@@ -207,18 +226,11 @@ func reconcileDispatch(transaction *gorm.DB, lockedTask taskSnapshot, staleAge t
 	if err != nil {
 		return execution.Transition{}, 0, err
 	}
-	anchor := *dispatch.PublishedAt
-	if dispatch.ReconciliationAnchor != nil && dispatch.ReconciliationAnchor.After(anchor) {
-		anchor = *dispatch.ReconciliationAnchor
-	}
-	if anchor.Add(staleAge).After(now) {
+	if !dispatch.replayEligible(now, staleAge) {
 		return execution.Transition{}, 0, nil
 	}
 
-	// The next scan waits one stale window after confirmation and at least a
-	// growing cooldown from this reset. The first replay doubles the cooldown.
-	extraWindows := (1 << min(dispatch.ReplayCount+1, 3)) - 1
-	nextAnchor := now.Add(time.Duration(extraWindows) * time.Duration(staleAge.Milliseconds()) * time.Millisecond)
+	nextAnchor := dispatch.nextReconciliationAnchor(now, staleAge)
 	err = transaction.Exec(`
 		UPDATE outbox SET published_at = NULL, last_confirmed_at = published_at,
 		                  replay_count = replay_count + 1, reconciliation_anchor = ?

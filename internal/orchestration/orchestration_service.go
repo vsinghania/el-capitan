@@ -31,7 +31,13 @@ func NewService(repository IEventRepository, validate ValidateValue, newID func(
 	if err := options.Validate(); err != nil {
 		return nil, err
 	}
-	return &Service{repository: repository, validate: validate, newID: newID, observer: observer, options: options}, nil
+	return &Service{
+		repository: repository,
+		validate:   validate,
+		newID:      newID,
+		observer:   observer,
+		options:    options,
+	}, nil
 }
 
 // Run polls until cancellation. Each delay begins after the previous batch,
@@ -78,7 +84,7 @@ func (service *Service) Poll(ctx context.Context) {
 func (service *Service) process(ctx context.Context, key EventKey) {
 	started := time.Now()
 	eventCtx, cancel := context.WithTimeout(ctx, service.options.EventTimeout)
-	result, generation, err := service.repository.Process(eventCtx, key, service.apply)
+	result, generation, err := service.repository.Process(eventCtx, key, service.applyTerminalTaskEvent)
 	classification := classifyOperationError(eventCtx, err)
 	cancel()
 	if err != nil && ctx.Err() != nil {
@@ -140,7 +146,7 @@ func classifyOperationError(ctx context.Context, err error) string {
 	}
 }
 
-func (service *Service) apply(ctx context.Context, tx IEventTransaction, event Event, run Run) (Changes, error) {
+func (service *Service) applyTerminalTaskEvent(ctx context.Context, tx IEventTransaction, event Event, run Run) (Changes, error) {
 	nodes, edges, err := tx.Graph(ctx)
 	if err != nil {
 		return Changes{}, err
@@ -149,28 +155,48 @@ func (service *Service) apply(ctx context.Context, tx IEventTransaction, event E
 	if err != nil {
 		return Changes{}, err
 	}
-	source, exists := graph.nodes[event.NodeID]
-	if !exists || source.TaskID != event.TaskID {
-		return Changes{}, InvalidState("terminal event source task does not match the runtime graph")
-	}
-	switch source.Status {
-	case task.Succeeded:
-		err = service.prepareSuccessors(ctx, tx, run, &graph, source.ID)
-	case task.Failed, task.Skipped:
-		err = graph.skipDescendants(source.ID)
-	default:
-		err = InvalidState("source task %s has nonterminal status %s", source.TaskID, source.Status)
-	}
-	if err != nil {
+	if err := service.planTaskTransitions(ctx, tx, run, &graph, event); err != nil {
 		return Changes{}, err
 	}
 
-	var changes Changes
+	// Persist transitions in task lock order before resolving the workflow outcome.
 	slices.SortFunc(graph.transitions, func(a, b TaskTransition) int { return strings.Compare(a.TaskID, b.TaskID) })
 	if err := tx.TransitionTasks(ctx, graph.transitions); err != nil {
 		return Changes{}, err
 	}
-	for _, transition := range graph.transitions {
+	outcome, err := service.resolveWorkflowOutcome(ctx, tx, run, graph.aggregate())
+	if err != nil {
+		return Changes{}, err
+	}
+	changes := summarizeTaskTransitions(graph.transitions)
+	if outcome.Status == workflowrun.Running {
+		return changes, nil
+	}
+	if err := tx.Finalize(ctx, outcome); err != nil {
+		return Changes{}, err
+	}
+	changes.Finished = outcome.Status
+	return changes, nil
+}
+
+func (service *Service) planTaskTransitions(ctx context.Context, tx IEventTransaction, run Run, graph *runtimeGraph, event Event) error {
+	source, exists := graph.nodes[event.NodeID]
+	if !exists || source.TaskID != event.TaskID {
+		return InvalidState("terminal event source task does not match the runtime graph")
+	}
+	switch source.Status {
+	case task.Succeeded:
+		return service.prepareSuccessors(ctx, tx, run, graph, source.ID)
+	case task.Failed, task.Skipped:
+		return graph.skipDescendants(source.ID)
+	default:
+		return InvalidState("source task %s has nonterminal status %s", source.TaskID, source.Status)
+	}
+}
+
+func summarizeTaskTransitions(transitions []TaskTransition) Changes {
+	var changes Changes
+	for _, transition := range transitions {
 		switch transition.Status {
 		case task.Queued:
 			changes.Activated++
@@ -178,17 +204,7 @@ func (service *Service) apply(ctx context.Context, tx IEventTransaction, event E
 			changes.Skipped++
 		}
 	}
-	outcome, err := service.outcome(ctx, tx, run, graph.aggregate())
-	if err != nil {
-		return Changes{}, err
-	}
-	if outcome.Status != workflowrun.Running {
-		if err := tx.Finalize(ctx, outcome); err != nil {
-			return Changes{}, err
-		}
-		changes.Finished = outcome.Status
-	}
-	return changes, nil
+	return changes
 }
 
 func (service *Service) prepareSuccessors(ctx context.Context, tx IEventTransaction, run Run, graph *runtimeGraph, sourceID string) error {
@@ -196,7 +212,7 @@ func (service *Service) prepareSuccessors(ctx context.Context, tx IEventTransact
 		if !graph.ready(successorID) {
 			continue
 		}
-		transition, err := service.prepareInput(ctx, tx, run, graph.nodes[successorID].TaskID)
+		transition, err := service.prepareSuccessorInput(ctx, tx, run, graph.nodes[successorID].TaskID)
 		if err != nil {
 			return err
 		}
@@ -210,7 +226,7 @@ func (service *Service) prepareSuccessors(ctx context.Context, tx IEventTransact
 	return nil
 }
 
-func (service *Service) prepareInput(ctx context.Context, tx IEventTransaction, run Run, taskID string) (TaskTransition, error) {
+func (service *Service) prepareSuccessorInput(ctx context.Context, tx IEventTransaction, run Run, taskID string) (TaskTransition, error) {
 	contract, err := tx.TaskInput(ctx, taskID)
 	if err != nil {
 		return TaskTransition{}, err
@@ -231,7 +247,7 @@ func (service *Service) prepareInput(ctx context.Context, tx IEventTransaction, 
 	return TaskTransition{Status: task.Queued, Input: input, DispatchID: service.newID()}, nil
 }
 
-func (service *Service) outcome(ctx context.Context, tx IEventTransaction, run Run, status workflowrun.Status) (Outcome, error) {
+func (service *Service) resolveWorkflowOutcome(ctx context.Context, tx IEventTransaction, run Run, status workflowrun.Status) (Outcome, error) {
 	switch status {
 	case workflowrun.Running:
 		return Outcome{Status: status}, nil

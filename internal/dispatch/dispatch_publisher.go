@@ -46,11 +46,7 @@ func (publisher *Publisher) Run(ctx context.Context) {
 	for ctx.Err() == nil {
 		session, err := publisher.openSession(ctx)
 		if err == nil {
-			publisher.setActiveSession(session)
-			slog.InfoContext(ctx, "dispatch publisher ready")
-			err = publisher.publishSession(ctx, session)
-			publisher.setActiveSession(nil)
-			session.Close()
+			err = publisher.runActiveSession(ctx, session)
 			outageLogged = false
 		}
 		if ctx.Err() != nil {
@@ -74,6 +70,15 @@ func (publisher *Publisher) openSession(ctx context.Context) (IPublishingSession
 	openCtx, cancelOpen := context.WithTimeout(ctx, transportOpenTimeout)
 	defer cancelOpen()
 	return publisher.transport.OpenPublisher(openCtx)
+}
+
+func (publisher *Publisher) runActiveSession(ctx context.Context, session IPublishingSession) error {
+	publisher.setActiveSession(session)
+	slog.InfoContext(ctx, "dispatch publisher ready")
+	err := publisher.publishSession(ctx, session)
+	publisher.setActiveSession(nil)
+	session.Close()
+	return err
 }
 
 func (publisher *Publisher) publishSession(ctx context.Context, session IPublishingSession) error {
@@ -106,14 +111,7 @@ func (publisher *Publisher) publishNext(ctx context.Context, session IPublishing
 		return false, err
 	}
 
-	confirmCtx, cancelConfirm := context.WithTimeout(ctx, deliveryConfirmTimeout)
-	err = session.Publish(confirmCtx, TaskReadyNotification{
-		DispatchID:          reservedPublication.DispatchID,
-		TaskID:              reservedPublication.TaskID,
-		DefinitionVersionID: reservedPublication.DefinitionVersionID, TenantID: reservedPublication.TenantID,
-	})
-	cancelConfirm()
-	if err != nil {
+	if err := confirmPublication(ctx, session, *reservedPublication); err != nil {
 		slog.WarnContext(ctx, "dispatch publication deferred", "dispatch_id", reservedPublication.DispatchID,
 			"tenant_id", reservedPublication.TenantID, "task_id", reservedPublication.TaskID, "error", "delivery not confirmed")
 		return false, err
@@ -125,6 +123,17 @@ func (publisher *Publisher) publishNext(ctx context.Context, session IPublishing
 		return false, err
 	}
 	return true, nil
+}
+
+func confirmPublication(ctx context.Context, session IPublishingSession, publication Publication) error {
+	confirmCtx, cancelConfirm := context.WithTimeout(ctx, deliveryConfirmTimeout)
+	defer cancelConfirm()
+	return session.Publish(confirmCtx, TaskReadyNotification{
+		DispatchID:          publication.DispatchID,
+		TaskID:              publication.TaskID,
+		DefinitionVersionID: publication.DefinitionVersionID,
+		TenantID:            publication.TenantID,
+	})
 }
 
 func waitForPublication(ctx context.Context, sessionDone <-chan struct{}, delay time.Duration) {

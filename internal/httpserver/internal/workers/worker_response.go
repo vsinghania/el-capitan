@@ -54,3 +54,19 @@ func toLeaseTiming(timing execution.LeaseTiming) workerwire.LeaseTiming {
 		LeaseRemainingMS: timing.LeaseRemaining.Milliseconds(), DeadlineRemainingMS: timing.DeadlineRemaining.Milliseconds(),
 	}
 }
+
+func toAssignmentResponse(assignment execution.Assignment) workerwire.Assignment {
+	var pendingResume *workerwire.PendingResume
+	if assignment.PendingResume != nil {
+		pendingResume = &workerwire.PendingResume{SuspensionID: assignment.PendingResume.SuspensionID, Input: assignment.PendingResume.Input}
+	}
+	return workerwire.Assignment{
+		Checkpoint: assignment.Checkpoint, CheckpointRevision: assignment.CheckpointRevision, PendingResume: pendingResume,
+		SuspensionCount: assignment.SuspensionCount, MaxSuspensions: assignment.MaxSuspensions,
+		FailureCount: assignment.FailureCount, MaxAttempts: assignment.MaxAttempts,
+		TaskID: assignment.TaskID, AttemptID: assignment.AttemptID,
+		DefinitionVersionID: assignment.DefinitionVersionID, Input: assignment.Input, CorrelationID: assignment.CorrelationID,
+		FencingToken: assignment.FencingToken, LeaseTiming: toLeaseTiming(assignment.LeaseTiming),
+		HeartbeatIntervalMS: assignment.HeartbeatInterval.Milliseconds(),
+	}
+}

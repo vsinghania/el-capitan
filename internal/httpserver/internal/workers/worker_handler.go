@@ -79,19 +79,7 @@ func (handler *Handler) claimDispatch(writer http.ResponseWriter, request *http.
 		return
 	}
 	writer.Header().Set("X-Correlation-ID", assignment.CorrelationID)
-	var pendingResume *workerwire.PendingResume
-	if assignment.PendingResume != nil {
-		pendingResume = &workerwire.PendingResume{SuspensionID: assignment.PendingResume.SuspensionID, Input: assignment.PendingResume.Input}
-	}
-	writeJSON(writer, http.StatusOK, workerwire.Assignment{
-		Checkpoint: assignment.Checkpoint, CheckpointRevision: assignment.CheckpointRevision, PendingResume: pendingResume,
-		SuspensionCount: assignment.SuspensionCount, MaxSuspensions: assignment.MaxSuspensions,
-		FailureCount: assignment.FailureCount, MaxAttempts: assignment.MaxAttempts,
-		TaskID: assignment.TaskID, AttemptID: assignment.AttemptID,
-		DefinitionVersionID: assignment.DefinitionVersionID, Input: assignment.Input, CorrelationID: assignment.CorrelationID,
-		FencingToken: assignment.FencingToken, LeaseTiming: toLeaseTiming(assignment.LeaseTiming),
-		HeartbeatIntervalMS: assignment.HeartbeatInterval.Milliseconds(),
-	})
+	writeJSON(writer, http.StatusOK, toAssignmentResponse(*assignment))
 }
 
 func (handler *Handler) renewLease(writer http.ResponseWriter, request *http.Request) {
@@ -99,10 +87,7 @@ func (handler *Handler) renewLease(writer http.ResponseWriter, request *http.Req
 	if !decodeWorkerRequest(writer, request, &heartbeatRequest) {
 		return
 	}
-	timing, err := handler.executionService.RenewLease(request.Context(), httpauth.TenantFrom(request.Context()), execution.Ownership{
-		WorkerID: heartbeatRequest.WorkerID, TaskID: heartbeatRequest.TaskID, AttemptID: heartbeatRequest.AttemptID,
-		FencingToken: heartbeatRequest.FencingToken,
-	})
+	timing, err := handler.executionService.RenewLease(request.Context(), httpauth.TenantFrom(request.Context()), toOwnership(heartbeatRequest))
 	if err != nil {
 		writeWorkerOutcome(writer, request, err)
 		return

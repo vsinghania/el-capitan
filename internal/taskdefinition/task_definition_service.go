@@ -101,11 +101,27 @@ func (service *definitionService) findReplay(ctx context.Context, owner tenant.T
 }
 
 func (service *definitionService) resolveContract(ctx context.Context, version Version, overrides PolicyOverrides) (Version, error) {
+	if err := service.validateContractSchemas(ctx, version); err != nil {
+		return Version{}, err
+	}
+	version.Policy = overrides.Apply(service.options.Defaults)
+	if err := version.Policy.Validate(service.options.Limits); err != nil {
+		return Version{}, err
+	}
+	resolvedPolicy, err := json.Marshal(version.Policy)
+	if err != nil {
+		return Version{}, fmt.Errorf("encode resolved policy: %w", err)
+	}
+	version.ContentHash = hashContract(version, resolvedPolicy)
+	return version, nil
+}
+
+func (service *definitionService) validateContractSchemas(ctx context.Context, version Version) error {
 	if err := service.dependencies.ValidateSchema(ctx, version.InputSchema); err != nil {
-		return Version{}, fmt.Errorf("input schema: %w", err)
+		return fmt.Errorf("input schema: %w", err)
 	}
 	if err := service.dependencies.ValidateSchema(ctx, version.OutputSchema); err != nil {
-		return Version{}, fmt.Errorf("output schema: %w", err)
+		return fmt.Errorf("output schema: %w", err)
 	}
 	for _, field := range []struct {
 		name   string
@@ -119,19 +135,10 @@ func (service *definitionService) resolveContract(ctx context.Context, version V
 			continue
 		}
 		if err := service.dependencies.ValidateSchema(ctx, field.schema); err != nil {
-			return Version{}, fmt.Errorf("%s schema: %w", field.name, err)
+			return fmt.Errorf("%s schema: %w", field.name, err)
 		}
 	}
-	version.Policy = overrides.Apply(service.options.Defaults)
-	if err := version.Policy.Validate(service.options.Limits); err != nil {
-		return Version{}, err
-	}
-	resolvedPolicy, err := json.Marshal(version.Policy)
-	if err != nil {
-		return Version{}, fmt.Errorf("encode resolved policy: %w", err)
-	}
-	version.ContentHash = hashContract(version, resolvedPolicy)
-	return version, nil
+	return nil
 }
 
 func hashContract(version Version, encodedPolicy []byte) string {

@@ -33,17 +33,9 @@ export class HttpResponseBody {
         }
         bytes += item.value.byteLength;
         if (bytes > max_bytes) throw new InvalidResponse('Engine response exceeded its byte limit');
-        try {
-          chunks.push(decoder.decode(item.value, { stream: true }));
-        } catch {
-          throw new InvalidResponse('Invalid response UTF-8');
-        }
+        chunks.push(this.decodeUtf8(decoder, item.value));
       }
-      try {
-        chunks.push(decoder.decode());
-      } catch {
-        throw new InvalidResponse('Invalid response UTF-8');
-      }
+      chunks.push(this.decodeUtf8(decoder));
       return WireJson.parse(chunks.join(''), 72);
     } finally {
       if (!complete) {
@@ -54,6 +46,14 @@ export class HttpResponseBody {
         }
       }
       reader.releaseLock();
+    }
+  }
+
+  private static decodeUtf8(decoder: TextDecoder, bytes?: Uint8Array): string {
+    try {
+      return bytes === undefined ? decoder.decode() : decoder.decode(bytes, { stream: true });
+    } catch {
+      throw new InvalidResponse('Invalid response UTF-8');
     }
   }
 

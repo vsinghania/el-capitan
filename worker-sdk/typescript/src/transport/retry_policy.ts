@@ -1,9 +1,13 @@
 import { ConfigurationError } from '../common/errors.js';
 import type { ClientOptions } from '../common/types/client_options.types.js';
 
-export class RetryPolicy {
-  private static readonly max_timeout_ms = 300_000;
+const MAX_TIMEOUT_MS = 300_000;
+const MILLISECONDS_PER_SECOND = 1000;
+// IMF-fixdate and the two obsolete HTTP-date forms.
+const HTTP_DATE_PATTERN =
+  /^(?:[A-Za-z]{3}, \d{2} [A-Za-z]{3} \d{4} \d{2}:\d{2}:\d{2} GMT|[A-Za-z]+, \d{2}-[A-Za-z]{3}-\d{2} \d{2}:\d{2}:\d{2} GMT|[A-Za-z]{3} [A-Za-z]{3} [ \d]\d \d{2}:\d{2}:\d{2} \d{4})$/;
 
+export class RetryPolicy {
   private constructor(
     readonly max_retries: number,
     private readonly initial_backoff_ms: number,
@@ -20,10 +24,7 @@ export class RetryPolicy {
     const max_retries = retry?.max_retries === undefined ? 2 : retry.max_retries;
     const initial_backoff_ms = RetryPolicy.timeout(retry?.initial_backoff_ms, 200);
     const max_backoff_ms = RetryPolicy.timeout(retry?.max_backoff_ms, 2000);
-    if (!Number.isInteger(max_retries) || max_retries < 0 || max_retries > 10 ||
-        max_backoff_ms < initial_backoff_ms) {
-      throw new ConfigurationError('Invalid retry limits or backoff bounds');
-    }
+    this.validateRetryBounds(max_retries, initial_backoff_ms, max_backoff_ms);
     return new RetryPolicy(
       max_retries, initial_backoff_ms, max_backoff_ms,
       RetryPolicy.timeout(options.attempt_timeout_ms, 5000),
@@ -31,9 +32,15 @@ export class RetryPolicy {
     );
   }
 
+  private static validateRetryBounds(max_retries: number, initial_backoff_ms: number, max_backoff_ms: number): void {
+    if (!Number.isInteger(max_retries) || max_retries < 0 || max_retries > 10 || max_backoff_ms < initial_backoff_ms) {
+      throw new ConfigurationError('Invalid retry limits or backoff bounds');
+    }
+  }
+
   static timeout(value: number | undefined, fallback: number): number {
     if (value === undefined) return fallback;
-    if (!Number.isInteger(value) || value < 1 || value > RetryPolicy.max_timeout_ms) {
+    if (!Number.isInteger(value) || value < 1 || value > MAX_TIMEOUT_MS) {
       throw new ConfigurationError('Timeouts and backoffs must be between 1 and 300000 milliseconds');
     }
     return value;
@@ -47,9 +54,12 @@ export class RetryPolicy {
   static retryAfter(value: string | null, now_ms: number): number {
     if (value === null) return 0;
     const field = value.trim();
-    if (/^\d+$/.test(field)) return Math.min(Number(field) * 1000, RetryPolicy.max_timeout_ms + 1000);
-    // HTTP dates can use IMF-fixdate or one of the two obsolete HTTP-date forms.
-    if (!/^(?:[A-Za-z]{3}, \d{2} [A-Za-z]{3} \d{4} \d{2}:\d{2}:\d{2} GMT|[A-Za-z]+, \d{2}-[A-Za-z]{3}-\d{2} \d{2}:\d{2}:\d{2} GMT|[A-Za-z]{3} [A-Za-z]{3} [ \d]\d \d{2}:\d{2}:\d{2} \d{4})$/.test(field)) return 0;
+    if (/^\d+$/.test(field)) {
+      return Math.min(Number(field) * MILLISECONDS_PER_SECOND, MAX_TIMEOUT_MS + MILLISECONDS_PER_SECOND);
+    }
+    if (!HTTP_DATE_PATTERN.test(field)) {
+      return 0;
+    }
     const date_ms = Date.parse(field.endsWith('GMT') ? field : field + ' GMT');
     return Number.isFinite(date_ms) ? Math.max(0, date_ms - now_ms) : 0;
   }

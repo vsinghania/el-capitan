@@ -8,8 +8,7 @@ export class EngineCredentials {
   }
 
   static validate(endpoint: string): string {
-    if (typeof endpoint !== 'string' || /[\s\\?#]/u.test(endpoint) ||
-        !/^https?:\/\/[^/]+/i.test(endpoint) || /^https?:\/\/[^/]*@/i.test(endpoint)) {
+    if (!this.isEngineBaseUrl(endpoint)) {
       throw new ConfigurationError('Expected an HTTP or HTTPS base URL');
     }
     let url: URL;
@@ -18,10 +17,18 @@ export class EngineCredentials {
     } catch {
       throw new ConfigurationError('Expected an HTTP or HTTPS base URL');
     }
-    if (url.protocol === 'http:' && url.hostname !== 'localhost' && url.hostname !== '[::1]' &&
-        !/^127\.\d+\.\d+\.\d+$/.test(url.hostname)) {
+    if (url.protocol === 'http:' && !this.isLoopbackHostname(url.hostname)) {
       throw new ConfigurationError('A non-loopback engine endpoint requires HTTPS');
     }
     return url.href.replace(/\/+$/, '');
+  }
+
+  private static isEngineBaseUrl(endpoint: unknown): boolean {
+    return typeof endpoint === 'string' && !/[\s\\?#]/u.test(endpoint) &&
+      /^https?:\/\/[^/]+/i.test(endpoint) && !/^https?:\/\/[^/]*@/i.test(endpoint);
+  }
+
+  private static isLoopbackHostname(hostname: string): boolean {
+    return hostname === 'localhost' || hostname === '[::1]' || /^127\.\d+\.\d+\.\d+$/.test(hostname);
   }
 }

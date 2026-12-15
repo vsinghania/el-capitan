@@ -46,31 +46,47 @@ export class PublicOperations {
     name: OperationName, mutation: MutationOptions, mapResult: (status: number, wire: Response) => Result,
     options?: RequestOptions
   ): Promise<Result> {
-    return this.transport.execute(() => {
-      try {
-        const fields = WireJson.ownFields(mutation.input);
-        const idempotency_key = PublicOperations.operationKey(fields.idempotency_key);
-        delete fields.idempotency_key;
+    return this.transport.execute(() => this.prepareMutation(name, mutation, mapResult), options);
+  }
 
-        let correlation_id: string | undefined;
-        if (mutation.allow_correlation && Object.hasOwn(fields, 'correlation_id')) {
-          correlation_id = PublicOperations.operationKey(fields.correlation_id);
-          delete fields.correlation_id;
-        }
-        const operation: ContractOperation = clientOperations[name];
-        if (!operation.body) throw new TypeError('Missing request schema');
-        const wire = ProtocolValidator.encode(operation.body, fields);
-        this.validatePayloadLimits(wire, mutation.limits);
-        const body = WireJson.stringify(wire, mutation.limits.body_bytes, name === 'submitWorkflow' ? 65 : 64);
-        const prepared = this.prepare(name, mutation, mutation.replay, mapResult);
-        return correlation_id === undefined
-          ? { ...prepared, body, idempotency_key }
-          : { ...prepared, body, idempotency_key, correlation_id };
-      } catch (error) {
-        if (error instanceof RequestValidationError) throw error;
-        throw new RequestValidationError('Invalid engine request body or request payload limit exceeded');
+  private prepareMutation<Response, Result>(
+    name: OperationName, mutation: MutationOptions, mapResult: (status: number, wire: Response) => Result
+  ): HttpRequest<Result> {
+    try {
+      const fields = WireJson.ownFields(mutation.input);
+      const idempotency_key = PublicOperations.operationKey(fields.idempotency_key);
+      delete fields.idempotency_key;
+      const correlation_id = this.extractCorrelationId(fields, mutation.allow_correlation);
+      const body = this.encodeMutationBody(name, fields, mutation.limits);
+      const prepared = this.prepare(name, mutation, mutation.replay, mapResult);
+      return correlation_id === undefined
+        ? { ...prepared, body, idempotency_key }
+        : { ...prepared, body, idempotency_key, correlation_id };
+    } catch (error) {
+      if (error instanceof RequestValidationError) {
+        throw error;
       }
-    }, options);
+      throw new RequestValidationError('Invalid engine request body or request payload limit exceeded');
+    }
+  }
+
+  private extractCorrelationId(fields: Record<string, unknown>, allowed: boolean | undefined): string | undefined {
+    if (!allowed || !Object.hasOwn(fields, 'correlation_id')) {
+      return undefined;
+    }
+    const correlation_id = PublicOperations.operationKey(fields.correlation_id);
+    delete fields.correlation_id;
+    return correlation_id;
+  }
+
+  private encodeMutationBody(name: OperationName, fields: Record<string, unknown>, limits: MutationLimits): string {
+    const operation: ContractOperation = clientOperations[name];
+    if (!operation.body) {
+      throw new TypeError('Missing request schema');
+    }
+    const wire = ProtocolValidator.encode(operation.body, fields);
+    this.validatePayloadLimits(wire, limits);
+    return WireJson.stringify(wire, limits.body_bytes, name === 'submitWorkflow' ? 65 : 64);
   }
 
   private prepare<Response, Result>(
@@ -108,8 +124,7 @@ export class PublicOperations {
       const value = ProtocolValidator.parameter(schema, fields[name]);
       delete fields[name];
       if (location === 'path') {
-        if (value === '.' || value === '..') throw new TypeError('Invalid path segment');
-        path = path.replace('{' + name + '}', () => encodeURIComponent(value));
+        path = this.replacePathParameter(path, name, value);
       } else {
         query.set(name, value);
       }
@@ -118,6 +133,13 @@ export class PublicOperations {
       throw new TypeError('Unsupported HTTP parameter');
     }
     return query.size ? path + '?' + query.toString() : path;
+  }
+
+  private replacePathParameter(path: string, name: string, value: string): string {
+    if (value === '.' || value === '..') {
+      throw new TypeError('Invalid path segment');
+    }
+    return path.replace('{' + name + '}', () => encodeURIComponent(value));
   }
 
   private validatePayloadLimits(wire: JSONValue, limits: MutationLimits): void {

@@ -69,53 +69,68 @@ func (repository *eventRepository) Process(ctx context.Context, key orchestratio
 	var result orchestration.ProcessingResult
 	var generation *int64
 	err := repository.database.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var run orchestration.Run
-		locked := tx.Raw(`
-			SELECT status FROM workflow_runs
-			WHERE tenant_id = ? AND id = ?
-			FOR NO KEY UPDATE SKIP LOCKED
-		`, key.TenantID, key.RunID).Scan(&run)
-		if locked.Error != nil {
-			return locked.Error
-		}
-		if locked.RowsAffected == 0 {
-			result.Contended = true
-			return nil
-		}
-
-		event, eligible, err := lockEvent(tx, key)
-		if err != nil || !eligible {
-			return err
-		}
-		generation = &event.ProcessingAttemptCount
-		switch run.Status {
-		case workflowrun.Running:
-			changes, err := applyToRun(ctx, tx, apply, key, event)
-			if err != nil {
-				return err
-			}
-			result.Changes = changes
-		case workflowrun.Succeeded, workflowrun.Failed:
-			// Another terminal event established the authoritative outcome.
-		default:
-			return orchestration.InvalidState("run has invalid status %s", run.Status)
-		}
-
-		acknowledged := tx.Exec(`
-			UPDATE workflow_events
-			SET processed_at = statement_timestamp()
-			WHERE id = ? AND tenant_id = ? AND workflow_run_id = ? AND processed_at IS NULL
-		`, key.ID, key.TenantID, key.RunID)
-		if err := expectOne(acknowledged, "acknowledge workflow event"); err != nil {
-			return err
-		}
-		result.Processed = true
-		return nil
+		var err error
+		result, generation, err = processLockedEvent(ctx, tx, key, apply)
+		return err
 	})
 	if err != nil {
 		return orchestration.ProcessingResult{}, generation, persistenceError("process workflow event", err)
 	}
 	return result, nil, nil
+}
+
+func processLockedEvent(ctx context.Context, tx *gorm.DB, key orchestration.EventKey, apply orchestration.ApplyEvent) (orchestration.ProcessingResult, *int64, error) {
+	var result orchestration.ProcessingResult
+	status, runLocked, err := lockEventRun(tx, key)
+	if err != nil {
+		return result, nil, err
+	}
+	if !runLocked {
+		result.Contended = true
+		return result, nil, nil
+	}
+	event, eligible, err := lockEvent(tx, key)
+	if err != nil || !eligible {
+		return result, nil, err
+	}
+	generation := event.ProcessingAttemptCount
+
+	switch status {
+	case workflowrun.Running:
+		result.Changes, err = applyToRun(ctx, tx, apply, key, event)
+		if err != nil {
+			return result, &generation, err
+		}
+	case workflowrun.Succeeded, workflowrun.Failed:
+		// Another terminal event established the authoritative outcome.
+	default:
+		return result, &generation, orchestration.InvalidState("run has invalid status %s", status)
+	}
+
+	if err := acknowledgeEvent(tx, key); err != nil {
+		return result, &generation, err
+	}
+	result.Processed = true
+	return result, &generation, nil
+}
+
+func lockEventRun(tx *gorm.DB, key orchestration.EventKey) (workflowrun.Status, bool, error) {
+	var run orchestration.Run
+	locked := tx.Raw(`
+		SELECT status FROM workflow_runs
+		WHERE tenant_id = ? AND id = ?
+		FOR NO KEY UPDATE SKIP LOCKED
+	`, key.TenantID, key.RunID).Scan(&run)
+	return run.Status, locked.RowsAffected != 0, locked.Error
+}
+
+func acknowledgeEvent(tx *gorm.DB, key orchestration.EventKey) error {
+	acknowledged := tx.Exec(`
+		UPDATE workflow_events
+		SET processed_at = statement_timestamp()
+		WHERE id = ? AND tenant_id = ? AND workflow_run_id = ? AND processed_at IS NULL
+	`, key.ID, key.TenantID, key.RunID)
+	return expectOne(acknowledged, "acknowledge workflow event")
 }
 
 func lockEvent(tx *gorm.DB, key orchestration.EventKey) (lockedEvent, bool, error) {

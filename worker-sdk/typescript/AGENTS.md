@@ -125,11 +125,16 @@ private async processTaskDelivery(delivery: WorkerDelivery): Promise<void> {
   adapters. Framework and infrastructure adapters may use their SDKs directly.
   Avoid catch-all utility modules and wrappers that only add indirection.
 - Use two-space indentation, semicolons, single quotes and `.js` extensions
-  in relative imports. Separate logical stages with blank lines. Use multiline
-  formatting for complex statements, object literals, parameter lists and
-  control flow. Use early returns to simplify nesting. Avoid dense one-line
-  branches and nested ternaries. Use comments for decisions and non-obvious
-  behavior, especially concurrency, protocol and resource ownership guarantees.
+  in relative imports. Separate logical stages with meaningful blank lines.
+  Use multiline formatting for complex statements and control flow.
+- Use one property per line in substantial multiline object literals and type
+  declarations. Use one parameter or argument per line in substantial
+  multiline declarations and calls. Avoid packing unrelated statements,
+  properties or parameters onto the same line. Keep small, obvious expressions
+  and object literals compact where readability is unaffected.
+- Use early returns to simplify nesting. Avoid dense one-line branches and
+  nested ternaries. Use comments for decisions and non-obvious behavior,
+  especially concurrency, protocol and resource ownership guarantees.
 
 ## Logging
 

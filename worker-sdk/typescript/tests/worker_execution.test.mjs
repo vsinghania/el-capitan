@@ -80,12 +80,12 @@ test('registry sorts normalized scopes, snapshots metadata and verifies exact su
       { definition: { ...definition }, definition_version_id: version_id, queue, content_hash: 'a'.repeat(64) }
     ]
   };
-  assert.equal(registry.resolve(result)[1].handler, registration.handler);
-  assert.throws(() => registry.resolve({ ...result, tenant_id: 'system' }), WorkerProtocolError);
-  assert.throws(() => registry.resolve({ ...result, subscriptions: result.subscriptions.toReversed() }), WorkerProtocolError);
-  assert.throws(() => registry.resolve({ ...result, subscriptions: [result.subscriptions[0],
+  assert.equal(registry.resolveWorkerSubscriptions(result)[1].handler, registration.handler);
+  assert.throws(() => registry.resolveWorkerSubscriptions({ ...result, tenant_id: 'system' }), WorkerProtocolError);
+  assert.throws(() => registry.resolveWorkerSubscriptions({ ...result, subscriptions: result.subscriptions.toReversed() }), WorkerProtocolError);
+  assert.throws(() => registry.resolveWorkerSubscriptions({ ...result, subscriptions: [result.subscriptions[0],
     { ...result.subscriptions[1], content_hash: 'c'.repeat(64) }] }), WorkerProtocolError);
-  assert.throws(() => registry.resolve({ ...result, subscriptions: [result.subscriptions[0],
+  assert.throws(() => registry.resolveWorkerSubscriptions({ ...result, subscriptions: [result.subscriptions[0],
     { ...result.subscriptions[1], queue: 'other-queue' }] }), WorkerProtocolError);
 });
 
@@ -211,8 +211,11 @@ test('checkpoints serialize, reconcile the same operation, and reject a closed q
       return value;
     }
   };
-  const lease = { valid: () => true, signal: new AbortController().signal };
-  const manager = new CheckpointManager(api, lease, owner, 9007199254740993n, assert.fail, assert.fail, new WorkerClock());
+  const lease = { hasValidOwnership: () => true, signal: new AbortController().signal };
+  const manager = new CheckpointManager(api, new WorkerClock(), { lease, owner, initial_revision: 9007199254740993n }, {
+    onAuthentication: assert.fail,
+    onUncertainty: assert.fail
+  });
   const first = manager.checkpoint({ state: { first: true } });
   const second = manager.checkpoint({ state: { second: true }, consume_resume_input: true });
   assert.equal(calls.length, 1);
@@ -225,7 +228,7 @@ test('checkpoints serialize, reconcile the same operation, and reject a closed q
   assert.equal(calls[2].body.consume_resume_input, true);
   assert.notEqual(calls[0].body.operation_id, calls[2].body.operation_id);
   const queued = manager.checkpoint({ state: 'never sent' });
-  const close = manager.finish();
+  const close = manager.finalizeCheckpointOperations();
   await assert.rejects(queued, CheckpointClosedError);
   pending[2]({ status: 200, value: { checkpoint_revision: 9007199254740995n } });
   await second;
@@ -243,14 +246,17 @@ test('definitive checkpoint rejection keeps revision, while conflict blocks subs
       return { status: responses.shift() };
     }
   };
-  const lease = { valid: () => true, signal: new AbortController().signal };
-  const manager = new CheckpointManager(api, lease, owner, 3n, assert.fail, () => {}, new WorkerClock());
+  const lease = { hasValidOwnership: () => true, signal: new AbortController().signal };
+  const manager = new CheckpointManager(api, new WorkerClock(), { lease, owner, initial_revision: 3n }, {
+    onAuthentication: assert.fail,
+    onUncertainty: () => {}
+  });
   await assert.rejects(manager.checkpoint({ state: 'x'.repeat(256 << 10) }), CheckpointRejectedError);
   await assert.rejects(manager.checkpoint({ state: 0 }), CheckpointRejectedError);
   await assert.rejects(manager.checkpoint({ state: null }), CheckpointUncertainError);
   await assert.rejects(manager.checkpoint({ state: false }), CheckpointUncertainError);
   assert.deepEqual(revisions, [3n, 3n]);
-  assert.equal(await manager.finish(), undefined);
+  assert.equal(await manager.finalizeCheckpointOperations(), undefined);
 });
 
 test('locally expired ownership suppresses a late handler outcome before timers run', async () => {
@@ -262,7 +268,7 @@ test('locally expired ownership suppresses a late handler outcome before timers 
     send: async request => { calls.push(request); return { status: 204 }; }
   };
   const executor = new AssignmentExecutor(api, clock, new WorkerDiagnostics(owner.worker_id),
-    new AbortController().signal, assert.fail);
+    { signal: new AbortController().signal, onAuthentication: assert.fail });
   await executor.execute(owner.worker_id, {
     ...subscription, handler() {
       now_ms = 2001;
@@ -270,6 +276,43 @@ test('locally expired ownership suppresses a late handler outcome before timers 
     }
   }, { ...assignment, lease_remaining_ms: 1000 }, 1000);
   assert.deepEqual(calls, []);
+});
+
+test('only a definitive invalid result with current ownership triggers a failure completion', async t => {
+  for (const scenario of [
+    { name: 'definitive rejection', ambiguous: false, expired: false, retry: true },
+    { name: 'ambiguous rejection', ambiguous: true, expired: false, retry: false },
+    { name: 'ownership expired', ambiguous: false, expired: true, retry: false }
+  ]) {
+    await t.test(scenario.name, async () => {
+      let now_ms = 1000;
+      const clock = new WorkerClock(() => now_ms);
+      const attempts = [];
+      const api = {
+        prepare: (operation, body) => ({ operation, body }),
+        send: async request => {
+          assert.equal(request.operation, 'completeAttempt');
+          attempts.push(request.body);
+          if (attempts.length === 1) {
+            if (scenario.expired) {
+              now_ms += assignment.lease_remaining_ms;
+            }
+            return { status: 422, ambiguous: scenario.ambiguous };
+          }
+          return { status: 204 };
+        }
+      };
+      const executor = new AssignmentExecutor(api, clock, new WorkerDiagnostics(owner.worker_id),
+        { signal: new AbortController().signal, onAuthentication: assert.fail });
+      await executor.execute(owner.worker_id, subscription, assignment, now_ms);
+
+      const expected = [{ ...owner, result: null }];
+      if (scenario.retry) {
+        expected.push({ ...owner, error_code: 'invalid_result' });
+      }
+      assert.deepEqual(attempts, expected);
+    });
+  }
 });
 
 test('unknown checkpoint revision allows completion but prevents suspension', async () => {
@@ -284,7 +327,7 @@ test('unknown checkpoint revision allows completion but prevents suspension', as
     };
     const clock = new WorkerClock();
     const executor = new AssignmentExecutor(api, clock, new WorkerDiagnostics(owner.worker_id),
-      new AbortController().signal, assert.fail);
+      { signal: new AbortController().signal, onAuthentication: assert.fail });
     await executor.execute(owner.worker_id, {
       ...subscription, async handler(task) {
         await assert.rejects(task.checkpoint({ state: false }), CheckpointUncertainError);
@@ -302,7 +345,10 @@ test('recognized invalid suspension reports invalid_payload and SHA-256 uses the
     send: async request => { calls.push(request); return { status: 200, value: { error_code: 'invalid_suspension' } }; }
   };
   const clock = new WorkerClock();
-  const executor = new AssignmentExecutor(api, clock, new WorkerDiagnostics(owner.worker_id), new AbortController().signal, assert.fail);
+  const executor = new AssignmentExecutor(api, clock, new WorkerDiagnostics(owner.worker_id), {
+    signal: new AbortController().signal,
+    onAuthentication: assert.fail
+  });
   await executor.execute(owner.worker_id, {
     ...subscription, handler: () => WorkerOutcome.suspend({ checkpoint: null, request: false, timeout_ms: 0 })
   }, assignment, clock.now());
@@ -343,11 +389,115 @@ test('renewal keeps the original monotonic deadline even when a later estimate i
       return { status: 200, sent_at_ms: now_ms, value: timing };
     }
   };
-  const lease = new AssignmentLease(clock, api, { ...timing, lease_remaining_ms: 30, deadline_remaining_ms: 50 },
-    1000, new AbortController().signal);
-  await lease.renew(owner, 20, assert.fail);
+  const lease = new AssignmentLease(clock, api, {
+    timing: { ...timing, lease_remaining_ms: 30, deadline_remaining_ms: 50 },
+    sent_at_ms: 1000
+  }, new AbortController().signal);
+  await lease.renewAssignmentLease(owner, 20, assert.fail);
   assert.equal(calls, 2);
-  assert.equal(lease.valid(), false);
+  assert.equal(lease.hasValidOwnership(), false);
+});
+
+test('renewal advances an owned lease within the conservative monotonic window', async t => {
+  const cases = [
+    {
+      name: 'extends the lease',
+      lease_ms: 50,
+      deadline_ms: 70,
+      arrival_ms: 1010,
+      valid_until_ms: 1060
+    },
+    {
+      name: 'keeps a longer existing lease',
+      lease_ms: 10,
+      deadline_ms: 70,
+      arrival_ms: 1010,
+      valid_until_ms: 1030
+    },
+    {
+      name: 'caps extension at the original deadline',
+      lease_ms: 100,
+      deadline_ms: 120,
+      arrival_ms: 1010,
+      valid_until_ms: 1080
+    },
+    {
+      name: 'shortens the lease under an earlier renewed deadline',
+      lease_ms: 10,
+      deadline_ms: 15,
+      arrival_ms: 1010,
+      valid_until_ms: 1025
+    },
+    {
+      name: 'rejects at the previous lease expiry',
+      lease_ms: 50,
+      deadline_ms: 70,
+      arrival_ms: 1030
+    },
+    {
+      name: 'rejects at the renewed lease expiry',
+      lease_ms: 10,
+      deadline_ms: 70,
+      arrival_ms: 1020
+    }
+  ];
+  for (const scenario of cases) {
+    await t.test(scenario.name, async () => {
+      let now_ms = 1000;
+      let renewals = 0;
+      let pauses = 0;
+      const ownership_checks = [];
+      let cancelled_at_expiry = false;
+      const clock = new WorkerClock(() => now_ms);
+      const api = {
+        prepare: (operation, body) => ({ operation, body }),
+        async send(_request, _budget, validate) {
+          renewals++;
+          const sent_at_ms = now_ms;
+          const value = {
+            ...timing,
+            lease_remaining_ms: scenario.lease_ms,
+            deadline_remaining_ms: scenario.deadline_ms
+          };
+          now_ms = scenario.arrival_ms;
+          validate(value);
+          return { status: 200, value, sent_at_ms };
+        }
+      };
+      const lease = new AssignmentLease(clock, api, {
+        timing: { ...timing, lease_remaining_ms: 30, deadline_remaining_ms: 80 },
+        sent_at_ms: now_ms
+      }, new AbortController().signal);
+      clock.pause = async delay_ms => {
+        if (++pauses === 1) {
+          now_ms += delay_ms;
+          return;
+        }
+        if (scenario.valid_until_ms === undefined) {
+          lease.close();
+          return;
+        }
+        now_ms = scenario.valid_until_ms - 1;
+        ownership_checks.push(lease.hasValidOwnership());
+        now_ms = scenario.valid_until_ms;
+        ownership_checks.push(lease.hasValidOwnership());
+        cancelled_at_expiry = lease.signal.aborted;
+        lease.close();
+      };
+
+      await lease.renewAssignmentLease(owner, 20, assert.fail);
+
+      assert.equal(renewals, 1);
+      assert.equal(lease.signal.aborted, true);
+      if (scenario.valid_until_ms === undefined) {
+        assert.equal(pauses, 1);
+      } else {
+        assert.equal(pauses, 2);
+        assert.deepEqual(ownership_checks, [true, false]);
+        assert.equal(cancelled_at_expiry, true);
+      }
+    });
+  }
 });
 
 test('caller cancellation releases a waiting checkpoint and reconciles the started write under ownership', async () => {
@@ -369,8 +519,11 @@ test('caller cancellation releases a waiting checkpoint and reconciles the start
       return { status: 200, value };
     }
   };
-  const lease = { valid: () => true, signal: new AbortController().signal };
-  const manager = new CheckpointManager(api, lease, owner, 0n, assert.fail, assert.fail, new WorkerClock());
+  const lease = { hasValidOwnership: () => true, signal: new AbortController().signal };
+  const manager = new CheckpointManager(api, new WorkerClock(), { lease, owner, initial_revision: 0n }, {
+    onAuthentication: assert.fail,
+    onUncertainty: assert.fail
+  });
   const request = { state: { progress: true } };
   const in_flight = manager.checkpoint(request, holder.signal);
   const queued = manager.checkpoint({ state: 'cancelled before admission' }, waiting.signal);
@@ -380,7 +533,7 @@ test('caller cancellation releases a waiting checkpoint and reconciles the start
   await in_flight;
   assert.equal(requested.length, 2);
   assert.strictEqual(requested[0], requested[1]);
-  assert.equal(await manager.finish(), 1n);
+  assert.equal(await manager.finalizeCheckpointOperations(), 1n);
 });
 
 test('an uncertain checkpoint releases every queued operation without starting another write', async () => {
@@ -393,8 +546,11 @@ test('an uncertain checkpoint releases every queued operation without starting a
       return await new Promise(resolve => { release = resolve; });
     }
   };
-  const lease = { valid: () => true, signal: new AbortController().signal };
-  const manager = new CheckpointManager(api, lease, owner, 0n, assert.fail, () => {}, new WorkerClock());
+  const lease = { hasValidOwnership: () => true, signal: new AbortController().signal };
+  const manager = new CheckpointManager(api, new WorkerClock(), { lease, owner, initial_revision: 0n }, {
+    onAuthentication: assert.fail,
+    onUncertainty: () => {}
+  });
   const operations = Array.from({ length: 4 }, (_, state) => manager.checkpoint({ state }));
   try {
     release({ status: 409 });
@@ -402,7 +558,7 @@ test('an uncertain checkpoint releases every queued operation without starting a
       assert.rejects(operation, CheckpointUncertainError))));
     assert.equal(writes, 1);
   } finally {
-    assert.equal(await manager.finish(), undefined);
+    assert.equal(await manager.finalizeCheckpointOperations(), undefined);
   }
 });
 
@@ -423,7 +579,7 @@ test('cancellation as the checkpoint gate opens never strands the other waiters'
   };
   const lease = {
     signal: new AbortController().signal,
-    valid() {
+    hasValidOwnership() {
       if (cancel_on_handover) {
         cancel_on_handover = false;
         cancelled.abort();
@@ -431,7 +587,10 @@ test('cancellation as the checkpoint gate opens never strands the other waiters'
       return true;
     }
   };
-  const manager = new CheckpointManager(api, lease, owner, 0n, assert.fail, assert.fail, new WorkerClock());
+  const manager = new CheckpointManager(api, new WorkerClock(), { lease, owner, initial_revision: 0n }, {
+    onAuthentication: assert.fail,
+    onUncertainty: assert.fail
+  });
   const initial = manager.checkpoint({ state: null });
   const interrupted = manager.checkpoint({ state: null }, cancelled.signal);
   const valid = [manager.checkpoint({ state: 2 }), manager.checkpoint({ state: 3 })];
@@ -441,7 +600,7 @@ test('cancellation as the checkpoint gate opens never strands the other waiters'
     await withinTestDeadline(Promise.all([initial, assert.rejects(interrupted, { name: 'AbortError' }), ...valid]));
     assert.deepEqual(revisions, [0n, 1n, 2n]);
   } finally {
-    await manager.finish();
+    await manager.finalizeCheckpointOperations();
   }
 });
 
@@ -472,7 +631,10 @@ test('an arbitrary handler rejection cannot strand an execution slot or bypass c
       return { status: 204 };
     }
   };
-  const executor = new AssignmentExecutor(api, clock, new WorkerDiagnostics(owner.worker_id), lifecycle.signal, assert.fail);
+  const executor = new AssignmentExecutor(api, clock, new WorkerDiagnostics(owner.worker_id), {
+    signal: lifecycle.signal,
+    onAuthentication: assert.fail
+  });
   const pool = new ExecutionPool(1, intake.signal, ({ index }) =>
     executor.execute(owner.worker_id, { ...subscription, handler: handlers[index] },
       { ...assignment, attempt_id: 'attempt-' + index }, clock.now()), assert.fail);
@@ -512,6 +674,49 @@ test('worker HTTP discards a completion that arrives after its attempt budget be
   const reply = await api.send(api.prepare('completeAttempt', { ...owner, result: null }), new WorkerBudget(clock, stop.signal));
   assert.equal(reply.status, 0);
   assert.equal(reply.ambiguous, true);
+});
+
+test('worker HTTP retains its send time and checks the attempt budget after response validation', async t => {
+  for (const expired of [false, true]) {
+    await t.test(expired ? 'validation reaches the attempt deadline' : 'validation finishes within the budget', async () => {
+      let now_ms = 1000;
+      let validated_revision;
+      const clock = new WorkerClock(() => now_ms);
+      const stop = new AbortController();
+      clock.pause = async () => { stop.abort(); };
+      const budget = new WorkerBudget(clock, stop.signal);
+      const api = WorkerApiClient.create(endpoint, key, clock, async () => {
+        now_ms = 1100;
+        return json({ checkpoint_revision: 1n });
+      });
+      const request = api.prepare('saveWorkerCheckpoint', {
+        ...owner,
+        operation_id: 'checkpoint-op',
+        expected_checkpoint_revision: 0n,
+        state: null
+      });
+      try {
+        const reply = await api.send(request, budget, value => {
+          validated_revision = value.checkpoint_revision;
+          if (expired) {
+            now_ms = 6000;
+          }
+        });
+
+        assert.equal(validated_revision, 1n);
+        if (expired) {
+          assert.equal(reply.status, 0);
+          assert.equal(reply.ambiguous, true);
+        } else {
+          assert.equal(reply.status, 200);
+          assert.equal(reply.ambiguous, false);
+          assert.equal(reply.sent_at_ms, 1000);
+        }
+      } finally {
+        budget.close();
+      }
+    });
+  }
 });
 
 test('an event-loop stall during backoff cannot start another worker HTTP attempt', async () => {

@@ -46,7 +46,7 @@ test('TypeScript import graph preserves capability and package boundaries', () =
       if (specifier.startsWith('node:') || specifier === 'amqplib') {
         const allowed = {
           amqplib: ['worker/broker/rabbit_broker.ts'],
-          'node:crypto': ['worker/assignment_executor.ts', 'worker/checkpoint_manager.ts', 'worker/workflow_worker.ts', 'stdlib/sha256_handler.ts'],
+          'node:crypto': ['common/operation_id.ts', 'stdlib/sha256_handler.ts'],
           'node:timers/promises': ['worker/worker_clock.ts']
         };
         assert.ok(allowed[specifier]?.includes(relative(root, path).split(sep).join('/')), `${path} imports ${specifier}`);

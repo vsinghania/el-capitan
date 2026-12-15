@@ -11,16 +11,24 @@ import type {
   TaskPage
 } from './types/task.types.js';
 
+const MAX_TASK_INPUT_BYTES = 64 << 10;
+const TASK_SUBMISSION_BODY_BYTES = (64 + 4) << 10;
+
 export class TaskClient implements TaskClientInterface {
   constructor(private readonly operations: PublicOperations) {}
 
   submit(input: SubmitTaskRequest, options?: RequestOptions): Promise<SubmitTaskResult> {
-    return this.operations.mutate<TaskExecution, SubmitTaskResult>('submitTask', {
-      input,
-      replay: 'durable_mutation',
-      allow_correlation: true,
-      limits: { body_bytes: (64 + 4) << 10, json_fields: { input: 64 << 10 } }
-    }, (status, task) => ({ task, created: status === 202 }), options);
+    return this.operations.mutate<TaskExecution, SubmitTaskResult>(
+      'submitTask',
+      {
+        input,
+        replay: 'durable_mutation',
+        allow_correlation: true,
+        limits: { body_bytes: TASK_SUBMISSION_BODY_BYTES, json_fields: { input: MAX_TASK_INPUT_BYTES } }
+      },
+      (status, task) => ({ task, created: status === 202 }),
+      options
+    );
   }
 
   get(task_id: string, options?: RequestOptions): Promise<TaskExecution> {
@@ -31,7 +39,11 @@ export class TaskClient implements TaskClientInterface {
     return this.operations.read('listTasks', { query }, options);
   }
 
-  listAttempts(task_id: string, query: ListTaskAttemptsQuery = {}, options?: RequestOptions): Promise<TaskAttemptPage> {
+  listAttempts(
+    task_id: string,
+    query: ListTaskAttemptsQuery = {},
+    options?: RequestOptions
+  ): Promise<TaskAttemptPage> {
     return this.operations.read('listTaskAttempts', { path: { task_id }, query }, options);
   }
 }

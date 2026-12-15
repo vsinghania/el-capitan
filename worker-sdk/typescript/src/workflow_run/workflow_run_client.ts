@@ -13,16 +13,28 @@ import type {
   WorkflowRunSummary
 } from './types/workflow_run.types.js';
 
+const MAX_WORKFLOW_INPUT_BYTES = 64 << 10;
+const MAX_INLINE_DEFINITION_BYTES = 1 << 20;
+const WORKFLOW_SUBMISSION_BODY_BYTES = MAX_INLINE_DEFINITION_BYTES + (320 << 10);
+
 export class WorkflowRunClient implements WorkflowRunClientInterface {
   constructor(private readonly operations: PublicOperations) {}
 
   submit(input: SubmitWorkflowRequest, options?: RequestOptions): Promise<SubmitWorkflowResult> {
-    return this.operations.mutate<WorkflowRunSummary, SubmitWorkflowResult>('submitWorkflow', {
-      input,
-      replay: 'durable_mutation',
-      allow_correlation: true,
-      limits: { body_bytes: (1 << 20) + (320 << 10), json_fields: { input: 64 << 10, inline_definition: 1 << 20 } }
-    }, (status, run) => ({ run, created: status === 202 }), options);
+    return this.operations.mutate<WorkflowRunSummary, SubmitWorkflowResult>(
+      'submitWorkflow',
+      {
+        input,
+        replay: 'durable_mutation',
+        allow_correlation: true,
+        limits: {
+          body_bytes: WORKFLOW_SUBMISSION_BODY_BYTES,
+          json_fields: { input: MAX_WORKFLOW_INPUT_BYTES, inline_definition: MAX_INLINE_DEFINITION_BYTES }
+        }
+      },
+      (status, run) => ({ run, created: status === 202 }),
+      options
+    );
   }
 
   get(run_id: string, options?: RequestOptions): Promise<WorkflowRun> {
@@ -33,7 +45,11 @@ export class WorkflowRunClient implements WorkflowRunClientInterface {
     return this.operations.read('listWorkflowRuns', { query }, options);
   }
 
-  listNodes(run_id: string, query: ListWorkflowNodesQuery = {}, options?: RequestOptions): Promise<WorkflowRunNodePage> {
+  listNodes(
+    run_id: string,
+    query: ListWorkflowNodesQuery = {},
+    options?: RequestOptions
+  ): Promise<WorkflowRunNodePage> {
     return this.operations.read('listWorkflowNodes', { path: { run_id }, query }, options);
   }
 

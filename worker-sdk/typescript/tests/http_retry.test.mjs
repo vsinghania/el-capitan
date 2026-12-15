@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { setImmediate } from 'node:timers';
 import {
-  APIError, ProtocolError, RequestCancelledError, RequestTimeoutError, TransportError, WorkflowClient
+  APIError, ConfigurationError, ProtocolError, RequestCancelledError, RequestTimeoutError, TransportError, WorkflowClient
 } from '../dist/index.js';
 import { HttpTransport } from '../dist/transport/http_transport.js';
 import { RetryPolicy } from '../dist/transport/retry_policy.js';
@@ -33,6 +33,23 @@ test('both SDKs use the shared status, Retry-After and jitter contract', () => {
   for (const { header, delay_ms } of fixtures.retry_after) {
     assert.equal(RetryPolicy.retryAfter(header, Date.parse('2026-01-01T00:00:00Z')), delay_ms, header);
   }
+});
+
+test('retry configuration identifies the invalid bound in validation order', () => {
+  const create = retry => () => WorkflowClient.create({ endpoint, api_key, retry });
+  const retry_error = { name: ConfigurationError.name, message: 'max_retries must be an integer between 0 and 10' };
+  const backoff_error = {
+    name: ConfigurationError.name,
+    message: 'max_backoff_ms must be greater than or equal to initial_backoff_ms'
+  };
+  assert.throws(create({ max_retries: 11 }), retry_error);
+  assert.throws(create({ initial_backoff_ms: 201, max_backoff_ms: 200 }), backoff_error);
+  assert.throws(create({ max_retries: -1, initial_backoff_ms: 201, max_backoff_ms: 200 }), retry_error);
+  assert.throws(create({ max_retries: -1, initial_backoff_ms: 0 }), {
+    name: ConfigurationError.name,
+    message: 'Timeouts and backoffs must be between 1 and 300000 milliseconds'
+  });
+  assert.doesNotThrow(create({ max_retries: 10, initial_backoff_ms: 200, max_backoff_ms: 200 }));
 });
 
 test('successful initial attempt and disabled retries each use one fetch', async t => {

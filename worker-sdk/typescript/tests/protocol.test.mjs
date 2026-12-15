@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { taskReadyTopology, taskReadyVersion } from '../dist/protocol/amqp-models.gen.js'
 import { WireJson, WireNumber } from '../dist/protocol/wire_json.js'
+import { ExactJson, LosslessNumber } from '../dist/index.js'
 
 const fixtures = WireJson.parse(readFileSync(new URL('../../../api/fixtures/protocol-v1.json', import.meta.url), 'utf8'))
 const fixture = name => {
@@ -58,3 +59,15 @@ test('AMQP topology matches the shared routing fixture', () => {
   assert.equal(taskReadyTopology.maxBodyBytes, routing.max_body_bytes)
   assert.equal(fixture('task-ready-notification').version.toInt64(), BigInt(taskReadyVersion))
 })
+
+test('exact serialization preserves own keys, token spelling and the UTF-8 byte limit', () => {
+  const value = Object.fromEntries([
+    ['__proto__', -0],
+    ['array', [null, LosslessNumber.create('1.2300e+3')]],
+    ['text', '🔧']
+  ]);
+  const expected = '{"__proto__":-0,"array":[null,1.2300e+3],"text":"🔧"}';
+  const size_bytes = Buffer.byteLength(expected);
+  assert.equal(ExactJson.stringify(value, size_bytes), expected);
+  assert.throws(() => ExactJson.stringify(value, size_bytes - 1), RangeError);
+});

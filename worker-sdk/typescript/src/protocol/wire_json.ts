@@ -47,6 +47,15 @@ export class WireNumber {
 export type JSONValue = null | boolean | string | WireNumber
   | JSONValue[] | { [key: string]: JSONValue };
 
+const DEFAULT_MAX_DEPTH = 64;
+const DEFAULT_MAX_BYTES = 1 << 20;
+
+interface ApplicationMapping {
+  readonly allow_bigint: boolean;
+  readonly ancestors: Set<object>;
+  remaining_bytes: number;
+}
+
 export class WireJson {
   private readonly whitespace = /[\x20\x09\x0a\x0d]*/y;
   private readonly token = /true|false|null|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|[{}\[\],:]/y;
@@ -61,7 +70,7 @@ export class WireJson {
     private readonly max_bytes: number
   ) {}
 
-  static parse(source: string, max_depth = 64): JSONValue {
+  static parse(source: string, max_depth = DEFAULT_MAX_DEPTH): JSONValue {
     const reader = new WireJson(source, max_depth, 0);
     const value = reader.readValue(reader.readToken(), 0);
     if (!/^[\x20\x09\x0a\x0d]*$/.test(source.slice(reader.offset))) {
@@ -70,20 +79,23 @@ export class WireJson {
     return value;
   }
 
-  static stringify(value: JSONValue, max_bytes = 1 << 20, max_depth = 64): string {
+  static stringify(value: JSONValue, max_bytes = DEFAULT_MAX_BYTES, max_depth = DEFAULT_MAX_DEPTH): string {
     const writer = new WireJson('', max_depth, max_bytes);
     writer.writeValue(value, 0);
     return writer.fragments.join('');
   }
 
-  static fromApplication(value: unknown, allow_bigint = false, max_bytes = 1 << 20): JSONValue {
-    const budget = { remaining: max_bytes };
-    return WireJson.mapApplication(value, allow_bigint, 0, budget, new Set());
+  static fromApplication(value: unknown, allow_bigint = false, max_bytes = DEFAULT_MAX_BYTES): JSONValue {
+    return WireJson.mapApplication(value, 0, {
+      allow_bigint, remaining_bytes: max_bytes, ancestors: new Set()
+    });
   }
 
-  private static consumeBudget(budget: { remaining: number }, characters: number): void {
-    budget.remaining -= characters;
-    if (budget.remaining < 0) throw new RangeError('JSON byte limit exceeded');
+  private static consumeBudget(mapping: ApplicationMapping, characters: number): void {
+    mapping.remaining_bytes -= characters;
+    if (mapping.remaining_bytes < 0) {
+      throw new RangeError('JSON byte limit exceeded');
+    }
   }
 
   static toApplication(value: JSONValue): JsonValue {
@@ -127,38 +139,55 @@ export class WireJson {
     return items;
   }
 
-  private static mapApplication(
-    value: unknown, allow_bigint: boolean, depth: number, budget: { remaining: number }, ancestors: Set<object>
-  ): JSONValue {
-    if (depth > 64) throw new RangeError('JSON nesting limit exceeded');
-    // UTF-16 code units give a lower bound on the output byte count. The
-    // writer applies the exact UTF-8 and escaping budget to the wire document.
-    WireJson.consumeBudget(budget, typeof value === 'string' ? value.length + 2 : 1);
-    if (value === null || typeof value === 'boolean' || typeof value === 'string') return value;
-    if (value instanceof LosslessNumber || typeof value === 'bigint' && allow_bigint) {
+  private static mapApplication(value: unknown, depth: number, mapping: ApplicationMapping): JSONValue {
+    if (depth > DEFAULT_MAX_DEPTH) {
+      throw new RangeError('JSON nesting limit exceeded');
+    }
+    // UTF-16 code units give a lower bound on the wire byte count. The writer
+    // applies the exact UTF-8 and escaping budget.
+    WireJson.consumeBudget(mapping, typeof value === 'string' ? value.length + 2 : 1);
+    if (value === null || typeof value === 'boolean' || typeof value === 'string') {
+      return value;
+    }
+    if (value instanceof LosslessNumber || (typeof value === 'bigint' && mapping.allow_bigint)) {
       const source = typeof value === 'bigint' ? value.toString() : value.source;
-      WireJson.consumeBudget(budget, source.length - 1);
+      WireJson.consumeBudget(mapping, source.length - 1);
       return new WireNumber(source);
     }
     if (typeof value === 'number' && Number.isFinite(value) &&
         (!Number.isInteger(value) || Number.isSafeInteger(value))) {
       return new WireNumber(Object.is(value, -0) ? '-0' : String(value));
     }
-    if (typeof value !== 'object' || ancestors.has(value)) throw new TypeError('Unsupported or cyclic JSON value');
-    ancestors.add(value);
-    try {
-      if (Array.isArray(value)) {
-        if (value.length > budget.remaining) throw new RangeError('JSON byte limit exceeded');
-        return WireJson.arrayValues(value).map(item =>
-          WireJson.mapApplication(item, allow_bigint, depth + 1, budget, ancestors));
-      }
-      return Object.fromEntries(Object.entries(WireJson.ownFields(value)).map(([key, item]) => {
-        WireJson.consumeBudget(budget, key.length + 3);
-        return [key, WireJson.mapApplication(item, allow_bigint, depth + 1, budget, ancestors)];
-      }));
-    } finally {
-      ancestors.delete(value);
+
+    if (typeof value !== 'object' || mapping.ancestors.has(value)) {
+      throw new TypeError('Unsupported or cyclic JSON value');
     }
+    mapping.ancestors.add(value);
+    try {
+      return Array.isArray(value)
+        ? WireJson.mapApplicationArray(value, depth, mapping)
+        : WireJson.mapApplicationObject(value, depth, mapping);
+    } finally {
+      mapping.ancestors.delete(value);
+    }
+  }
+
+  private static mapApplicationArray(value: unknown[], depth: number, mapping: ApplicationMapping): JSONValue[] {
+    if (value.length > mapping.remaining_bytes) {
+      throw new RangeError('JSON byte limit exceeded');
+    }
+    return WireJson.arrayValues(value).map(item => WireJson.mapApplication(item, depth + 1, mapping));
+  }
+
+  private static mapApplicationObject(
+    value: object, depth: number, mapping: ApplicationMapping
+  ): Record<string, JSONValue> {
+    const mapped: [string, JSONValue][] = [];
+    for (const [key, item] of Object.entries(WireJson.ownFields(value))) {
+      WireJson.consumeBudget(mapping, key.length + 3);
+      mapped.push([key, WireJson.mapApplication(item, depth + 1, mapping)]);
+    }
+    return Object.fromEntries(mapped);
   }
 
   private readToken(): string {
@@ -246,14 +275,27 @@ export class WireJson {
     }
     if (value === null || typeof value === 'boolean') return this.append(String(value));
     if (Array.isArray(value)) {
-      this.append('[');
-      for (const [index, item] of value.entries()) {
-        if (index > 0) this.append(',');
-        this.writeValue(item, depth + 1);
-      }
-      return this.append(']');
+      this.writeArray(value, depth);
+      return;
     }
-    if (typeof value !== 'object') throw new TypeError('Expected a wire JSON value');
+    if (typeof value !== 'object') {
+      throw new TypeError('Expected a wire JSON value');
+    }
+    this.writeObject(value, depth);
+  }
+
+  private writeArray(value: JSONValue[], depth: number): void {
+    this.append('[');
+    for (const [index, item] of value.entries()) {
+      if (index > 0) {
+        this.append(',');
+      }
+      this.writeValue(item, depth + 1);
+    }
+    this.append(']');
+  }
+
+  private writeObject(value: Record<string, JSONValue>, depth: number): void {
     this.append('{');
     const keys = Object.keys(value);
     for (const [index, key] of keys.entries()) {

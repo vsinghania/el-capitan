@@ -16,10 +16,14 @@ export class Sha256Handler {
   static execute(task: WorkerTask, signal: AbortSignal): HandlerOutcome {
     signal.throwIfAborted();
     const value = task.input;
+    Sha256Handler.validateInput(value);
+    return WorkerOutcome.success({ sha256: createHash('sha256').update(value.value, 'utf8').digest('hex') });
+  }
+
+  private static validateInput(value: WorkerTask['input']): asserts value is { readonly value: string } {
     if (value === null || typeof value !== 'object' || Object.keys(value).length !== 1 ||
         !Object.hasOwn(value, 'value') || !('value' in value) || typeof value.value !== 'string') {
       throw new PermanentTaskError('data.sha256 requires a string value');
     }
-    return WorkerOutcome.success({ sha256: createHash('sha256').update(value.value, 'utf8').digest('hex') });
   }
 }

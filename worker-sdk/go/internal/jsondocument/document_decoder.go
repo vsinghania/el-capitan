@@ -12,6 +12,11 @@ import (
 // Decode rejects duplicate object keys and bounds nesting. UseNumber
 // preserves numeric tokens so schema fingerprints never round large integers.
 func Decode(raw []byte) (any, error) {
+	return DecodeWithDepth(raw, 64)
+}
+
+// DecodeWithDepth allows wire envelopes to carry a document at its own depth limit.
+func DecodeWithDepth(raw []byte, maxDepth int) (any, error) {
 	if !utf8.Valid(raw) {
 		return nil, errors.New("JSON must contain valid UTF-8")
 	}
@@ -19,7 +24,7 @@ func Decode(raw []byte) (any, error) {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
 
-	document, err := readValue(decoder, 0)
+	document, err := readValue(decoder, 0, maxDepth)
 	if err != nil {
 		return nil, err
 	}
@@ -41,9 +46,9 @@ func Canonicalize(raw []byte) ([]byte, error) {
 	return json.Marshal(document)
 }
 
-func readValue(decoder *json.Decoder, depth int) (any, error) {
-	if depth > 64 {
-		return nil, errors.New("JSON nesting exceeded 64 levels")
+func readValue(decoder *json.Decoder, depth, maxDepth int) (any, error) {
+	if depth > maxDepth {
+		return nil, errors.New("JSON nesting exceeded the allowed depth")
 	}
 
 	token, err := decoder.Token()
@@ -58,15 +63,15 @@ func readValue(decoder *json.Decoder, depth int) (any, error) {
 
 	switch delimiter {
 	case '{':
-		return readObject(decoder, depth)
+		return readObject(decoder, depth, maxDepth)
 	case '[':
-		return readArray(decoder, depth)
+		return readArray(decoder, depth, maxDepth)
 	default:
 		return nil, errors.New("unexpected JSON delimiter")
 	}
 }
 
-func readObject(decoder *json.Decoder, depth int) (map[string]any, error) {
+func readObject(decoder *json.Decoder, depth, maxDepth int) (map[string]any, error) {
 	object := make(map[string]any)
 
 	for decoder.More() {
@@ -84,7 +89,7 @@ func readObject(decoder *json.Decoder, depth int) (map[string]any, error) {
 			return nil, errors.New("duplicate object key")
 		}
 
-		value, err := readValue(decoder, depth+1)
+		value, err := readValue(decoder, depth+1, maxDepth)
 		if err != nil {
 			return nil, err
 		}
@@ -99,11 +104,11 @@ func readObject(decoder *json.Decoder, depth int) (map[string]any, error) {
 	return object, nil
 }
 
-func readArray(decoder *json.Decoder, depth int) ([]any, error) {
+func readArray(decoder *json.Decoder, depth, maxDepth int) ([]any, error) {
 	values := make([]any, 0)
 
 	for decoder.More() {
-		value, err := readValue(decoder, depth+1)
+		value, err := readValue(decoder, depth+1, maxDepth)
 		if err != nil {
 			return nil, err
 		}

@@ -1,0 +1,12 @@
+[
+  {"name":"null task submission","operation":"submitTask","status":202,"body":null},
+  {"name":"empty task submission","operation":"submitTask","status":200,"body":{}},
+  {"name":"null required version","operation":"registerTaskDefinition","status":201,"body":{"id":"version-1","task_definition_id":"definition-1","name":"sum","scope":"tenant","version":null}},
+  {"name":"missing workflow registration identity","operation":"registerWorkflowDefinition","status":201,"body":{}},
+  {"name":"missing workflow run identity","operation":"submitWorkflow","status":202,"body":{}},
+  {"name":"missing suspension status","operation":"resumeTaskSuspension","status":200,"body":{"suspension_id":"suspension-1","dispatch_id":"dispatch-1"}},
+  {"name":"null suspension identity","operation":"terminateTaskSuspension","status":200,"body":{"suspension_id":null,"status":"terminated"}},
+  {"name":"missing required page items","operation":"listTasks","status":200,"body":{}},
+  {"name":"null required page items","operation":"listTasks","status":200,"body":{"items":null}},
+  {"name":"null task page entry","operation":"listTasks","status":200,"body":{"items":[null]}}
+]

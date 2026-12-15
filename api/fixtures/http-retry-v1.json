@@ -1,0 +1,13 @@
+{
+  "retryable_statuses": [408, 429, 500, 502, 503, 504],
+  "terminal_statuses": [300, 302, 400, 401, 403, 404, 409, 413, 422, 501],
+  "delay_ceiling_ms": [200, 400, 800, 1600, 2000, 2000],
+  "retry_after": [
+    {"header": "2", "delay_ms": 2000},
+    {"header": "Thu, 01 Jan 2026 00:00:03 GMT", "delay_ms": 3000},
+    {"header": "Wed, 31 Dec 2025 23:59:59 GMT", "delay_ms": 0},
+    {"header": "1.5", "delay_ms": 0},
+    {"header": "-1", "delay_ms": 0},
+    {"header": "99999999999999999999999", "delay_ms": 301000}
+  ]
+}

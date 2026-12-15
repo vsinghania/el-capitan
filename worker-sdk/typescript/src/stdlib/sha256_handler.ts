@@ -1,0 +1,25 @@
+import { createHash } from 'node:crypto';
+import type { HandlerOutcome, WorkerHandlerRegistration, WorkerTask } from '../worker/types/worker.types.js';
+import { PermanentTaskError } from '../worker/worker_errors.js';
+import { WorkerOutcome } from '../worker/worker_outcome.js';
+
+/** The built-in global data.sha256 v1 contract. */
+export class Sha256Handler {
+  static registration(): WorkerHandlerRegistration {
+    return {
+      definition: { scope: 'global', name: 'data.sha256', version: 1n },
+      expected_content_hash: 'e09bface94a04f66ae7ca77093f1defc798925638b83b52f135208f3a94bee7f',
+      handler: Sha256Handler.execute
+    };
+  }
+
+  static execute(task: WorkerTask, signal: AbortSignal): HandlerOutcome {
+    signal.throwIfAborted();
+    const value = task.input;
+    if (value === null || typeof value !== 'object' || Object.keys(value).length !== 1 ||
+        !Object.hasOwn(value, 'value') || !('value' in value) || typeof value.value !== 'string') {
+      throw new PermanentTaskError('data.sha256 requires a string value');
+    }
+    return WorkerOutcome.success({ sha256: createHash('sha256').update(value.value, 'utf8').digest('hex') });
+  }
+}

@@ -40,7 +40,15 @@ func TestAdmissionRecoversWhenPostgresCommitReplyIsLost(t *testing.T) {
 			commit := &lostPostgresCommit{lost: make(chan struct{})}
 			proxy := integrationtest.NewTCPPartitionWithForwarder(t, databaseURL.String(), "5432", commit.forward)
 			engine := startReliabilityEngine(t, ctx, binary, proxy.URL, fixture.brokerURL)
-			client := integrationtest.Client(t, engine.endpoint, fixture.actor.Key)
+			// Observe the engine's first HTTP response before the test explicitly
+			// reconciles the retained commit. Public retry recovery is tested separately.
+			client, err := workflow.NewClient(workflow.ClientOptions{
+				Endpoint: engine.endpoint, APIKey: fixture.actor.Key,
+				Retry: &workflow.RetryOptions{MaxRetries: 0},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
 			ref := workflow.DefinitionReference{Name: fixture.taskName, Version: 1}
 			const key = "admission-with-uncertain-commit"
 
@@ -64,7 +72,9 @@ func TestAdmissionRecoversWhenPostgresCommitReplyIsLost(t *testing.T) {
 			commit.armed.Store(true)
 			_, created, err := submit()
 			var apiError *workflow.APIError
-			if created || !errors.As(err, &apiError) || apiError.StatusCode < http.StatusInternalServerError {
+			var failure *workflow.RequestError
+			if created || !errors.As(err, &apiError) || apiError.StatusCode < http.StatusInternalServerError ||
+				!errors.As(err, &failure) || !failure.OutcomeUnknown || failure.Attempts != 1 {
 				t.Fatalf("engine reported a definitive outcome after losing COMMIT reply: created=%t, %v", created, err)
 			}
 			select {

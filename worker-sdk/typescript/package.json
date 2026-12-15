@@ -4,8 +4,13 @@
   "private": true,
   "type": "module",
   "license": "Apache-2.0",
-  "engines": {"node": ">=22"},
-  "files": ["dist", "LICENSE"],
+  "engines": {
+    "node": ">=22"
+  },
+  "files": [
+    "dist",
+    "LICENSE"
+  ],
   "scripts": {
     "generate": "node ../../scripts/generate-sdk.mjs",
     "typecheck": "tsc --noEmit",
@@ -13,6 +18,16 @@
     "test": "npm run build && node --test tests/*.test.mjs"
   },
   "devDependencies": {
+    "@types/node": "22.20.8",
     "typescript": "6.0.3"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "amqplib": "2.4.4"
   }
 }

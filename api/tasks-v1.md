@@ -137,3 +137,15 @@ zero attempts and omit unresolved input. A resolved JSON null appears as
 `dependency_failed`. A task that fails during input preparation has zero
 attempts and reports `input_mapping_failed` or `invalid_task_input`.
 [Workflow run API](workflow-runs-v1.md)
+
+## Public SDK retries
+
+The Go and TypeScript public clients automatically replay an eligible read
+or keyed mutation after an eligible transient HTTP failure. A submission
+reuses its original `Idempotency-Key`, correlation header and request body.
+The API returns the retained resource when the same key and semantic request
+committed earlier. Keep the original application operation and key across
+process restarts. A transport failure can occur after the engine commits.
+Durable execution retry policy governs handler attempts independently.
+[Go client options](../worker-sdk/go/README.md#public-http-retries)
+[TypeScript client options](../worker-sdk/typescript/README.md#retries-and-errors)

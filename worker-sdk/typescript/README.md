@@ -1,26 +1,214 @@
-# Workflow Engine TypeScript protocol
+# Workflow Engine TypeScript SDK
 
-This private package provides generated HTTP and AMQP models and an exact JSON
-number codec. It targets Node.js 22 or newer, ESM and strict TypeScript. The
-HTTP client and worker are scheduled for D0.3 Phases 2 and 3.
+`workflow-engine-worker` is a private ESM package for Node.js 22 and later.
+It exposes the engine's authenticated HTTP client and RabbitMQ worker. A
+consumer can use each independently, alongside workers using the
+[Go worker SDK](../go/README.md).
 
-From this directory:
+```typescript
+import { ExactJson, LosslessNumber, WorkflowClient } from 'workflow-engine-worker';
 
-```sh
-npm ci
-npm run generate
-npm run typecheck
-npm test
+const client = WorkflowClient.create({
+  endpoint: 'https://workflow.example.com',
+  api_key: process.env.WORKFLOW_API_KEY!,
+  retry: { max_retries: 2 }
+});
+
+const { task, created } = await client.tasks.submit({
+  idempotency_key: 'sum:order-123',
+  definition: { name: 'demo.sum', version: 1n },
+  input: { numbers: [LosslessNumber.create('9007199254740993'), 2] }
+}, { signal: AbortSignal.timeout(3000) });
+
+console.log(ExactJson.stringify({ task, created }));
 ```
 
-`npm run build` emits JavaScript and declarations in `dist/`. The protocol
-types represent JSON numbers as `WireNumber`. The codec preserves their source
-tokens, including integers above `Number.MAX_SAFE_INTEGER`, decimal fractions
-and exponents. Call `toInt64()` to extract exact signed 64-bit values. Use
-ordinary property presence checks to distinguish omitted properties and null.
+Each client owns its endpoint and tenant credentials. Creation is synchronous.
+Use HTTPS unless the endpoint is loopback. List operations return a bounded
+page and the corresponding `next_after_*` field when another page is
+available. Pass the cursor and the original filters to advance.
 
-The codec preserves numeric values and does not validate a document against
-OpenAPI or enforce HTTP/AMQP transport limits. Consult the
-[protocol development guide](../../docs/sdk-development.md) for those contracts.
+| Capability | Methods |
+| --- | --- |
+| `task_definitions` | `register`, `list`, `listVersions`, `getVersion` |
+| `workflow_definitions` | `register`, `list`, `listVersions`, `getVersion` |
+| `tasks` | `submit`, `get`, `list`, `listAttempts` |
+| `workflow_runs` | `submit`, `get`, `list`, `listNodes`, `getNode` |
+| `suspensions` | `list`, `get`, `resume`, `terminate` |
+
+Task definitions register in the authenticated tenant's scope. Use
+`scope: 'global'` for discovery and exact references to operator-installed
+definitions. Workflow submission takes either an exact `definition` reference
+or an `inline_definition` and requires an `input` value.
+
+## Numeric values
+
+Versions, numeric version cursors, fencing tokens and checkpoint revisions
+use `bigint`. Counts and bounded durations use `number`. Timestamps remain
+RFC 3339 strings. Omitted properties remain absent and explicit JSON null
+remains `null`.
+
+Payloads accept ordinary JSON values and `LosslessNumber.create(token)`.
+Unsafe native integers and non-finite numbers are rejected. On receipt, a
+numeric token converts to a native number when its decimal value equals the
+value of the number's shortest decimal representation and the number is
+either nonintegral or a safe integer. Other tokens become `LosslessNumber`
+with their original `source`. Use an explicit lossless value when sending a
+specific lexical token. Precision lost to JavaScript arithmetic before an
+SDK call is already lost. `ExactJson.stringify(value)` serializes public
+models and payloads with their exact JSON numeric values.
+
+## Retries and errors
+
+The SDK attempts an eligible request up to three times by default. Full-jitter
+backoff starts at 200 ms and is capped at 2 seconds. Each attempt has a
+5-second limit within a 15-second overall operation budget. Valid
+`Retry-After` values extend the retry delay when the budget permits. Set
+`retry.max_retries` to zero to use one attempt. You can tune the client
+timeouts, pass an earlier `timeout_ms` per operation, or pass an `AbortSignal`
+that also cancels retry delays.
+
+Reads and durably replayable mutations retry transient failures. Mutations
+require the consumer's original idempotency key. Retain the request and key if
+the logical operation must survive a process restart. An exhausted HTTP
+request can leave a committed mutation, and `diagnostics.outcome_unknown`
+reports that possibility. Engine task retry policy governs durable execution
+attempts separately.
+
+`APIError` exposes the HTTP status and a validated engine code when
+available. `TransportError` includes connection failures plus the
+`RequestTimeoutError` and `RequestCancelledError` subclasses. The package also
+exports `ConfigurationError`, `RequestValidationError`, `ProtocolError` and
+their common base `WorkflowSdkError`. HTTP failures expose attempt counts in
+`diagnostics.attempts`. A consumer can provide a `logger.debug(fields, event)`
+implementation to observe retry status, attempt count and delay.
+
+## Run the examples
+
+Provision a tenant and its RabbitMQ credentials. From the repository root,
+set `WORKFLOW_API_KEY`, `BROKER_URL`, and a stable `WORKFLOW_EXAMPLE_ID`.
+Optionally set `WORKFLOW_SERVICE_URL` to override the local engine address.
+
+```sh
+npm ci --prefix worker-sdk/typescript
+npm run build --prefix worker-sdk/typescript
+node worker-sdk/typescript/examples/client.mjs register
+WORKER_ID=sum-example go run ./worker-sdk/go/examples/sum-worker
+```
+
+While the sum worker is running, execute the standalone, registered and
+anonymous workflow examples in a second terminal with the same client
+environment.
+
+```sh
+node worker-sdk/typescript/examples/client.mjs run
+```
+
+For a waiting task that accepts a Boolean resume value, supply its exact
+suspension ID. The Go handler needs to consume and acknowledge the resume.
+
+```sh
+node worker-sdk/typescript/examples/client.mjs resume TASK_ID SUSPENSION_ID true
+```
+
+Run `npm test --prefix worker-sdk/typescript` for protocol and client tests or
+`make test-typescript-client-integration` for the tarball-installed consumer
+against PostgreSQL and RabbitMQ. [SDK development](../../docs/sdk-development.md)
+
+## Run a TypeScript worker
+
+Register a task definition with the engine, provision the tenant's RabbitMQ
+credentials, then configure a handler for the exact scope, name and version.
+
+```typescript
+import { WorkerOutcome, WorkflowWorker } from 'workflow-engine-worker';
+
+const worker = WorkflowWorker.create({
+  endpoint: 'https://workflow.example.com',
+  api_key: process.env.WORKFLOW_API_KEY!,
+  broker_url: process.env.BROKER_URL!,
+  worker_id: 'processor-1',
+  concurrency: 4,
+  handlers: [{
+    definition: { name: 'example.echo', version: 1n },
+    handler: async (task, signal) => {
+      signal.throwIfAborted();
+      await task.checkpoint({ state: { received: true } }, signal);
+      return WorkerOutcome.success(task.input);
+    }
+  }]
+});
+
+const shutdown = new AbortController();
+process.once('SIGTERM', () => shutdown.abort());
+await worker.run(shutdown.signal);
+```
+
+Each instance authenticates as one tenant and can run once. Choose a worker ID
+unique among that tenant's live workers. Concurrency defaults to one and
+supports up to 64 active claims and assignments across at most 32 handlers.
+AMQP prefetch is per subscription, so at most `concurrency × handler count`
+deliveries can be outstanding before settlement, in addition to at most
+`concurrency` acknowledged assignments. Session reconnect preserves the pool
+and valid HTTP ownership.
+
+Return `WorkerOutcome.success(value)` or `WorkerOutcome.suspend(options)`.
+Ordinary exceptions map to retryable handler failure. Throw
+`PermanentTaskError` to signal a terminal failure. The engine owns execution
+retries and validates the pinned result schema. The SDK sends stable failure
+codes and keeps handler exception details local.
+
+Call `task.checkpoint({ state }, signal)` to persist an attempt-owned snapshot.
+Checkpoint writes serialize and advance the confirmed revision on acknowledgement.
+`CheckpointRejectedError` leaves the revision usable.
+`CheckpointUncertainError` prevents another checkpoint or suspension while
+allowing ordinary completion under valid ownership. `CheckpointClosedError`
+applies after the handler or attempt ends. Claim-time task fields remain
+snapshots. A resumed handler receives its persisted checkpoint and
+`pending_resume`, including explicit null. Set `consume_resume_input: true`
+on a checkpoint or subsequent suspension after applying the input. Use
+external-effect idempotency or fencing if processing the same resume input
+again could repeat an effect.
+
+Worker HTTP uses operation-specific replay and cancellation. Claims, completion
+and suspension have 15-second windows, checkpoints have a 5-second window
+plus up to 5 seconds of exact reconciliation while owned, and individual
+HTTP requests have a 5-second timeout. Fresh lease estimates are anchored to
+the successful request's monotonic send time. The engine is authoritative for
+ownership and fencing.
+
+On caller cancellation, the SDK stops claims and broker reconnection, returns
+outstanding deliveries and drains active assignments. The default drain is
+5 seconds and can be configured with `shutdown_drain_ms`. Authentication
+rejection aborts active work and rejects `run()` with
+`WorkerAuthenticationError`. Start a new instance after replacing credentials.
+
+Lease timers and handlers share the Node.js event loop. Use asynchronous I/O
+and consumer-owned worker threads or subprocesses for CPU-intensive work.
+Cancellation is cooperative. An expired attempt retains its slot until the
+handler exits or final shutdown detaches it. Protect external side effects
+with idempotency because the engine can recover an attempt in another worker.
+
+The runnable worker example covers multiple handlers, failure
+classification, checkpointing, suspension, and the pinned SHA-256 handler.
+Provision the tenant and set `WORKFLOW_API_KEY`, `BROKER_URL`, and optionally
+`WORKFLOW_SERVICE_URL` and `WORKER_ID`.
+
+```sh
+npm run build --prefix worker-sdk/typescript
+node worker-sdk/typescript/examples/worker.mjs register
+node worker-sdk/typescript/examples/worker.mjs run
+```
+
+Submit `example.process` version 1 with `{"mode":"checkpoint"}`,
+`{"mode":"retry"}`, `{"mode":"reject"}`, or `{"mode":"approve"}`. Resume the
+approval with the exact suspension ID through the [client example](#run-the-examples).
+For the operator-installed global `data.sha256` v1 definition, run
+`node worker-sdk/typescript/examples/worker.mjs sha256` and submit
+`{"value":"hello"}` against that global definition.
+
+`make test-typescript-worker-integration` installs the npm tarball in an
+independent consumer and exercises restricted RabbitMQ credentials,
+interoperability and recovery. [Phase 3 evidence](../../docs/d03-phase3-evidence.md)
 
 [Apache License 2.0](LICENSE)

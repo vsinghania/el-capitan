@@ -295,12 +295,14 @@ records their synchronization points, results and test limits.
 | Phase | Scope |
 | --- | --- |
 | 1 — Go SDK extraction and protocol foundation | Extract the Go module, preserve behavior, establish OpenAPI and AMQP generation, and verify Go consumers against the integrated D0.2 Phase 6 baseline. |
-| 2 — TypeScript client | Implement the public HTTP client against the same protocol, with idiomatic interfaces and exact wire number handling. |
-| 3 — TypeScript worker | Implement RabbitMQ consumption and worker lifecycle parity, including leases, checkpoints, suspension and shutdown. |
+| 2 — TypeScript client and HTTP reliability | Capability-based Node.js client, exact wire numbers, public Go and TypeScript HTTP retries, and mixed-SDK integration. [Decisions](decisions/0027-public-clients-and-http-retries.md) [Evidence](d03-phase2-evidence.md) |
+| 3 — TypeScript worker | RabbitMQ consumption and worker lifecycle parity, including leases, checkpoints, suspension and shutdown. [Evidence](d03-phase3-evidence.md) |
+| 4 — Interoperability certification | Expand the representative mixed-SDK coverage into an interoperability matrix and qualify both SDKs across supported configurations. |
 
 The server, Go SDK and TypeScript SDK adopt synchronized semantic release
 versions with independent distribution. Public release and branding decisions
-are handled in D0.4. [SDK architecture decisions](decisions/0026-sdk-modules-and-protocol.md)
+are handled in D0.4. The comprehensive workflow fault-injection suite must
+pass as a release gate in D0.4. [SDK architecture decisions](decisions/0026-sdk-modules-and-protocol.md)
 
 ## Open architecture and later decisions
 

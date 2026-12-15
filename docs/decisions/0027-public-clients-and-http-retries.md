@@ -1,0 +1,56 @@
+# ADR 0027 — Public TypeScript client and HTTP retries
+
+Status accepted for D0.3 Phase 2. Decisions 68–71 extend
+[ADR 0026](0026-sdk-modules-and-protocol.md).
+
+## 68. Capability composition
+
+Expose task definitions, workflow definitions, standalone tasks, workflow runs
+and suspensions as readonly capabilities on `WorkflowClient`. Capability
+contracts and models follow Cortex's interface-first, capability-local style.
+The synchronous factory composes the clients over one injected HTTP adapter
+for each endpoint and credential pair. This lets one consumer process use
+multiple tenants and policies. The Go public API preserves its existing
+method organization.
+
+The package owns validation and mapping against generated OpenAPI metadata,
+using private generated wire models and handwritten public types. The Node.js
+22 ESM package has zero runtime dependencies. Its exports resolve only the
+root public entry point.
+
+## 69. Exact protocol integers and hybrid application JSON
+
+Use `bigint` for exact versions, version cursors, fencing tokens and revisions.
+Use bounded numbers for counts and durations and preserve timestamps as RFC
+3339 strings. A strict token reader preserves arbitrary JSON precision and
+detects duplicate member names before mapping. Application numbers become
+ordinary numbers only when the shortest native decimal representation has
+the same numeric value and a resulting integer is safe. Other tokens remain
+`LosslessNumber` values. `ExactJson` writes public values with exact numeric
+tokens. Optional fields retain their presence, including explicit null.
+
+## 70. Bounded public HTTP retries
+
+Allow automatic replay for reads and mutations with an existing durable
+replay contract. The application-level default is two retries, exponential
+full jitter with 200 ms initial and 2-second maximum backoff, a 5-second
+attempt bound and a 15-second overall operation budget. Honor applicable
+`Retry-After` values within that budget. Only transient connection and
+response interruptions, attempt timeouts and HTTP 408, 429, 500, 502, 503
+and 504 are retryable. A complete invalid success response is a protocol
+failure. Abort and deadlines apply to HTTP and backoff.
+
+Server-side registration and admission retain the original identity and
+fingerprint for a given key. Suspension resume and termination replay the
+same retained transition for the same target, action, key and fingerprint.
+Existing worker lease and reconciliation behavior stays on the dedicated
+worker request path.
+
+## 71. Consumer-owned operation identity
+
+Require explicit keys on durably replayable mutations. Serialize once per
+operation and retain the body, key, correlation identifier and URL over
+retries. Consumer recovery retains the logical request and key across
+processes. Failure can be ambiguous after a mutation is sent. Surface that
+possibility in SDK diagnostics and preserve the API's replay status and
+resource identity.

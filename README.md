@@ -131,11 +131,15 @@ instance. `TEST_DATABASE_URL` and `TEST_BROKER_URL` can select other dependencie
 
 The server is the root Go module. Import the client and worker as
 `workflow "github.com/vsinghania/workflow-engine/worker-sdk/go"`.
-The SDK module requires Go 1.27.0. The private TypeScript package contains
-protocol models and a lossless JSON codec for Node.js 22 or newer.
+The Go SDK module requires Go 1.27.0. The private `workflow-engine-worker`
+package exposes the TypeScript HTTP client and worker for Node.js 22 or newer. Both
+public clients retry eligible HTTP failures with the consumer's original
+idempotency key. Go and TypeScript workers consume the same durable execution
+protocol. [Phase 2 verification](docs/d03-phase2-evidence.md)
+[Phase 3 verification](docs/d03-phase3-evidence.md)
 
 - [Go SDK usage and examples](worker-sdk/go/README.md)
-- [TypeScript protocol development](worker-sdk/typescript/README.md)
+- [TypeScript SDK usage and examples](worker-sdk/typescript/README.md)
 - [Protocol generation and CI](docs/sdk-development.md)
 - [Architecture](docs/architecture.md) and [roadmap](docs/plan.md)
 

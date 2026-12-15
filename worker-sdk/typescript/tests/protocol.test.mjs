@@ -2,9 +2,9 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { taskReadyTopology, taskReadyVersion } from '../dist/protocol/amqp-models.gen.js'
-import { parseWireJSON, stringifyWireJSON, WireNumber } from '../dist/protocol/wire-json.js'
+import { WireJson, WireNumber } from '../dist/protocol/wire_json.js'
 
-const fixtures = parseWireJSON(readFileSync(new URL('../../../api/fixtures/protocol-v1.json', import.meta.url), 'utf8'))
+const fixtures = WireJson.parse(readFileSync(new URL('../../../api/fixtures/protocol-v1.json', import.meta.url), 'utf8'))
 const fixture = name => {
   const found = fixtures.find(item => item.name === name)
   assert.ok(found, `Missing fixture: ${name}`)
@@ -14,7 +14,7 @@ const fixture = name => {
 test('valid protocol fixtures round-trip without changing application JSON values', () => {
   for (const { name, valid, body } of fixtures) {
     if (!valid) continue
-    assert.deepEqual(parseWireJSON(stringifyWireJSON(body)), body, name)
+    assert.deepEqual(WireJson.parse(WireJson.stringify(body)), body, name)
   }
 })
 
@@ -24,7 +24,7 @@ test('versions, fencing tokens and revisions retain their signed 64-bit values',
   assert.equal(registration.capabilities[0].version.toInt64(), 9223372036854775807n)
   assert.equal(claim.fencing_token.toInt64(), 9007199254740993n)
   assert.equal(claim.checkpoint_revision.toInt64(), 9223372036854775807n)
-  assert.match(stringifyWireJSON(claim), /"fencing_token":9007199254740993[,}]/)
+  assert.match(WireJson.stringify(claim), /"fencing_token":9007199254740993[,}]/)
   assert.equal(new WireNumber('-9223372036854775808').toInt64(), -9223372036854775808n)
   assert.throws(() => new WireNumber('9223372036854775808').toInt64(), RangeError)
   assert.throws(() => new WireNumber('1e0').toInt64(), RangeError)
@@ -45,8 +45,8 @@ test('wire payloads distinguish absent values, null, false and zero', () => {
 
 test('arbitrary JSON number tokens survive without converting to native numbers', () => {
   const payload = '{"fraction":0.12345678901234567890123456789,"large":1e400,"integer":12345678901234567890123456789,"negative_zero":-0}'
-  assert.equal(stringifyWireJSON(parseWireJSON(payload)), payload)
-  assert.throws(() => stringifyWireJSON({ rounded: 9007199254740993 }), TypeError)
+  assert.equal(WireJson.stringify(WireJson.parse(payload)), payload)
+  assert.throws(() => WireJson.stringify({ rounded: 9007199254740993 }), TypeError)
 })
 
 test('AMQP topology matches the shared routing fixture', () => {

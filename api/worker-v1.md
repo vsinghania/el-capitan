@@ -192,3 +192,14 @@ schema. Missing and explicit null have different meanings. A completion with
 `"result": null` supplies a result, while a completion without `result`
 must supply `error_code`. Server request decoders reject duplicate members and
 apply depth and body limits before execution.
+
+## TypeScript worker
+
+The private Node.js SDK exposes `WorkflowWorker`, `WorkerOutcome` and a
+pinned `Sha256Handler`. It uses the same queues, fenced request identities
+and checkpoint lifecycle as the Go worker. TypeScript handlers receive an
+`AbortSignal`, and callers control intake shutdown through a separate
+signal. Native asynchronous execution keeps ownership checks independent of
+broker reconnect. An event-loop stall can delay timers, so each new durable
+operation also checks the monotonic ownership bound at initiation.
+[TypeScript worker usage](../worker-sdk/typescript/README.md#run-a-typescript-worker)

@@ -14,14 +14,15 @@ import (
 
 // TCPPartition interrupts only this test's proxied connections.
 type TCPPartition struct {
-	URL         string
-	target      string
-	listener    net.Listener
-	mu          sync.Mutex
-	online      bool
-	connections map[net.Conn]struct{}
-	bridges     sync.WaitGroup
-	forward     func(io.Writer, io.Reader)
+	URL            string
+	target         string
+	listener       net.Listener
+	mu             sync.Mutex
+	online         bool
+	connections    map[net.Conn]struct{}
+	bridges        sync.WaitGroup
+	forwardReply   func(io.Writer, io.Reader)
+	forwardRequest func(io.Writer, io.Reader)
 }
 
 func NewTCPPartition(t *testing.T, endpointURL, defaultPort string) *TCPPartition {
@@ -32,6 +33,14 @@ func NewTCPPartition(t *testing.T, endpointURL, defaultPort string) *TCPPartitio
 }
 
 func NewTCPPartitionWithForwarder(t *testing.T, endpointURL, defaultPort string, forward func(io.Writer, io.Reader)) *TCPPartition {
+	t.Helper()
+	return NewTCPPartitionWithForwarders(t, endpointURL, defaultPort, forward, func(dst io.Writer, src io.Reader) {
+		_, _ = io.Copy(dst, src)
+	})
+}
+
+// NewTCPPartitionWithForwarders can inject a fault in either direction of a test connection.
+func NewTCPPartitionWithForwarders(t *testing.T, endpointURL, defaultPort string, reply, request func(io.Writer, io.Reader)) *TCPPartition {
 	t.Helper()
 	parsed, err := url.Parse(endpointURL)
 	if err != nil || parsed.Host == "" {
@@ -48,7 +57,7 @@ func NewTCPPartitionWithForwarder(t *testing.T, endpointURL, defaultPort string,
 	target := net.JoinHostPort(parsed.Hostname(), port)
 	parsed.Host = listener.Addr().String()
 	proxy := &TCPPartition{
-		URL: parsed.String(), target: target, listener: listener, online: true, connections: make(map[net.Conn]struct{}), forward: forward,
+		URL: parsed.String(), target: target, listener: listener, online: true, connections: make(map[net.Conn]struct{}), forwardReply: reply, forwardRequest: request,
 	}
 	done := make(chan struct{})
 	go func() {
@@ -107,11 +116,11 @@ func (proxy *TCPPartition) bridge(ctx context.Context, inbound net.Conn) {
 	defer outbound.Close()
 	done := make(chan struct{})
 	go func() {
-		proxy.forward(inbound, outbound)
+		proxy.forwardReply(inbound, outbound)
 		_ = inbound.Close()
 		close(done)
 	}()
-	_, _ = io.Copy(outbound, inbound)
+	proxy.forwardRequest(outbound, inbound)
 	_ = outbound.Close()
 	<-done
 }

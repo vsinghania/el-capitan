@@ -1,0 +1,306 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import {
+  APIError, ConfigurationError, ExactJson, LosslessNumber, ProtocolError, RequestValidationError, WorkflowClient
+} from '../dist/index.js';
+
+const endpoint = 'https://example.invalid/engine';
+const api_key = 'tenant-private-key';
+const date = '2026-12-12T01:00:00.123456789Z';
+const max_int64 = 9223372036854775807n;
+const definition = { name: 'test.echo', version: max_int64, scope: 'global' };
+const policy = { max_attempts: 1, max_suspensions: 0, attempt_timeout_ms: 1000, retry_base_ms: 10, retry_cap_ms: 10 };
+const version = {
+  id: 'task-version', name: definition.name, scope: 'tenant', task_definition_id: 'task-definition',
+  version: max_int64, content_hash: 'a'.repeat(64), created_at: date, default_execution_policy: policy
+};
+const workflow_definition = {
+  nodes: [{ kind: 'task', key: 'echo', definition, input: { false_value: false } }],
+  output: null
+};
+const workflow_version = {
+  id: 'workflow-version', name: 'test.pipeline', workflow_definition_id: 'workflow-definition',
+  version: max_int64, content_hash: 'a'.repeat(64), created_at: date
+};
+const task = {
+  id: 'task', status: 'succeeded', definition, definition_version_id: version.id, correlation_id: 'trace',
+  input: [0, false, null], result: null, attempt_count: 1, failure_count: 0, suspension_count: 0,
+  checkpoint_revision: max_int64, has_pending_resume: false, execution_policy: policy,
+  created_at: date, updated_at: date
+};
+const attempt = {
+  id: 'attempt', number: 1, worker_id: 'worker', fencing_token: 9007199254740993n, status: 'succeeded',
+  started_at: date, deadline_at: date, lease_expires_at: date, finished_at: date
+};
+const run = {
+  id: 'run', status: 'running', definition_content_hash: 'a'.repeat(64), correlation_id: 'trace',
+  created_at: date, updated_at: date
+};
+const node = { id: 'node', kind: 'task', key: 'echo', task_id: task.id, status: 'blocked', depends_on: [] };
+const suspension = {
+  id: 'suspension', attempt_id: attempt.id, number: 1, status: 'waiting',
+  checkpoint_revision: max_int64, suspended_at: date, expires_at: null
+};
+const transition = { suspension_id: suspension.id, status: 'resumed', dispatch_id: 'dispatch' };
+
+test('public client rejects the shared malformed success responses without retrying', async t => {
+  const fixtures = JSON.parse(readFileSync(new URL('../../../api/fixtures/public-http-responses-v1.json', import.meta.url), 'utf8'));
+  const idempotency_key = 'operation-key';
+  const calls = {
+    submitTask: client => client.tasks.submit({ idempotency_key, definition, input: null }),
+    registerTaskDefinition: client => client.task_definitions.register({
+      idempotency_key, name: definition.name, input_schema: true, output_schema: true
+    }),
+    registerWorkflowDefinition: client => client.workflow_definitions.register({
+      idempotency_key, name: workflow_version.name, ...workflow_definition
+    }),
+    submitWorkflow: client => client.workflow_runs.submit({
+      idempotency_key, definition: { name: workflow_version.name, version: max_int64 }, input: null
+    }),
+    resumeTaskSuspension: client => client.suspensions.resume('task-1', 'suspension-1', { idempotency_key, input: null }),
+    terminateTaskSuspension: client => client.suspensions.terminate('task-1', 'suspension-1', { idempotency_key, reason: 'done' }),
+    listTasks: client => client.tasks.list()
+  };
+  for (const fixture of fixtures) {
+    await t.test(fixture.name, async t => {
+      const fetch = t.mock.method(globalThis, 'fetch', async () => json(fixture.body, fixture.status));
+      const client = WorkflowClient.create({ endpoint, api_key });
+      await assert.rejects(() => calls[fixture.operation](client), ProtocolError);
+      assert.equal(fetch.mock.callCount(), 1);
+    });
+  }
+});
+
+test('construction validates endpoint, key and retry settings without I/O', t => {
+  const fetch = t.mock.method(globalThis, 'fetch', () => assert.fail('construction initiated I/O'));
+  for (const valid of [endpoint, 'https://other.invalid/', 'http://localhost:8080', 'http://127.0.0.2', 'http://[::1]']) {
+    assert.ok(WorkflowClient.create({ endpoint: valid, api_key }));
+  }
+  for (const invalid of ['http://external.invalid', 'ftp://localhost', 'https:localhost', 'https:///localhost',
+    'https://@localhost', 'https://name:password@localhost', 'https://localhost?', 'https://localhost#',
+    'https://localhost/has a space', 'http://127.0.0.2.external.invalid', 'https://localhost\\other.invalid']) {
+    assert.throws(() => WorkflowClient.create({ endpoint: invalid, api_key }), ConfigurationError, invalid);
+  }
+  for (const key of ['', 'has a space', 'á', 'test\n', 'k'.repeat(257)]) {
+    assert.throws(() => WorkflowClient.create({ endpoint, api_key: key }), ConfigurationError);
+  }
+  for (const retry of [{ max_retries: -1 }, { max_retries: 11 }, { initial_backoff_ms: 10, max_backoff_ms: 1 }]) {
+    assert.throws(() => WorkflowClient.create({ endpoint, api_key, retry }), ConfigurationError);
+  }
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
+test('every public operation uses its canonical route, payload and response contract', async t => {
+  const client_options = { endpoint, api_key };
+  const task_registration = {
+    name: definition.name, input_schema: true, output_schema: { type: 'object' },
+    suspension: { request_schema: true }, default_execution_policy: policy
+  };
+  const workflow_registration = { name: workflow_version.name, ...workflow_definition };
+  const run_reference = { name: workflow_version.name, version: max_int64 };
+  const task_submission = { definition, input: [0, false, null], execution_policy: { max_suspensions: 0 } };
+  const key = 'logical-operation';
+  const call = (path, response, invoke, expected, details = {}) => ({ path, response, invoke, expected, ...details });
+  const cases = [
+    call('/v1/task-definitions', version, c => c.task_definitions.register({ ...task_registration, idempotency_key: key }),
+      { version, created: true }, { status: 201, body: task_registration }),
+    call('/v1/task-definitions', version, c => c.task_definitions.register({ ...task_registration, idempotency_key: key }),
+      { version, created: false }, { status: 200, body: task_registration }),
+    call('/v1/task-definitions?limit=1&after_name=test.cursor&scope=global', { items: [], next_after_name: 'test.next' },
+      c => c.task_definitions.list({ limit: 1, after_name: 'test.cursor', scope: 'global' }), { items: [], next_after_name: 'test.next' }),
+    call('/v1/task-definitions/test.echo/versions?limit=1&after_version=9223372036854775807&scope=global',
+      { items: [version], next_after_version: max_int64 },
+      c => c.task_definitions.listVersions('test.echo', { limit: 1, after_version: max_int64, scope: 'global' }),
+      { items: [version], next_after_version: max_int64 }),
+    call('/v1/task-definitions/test.echo/versions/9223372036854775807?scope=global', { ...version, input_schema: true, output_schema: false },
+      c => c.task_definitions.getVersion('test.echo', max_int64, { scope: 'global' }), { ...version, input_schema: true, output_schema: false }),
+    call('/v1/workflow-definitions', workflow_version, c => c.workflow_definitions.register({ ...workflow_registration, idempotency_key: key }),
+      { version: workflow_version, created: true }, { status: 201, body: workflow_registration }),
+    call('/v1/workflow-definitions?limit=1&after_name=test.cursor', { items: [] },
+      c => c.workflow_definitions.list({ after_name: 'test.cursor', limit: 1 }), { items: [] }),
+    call('/v1/workflow-definitions/test.pipeline/versions?limit=1&after_version=9223372036854775807', { items: [workflow_version] },
+      c => c.workflow_definitions.listVersions('test.pipeline', { limit: 1, after_version: max_int64 }), { items: [workflow_version] }),
+    call('/v1/workflow-definitions/test.pipeline/versions/9223372036854775807',
+      { ...workflow_version, input_schema: true, output_schema: true, nodes: [], output: null },
+      c => c.workflow_definitions.getVersion('test.pipeline', max_int64),
+      { ...workflow_version, input_schema: true, output_schema: true, nodes: [], output: null }),
+    call('/v1/tasks', task, c => c.tasks.submit({ ...task_submission, idempotency_key: key, correlation_id: 'trace' }),
+      { task, created: true }, { status: 202, body: task_submission, correlation: 'trace' }),
+    call('/v1/tasks/task', task, c => c.tasks.get('task'), task),
+    call('/v1/tasks?limit=1&after_id=first&status=succeeded', { items: [task], next_after_id: 'task' },
+      c => c.tasks.list({ limit: 1, after_id: 'first', status: 'succeeded' }), { items: [task], next_after_id: 'task' }),
+    call('/v1/tasks/task/attempts?limit=1&after_number=1', { items: [attempt], next_after_number: 1 },
+      c => c.tasks.listAttempts('task', { limit: 1, after_number: 1 }), { items: [attempt], next_after_number: 1 }),
+    call('/v1/workflow-runs', { ...run, definition: run_reference },
+      c => c.workflow_runs.submit({ idempotency_key: key, definition: run_reference, input: null }),
+      { run: { ...run, definition: run_reference }, created: true }, { status: 202, body: { definition: run_reference, input: null } }),
+    call('/v1/workflow-runs', run, c => c.workflow_runs.submit({ idempotency_key: key, inline_definition: workflow_definition, input: false }),
+      { run, created: false }, { status: 200, body: { inline_definition: workflow_definition, input: false } }),
+    call('/v1/workflow-runs/run', { ...run, input: null, input_schema: true, output_schema: true, output: false },
+      c => c.workflow_runs.get('run'), { ...run, input: null, input_schema: true, output_schema: true, output: false }),
+    call('/v1/workflow-runs?limit=1&after_id=first', { items: [run], next_after_id: 'run' },
+      c => c.workflow_runs.list({ limit: 1, after_id: 'first' }), { items: [run], next_after_id: 'run' }),
+    call('/v1/workflow-runs/run/nodes?limit=1&after_key=first', { items: [node], next_after_key: 'echo' },
+      c => c.workflow_runs.listNodes('run', { limit: 1, after_key: 'first' }), { items: [node], next_after_key: 'echo' }),
+    call('/v1/workflow-runs/run/nodes/echo', { ...node, input: null },
+      c => c.workflow_runs.getNode('run', 'echo'), { ...node, input: null }),
+    call('/v1/tasks/task/suspensions?limit=1&after_number=1', { items: [suspension], next_after_number: 1 },
+      c => c.suspensions.list('task', { limit: 1, after_number: 1 }), { items: [suspension], next_after_number: 1 }),
+    call('/v1/tasks/task/suspensions/suspension', { ...suspension, checkpoint: false, request: 0, resume_input: null },
+      c => c.suspensions.get('task', 'suspension'), { ...suspension, checkpoint: false, request: 0, resume_input: null }),
+    call('/v1/tasks/task/suspensions/suspension/resume', transition,
+      c => c.suspensions.resume('task', 'suspension', { idempotency_key: key, input: null }), transition, { body: { input: null } }),
+    call('/v1/tasks/task/suspensions/suspension/terminate', { suspension_id: 'suspension', status: 'terminated' },
+      c => c.suspensions.terminate('task', 'suspension', { idempotency_key: key, reason: 'cancelled' }),
+      { suspension_id: 'suspension', status: 'terminated' }, { body: { reason: 'cancelled' } })
+  ];
+  let next;
+  const fetch = t.mock.method(globalThis, 'fetch', async (url, init) => {
+    const actual_url = new URL(url);
+    const expected_url = new URL(endpoint + next.path);
+    actual_url.searchParams.sort();
+    expected_url.searchParams.sort();
+    assert.equal(actual_url.href, expected_url.href);
+    assert.equal(init.redirect, 'manual');
+    assert.equal(init.headers.get('authorization'), 'Bearer ' + api_key);
+    assert.equal(init.headers.get('accept'), 'application/json');
+    assert.equal(init.headers.get('x-correlation-id'), next.correlation ?? null);
+    if (next.body) {
+      assert.equal(init.method, 'POST');
+      assert.equal(init.headers.get('idempotency-key'), key);
+      assert.equal(init.headers.get('content-type'), 'application/json');
+      assert.equal(init.body, ExactJson.stringify(next.body));
+    } else {
+      assert.equal(init.method, 'GET');
+      assert.equal(init.body, undefined);
+      assert.equal(init.headers.get('idempotency-key'), null);
+    }
+    return json(next.response, next.status);
+  });
+  const client = WorkflowClient.create(client_options);
+  for (next of cases) {
+    await assert.doesNotReject(async () => assert.deepEqual(await next.invoke(client), next.expected), next.path);
+  }
+  assert.equal(fetch.mock.callCount(), cases.length);
+});
+
+test('instances keep tenant credentials, endpoints and retry options independent', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async (_url, init) =>
+    init.headers.get('authorization') === 'Bearer first'
+      ? json({ error: { code: 'unavailable', message: 'try again' } }, 503)
+      : json({ items: [] }));
+  const retry = { max_retries: 0 };
+  const config = { endpoint, api_key: 'first', retry };
+  const first = WorkflowClient.create(config);
+  const second = WorkflowClient.create({ endpoint: 'https://second.invalid', api_key: 'second' });
+  config.api_key = 'mutated';
+  retry.max_retries = 2;
+  const [failed, passed] = await Promise.allSettled([first.tasks.list(), second.tasks.list()]);
+  assert.equal(failed.status, 'rejected');
+  assert.equal(failed.reason.diagnostics.attempts, 1);
+  assert.deepEqual(passed.value, { items: [] });
+  assert.deepEqual(fetch.mock.calls.map(call => call.arguments[0]), [endpoint + '/v1/tasks', 'https://second.invalid/v1/tasks']);
+});
+
+test('invalid values never reach fetch and prototype-sensitive JSON keys remain data', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    const submitted = JSON.parse(init.body).input;
+    assert.equal(Object.getOwnPropertyDescriptor(submitted, '__proto__').value.polluted, true);
+    return json({ ...task, input: submitted });
+  });
+  const client = WorkflowClient.create({ endpoint, api_key });
+  const cyclic = {};
+  cyclic.self = cyclic;
+  const sparse = Array(1);
+  const getter = { get x() { assert.fail('accessor invoked'); } };
+  for (const invalid of [undefined, NaN, Infinity, 2 ** 53, 1n, new Date(), { toJSON: () => null },
+    { prop: undefined }, Symbol('value'), cyclic, sparse, getter, { [Symbol('key')]: true }]) {
+    await assert.rejects(client.tasks.submit({ idempotency_key: 'operation', definition, input: invalid }), RequestValidationError);
+  }
+  await assert.rejects(client.tasks.submit({ idempotency_key: 'operation', definition, input: '['.repeat(65) + 'a'.repeat(65536) }), RequestValidationError);
+  let deeply_nested = null;
+  for (let level = 0; level < 65; level++) deeply_nested = [deeply_nested];
+  await assert.rejects(client.tasks.submit({ idempotency_key: 'operation', definition, input: deeply_nested }), RequestValidationError);
+  await assert.rejects(client.tasks.submit({ definition, input: null }), RequestValidationError);
+  await assert.rejects(client.tasks.submit({ idempotency_key: 'space key', definition, input: null }), RequestValidationError);
+  await assert.rejects(client.tasks.submit({ idempotency_key: 'operation', definition: { name: definition.name, version: 1 }, input: null }), RequestValidationError);
+  await assert.rejects(client.workflow_runs.submit({ idempotency_key: 'operation', input: null }), RequestValidationError);
+  await assert.rejects(client.workflow_runs.submit({
+    idempotency_key: 'operation', definition, inline_definition: workflow_definition, input: null
+  }), RequestValidationError);
+  for (const path of ['../tasks', '..', '%2F', 'encoded?query', 'https://host', 'abc\n']) {
+    await assert.rejects(client.tasks.get(path), RequestValidationError);
+  }
+  assert.equal(fetch.mock.callCount(), 0);
+  const input = JSON.parse('{"__proto__":{"polluted":true},"prototype":false,"constructor":0,"toJSON":null}');
+  const response = await client.tasks.submit({ idempotency_key: 'operation', definition, input });
+  assert.deepEqual(response.task.input, input);
+  assert.equal({}.polluted, undefined);
+});
+
+test('wire numbers map to bounded native numbers or exact tokens according to decimal value', async t => {
+  const payload = {
+    fraction: 0.1,
+    lexical: LosslessNumber.create('1.0'),
+    decimal: LosslessNumber.create('0.10000000000000000001'),
+    max: LosslessNumber.create('9223372036854775807'),
+    edge: Number.MAX_SAFE_INTEGER,
+    overflow: LosslessNumber.create('1e999999999999999'),
+    underflow: LosslessNumber.create('1e-400'),
+    negative_zero: -0
+  };
+  t.mock.method(globalThis, 'fetch', async () => json({ ...task, result: payload }));
+  const client = WorkflowClient.create({ endpoint, api_key });
+  const { result } = await client.tasks.get('task');
+  for (const name of ['decimal', 'max', 'overflow', 'underflow']) {
+    assert.ok(result[name] instanceof LosslessNumber);
+    assert.equal(result[name].source, payload[name].source);
+  }
+  assert.equal(result.fraction, 0.1);
+  assert.equal(result.lexical, 1);
+  assert.equal(result.edge, Number.MAX_SAFE_INTEGER);
+  assert.ok(Object.is(result.negative_zero, -0));
+  assert.equal(ExactJson.stringify({ n: max_int64, amount: payload.decimal }), '{"n":9223372036854775807,"amount":0.10000000000000000001}');
+  for (const invalid of ['NaN', '01', '1.', '3e', '1\n', '1_000', 'Infinity']) {
+    assert.throws(() => LosslessNumber.create(invalid), SyntaxError);
+  }
+});
+
+test('reject malformed, oversized and incompatible complete responses without retry', async t => {
+  const cases = [
+    ['invalid JSON', '{'],
+    ['duplicate names', '{"items":[],"i\\u0074ems":[]}'],
+    ['missing required field', '{}'],
+    ['unexpected required field type', '{"items":null}'],
+    ['excessive depth', '{"items":[],"extra":' + '['.repeat(73) + 'null' + ']'.repeat(73) + '}'],
+    ['oversize', '{"items":[],"extra":"' + 'x'.repeat(1 << 20) + '"}'],
+    ['invalid UTF-8', Uint8Array.from([0x22, 0xff, 0x22])],
+    ['incorrect media type', '{"items":[]}', 'text/html'],
+    ['unexpected successful status', '{"items":[]}', 'application/json', 201]
+  ];
+  let response;
+  const fetch = t.mock.method(globalThis, 'fetch', async () => response);
+  const client = WorkflowClient.create({ endpoint, api_key });
+  for (const [label, body, type = 'application/json', status = 200] of cases) {
+    response = new Response(body, { status, headers: { 'content-type': type } });
+    await assert.rejects(client.tasks.list(), error => error instanceof ProtocolError && error.diagnostics.attempts === 1, label);
+  }
+  assert.equal(fetch.mock.callCount(), cases.length);
+
+  response = json({ ...task, checkpoint_revision: 9223372036854775808n });
+  await assert.rejects(client.tasks.get('task'), ProtocolError);
+  response = json({ ...task, checkpoint_revision: LosslessNumber.create('1e0') });
+  await assert.rejects(client.tasks.get('task'), ProtocolError);
+  response = json({ ...task, updated_at: '2026-02-30T01:00:00Z' });
+  await assert.rejects(client.tasks.get('task'), ProtocolError);
+  response = new Response('{"error":{"code":"bad","message":true}}', { status: 401, headers: { 'content-type': 'application/json' } });
+  await assert.rejects(client.tasks.list(), error => error instanceof APIError && error.status === 401 && error.code === undefined);
+  response = json({ error: { code: api_key, message: api_key + ' private payload' } }, 403);
+  await assert.rejects(client.tasks.list(), error => error instanceof APIError && !String(error).includes(api_key) &&
+    !JSON.stringify(error).includes(api_key));
+});
+
+function json(value, status = 200) {
+  return new Response(ExactJson.stringify(value), { status, headers: { 'content-type': 'application/json' } });
+}

@@ -110,7 +110,10 @@ func (subscriptions *workerSubscriptions) forwardDeliveries(ctx context.Context,
 			case <-ctx.Done():
 				return
 			case pendingDeliveries <- workerDelivery{
-				tenantID: tenantID, subscription: subscription, brokerDelivery: delivery, session: subscriptions,
+				tenantID:       tenantID,
+				subscription:   subscription,
+				brokerDelivery: delivery,
+				session:        subscriptions,
 			}:
 			}
 		}

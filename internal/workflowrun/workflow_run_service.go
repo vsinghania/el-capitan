@@ -102,7 +102,12 @@ func (service *runService) prepareAdmission(ctx context.Context, scope tenant.Te
 	if err != nil {
 		return Admission{}, err
 	}
-	return Admission{Run: snapshot, Key: request.Key, Fingerprint: fingerprint, Nodes: nodes}, nil
+	return Admission{
+		Run:         snapshot,
+		Key:         request.Key,
+		Fingerprint: fingerprint,
+		Nodes:       nodes,
+	}, nil
 }
 
 func (service *runService) prepareRunNodes(ctx context.Context, scope tenant.TenantContext, run Run, nodes []workflowdefinition.Node) ([]NodeAdmission, error) {
@@ -131,7 +136,9 @@ func (service *runService) resolveDefinition(ctx context.Context, scope tenant.T
 	if reference := request.Definition; reference != nil {
 		version, err := service.dependencies.WorkflowDefinitions.GetVersion(ctx, scope, reference.Name, reference.Version)
 		return version.ValidatedSpec, Summary{
-			Definition: reference, DefinitionVersionID: version.ID, DefinitionContentHash: version.ContentHash,
+			Definition:            reference,
+			DefinitionVersionID:   version.ID,
+			DefinitionContentHash: version.ContentHash,
 		}, err
 	}
 
@@ -154,12 +161,21 @@ func (service *runService) prepareNode(ctx context.Context, scope tenant.TenantC
 	}
 	prepared := NodeAdmission{
 		Node: Node{
-			ID: service.dependencies.NewID(), Key: node.Key, Kind: node.Kind, TaskID: service.dependencies.NewID(),
-			Input: node.Input, DependsOn: node.DependsOn,
+			ID:        service.dependencies.NewID(),
+			Key:       node.Key,
+			Kind:      node.Kind,
+			TaskID:    service.dependencies.NewID(),
+			Input:     node.Input,
+			DependsOn: node.DependsOn,
 		},
 		Task: task.Task{
-			TenantID: scope.TenantID, WorkflowRunID: run.ID, DefinitionVersionID: definition.ID,
-			Definition: node.Definition, CorrelationID: run.CorrelationID, Status: task.Blocked, Policy: policy,
+			TenantID:            scope.TenantID,
+			WorkflowRunID:       run.ID,
+			DefinitionVersionID: definition.ID,
+			Definition:          node.Definition,
+			CorrelationID:       run.CorrelationID,
+			Status:              task.Blocked,
+			Policy:              policy,
 		},
 		DefinitionOwner: definition.Owner,
 	}

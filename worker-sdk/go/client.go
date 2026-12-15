@@ -191,13 +191,20 @@ func (client *Client) sendBounded(request *http.Request, replay replayClass, tar
 		result := client.sendAttempt(ctx, request, limit, successes)
 		unknown = unknown || request.Method != http.MethodGet && result.ambiguous
 		if err := ctx.Err(); err != nil {
-			return result.status, &RequestError{Attempts: attempt, OutcomeUnknown: unknown ||
-				request.Method != http.MethodGet && result.err == nil, err: err}
+			return result.status, &RequestError{
+				Attempts: attempt,
+				OutcomeUnknown: unknown ||
+					request.Method != http.MethodGet && result.err == nil,
+				err: err,
+			}
 		}
 		if result.err == nil {
 			if err := decodeClientSuccess(result.body, target); err != nil {
-				return result.status, &RequestError{Attempts: attempt, OutcomeUnknown: request.Method != http.MethodGet,
-					err: errors.New("invalid engine API success response")}
+				return result.status, &RequestError{
+					Attempts:       attempt,
+					OutcomeUnknown: request.Method != http.MethodGet,
+					err:            errors.New("invalid engine API success response"),
+				}
 			}
 			if err := ctx.Err(); err != nil {
 				return result.status, &RequestError{Attempts: attempt, OutcomeUnknown: request.Method != http.MethodGet, err: err}
@@ -248,20 +255,27 @@ func (client *Client) sendAttempt(ctx context.Context, original *http.Request, l
 	body, readErr := io.ReadAll(io.LimitReader(response.Body, limit+1))
 	if !success {
 		return clientAttemptResult{
-			status: status, retryable: retryable, ambiguous: status >= 500 || status == http.StatusRequestTimeout || status >= 200 && status < 300,
+			status:     status,
+			retryable:  retryable,
+			ambiguous:  status >= 500 || status == http.StatusRequestTimeout || status >= 200 && status < 300,
 			retryAfter: retryAfterDelay(response.Header.Get("Retry-After"), time.Now()),
 			err:        client.readAPIError(status, body),
 		}
 	}
 	if readErr != nil {
 		return clientAttemptResult{
-			status: status, retryable: transientClientError(readErr), ambiguous: true,
-			err: client.requestError("read engine API response", readErr),
+			status:    status,
+			retryable: transientClientError(readErr),
+			ambiguous: true,
+			err:       client.requestError("read engine API response", readErr),
 		}
 	}
 	if int64(len(body)) > limit {
-		return clientAttemptResult{status: status, ambiguous: true,
-			err: fmt.Errorf("engine API response exceeded %d bytes", limit)}
+		return clientAttemptResult{
+			status:    status,
+			ambiguous: true,
+			err:       fmt.Errorf("engine API response exceeded %d bytes", limit),
+		}
 	}
 	return clientAttemptResult{status: status, body: body}
 }

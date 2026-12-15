@@ -31,7 +31,13 @@ func NewService(repository IEventRepository, validate ValidateValue, newID func(
 	if err := options.Validate(); err != nil {
 		return nil, err
 	}
-	return &Service{repository: repository, validate: validate, newID: newID, observer: observer, options: options}, nil
+	return &Service{
+		repository: repository,
+		validate:   validate,
+		newID:      newID,
+		observer:   observer,
+		options:    options,
+	}, nil
 }
 
 // Run polls until cancellation. Each delay begins after the previous batch,

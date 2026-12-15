@@ -156,7 +156,9 @@ func recoverAttempt(transaction *gorm.DB, lockedTask taskSnapshot) (execution.Tr
 		return execution.Transition{}, attempt, nil
 	}
 	transition, err := persistAttemptOutcome(transaction, lockedTask, attempt, attemptOutcome{
-		status: reason, reason: reason, retryable: true,
+		status:    reason,
+		reason:    reason,
+		retryable: true,
 	}, now)
 	attempt.ErrorCode = reason
 	return transition, attempt, err

@@ -37,7 +37,7 @@ choices in ADRs; distinguish decisions from proposals. Keep plans out of this fi
 - Keep constructors explicit and small. Return initialization errors. Network setup belongs in clearly named lifecycle operations; do not hide fallible work in `init()` or unrelated constructors.
 - Use concrete types internally. Restrict `any`, reflection and generic maps to boundaries that require them and validate their contents there.
 - Use `time.Duration` and `time.Time`. Make serialized numeric units explicit, such as `lease_duration_ms`. Extract unclear conversions into named operations.
-- Format all Go files with `gofmt`. Use multiline error handling, conditionals, loops and complex struct initializations. Never compress multiple statements with explicit semicolons.
+- Format all Go files with `gofmt`. Use multiline error handling, conditionals and loops. Put one field or entry per line in substantial multiline struct and map initializations. Never compress multiple statements with explicit semicolons.
 - Separate logical stages with meaningful blank lines. Split long expressions and calls when it improves clarity. Write complex SQL as indented multiline raw strings; document PostgreSQL-specific SQL when its guarantees require it.
 - Prefer straightforward control flow. Comments explain decisions, ownership, concurrency invariants and non-obvious behavior. Document exported contracts, cancellation and retry semantics; avoid comments that restate the code.
 - During refactors, keep transaction and lock boundaries, resource ownership and goroutine shutdown easy to trace. Place deferred cleanup near resource acquisition when it makes ownership clearer.

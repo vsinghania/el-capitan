@@ -20,14 +20,23 @@ func (assignment claimedAssignment) task(checkpoints *checkpointManager) Task {
 		pending = &PendingResume{SuspensionID: assignment.wire.PendingResume.SuspensionID, Input: assignment.wire.PendingResume.Input}
 	}
 	return Task{
-		TaskID: assignment.wire.TaskID, AttemptID: assignment.wire.AttemptID,
-		Definition: assignment.definition, DefinitionVersionID: assignment.wire.DefinitionVersionID, Input: assignment.wire.Input, CorrelationID: assignment.wire.CorrelationID,
-		FencingToken: assignment.wire.FencingToken, DeadlineAt: assignment.wire.DeadlineAt,
-		LeaseExpiresAt:  assignment.wire.LeaseExpiresAt,
-		CheckpointState: assignment.wire.Checkpoint, CheckpointRevision: assignment.wire.CheckpointRevision,
-		PendingResume: pending, SuspensionCount: assignment.wire.SuspensionCount, MaxSuspensions: assignment.wire.MaxSuspensions,
-		FailureCount: assignment.wire.FailureCount, MaxAttempts: assignment.wire.MaxAttempts,
-		checkpoints: checkpoints,
+		TaskID:              assignment.wire.TaskID,
+		AttemptID:           assignment.wire.AttemptID,
+		Definition:          assignment.definition,
+		DefinitionVersionID: assignment.wire.DefinitionVersionID,
+		Input:               assignment.wire.Input,
+		CorrelationID:       assignment.wire.CorrelationID,
+		FencingToken:        assignment.wire.FencingToken,
+		DeadlineAt:          assignment.wire.DeadlineAt,
+		LeaseExpiresAt:      assignment.wire.LeaseExpiresAt,
+		CheckpointState:     assignment.wire.Checkpoint,
+		CheckpointRevision:  assignment.wire.CheckpointRevision,
+		PendingResume:       pending,
+		SuspensionCount:     assignment.wire.SuspensionCount,
+		MaxSuspensions:      assignment.wire.MaxSuspensions,
+		FailureCount:        assignment.wire.FailureCount,
+		MaxAttempts:         assignment.wire.MaxAttempts,
+		checkpoints:         checkpoints,
 	}
 }
 
@@ -48,6 +57,10 @@ func localOwnershipWindow(timing protocol.LeaseTiming, sentAt time.Time) (owners
 		leaseUntil: sentAt.Add(time.Duration(timing.LeaseRemainingMS) * time.Millisecond),
 		deadline:   sentAt.Add(time.Duration(timing.DeadlineRemainingMS) * time.Millisecond),
 	}, nil
+}
+
+func (window ownershipWindow) canAcceptRenewal(renewed ownershipWindow, receivedAt time.Time) bool {
+	return receivedAt.Before(window.leaseUntil) && receivedAt.Before(renewed.leaseUntil)
 }
 
 func (window ownershipWindow) afterRenewal(renewed ownershipWindow) ownershipWindow {

@@ -51,6 +51,49 @@ func TestHeartbeatDelayUsesCadenceAndRemainingLease(t *testing.T) {
 	}
 }
 
+func TestOwnershipWindowCanAcceptRenewal(t *testing.T) {
+	receivedAt := time.Now()
+	for _, test := range []struct {
+		name          string
+		previousLease time.Duration
+		renewedLease  time.Duration
+		want          bool
+	}{
+		{
+			name:          "both leases valid",
+			previousLease: time.Second,
+			renewedLease:  2 * time.Second,
+			want:          true,
+		},
+		{
+			name:          "previous lease expired",
+			previousLease: -time.Nanosecond,
+			renewedLease:  time.Second,
+		},
+		{
+			name:          "renewed lease expired",
+			previousLease: time.Second,
+			renewedLease:  -time.Nanosecond,
+		},
+		{
+			name:         "previous lease expires at receipt",
+			renewedLease: time.Second,
+		},
+		{
+			name:          "renewed lease expires at receipt",
+			previousLease: time.Second,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			window := ownershipWindow{leaseUntil: receivedAt.Add(test.previousLease)}
+			renewed := ownershipWindow{leaseUntil: receivedAt.Add(test.renewedLease)}
+			if got := window.canAcceptRenewal(renewed, receivedAt); got != test.want {
+				t.Fatalf("can accept renewal = %t, want %t", got, test.want)
+			}
+		})
+	}
+}
+
 type workerTestTransport func(*http.Request) (*http.Response, error)
 
 func (transport workerTestTransport) RoundTrip(request *http.Request) (*http.Response, error) {

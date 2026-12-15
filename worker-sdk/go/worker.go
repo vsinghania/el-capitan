@@ -127,7 +127,9 @@ func (worker *Worker) registerCapabilities(ctx context.Context) (string, []proto
 	capabilities := make([]protocol.DefinitionReference, 0, len(worker.references))
 	for _, reference := range worker.references {
 		capabilities = append(capabilities, protocol.DefinitionReference{
-			Scope: string(reference.Scope), Name: reference.Name, Version: reference.Version,
+			Scope:   string(reference.Scope),
+			Name:    reference.Name,
+			Version: reference.Version,
 		})
 	}
 	result, err := worker.apiClient.registerWorker(ctx, protocol.Registration{
@@ -253,8 +255,11 @@ func (worker *Worker) claimNotification(ctx context.Context, notification protoc
 	deliveryCtx, cancelClaim := context.WithTimeout(ctx, claimWindow)
 	defer cancelClaim()
 	return worker.apiClient.claimDispatch(deliveryCtx, protocol.Claim{
-		WorkerID: worker.options.WorkerID, RequestID: identity.NewID(), DispatchID: notification.DispatchID,
-		TaskID: notification.TaskID, DefinitionVersionID: notification.DefinitionVersionID,
+		WorkerID:            worker.options.WorkerID,
+		RequestID:           identity.NewID(),
+		DispatchID:          notification.DispatchID,
+		TaskID:              notification.TaskID,
+		DefinitionVersionID: notification.DefinitionVersionID,
 	})
 }
 
@@ -265,8 +270,10 @@ func (worker *Worker) executeAssignment(ctx context.Context, assignment claimedA
 		return
 	}
 	owner := protocol.Heartbeat{
-		WorkerID: worker.options.WorkerID, TaskID: assignment.wire.TaskID,
-		AttemptID: assignment.wire.AttemptID, FencingToken: assignment.wire.FencingToken,
+		WorkerID:     worker.options.WorkerID,
+		TaskID:       assignment.wire.TaskID,
+		AttemptID:    assignment.wire.AttemptID,
+		FencingToken: assignment.wire.FencingToken,
 	}
 	heartbeatDone := make(chan struct{})
 	go func() {
@@ -344,8 +351,11 @@ func (worker *Worker) renewOwnership(ctx context.Context, owner protocol.Heartbe
 		renewed, err := worker.apiClient.renewLease(renewCtx, owner)
 		now := time.Now()
 		cancelRenewal()
-		if err != nil || !now.Before(window.leaseUntil) || !now.Before(renewed.leaseUntil) {
+		if err != nil {
 			return err
+		}
+		if !window.canAcceptRenewal(renewed, now) {
+			return nil
 		}
 		window = window.afterRenewal(renewed)
 	}
@@ -386,7 +396,10 @@ func (worker *Worker) completeAssignment(ctx, attemptCtx context.Context, owner 
 
 func completionForHandlerOutcome(owner protocol.Heartbeat, result json.RawMessage, handlerErr error) protocol.Completion {
 	completion := protocol.Completion{
-		WorkerID: owner.WorkerID, TaskID: owner.TaskID, AttemptID: owner.AttemptID, FencingToken: owner.FencingToken,
+		WorkerID:     owner.WorkerID,
+		TaskID:       owner.TaskID,
+		AttemptID:    owner.AttemptID,
+		FencingToken: owner.FencingToken,
 	}
 	switch {
 	case handlerErr != nil:

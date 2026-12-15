@@ -74,8 +74,13 @@ func insertGraph(tx *gorm.DB, owner tenant.TenantID, admission workflowrun.Admis
 		node := prepared.Node
 		idsByKey[node.Key] = node.ID
 		nodes = append(nodes, nodeRecord{
-			ID: node.ID, TenantID: owner, WorkflowRunID: admission.Run.ID, NodeKey: node.Key,
-			Kind: node.Kind, TaskID: node.TaskID, InputMapping: string(node.Input),
+			ID:            node.ID,
+			TenantID:      owner,
+			WorkflowRunID: admission.Run.ID,
+			NodeKey:       node.Key,
+			Kind:          node.Kind,
+			TaskID:        node.TaskID,
+			InputMapping:  string(node.Input),
 		})
 	}
 	if err := tx.Create(&nodes).Error; err != nil {
@@ -86,8 +91,10 @@ func insertGraph(tx *gorm.DB, owner tenant.TenantID, admission workflowrun.Admis
 	for _, prepared := range admission.Nodes {
 		for _, predecessor := range prepared.Node.DependsOn {
 			edges = append(edges, edgeRecord{
-				TenantID: owner, WorkflowRunID: admission.Run.ID,
-				PredecessorNodeID: idsByKey[predecessor], SuccessorNodeID: prepared.Node.ID,
+				TenantID:          owner,
+				WorkflowRunID:     admission.Run.ID,
+				PredecessorNodeID: idsByKey[predecessor],
+				SuccessorNodeID:   prepared.Node.ID,
 			})
 		}
 	}

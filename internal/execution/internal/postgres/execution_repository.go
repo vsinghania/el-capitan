@@ -70,8 +70,8 @@ func claimDispatch(transaction *gorm.DB, scope tenant.TenantContext, claimReques
 	if err != nil {
 		return nil, false, err
 	}
-	newAttempt, err := insertClaimedAttempt(transaction, lockedTask, claimRequest, attemptID, lease.Duration, now)
-	if err != nil {
+	newAttempt := newClaimedAttempt(lockedTask, claimRequest, attemptID, lease.Duration, now)
+	if err := insertClaimedAttempt(transaction, &newAttempt); err != nil {
 		return nil, false, err
 	}
 	if err := updateTaskStatus(transaction, lockedTask, "running", now, map[string]any{"attempt_count": newAttempt.Number}); err != nil {
@@ -96,17 +96,11 @@ func markDispatchClaimed(transaction *gorm.DB, lockedTask taskSnapshot, dispatch
 	return marked.RowsAffected != 0, marked.Error
 }
 
-func insertClaimedAttempt(transaction *gorm.DB, lockedTask taskSnapshot, claimRequest execution.Claim, attemptID string, leaseDuration time.Duration, now time.Time) (attemptRecord, error) {
-	deadline := now.Add(time.Duration(lockedTask.AttemptTimeoutMS) * time.Millisecond)
-	newAttempt := attemptRecord{
-		ID: attemptID, TenantID: lockedTask.TenantID, TaskID: lockedTask.ID, DispatchID: claimRequest.DispatchID, WorkerID: claimRequest.WorkerID,
-		RequestID: claimRequest.RequestID, Number: lockedTask.AttemptCount + 1, FencingToken: int64(lockedTask.AttemptCount) + 1,
-		Status: "running", StartedAt: now, DeadlineAt: deadline, LeaseExpiresAt: minTime(deadline, now.Add(leaseDuration)),
-	}
-	if err := transaction.Omit("FinishedAt", "ErrorCode", "CompletionFingerprint", "SuspensionOperationID", "SuspensionOperationFingerprint", "SuspensionOutcomeID").Create(&newAttempt).Error; err != nil {
-		return attemptRecord{}, err
-	}
-	return newAttempt, nil
+func insertClaimedAttempt(transaction *gorm.DB, attempt *attemptRecord) error {
+	return transaction.Omit(
+		"FinishedAt", "ErrorCode", "CompletionFingerprint", "SuspensionOperationID",
+		"SuspensionOperationFingerprint", "SuspensionOutcomeID",
+	).Create(attempt).Error
 }
 
 func replayClaim(transaction *gorm.DB, lockedTask taskSnapshot, claimRequest execution.Claim, heartbeat time.Duration) (*execution.Assignment, error) {
@@ -116,9 +110,12 @@ func replayClaim(transaction *gorm.DB, lockedTask taskSnapshot, claimRequest exe
 		return nil, err
 	}
 	now, err := databaseTime(transaction)
-	if err != nil || attempt.WorkerID != claimRequest.WorkerID || attempt.RequestID != claimRequest.RequestID ||
-		!attempt.isCurrent(lockedTask) || attempt.expiredReason(now) != "" {
+	if err != nil {
 		return nil, err
+	}
+	if attempt.WorkerID != claimRequest.WorkerID || attempt.RequestID != claimRequest.RequestID ||
+		!attempt.hasValidOwnership(lockedTask, now) {
+		return nil, nil
 	}
 	return assignmentWithResume(transaction, lockedTask, attempt, now, heartbeat)
 }
@@ -174,16 +171,20 @@ func activeAttempt(transaction *gorm.DB, scope tenant.TenantContext, owner execu
 	if err != nil {
 		return attempt, time.Time{}, err
 	}
-	now, err := currentAttemptTime(transaction, task, attempt)
+	now, err := validateCurrentAttempt(transaction, task, attempt)
 	return attempt, now, err
 }
 
-func currentAttemptTime(transaction *gorm.DB, lockedTask taskSnapshot, attempt attemptRecord) (time.Time, error) {
+// validateCurrentAttempt samples database time while the caller holds the task lock.
+func validateCurrentAttempt(transaction *gorm.DB, lockedTask taskSnapshot, attempt attemptRecord) (time.Time, error) {
 	now, err := databaseTime(transaction)
-	if err == nil && (!attempt.isCurrent(lockedTask) || attempt.expiredReason(now) != "") {
+	if err != nil {
+		return now, err
+	}
+	if !attempt.hasValidOwnership(lockedTask, now) {
 		return now, execution.ErrStaleOwner
 	}
-	return now, err
+	return now, nil
 }
 
 func (repository *repository) RenewLease(ctx context.Context, scope tenant.TenantContext, owner execution.Ownership) (execution.LeaseTiming, error) {
@@ -277,13 +278,16 @@ func completionStoreError(completion execution.Completion, err error) error {
 
 func finalizeAttempt(transaction *gorm.DB, scope tenant.TenantContext, completion execution.Completion, fingerprint string) (taskSnapshot, execution.Transition, error) {
 	owner := execution.Ownership{
-		TaskID: completion.TaskID, AttemptID: completion.AttemptID, WorkerID: completion.WorkerID, FencingToken: completion.FencingToken,
+		TaskID:       completion.TaskID,
+		AttemptID:    completion.AttemptID,
+		WorkerID:     completion.WorkerID,
+		FencingToken: completion.FencingToken,
 	}
 	lockedTask, ownedAttempt, err := lockOwnedAttempt(transaction, scope, owner)
 	if err != nil || ownedAttempt.CompletionFingerprint == fingerprint {
 		return lockedTask, execution.Transition{}, err
 	}
-	now, err := currentAttemptTime(transaction, lockedTask, ownedAttempt)
+	now, err := validateCurrentAttempt(transaction, lockedTask, ownedAttempt)
 	if err != nil {
 		return lockedTask, execution.Transition{}, err
 	}
@@ -404,7 +408,7 @@ func persistCheckpoint(tx *gorm.DB, scope tenant.TenantContext, request executio
 		}
 		return lockedTask.CheckpointRevision, nil
 	}
-	now, err := currentAttemptTime(tx, lockedTask, attempt)
+	now, err := validateCurrentAttempt(tx, lockedTask, attempt)
 	if err != nil {
 		return 0, err
 	}
@@ -445,7 +449,7 @@ func persistSuspension(tx *gorm.DB, scope tenant.TenantContext, request executio
 		result, err := replaySuspension(attempt, request.OperationID, fingerprint)
 		return result, false, err
 	}
-	now, err := currentAttemptTime(tx, lockedTask, attempt)
+	now, err := validateCurrentAttempt(tx, lockedTask, attempt)
 	if err != nil {
 		return execution.SuspensionResult{}, false, err
 	}
@@ -456,16 +460,18 @@ func persistSuspension(tx *gorm.DB, scope tenant.TenantContext, request executio
 		return execution.SuspensionResult{}, false, err
 	}
 
-	attemptChanges := map[string]any{
-		"finished_at":                      now,
-		"suspension_operation_id":          request.OperationID,
-		"suspension_operation_fingerprint": fingerprint,
+	persistence := suspensionPersistence{
+		lockedTask:  lockedTask,
+		attempt:     attempt,
+		operation:   request,
+		fingerprint: fingerprint,
+		resolvedAt:  now,
 	}
 	if code := suspensionError(lockedTask, request); code != "" {
-		err := persistFailedSuspension(tx, lockedTask, attempt, attemptChanges, code, now)
+		err := persistence.persistFailedSuspension(tx, code)
 		return execution.SuspensionResult{ErrorCode: code}, true, err
 	}
-	result, err := persistSuccessfulSuspension(tx, lockedTask, attempt, request, fingerprint, suspensionID, attemptChanges, now)
+	result, err := persistence.persistSuccessfulSuspension(tx, suspensionID)
 	return result, true, err
 }
 
@@ -476,34 +482,54 @@ func replaySuspension(attempt attemptRecord, operationID, fingerprint string) (e
 	return execution.SuspensionResult{SuspensionID: attempt.SuspensionOutcomeID, ErrorCode: attempt.ErrorCode}, nil
 }
 
-func persistFailedSuspension(tx *gorm.DB, lockedTask taskSnapshot, attempt attemptRecord, attemptChanges map[string]any, code string, now time.Time) error {
-	attemptChanges["status"] = "failed"
-	attemptChanges["error_code"] = code
-	if err := tx.Model(&attempt).Where("tenant_id = ?", lockedTask.TenantID).Updates(attemptChanges).Error; err != nil {
-		return err
-	}
-	return updateTaskStatus(tx, lockedTask, "failed", now, map[string]any{"error_code": code})
+// suspensionPersistence holds an owned operation and the locked records
+// for its writes within the caller's transaction.
+type suspensionPersistence struct {
+	lockedTask  taskSnapshot
+	attempt     attemptRecord
+	operation   execution.SuspensionOperation
+	fingerprint string
+	resolvedAt  time.Time
 }
 
-func persistSuccessfulSuspension(
-	tx *gorm.DB, lockedTask taskSnapshot, attempt attemptRecord, request execution.SuspensionOperation,
-	fingerprint, suspensionID string, attemptChanges map[string]any, now time.Time,
-) (execution.SuspensionResult, error) {
-	if err := insertSuspension(tx, lockedTask, request, suspensionID, now); err != nil {
+func (suspension suspensionPersistence) attemptChanges() map[string]any {
+	return map[string]any{
+		"finished_at":                      suspension.resolvedAt,
+		"suspension_operation_id":          suspension.operation.OperationID,
+		"suspension_operation_fingerprint": suspension.fingerprint,
+	}
+}
+
+func (suspension suspensionPersistence) persistFailedSuspension(tx *gorm.DB, code string) error {
+	attemptChanges := suspension.attemptChanges()
+	attemptChanges["status"] = "failed"
+	attemptChanges["error_code"] = code
+	if err := tx.Model(&suspension.attempt).Where("tenant_id = ?", suspension.lockedTask.TenantID).Updates(attemptChanges).Error; err != nil {
+		return err
+	}
+	return updateTaskStatus(tx, suspension.lockedTask, "failed", suspension.resolvedAt, map[string]any{"error_code": code})
+}
+
+func (suspension suspensionPersistence) persistSuccessfulSuspension(tx *gorm.DB, suspensionID string) (execution.SuspensionResult, error) {
+	if err := insertSuspension(tx, suspension.lockedTask, suspension.operation, suspensionID, suspension.resolvedAt); err != nil {
 		return execution.SuspensionResult{}, err
 	}
+	attemptChanges := suspension.attemptChanges()
 	attemptChanges["status"] = "suspended"
 	attemptChanges["suspension_outcome_id"] = suspensionID
-	if err := tx.Model(&attempt).Where("tenant_id = ?", lockedTask.TenantID).Updates(attemptChanges).Error; err != nil {
+	if err := tx.Model(&suspension.attempt).Where("tenant_id = ?", suspension.lockedTask.TenantID).Updates(attemptChanges).Error; err != nil {
 		return execution.SuspensionResult{}, err
 	}
-	changes, err := stageCheckpoint(tx, lockedTask, request.CheckpointOperation, fingerprint, now)
+	changes, err := stageCheckpoint(
+		tx, suspension.lockedTask, suspension.operation.CheckpointOperation, suspension.fingerprint, suspension.resolvedAt,
+	)
 	if err != nil {
 		return execution.SuspensionResult{}, err
 	}
 	changes["active_suspension_id"] = suspensionID
-	changes["suspension_count"] = lockedTask.SuspensionCount + 1
-	return execution.SuspensionResult{SuspensionID: suspensionID}, updateTaskStatus(tx, lockedTask, "suspended", now, changes)
+	changes["suspension_count"] = suspension.lockedTask.SuspensionCount + 1
+	result := execution.SuspensionResult{SuspensionID: suspensionID}
+	return result, updateTaskStatus(tx, suspension.lockedTask, "suspended", suspension.resolvedAt, changes)
 }
 
 func suspensionError(lockedTask taskSnapshot, request execution.SuspensionOperation) string {
@@ -518,9 +544,12 @@ func suspensionError(lockedTask taskSnapshot, request execution.SuspensionOperat
 
 func stageCheckpoint(tx *gorm.DB, task taskSnapshot, request execution.CheckpointOperation, fingerprint string, now time.Time) (map[string]any, error) {
 	changes := map[string]any{
-		"checkpoint_revision": task.CheckpointRevision + 1, "checkpoint_state": jsonValue(request.State),
-		"checkpoint_operation_id": request.OperationID, "checkpoint_operation_fingerprint": fingerprint,
-		"checkpoint_attempt_id": request.AttemptID, "checkpoint_updated_at": now,
+		"checkpoint_revision":              task.CheckpointRevision + 1,
+		"checkpoint_state":                 jsonValue(request.State),
+		"checkpoint_operation_id":          request.OperationID,
+		"checkpoint_operation_fingerprint": fingerprint,
+		"checkpoint_attempt_id":            request.AttemptID,
+		"checkpoint_updated_at":            now,
 	}
 	if request.ConsumeResumeInput {
 		if err := acknowledgeResume(tx, task, now, changes); err != nil {
@@ -627,16 +656,25 @@ func requireTask(database *gorm.DB, scope tenant.TenantContext, taskID string) e
 
 func (repository *repository) Resume(ctx context.Context, scope tenant.TenantContext, request execution.ResumeRequest, fingerprint, dispatchID string, validPayload bool) (execution.SuspensionTransition, bool, error) {
 	resolution := suspensionResolution{
-		target: request.SuspensionTarget, status: "resumed", key: request.Key, fingerprint: fingerprint,
-		input: request.Input, dispatchID: dispatchID, validPayload: validPayload,
+		target:       request.SuspensionTarget,
+		status:       "resumed",
+		key:          request.Key,
+		fingerprint:  fingerprint,
+		input:        request.Input,
+		dispatchID:   dispatchID,
+		validPayload: validPayload,
 	}
 	return repository.resolveSuspension(ctx, scope, resolution)
 }
 
 func (repository *repository) Terminate(ctx context.Context, scope tenant.TenantContext, request execution.TerminateRequest, fingerprint string) (execution.SuspensionTransition, bool, error) {
 	resolution := suspensionResolution{
-		target: request.SuspensionTarget, status: "terminated", key: request.Key, fingerprint: fingerprint,
-		reason: request.Reason, validPayload: true,
+		target:       request.SuspensionTarget,
+		status:       "terminated",
+		key:          request.Key,
+		fingerprint:  fingerprint,
+		reason:       request.Reason,
+		validPayload: true,
 	}
 	return repository.resolveSuspension(ctx, scope, resolution)
 }
@@ -691,7 +729,9 @@ func persistSuspensionResolution(tx *gorm.DB, scope tenant.TenantContext, resolu
 	}
 	if resolution.matchesHistory(suspension) {
 		return execution.SuspensionTransition{
-			SuspensionID: suspension.ID, Status: suspension.Status, DispatchID: suspension.ResumeDispatchID,
+			SuspensionID: suspension.ID,
+			Status:       suspension.Status,
+			DispatchID:   suspension.ResumeDispatchID,
 		}, false, nil
 	}
 	now, err := databaseTime(tx)
@@ -710,7 +750,9 @@ func persistSuspensionResolution(tx *gorm.DB, scope tenant.TenantContext, resolu
 		return result, true, commitResume(tx, lockedTask, suspension, resolution, now)
 	}
 	err = endSuspension(tx, lockedTask, suspension, resolution.status, execution.SuspensionTerminated, now, map[string]any{
-		"terminated_at": now, "termination_reason": resolution.reason, "termination_operation_key": resolution.key,
+		"terminated_at":                     now,
+		"termination_reason":                resolution.reason,
+		"termination_operation_key":         resolution.key,
 		"termination_operation_fingerprint": resolution.fingerprint,
 	})
 	return result, true, err
@@ -721,13 +763,18 @@ func commitResume(tx *gorm.DB, task taskSnapshot, suspension suspensionRecord, r
 		return err
 	}
 	if err := updateSuspension(tx, suspension, "resumed", map[string]any{
-		"resume_input": jsonValue(resolution.input), "resumed_at": now, "resume_dispatch_id": resolution.dispatchID,
-		"resume_operation_key": resolution.key, "resume_operation_fingerprint": resolution.fingerprint,
+		"resume_input":                 jsonValue(resolution.input),
+		"resumed_at":                   now,
+		"resume_dispatch_id":           resolution.dispatchID,
+		"resume_operation_key":         resolution.key,
+		"resume_operation_fingerprint": resolution.fingerprint,
 	}); err != nil {
 		return err
 	}
 	return updateTaskStatus(tx, task, "queued", now, map[string]any{
-		"current_dispatch_id": resolution.dispatchID, "active_suspension_id": nil, "pending_resume_suspension_id": suspension.ID,
+		"current_dispatch_id":          resolution.dispatchID,
+		"active_suspension_id":         nil,
+		"pending_resume_suspension_id": suspension.ID,
 	})
 }
 

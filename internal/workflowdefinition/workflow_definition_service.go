@@ -65,7 +65,9 @@ func (service *definitionService) Register(ctx context.Context, owner tenant.Ten
 		validated.Nodes[index].ID = service.dependencies.NewID()
 	}
 	registered, err := service.dependencies.Repository.Register(ctx, owner, Registration{
-		DefinitionID: service.dependencies.NewID(), Key: request.Key, Fingerprint: fingerprint,
+		DefinitionID: service.dependencies.NewID(),
+		Key:          request.Key,
+		Fingerprint:  fingerprint,
 		Version: Version{
 			VersionSummary: VersionSummary{ID: service.dependencies.NewID(), Name: request.Name, ContentHash: contentHash},
 			ValidatedSpec:  validated,
@@ -131,11 +133,18 @@ func (service *definitionService) resolveSpec(ctx context.Context, owner tenant.
 			return ValidatedSpec{}, fmt.Errorf("node %q: %w", node.Key, err)
 		}
 		nodes = append(nodes, Node{
-			NodeSpec: node, DefinitionOwner: definition.Owner,
-			DefinitionVersionID: definition.ID, DefinitionContentHash: definition.ContentHash,
+			NodeSpec:              node,
+			DefinitionOwner:       definition.Owner,
+			DefinitionVersionID:   definition.ID,
+			DefinitionContentHash: definition.ContentHash,
 		})
 	}
-	return ValidatedSpec{InputSchema: spec.InputSchema, OutputSchema: spec.OutputSchema, Nodes: nodes, Output: spec.Output}, nil
+	return ValidatedSpec{
+		InputSchema:  spec.InputSchema,
+		OutputSchema: spec.OutputSchema,
+		Nodes:        nodes,
+		Output:       spec.Output,
+	}, nil
 }
 
 func (service *definitionService) resolveTaskVersion(ctx context.Context, owner tenant.TenantContext, reference taskdefinition.VersionReference) (taskdefinition.Version, error) {

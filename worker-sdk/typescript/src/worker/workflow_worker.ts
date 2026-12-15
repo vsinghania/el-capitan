@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { OperationId } from '../common/operation_id.js';
 import { ConfigurationError, WorkflowSdkError } from '../common/errors.js';
 import { AssignmentExecutor } from './assignment_executor.js';
 import { AssignmentLease } from './assignment_lease.js';
@@ -222,7 +222,7 @@ export class WorkflowWorker {
 
   private prepareDeliveryClaim(notification: TaskDispatch) {
     return this.api.prepare('claimDispatch', {
-      worker_id: this.settings.worker_id, request_id: randomUUID(), task_id: notification.task_id,
+      worker_id: this.settings.worker_id, request_id: OperationId.generate(), task_id: notification.task_id,
       definition_version_id: notification.definition_version_id, dispatch_id: notification.dispatch_id
     });
   }

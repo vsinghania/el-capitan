@@ -211,7 +211,7 @@ test('checkpoints serialize, reconcile the same operation, and reject a closed q
       return value;
     }
   };
-  const lease = { valid: () => true, signal: new AbortController().signal };
+  const lease = { hasValidOwnership: () => true, signal: new AbortController().signal };
   const manager = new CheckpointManager(api, lease, owner, 9007199254740993n, assert.fail, assert.fail, new WorkerClock());
   const first = manager.checkpoint({ state: { first: true } });
   const second = manager.checkpoint({ state: { second: true }, consume_resume_input: true });
@@ -225,7 +225,7 @@ test('checkpoints serialize, reconcile the same operation, and reject a closed q
   assert.equal(calls[2].body.consume_resume_input, true);
   assert.notEqual(calls[0].body.operation_id, calls[2].body.operation_id);
   const queued = manager.checkpoint({ state: 'never sent' });
-  const close = manager.finish();
+  const close = manager.finalizeCheckpointOperations();
   await assert.rejects(queued, CheckpointClosedError);
   pending[2]({ status: 200, value: { checkpoint_revision: 9007199254740995n } });
   await second;
@@ -243,14 +243,14 @@ test('definitive checkpoint rejection keeps revision, while conflict blocks subs
       return { status: responses.shift() };
     }
   };
-  const lease = { valid: () => true, signal: new AbortController().signal };
+  const lease = { hasValidOwnership: () => true, signal: new AbortController().signal };
   const manager = new CheckpointManager(api, lease, owner, 3n, assert.fail, () => {}, new WorkerClock());
   await assert.rejects(manager.checkpoint({ state: 'x'.repeat(256 << 10) }), CheckpointRejectedError);
   await assert.rejects(manager.checkpoint({ state: 0 }), CheckpointRejectedError);
   await assert.rejects(manager.checkpoint({ state: null }), CheckpointUncertainError);
   await assert.rejects(manager.checkpoint({ state: false }), CheckpointUncertainError);
   assert.deepEqual(revisions, [3n, 3n]);
-  assert.equal(await manager.finish(), undefined);
+  assert.equal(await manager.finalizeCheckpointOperations(), undefined);
 });
 
 test('locally expired ownership suppresses a late handler outcome before timers run', async () => {
@@ -345,9 +345,9 @@ test('renewal keeps the original monotonic deadline even when a later estimate i
   };
   const lease = new AssignmentLease(clock, api, { ...timing, lease_remaining_ms: 30, deadline_remaining_ms: 50 },
     1000, new AbortController().signal);
-  await lease.renew(owner, 20, assert.fail);
+  await lease.renewAssignmentLease(owner, 20, assert.fail);
   assert.equal(calls, 2);
-  assert.equal(lease.valid(), false);
+  assert.equal(lease.hasValidOwnership(), false);
 });
 
 test('caller cancellation releases a waiting checkpoint and reconciles the started write under ownership', async () => {
@@ -369,7 +369,7 @@ test('caller cancellation releases a waiting checkpoint and reconciles the start
       return { status: 200, value };
     }
   };
-  const lease = { valid: () => true, signal: new AbortController().signal };
+  const lease = { hasValidOwnership: () => true, signal: new AbortController().signal };
   const manager = new CheckpointManager(api, lease, owner, 0n, assert.fail, assert.fail, new WorkerClock());
   const request = { state: { progress: true } };
   const in_flight = manager.checkpoint(request, holder.signal);
@@ -380,7 +380,7 @@ test('caller cancellation releases a waiting checkpoint and reconciles the start
   await in_flight;
   assert.equal(requested.length, 2);
   assert.strictEqual(requested[0], requested[1]);
-  assert.equal(await manager.finish(), 1n);
+  assert.equal(await manager.finalizeCheckpointOperations(), 1n);
 });
 
 test('an uncertain checkpoint releases every queued operation without starting another write', async () => {
@@ -393,7 +393,7 @@ test('an uncertain checkpoint releases every queued operation without starting a
       return await new Promise(resolve => { release = resolve; });
     }
   };
-  const lease = { valid: () => true, signal: new AbortController().signal };
+  const lease = { hasValidOwnership: () => true, signal: new AbortController().signal };
   const manager = new CheckpointManager(api, lease, owner, 0n, assert.fail, () => {}, new WorkerClock());
   const operations = Array.from({ length: 4 }, (_, state) => manager.checkpoint({ state }));
   try {
@@ -402,7 +402,7 @@ test('an uncertain checkpoint releases every queued operation without starting a
       assert.rejects(operation, CheckpointUncertainError))));
     assert.equal(writes, 1);
   } finally {
-    assert.equal(await manager.finish(), undefined);
+    assert.equal(await manager.finalizeCheckpointOperations(), undefined);
   }
 });
 
@@ -423,7 +423,7 @@ test('cancellation as the checkpoint gate opens never strands the other waiters'
   };
   const lease = {
     signal: new AbortController().signal,
-    valid() {
+    hasValidOwnership() {
       if (cancel_on_handover) {
         cancel_on_handover = false;
         cancelled.abort();
@@ -441,7 +441,7 @@ test('cancellation as the checkpoint gate opens never strands the other waiters'
     await withinTestDeadline(Promise.all([initial, assert.rejects(interrupted, { name: 'AbortError' }), ...valid]));
     assert.deepEqual(revisions, [0n, 1n, 2n]);
   } finally {
-    await manager.finish();
+    await manager.finalizeCheckpointOperations();
   }
 });
 

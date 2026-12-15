@@ -78,7 +78,7 @@ func (executionService *Service) ClaimDispatch(ctx context.Context, scope tenant
 }
 
 func (executionService *Service) RenewLease(ctx context.Context, scope tenant.TenantContext, owner Ownership) (LeaseTiming, error) {
-	if !scope.ValidExecutionTenant() || !validDurableIdentifiers(owner.WorkerID, owner.TaskID, owner.AttemptID) || owner.FencingToken < 1 {
+	if !validOwnershipRequest(scope, owner) {
 		return LeaseTiming{}, ErrInvalidRequest
 	}
 	timing, err := executionService.executionRepository.RenewLease(ctx, scope, owner)
@@ -101,38 +101,20 @@ func (executionService *Service) observe(event string) {
 }
 
 func (executionService *Service) CompleteAttempt(ctx context.Context, scope tenant.TenantContext, completion Completion) error {
-	if !scope.ValidExecutionTenant() || !validDurableIdentifiers(completion.WorkerID, completion.TaskID, completion.AttemptID) || completion.FencingToken < 1 {
+	owner := Ownership{
+		WorkerID:     completion.WorkerID,
+		TaskID:       completion.TaskID,
+		AttemptID:    completion.AttemptID,
+		FencingToken: completion.FencingToken,
+	}
+	if !validOwnershipRequest(scope, owner) {
 		return ErrInvalidRequest
 	}
-	switch completion.ErrorCode {
-	case "":
-		result, err := executionService.validateResult(ctx, scope, completion.TaskID, completion.Result)
-		if errors.Is(err, ErrInvalidResult) {
-			// Invalid results cannot match a committed fingerprint. Prefer
-			// stale-owner over a result error for a superseded attempt.
-			owner := Ownership{
-				WorkerID: completion.WorkerID, TaskID: completion.TaskID,
-				AttemptID: completion.AttemptID, FencingToken: completion.FencingToken,
-			}
-			if ownershipErr := executionService.executionRepository.CheckAttemptOwnership(ctx, scope, owner); ownershipErr != nil {
-				return ownershipErr
-			}
-		}
-		if err != nil {
-			return err
-		}
-		completion.Result = result
-	case HandlerFailed, RetryableFailure, PermanentFailure, InvalidResult, HandlerPanicked:
-		if len(completion.Result) != 0 {
-			return ErrInvalidRequest
-		}
-	default:
-		return ErrInvalidRequest
+	completion, err := executionService.prepareCompletion(ctx, scope, owner, completion)
+	if err != nil {
+		return err
 	}
-
-	// The failure code cannot occur as an unquoted JSON value.
-	completionFingerprint := sha256.Sum256(append([]byte(completion.ErrorCode), completion.Result...))
-	transition, err := executionService.executionRepository.FinalizeAttempt(ctx, scope, completion, hex.EncodeToString(completionFingerprint[:]))
+	transition, err := executionService.executionRepository.FinalizeAttempt(ctx, scope, completion, completionFingerprint(completion))
 	if transition.Status == "retry_wait" {
 		executionService.observe("retry_scheduled")
 	}
@@ -140,6 +122,37 @@ func (executionService *Service) CompleteAttempt(ctx context.Context, scope tena
 		executionService.observe("retry_exhausted")
 	}
 	return err
+}
+
+func (executionService *Service) prepareCompletion(ctx context.Context, scope tenant.TenantContext, owner Ownership, completion Completion) (Completion, error) {
+	switch completion.ErrorCode {
+	case "":
+		result, err := executionService.validateResult(ctx, scope, completion.TaskID, completion.Result)
+		if errors.Is(err, ErrInvalidResult) {
+			// Invalid results cannot match a committed fingerprint. Prefer
+			// stale-owner over a result error for a superseded attempt.
+			if ownershipErr := executionService.executionRepository.CheckAttemptOwnership(ctx, scope, owner); ownershipErr != nil {
+				return Completion{}, ownershipErr
+			}
+		}
+		if err != nil {
+			return Completion{}, err
+		}
+		completion.Result = result
+	case HandlerFailed, RetryableFailure, PermanentFailure, InvalidResult, HandlerPanicked:
+		if len(completion.Result) != 0 {
+			return Completion{}, ErrInvalidRequest
+		}
+	default:
+		return Completion{}, ErrInvalidRequest
+	}
+	return completion, nil
+}
+
+func completionFingerprint(completion Completion) string {
+	// The failure code cannot occur as an unquoted JSON value.
+	fingerprint := sha256.Sum256(append([]byte(completion.ErrorCode), completion.Result...))
+	return hex.EncodeToString(fingerprint[:])
 }
 
 func (executionService *Service) validateResult(ctx context.Context, scope tenant.TenantContext, taskID string, result []byte) ([]byte, error) {
@@ -308,23 +321,9 @@ func (executionService *Service) Resume(ctx context.Context, scope tenant.Tenant
 	if !validSuspensionTarget(scope, request.SuspensionTarget) || !identity.ValidIdempotencyKey(request.Key) {
 		return SuspensionTransition{}, ErrInvalidRequest
 	}
-	suspension, err := executionService.executionRepository.GetSuspension(ctx, scope, request.SuspensionTarget)
+	input, valid, err := executionService.prepareResumeInput(ctx, scope, request)
 	if err != nil {
 		return SuspensionTransition{}, err
-	}
-	schemas, err := executionService.executionRepository.GetInteractionSchemas(ctx, scope, request.TaskID)
-	if err != nil {
-		return SuspensionTransition{}, err
-	}
-	input, valid, err := executionService.validateDocument(ctx, request.Input, schemas.ResumeInputSchema, MaxInteractionBytes)
-	if err != nil {
-		return SuspensionTransition{}, err
-	}
-	if valid {
-		input, valid, err = executionService.validateDocument(ctx, input, suspension.ResumeInputSchema, MaxInteractionBytes)
-		if err != nil {
-			return SuspensionTransition{}, err
-		}
 	}
 	request.Input = input
 	result, committed, err := executionService.executionRepository.Resume(ctx, scope, request,
@@ -334,6 +333,28 @@ func (executionService *Service) Resume(ctx context.Context, scope tenant.Tenant
 		slog.InfoContext(ctx, "task resumed", "task_id", request.TaskID, "tenant_id", scope.TenantID, "suspension_id", request.SuspensionID)
 	}
 	return result, err
+}
+
+func (executionService *Service) prepareResumeInput(ctx context.Context, scope tenant.TenantContext, request ResumeRequest) ([]byte, bool, error) {
+	suspension, err := executionService.executionRepository.GetSuspension(ctx, scope, request.SuspensionTarget)
+	if err != nil {
+		return nil, false, err
+	}
+	schemas, err := executionService.executionRepository.GetInteractionSchemas(ctx, scope, request.TaskID)
+	if err != nil {
+		return nil, false, err
+	}
+	input, valid, err := executionService.validateDocument(ctx, request.Input, schemas.ResumeInputSchema, MaxInteractionBytes)
+	if err != nil {
+		return nil, false, err
+	}
+	if valid {
+		input, valid, err = executionService.validateDocument(ctx, input, suspension.ResumeInputSchema, MaxInteractionBytes)
+		if err != nil {
+			return nil, false, err
+		}
+	}
+	return input, valid, nil
 }
 
 func (executionService *Service) Terminate(ctx context.Context, scope tenant.TenantContext, request TerminateRequest) (SuspensionTransition, error) {
@@ -350,10 +371,16 @@ func (executionService *Service) Terminate(ctx context.Context, scope tenant.Ten
 	return result, err
 }
 
-func validInteractionOperation(scope tenant.TenantContext, request CheckpointOperation) bool {
+func validOwnershipRequest(scope tenant.TenantContext, owner Ownership) bool {
 	return scope.ValidExecutionTenant() &&
-		validDurableIdentifiers(request.WorkerID, request.TaskID, request.AttemptID, request.OperationID) &&
-		request.FencingToken > 0 && request.ExpectedRevision >= 0
+		validDurableIdentifiers(owner.WorkerID, owner.TaskID, owner.AttemptID) &&
+		owner.FencingToken > 0
+}
+
+func validInteractionOperation(scope tenant.TenantContext, request CheckpointOperation) bool {
+	return validOwnershipRequest(scope, request.Ownership) &&
+		identity.ValidDurableIdentifier(request.OperationID) &&
+		request.ExpectedRevision >= 0
 }
 
 func validSuspensionTarget(scope tenant.TenantContext, target SuspensionTarget) bool {

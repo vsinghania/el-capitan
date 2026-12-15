@@ -57,7 +57,7 @@ func (worker *Worker) Run(ctx context.Context) error {
 	if !worker.runStarted.CompareAndSwap(false, true) {
 		return errors.New("worker has already been started")
 	}
-	tenantID, subscriptions, err := worker.register(ctx)
+	tenantID, subscriptions, err := worker.registerCapabilities(ctx)
 	if err != nil {
 		if ctx.Err() != nil && !errors.Is(err, ErrWorkerAuthentication) {
 			return nil
@@ -77,11 +77,26 @@ func (worker *Worker) Run(ctx context.Context) error {
 		stopClaims(ErrWorkerAuthentication)
 		cancelHandlerLifecycle()
 	}
+	pendingDeliveries, handlerSlots := worker.startExecutionSlots(claimCtx, handlerLifecycleCtx, stopForAuthenticationFailure)
+	worker.consumeWithReconnect(claimCtx, tenantID, subscriptions, pendingDeliveries)
+	close(pendingDeliveries)
+	drainExecutionSlots(handlerSlots, worker.options.ShutdownDrain, cancelHandlerLifecycle)
+	if authenticationRejected.Load() {
+		return ErrWorkerAuthentication
+	}
+	return nil
+}
+
+func (worker *Worker) startExecutionSlots(claimCtx, handlerLifecycleCtx context.Context, stopForAuthenticationFailure func()) (chan workerDelivery, *sync.WaitGroup) {
 	pendingDeliveries := make(chan workerDelivery)
 	var handlerSlots sync.WaitGroup
 	for range worker.options.Concurrency {
 		handlerSlots.Go(func() { worker.runSlot(claimCtx, handlerLifecycleCtx, pendingDeliveries, stopForAuthenticationFailure) })
 	}
+	return pendingDeliveries, &handlerSlots
+}
+
+func (worker *Worker) consumeWithReconnect(claimCtx context.Context, tenantID string, subscriptions []protocol.Subscription, pendingDeliveries chan<- workerDelivery) {
 	for claimCtx.Err() == nil {
 		err := worker.consumeSubscriptions(claimCtx, tenantID, subscriptions, pendingDeliveries)
 		if err != nil && claimCtx.Err() == nil {
@@ -90,13 +105,15 @@ func (worker *Worker) Run(ctx context.Context) error {
 			pause(claimCtx, time.Second)
 		}
 	}
-	close(pendingDeliveries)
+}
+
+func drainExecutionSlots(handlerSlots *sync.WaitGroup, shutdownDrain time.Duration, cancelHandlerLifecycle context.CancelFunc) {
 	handlersDrained := make(chan struct{})
 	go func() {
 		handlerSlots.Wait()
 		close(handlersDrained)
 	}()
-	drainTimer := time.NewTimer(worker.options.ShutdownDrain)
+	drainTimer := time.NewTimer(shutdownDrain)
 	defer drainTimer.Stop()
 	select {
 	case <-handlersDrained:
@@ -104,13 +121,9 @@ func (worker *Worker) Run(ctx context.Context) error {
 		cancelHandlerLifecycle()
 		<-handlersDrained
 	}
-	if authenticationRejected.Load() {
-		return ErrWorkerAuthentication
-	}
-	return nil
 }
 
-func (worker *Worker) register(ctx context.Context) (string, []protocol.Subscription, error) {
+func (worker *Worker) registerCapabilities(ctx context.Context) (string, []protocol.Subscription, error) {
 	capabilities := make([]protocol.DefinitionReference, 0, len(worker.references))
 	for _, reference := range worker.references {
 		capabilities = append(capabilities, protocol.DefinitionReference{
@@ -123,29 +136,40 @@ func (worker *Worker) register(ctx context.Context) (string, []protocol.Subscrip
 	if err != nil {
 		return "", nil, err
 	}
+	if err := worker.validateRegistration(result); err != nil {
+		return "", nil, err
+	}
+	return result.TenantID, result.Subscriptions, nil
+}
+
+func (worker *Worker) validateRegistration(result protocol.RegistrationResult) error {
 	if !identity.ValidDurableIdentifier(result.TenantID) || result.TenantID == "system" ||
-		len(result.Subscriptions) != len(capabilities) {
-		return "", nil, errors.New("invalid worker subscription response")
+		len(result.Subscriptions) != len(worker.references) {
+		return errors.New("invalid worker subscription response")
 	}
 	seen := make(map[string]struct{}, len(result.Subscriptions))
 	for index, subscription := range result.Subscriptions {
-		reference := fromWireReference(subscription.Definition)
-		expected := worker.options.Handlers[reference].ExpectedContentHash
-		if reference != worker.references[index] ||
-			!identity.ValidDurableIdentifier(subscription.DefinitionVersionID) || len(subscription.DefinitionVersionID) > 100 ||
-			subscription.Queue != protocol.ReadyQueue(result.TenantID, subscription.DefinitionVersionID) ||
-			!validContentHash(subscription.ContentHash) {
-			return "", nil, errors.New("invalid worker subscription response")
+		if !validRegisteredSubscription(result.TenantID, worker.references[index], subscription) {
+			return errors.New("invalid worker subscription response")
 		}
+		expected := worker.options.Handlers[worker.references[index]].ExpectedContentHash
 		if expected != "" && expected != subscription.ContentHash {
-			return "", nil, errors.New("registered definition content does not match the worker handler")
+			return errors.New("registered definition content does not match the worker handler")
 		}
 		if _, duplicate := seen[subscription.DefinitionVersionID]; duplicate {
-			return "", nil, errors.New("duplicate worker subscription")
+			return errors.New("duplicate worker subscription")
 		}
 		seen[subscription.DefinitionVersionID] = struct{}{}
 	}
-	return result.TenantID, result.Subscriptions, nil
+	return nil
+}
+
+func validRegisteredSubscription(tenantID string, expectedReference DefinitionReference, subscription protocol.Subscription) bool {
+	return fromWireReference(subscription.Definition) == expectedReference &&
+		identity.ValidDurableIdentifier(subscription.DefinitionVersionID) &&
+		len(subscription.DefinitionVersionID) <= 100 &&
+		subscription.Queue == protocol.ReadyQueue(tenantID, subscription.DefinitionVersionID) &&
+		validContentHash(subscription.ContentHash)
 }
 
 func (worker *Worker) consumeSubscriptions(ctx context.Context, tenantID string, definitions []protocol.Subscription, pendingDeliveries chan<- workerDelivery) error {
@@ -199,12 +223,7 @@ func (worker *Worker) handleDelivery(claimCtx, handlerLifecycleCtx context.Conte
 		_ = delivery.reject(false)
 		return
 	}
-	deliveryCtx, cancelClaim := context.WithTimeout(claimCtx, claimWindow)
-	assignment, invalidClaim, err := worker.apiClient.claimDispatch(deliveryCtx, protocol.Claim{
-		WorkerID: worker.options.WorkerID, RequestID: identity.NewID(), DispatchID: notification.DispatchID,
-		TaskID: notification.TaskID, DefinitionVersionID: notification.DefinitionVersionID,
-	})
-	cancelClaim()
+	assignment, invalidClaim, err := worker.claimNotification(claimCtx, notification)
 	if errors.Is(err, ErrWorkerAuthentication) {
 		// Keep the delivery unacknowledged for the subscription shutdown to return.
 		stopForAuthenticationFailure()
@@ -228,6 +247,15 @@ func (worker *Worker) handleDelivery(claimCtx, handlerLifecycleCtx context.Conte
 		assignment.definition = fromWireReference(delivery.subscription.Definition)
 		worker.executeAssignment(handlerLifecycleCtx, *assignment, stopForAuthenticationFailure)
 	}
+}
+
+func (worker *Worker) claimNotification(ctx context.Context, notification protocol.Notification) (*claimedAssignment, bool, error) {
+	deliveryCtx, cancelClaim := context.WithTimeout(ctx, claimWindow)
+	defer cancelClaim()
+	return worker.apiClient.claimDispatch(deliveryCtx, protocol.Claim{
+		WorkerID: worker.options.WorkerID, RequestID: identity.NewID(), DispatchID: notification.DispatchID,
+		TaskID: notification.TaskID, DefinitionVersionID: notification.DefinitionVersionID,
+	})
 }
 
 func (worker *Worker) executeAssignment(ctx context.Context, assignment claimedAssignment, stopForAuthenticationFailure func()) {
@@ -256,47 +284,52 @@ func (worker *Worker) executeAssignment(ctx context.Context, assignment claimedA
 	// A slot keeps waiting for a handler after lease loss, so a handler that
 	// ignores cancellation cannot cause overbooking. At final shutdown a slot
 	// can leave the consumer goroutine, which has no SDK resources to release.
-	type handlerOutcome struct {
-		result HandlerResult
-		err    error
-	}
 	checkpoints := newCheckpointManager(attemptCtx, worker.apiClient, owner, assignment.wire.CheckpointRevision, stopForAuthenticationFailure)
 	defer checkpoints.closed.Store(true)
 	handled := make(chan handlerOutcome, 1)
-	go func() {
-		if err := attemptCtx.Err(); err != nil {
-			handled <- handlerOutcome{err: err}
-			return
-		}
-		result, err := invokeHandler(attemptCtx, worker.options.Handlers[assignment.definition].Handler, assignment.task(checkpoints))
-		checkpoints.closed.Store(true)
-		handled <- handlerOutcome{result: result, err: err}
-	}()
+	go worker.runAssignmentHandler(attemptCtx, assignment, checkpoints, handled)
 
 	select {
 	case outcome := <-handled:
-		revision, checkpointKnown, err := checkpoints.finish(attemptCtx)
-		if err != nil || attemptCtx.Err() != nil {
-			return
-		}
-		if outcome.result.Suspension != nil {
-			if !checkpointKnown {
-				return
-			}
-			invalid := len(outcome.result.Output) != 0 || outcome.err != nil
-			err = worker.suspendAssignment(ctx, owner, revision, *outcome.result.Suspension, invalid)
-		} else {
-			if len(outcome.result.Output) != 0 && outcome.err != nil {
-				outcome.err = nil
-				outcome.result.Output = nil
-			}
-			err = worker.completeAssignment(ctx, attemptCtx, owner, outcome.result.Output, outcome.err)
-		}
-		if errors.Is(err, ErrWorkerAuthentication) {
+		if err := worker.reportHandlerOutcome(ctx, attemptCtx, owner, checkpoints, outcome); errors.Is(err, ErrWorkerAuthentication) {
 			stopForAuthenticationFailure()
 		}
 	case <-ctx.Done():
 	}
+}
+
+type handlerOutcome struct {
+	result HandlerResult
+	err    error
+}
+
+func (worker *Worker) runAssignmentHandler(ctx context.Context, assignment claimedAssignment, checkpoints *checkpointManager, handled chan<- handlerOutcome) {
+	if err := ctx.Err(); err != nil {
+		handled <- handlerOutcome{err: err}
+		return
+	}
+	result, err := invokeHandler(ctx, worker.options.Handlers[assignment.definition].Handler, assignment.task(checkpoints))
+	checkpoints.closed.Store(true)
+	handled <- handlerOutcome{result: result, err: err}
+}
+
+func (worker *Worker) reportHandlerOutcome(ctx, attemptCtx context.Context, owner protocol.Heartbeat, checkpoints *checkpointManager, outcome handlerOutcome) error {
+	revision, checkpointKnown, err := checkpoints.finish(attemptCtx)
+	if err != nil || attemptCtx.Err() != nil {
+		return nil
+	}
+	if outcome.result.Suspension != nil {
+		if !checkpointKnown {
+			return nil
+		}
+		invalid := len(outcome.result.Output) != 0 || outcome.err != nil
+		return worker.suspendAssignment(ctx, owner, revision, *outcome.result.Suspension, invalid)
+	}
+	if len(outcome.result.Output) != 0 && outcome.err != nil {
+		outcome.err = nil
+		outcome.result.Output = nil
+	}
+	return worker.completeAssignment(ctx, attemptCtx, owner, outcome.result.Output, outcome.err)
 }
 
 func (worker *Worker) renewOwnership(ctx context.Context, owner protocol.Heartbeat, assignment claimedAssignment) error {
@@ -306,10 +339,8 @@ func (worker *Worker) renewOwnership(ctx context.Context, owner protocol.Heartbe
 		if remaining <= 0 {
 			return nil
 		}
-		// An attempt with a short deadline or a slow claim response may have
-		// less time left than the normal cadence.
 		renewCtx, cancelRenewal := context.WithDeadline(ctx, window.leaseUntil)
-		pause(renewCtx, max(time.Millisecond, min(assignment.heartbeatInterval, remaining/3)))
+		pause(renewCtx, heartbeatDelay(assignment.heartbeatInterval, remaining))
 		renewed, err := worker.apiClient.renewLease(renewCtx, owner)
 		now := time.Now()
 		cancelRenewal()
@@ -321,18 +352,13 @@ func (worker *Worker) renewOwnership(ctx context.Context, owner protocol.Heartbe
 	return ctx.Err()
 }
 
+func heartbeatDelay(interval, remaining time.Duration) time.Duration {
+	// A short deadline or a slow claim response can leave less time than the normal cadence.
+	return max(time.Millisecond, min(interval, remaining/3))
+}
+
 func (worker *Worker) completeAssignment(ctx, attemptCtx context.Context, owner protocol.Heartbeat, result json.RawMessage, handlerErr error) error {
-	completion := protocol.Completion{
-		WorkerID: owner.WorkerID, TaskID: owner.TaskID, AttemptID: owner.AttemptID, FencingToken: owner.FencingToken,
-	}
-	switch {
-	case handlerErr != nil:
-		completion.ErrorCode = handlerFailureCode(handlerErr)
-	case !validHandlerResult(result):
-		completion.ErrorCode = protocol.InvalidResult
-	default:
-		completion.Result = result
-	}
+	completion := completionForHandlerOutcome(owner, result, handlerErr)
 	// Execution cancellation must not interrupt replay of a potentially
 	// committed response. The worker lifecycle still bounds reconciliation.
 	if attemptCtx.Err() != nil {
@@ -356,6 +382,21 @@ func (worker *Worker) completeAssignment(ctx, attemptCtx context.Context, owner 
 			"status", status, "error", "completion was not accepted")
 	}
 	return nil
+}
+
+func completionForHandlerOutcome(owner protocol.Heartbeat, result json.RawMessage, handlerErr error) protocol.Completion {
+	completion := protocol.Completion{
+		WorkerID: owner.WorkerID, TaskID: owner.TaskID, AttemptID: owner.AttemptID, FencingToken: owner.FencingToken,
+	}
+	switch {
+	case handlerErr != nil:
+		completion.ErrorCode = handlerFailureCode(handlerErr)
+	case !validHandlerResult(result):
+		completion.ErrorCode = protocol.InvalidResult
+	default:
+		completion.Result = result
+	}
+	return completion
 }
 
 func validHandlerResult(result json.RawMessage) bool {

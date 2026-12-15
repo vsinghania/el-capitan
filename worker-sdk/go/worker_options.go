@@ -72,11 +72,7 @@ type HandlerRegistration struct {
 }
 
 func (options WorkerOptions) validate() (WorkerOptions, []DefinitionReference, error) {
-	brokerURL, err := url.Parse(options.BrokerURL)
-	if err != nil || brokerURL.Hostname() == "" {
-		return options, nil, errors.New("worker broker URL must be a valid AMQP URL")
-	}
-	if _, err := amqp.ParseURI(options.BrokerURL); err != nil {
+	if !validWorkerBrokerURL(options.BrokerURL) {
 		return options, nil, errors.New("worker broker URL must be a valid AMQP URL")
 	}
 	if !identity.ValidDurableIdentifier(options.WorkerID) {
@@ -94,22 +90,39 @@ func (options WorkerOptions) validate() (WorkerOptions, []DefinitionReference, e
 	if options.ShutdownDrain < time.Millisecond || options.ShutdownDrain > 5*time.Minute {
 		return options, nil, errors.New("worker shutdown drain must be between 1ms and 5m")
 	}
-	if len(options.Handlers) == 0 || len(options.Handlers) > protocol.MaxWorkerTaskTypes {
-		return options, nil, errors.New("worker requires between 1 and 32 task handlers")
+	handlers, references, err := normalizeHandlerRegistrations(options.Handlers)
+	if err != nil {
+		return options, nil, err
+	}
+	options.Handlers = handlers
+	return options, references, nil
+}
+
+func validWorkerBrokerURL(rawURL string) bool {
+	brokerURL, err := url.Parse(rawURL)
+	if err != nil || brokerURL.Hostname() == "" {
+		return false
+	}
+	_, err = amqp.ParseURI(rawURL)
+	return err == nil
+}
+
+func normalizeHandlerRegistrations(registrations map[DefinitionReference]HandlerRegistration) (map[DefinitionReference]HandlerRegistration, []DefinitionReference, error) {
+	if len(registrations) == 0 || len(registrations) > protocol.MaxWorkerTaskTypes {
+		return nil, nil, errors.New("worker requires between 1 and 32 task handlers")
 	}
 
-	references := make([]DefinitionReference, 0, len(options.Handlers))
-	handlers := make(map[DefinitionReference]HandlerRegistration, len(options.Handlers))
-	for reference, registration := range options.Handlers {
+	references := make([]DefinitionReference, 0, len(registrations))
+	handlers := make(map[DefinitionReference]HandlerRegistration, len(registrations))
+	for reference, registration := range registrations {
 		if reference.Scope == "" {
 			reference.Scope = TenantScope
 		}
-		if !protocol.ValidDefinitionReference(string(reference.Scope), reference.Name, reference.Version) ||
-			registration.Handler == nil || (registration.ExpectedContentHash != "" && !validContentHash(registration.ExpectedContentHash)) {
-			return options, nil, errors.New("worker requires a non-nil handler and valid exact definition reference")
+		if !validHandlerRegistration(reference, registration) {
+			return nil, nil, errors.New("worker requires a non-nil handler and valid exact definition reference")
 		}
 		if _, duplicate := handlers[reference]; duplicate {
-			return options, nil, errors.New("worker handlers contain a duplicate definition reference")
+			return nil, nil, errors.New("worker handlers contain a duplicate definition reference")
 		}
 		references = append(references, reference)
 		handlers[reference] = registration
@@ -117,8 +130,13 @@ func (options WorkerOptions) validate() (WorkerOptions, []DefinitionReference, e
 	slices.SortFunc(references, func(a, b DefinitionReference) int {
 		return cmp.Or(cmp.Compare(a.Scope, b.Scope), cmp.Compare(a.Name, b.Name), cmp.Compare(a.Version, b.Version))
 	})
-	options.Handlers = handlers
-	return options, references, nil
+	return handlers, references, nil
+}
+
+func validHandlerRegistration(reference DefinitionReference, registration HandlerRegistration) bool {
+	return protocol.ValidDefinitionReference(string(reference.Scope), reference.Name, reference.Version) &&
+		registration.Handler != nil &&
+		(registration.ExpectedContentHash == "" || validContentHash(registration.ExpectedContentHash))
 }
 
 func validContentHash(hash string) bool {

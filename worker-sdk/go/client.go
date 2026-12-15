@@ -86,12 +86,10 @@ func (client *Client) RegisterTaskDefinition(ctx context.Context, request Regist
 	if err != nil {
 		return TaskDefinitionVersionSummary{}, false, fmt.Errorf("encode task definition registration: %w", err)
 	}
-	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodPost, client.baseURL+taskDefinitionsPath, bytes.NewReader(body))
+	httpRequest, err := client.newMutationRequest(ctx, taskDefinitionsPath, body, request.IdempotencyKey)
 	if err != nil {
 		return TaskDefinitionVersionSummary{}, false, err
 	}
-	httpRequest.Header.Set("Content-Type", "application/json")
-	httpRequest.Header.Set("Idempotency-Key", request.IdempotencyKey)
 	response := expectMutationResponse(&version, func(reply protocol.TaskDefinitionVersionSummary) bool {
 		return reply.Name == request.Name && reply.Scope == string(TenantScope)
 	})
@@ -135,6 +133,16 @@ func pageParameters(scope DefinitionScope, limit int) url.Values {
 		query.Set("limit", strconv.Itoa(limit))
 	}
 	return query
+}
+
+func (client *Client) newMutationRequest(ctx context.Context, path string, body []byte, key string) (*http.Request, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, client.baseURL+path, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Idempotency-Key", key)
+	return request, nil
 }
 
 func (client *Client) get(ctx context.Context, path string, query url.Values, target any) error {
@@ -311,12 +319,10 @@ func (client *Client) SubmitTask(ctx context.Context, submission SubmitTaskReque
 	if err != nil {
 		return TaskExecution{}, false, err
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, client.baseURL+tasksPath, bytes.NewReader(body))
+	request, err := client.newMutationRequest(ctx, tasksPath, body, submission.IdempotencyKey)
 	if err != nil {
 		return TaskExecution{}, false, err
 	}
-	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("Idempotency-Key", submission.IdempotencyKey)
 	if submission.CorrelationID != "" {
 		request.Header.Set("X-Correlation-ID", submission.CorrelationID)
 	}
@@ -367,12 +373,10 @@ func (client *Client) RegisterWorkflowDefinition(ctx context.Context, registrati
 	if err != nil {
 		return WorkflowDefinitionVersionSummary{}, false, err
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, client.baseURL+workflowDefinitionsPath, bytes.NewReader(body))
+	request, err := client.newMutationRequest(ctx, workflowDefinitionsPath, body, registration.IdempotencyKey)
 	if err != nil {
 		return WorkflowDefinitionVersionSummary{}, false, err
 	}
-	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("Idempotency-Key", registration.IdempotencyKey)
 	response := expectMutationResponse(&version, func(reply protocol.WorkflowDefinitionVersionSummary) bool {
 		return reply.Name == registration.Name && identity.ValidDurableIdentifier(reply.ID) &&
 			identity.ValidDurableIdentifier(reply.WorkflowDefinitionID)
@@ -448,13 +452,11 @@ func (client *Client) postSuspensionTransition(ctx context.Context, taskID, susp
 	if err != nil {
 		return TaskSuspensionTransition{}, err
 	}
-	target := client.baseURL + taskSuspensionsPath(taskID) + "/" + url.PathEscape(suspensionID) + "/" + action
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
+	path := taskSuspensionsPath(taskID) + "/" + url.PathEscape(suspensionID) + "/" + action
+	request, err := client.newMutationRequest(ctx, path, body, key)
 	if err != nil {
 		return TaskSuspensionTransition{}, err
 	}
-	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("Idempotency-Key", key)
 	response := expectMutationResponse(&result, func(reply protocol.SuspensionTransition) bool {
 		return matchesSuspensionTransition(reply, suspensionID, action)
 	})
@@ -482,12 +484,10 @@ func (client *Client) SubmitWorkflow(ctx context.Context, submission SubmitWorkf
 	if err != nil {
 		return WorkflowRunSummary{}, false, fmt.Errorf("encode workflow submission: %w", err)
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, client.baseURL+workflowRunsPath, bytes.NewReader(body))
+	request, err := client.newMutationRequest(ctx, workflowRunsPath, body, submission.IdempotencyKey)
 	if err != nil {
 		return WorkflowRunSummary{}, false, err
 	}
-	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("Idempotency-Key", submission.IdempotencyKey)
 	if submission.CorrelationID != "" {
 		request.Header.Set("X-Correlation-ID", submission.CorrelationID)
 	}

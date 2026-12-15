@@ -25,13 +25,20 @@ func (delivery workerDelivery) decodeNotification() (protocol.Notification, erro
 	if len(delivery.brokerDelivery.Body) > protocol.MaxNotificationBytes ||
 		delivery.brokerDelivery.ContentType != protocol.NotificationContentType ||
 		json.Unmarshal(delivery.brokerDelivery.Body, &notification, json.RejectUnknownMembers(true)) != nil ||
-		notification.Version != protocol.NotificationVersion || notification.TenantID != delivery.tenantID || notification.DefinitionVersionID != delivery.subscription.DefinitionVersionID ||
-		!identity.ValidDurableIdentifier(notification.DispatchID) || !identity.ValidDurableIdentifier(notification.TaskID) ||
-		delivery.brokerDelivery.MessageId != notification.DispatchID ||
-		delivery.brokerDelivery.RoutingKey != delivery.subscription.Queue {
+		!delivery.matchesNotification(notification) {
 		return notification, errors.New("invalid task notification")
 	}
 	return notification, nil
+}
+
+func (delivery workerDelivery) matchesNotification(notification protocol.Notification) bool {
+	return notification.Version == protocol.NotificationVersion &&
+		notification.TenantID == delivery.tenantID &&
+		notification.DefinitionVersionID == delivery.subscription.DefinitionVersionID &&
+		identity.ValidDurableIdentifier(notification.DispatchID) &&
+		identity.ValidDurableIdentifier(notification.TaskID) &&
+		delivery.brokerDelivery.MessageId == notification.DispatchID &&
+		delivery.brokerDelivery.RoutingKey == delivery.subscription.Queue
 }
 
 func (delivery workerDelivery) acknowledge() error {
@@ -73,15 +80,21 @@ func openSubscriptions(ctx context.Context, connection *rabbitmq.Connection, ten
 		if err := topology.Declare(tenantID, subscription.Queue); err != nil {
 			return nil, err
 		}
-		// Each queue has one consumer on this channel. Its name is also the tag
-		// used to cancel that consumer before returning outstanding deliveries.
-		deliveries, err := channel.Consume(subscription.Queue, subscription.Queue, false, false, false, false, nil)
-		if err != nil {
+		if err := subscriptions.consumeQueue(subscription); err != nil {
 			return nil, err
 		}
-		subscriptions.deliveries[subscription] = deliveries
 	}
 	return subscriptions, nil
+}
+
+func (subscriptions *workerSubscriptions) consumeQueue(subscription protocol.Subscription) error {
+	// The queue name is also the tag used to cancel the consumer before returning outstanding deliveries.
+	deliveries, err := subscriptions.channel.Consume(subscription.Queue, subscription.Queue, false, false, false, false, nil)
+	if err != nil {
+		return err
+	}
+	subscriptions.deliveries[subscription] = deliveries
+	return nil
 }
 
 func (subscriptions *workerSubscriptions) forwardDeliveries(ctx context.Context, tenantID string, subscription protocol.Subscription, deliveries <-chan amqp.Delivery, pendingDeliveries chan<- workerDelivery) {

@@ -107,6 +107,11 @@ func (manager *checkpointManager) checkpoint(ctx context.Context, request Checkp
 		Heartbeat: manager.owner, OperationID: identity.NewID(), ExpectedRevision: new(manager.revision),
 		State: slices.Clone(request.State), ConsumeResumeInput: request.ConsumeResumeInput,
 	}
+	status, revision, err := manager.writeCheckpoint(ctx, operation)
+	return manager.recordCheckpointResult(status, revision, err)
+}
+
+func (manager *checkpointManager) writeCheckpoint(ctx context.Context, operation protocol.Checkpoint) (int, int64, error) {
 	callCtx, cancel := context.WithTimeout(ctx, checkpointWindow)
 	stop := context.AfterFunc(manager.attemptCtx, cancel)
 	status, revision, err := manager.sendCheckpoint(callCtx, operation)
@@ -119,6 +124,11 @@ func (manager *checkpointManager) checkpoint(ctx context.Context, request Checkp
 		status, revision, err = manager.sendCheckpoint(reconcileCtx, operation)
 		cancel()
 	}
+	return status, revision, err
+}
+
+// The caller holds the gate while classifying the write and updating the revision.
+func (manager *checkpointManager) recordCheckpointResult(status int, revision int64, err error) error {
 	switch {
 	case errors.Is(err, ErrWorkerAuthentication):
 		manager.uncertain = true

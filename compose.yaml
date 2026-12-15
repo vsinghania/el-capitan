@@ -1,5 +1,14 @@
 name: workflow-engine
 
+x-engine-container: &engine-container
+  image: workflow-engine:de
+  build: .
+  env_file:
+    - path: .env
+      required: false
+  environment: &engine-environment
+    DATABASE_URL: "${COMPOSE_DATABASE_URL:-postgres://workflow:${POSTGRES_PASSWORD:?Run make env first}@postgres:5432/workflow?sslmode=disable}"
+
 services:
   postgres:
     image: postgres:18.7
@@ -12,7 +21,7 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U workflow -d workflow"]
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "workflow", "-d", "workflow"]
       interval: 2s
       timeout: 3s
       retries: 30
@@ -31,6 +40,36 @@ services:
       interval: 3s
       timeout: 5s
       retries: 30
+
+  migrate:
+    <<: *engine-container
+    command: ["migrate"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  workflow-engine:
+    <<: *engine-container
+    environment:
+      <<: *engine-environment
+      BROKER_URL: "${COMPOSE_BROKER_URL:-amqp://workflow:${RABBITMQ_PASSWORD:?Run make env first}@rabbitmq:5672/}"
+      HTTP_ADDRESS: "0.0.0.0:8080"
+      HTTP_ALLOW_INSECURE: "true"
+      HTTP_TLS_CERT_FILE: ""
+      HTTP_TLS_KEY_FILE: ""
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_started
+    ports:
+      - "127.0.0.1:${WORKFLOW_HTTP_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/readyz"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+    stop_grace_period: 5m10s
 
 volumes:
   postgres_data:

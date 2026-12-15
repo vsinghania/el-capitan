@@ -10,7 +10,8 @@ ignored `.env`. See [the template](../.env.example) for defaults and units.
 | `DATABASE_URL` | PostgreSQL 18 URL for all engine commands. |
 | `DATABASE_TIMEOUT`, `MIGRATION_TIMEOUT`, `DATABASE_MAX_OPEN_CONNS`, `DATABASE_MAX_IDLE_CONNS` | Connection, migration and pool bounds. |
 | `BROKER_URL` | Trusted AMQP or AMQPS publisher credentials for `serve`. Required as configuration. A reachable broker is unnecessary for startup, tenant provisioning or admission. The publisher reconnects in the background. |
-| `HTTP_ADDRESS`, `HTTP_TLS_CERT_FILE`, `HTTP_TLS_KEY_FILE` | HTTP listener and direct TLS. Non-loopback addresses require a certificate and key. |
+| `HTTP_ADDRESS`, `HTTP_TLS_CERT_FILE`, `HTTP_TLS_KEY_FILE` | HTTP listener and direct TLS. Non-loopback addresses require a certificate and key by default. |
+| `HTTP_ALLOW_INSECURE` | Explicit opt-in for plain HTTP on a non-loopback address. Defaults to false. The development Compose service enables it and publishes the port on host loopback. |
 | `HTTP_REQUEST_TIMEOUT`, `HTTP_SHUTDOWN_TIMEOUT` | HTTP request and server drain bounds. |
 | `DEFAULT_MAX_ATTEMPTS`, `DEFAULT_MAX_SUSPENSIONS`, `DEFAULT_ATTEMPT_TIMEOUT`, `DEFAULT_RETRY_BASE`, `DEFAULT_RETRY_CAP` | Defaults for new definition registrations. Persisted definitions supply admission defaults. |
 | `MAX_ATTEMPTS`, `MAX_SUSPENSIONS`, `MAX_ATTEMPT_TIMEOUT`, `MAX_RETRY_CAP` | Hard limits for new version registrations and task admissions. Existing submission replays use their original snapshot. |
@@ -39,13 +40,30 @@ later discovery. The processor logs deadline failures as `operation_timeout`.
 Service shutdown cancels in-flight operations and leaves unacknowledged
 events available for recovery.
 
+## Run the server in Docker Compose
+
+Run `make env`, then `docker compose up -d --build --wait`. The migration
+container exits after applying migrations to PostgreSQL. The server starts
+after that command succeeds, and Compose checks its `/readyz` endpoint.
+Use `docker compose logs migrate workflow-engine` to inspect startup.
+
+The containers reach PostgreSQL and RabbitMQ at `postgres:5432` and
+`rabbitmq:5672`. Host commands and workers use their existing host URLs.
+Set `COMPOSE_DATABASE_URL` or `COMPOSE_BROKER_URL` in `.env` to override the
+container URLs, for example if the database has a different name or credentials
+need percent-encoding. `WORKFLOW_HTTP_PORT` changes the host port from 8080.
+See [ADR 0029](decisions/0029-development-compose-server.md) for the listener
+and migration setup.
+
 ## Upgrade to durable workflow orchestration
 
-Stop the engine and workers, then run `make migrate startup-check` before
-restarting them. Migration 11 extends schema 10 in place. It retains admitted
-runs, snapshots, task histories, dispatches and pending events. The processor
-can act on pending Phase 4 events as soon as the new engine starts. Schema 9
-can apply migrations 10 and 11 in order. Contract hashes and the worker
+Stop the engine and workers before applying migrations. For a host server, run
+`make migrate startup-check` before restarting. For a Compose server, run
+`docker compose stop workflow-engine` and then
+`docker compose up -d --build --wait`. Migration 11 extends schema 10 in place.
+It retains admitted runs, snapshots, task histories, dispatches and pending
+events. The processor can act on pending Phase 4 events as soon as the new
+engine starts. Schema 9 can apply migrations 10 and 11 in order. Contract hashes and the worker
 protocol are preserved. Downgrade requires restoring a pre-upgrade backup to a
 database suitable for the older binary.
 

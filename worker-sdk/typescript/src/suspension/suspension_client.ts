@@ -10,6 +10,14 @@ import type {
   TerminateTaskSuspensionRequest
 } from './types/suspension.types.js';
 
+const GET_SUSPENSION_RESPONSE_BYTES = (448 + 32) << 10;
+const TRANSITION_RESPONSE_BYTES = 4 << 10;
+const MAX_RESUME_INPUT_BYTES = 64 << 10;
+const RESUME_BODY_BYTES = (64 + 4) << 10;
+const MAX_TERMINATION_REASON_BYTES = 4 << 10;
+// JSON escapes can consume up to six bytes per byte of the reason.
+const TERMINATE_BODY_BYTES = MAX_TERMINATION_REASON_BYTES * 6 + (4 << 10);
+
 export class SuspensionClient implements SuspensionClientInterface {
   constructor(private readonly operations: PublicOperations) {}
 
@@ -18,7 +26,10 @@ export class SuspensionClient implements SuspensionClientInterface {
   }
 
   get(task_id: string, suspension_id: string, options?: RequestOptions): Promise<TaskSuspension> {
-    return this.operations.read('getTaskSuspension', { path: { task_id, suspension_id }, max_response_bytes: (448 + 32) << 10 }, options);
+    return this.operations.read('getTaskSuspension', {
+      path: { task_id, suspension_id },
+      max_response_bytes: GET_SUSPENSION_RESPONSE_BYTES
+    }, options);
   }
 
   resume(task_id: string, suspension_id: string, input: ResumeTaskRequest, options?: RequestOptions): Promise<TaskSuspensionTransition> {
@@ -26,8 +37,8 @@ export class SuspensionClient implements SuspensionClientInterface {
       input,
       replay: 'durable_mutation',
       path: { task_id, suspension_id },
-      max_response_bytes: 4 << 10,
-      limits: { body_bytes: (64 + 4) << 10, json_fields: { input: 64 << 10 } }
+      max_response_bytes: TRANSITION_RESPONSE_BYTES,
+      limits: { body_bytes: RESUME_BODY_BYTES, json_fields: { input: MAX_RESUME_INPUT_BYTES } }
     }, (_status, transition) => transition, options);
   }
 
@@ -36,8 +47,8 @@ export class SuspensionClient implements SuspensionClientInterface {
       input,
       replay: 'durable_mutation',
       path: { task_id, suspension_id },
-      max_response_bytes: 4 << 10,
-      limits: { body_bytes: (4 * 6 + 4) << 10, text_field: { name: 'reason', max_bytes: 4 << 10 } }
+      max_response_bytes: TRANSITION_RESPONSE_BYTES,
+      limits: { body_bytes: TERMINATE_BODY_BYTES, text_field: { name: 'reason', max_bytes: MAX_TERMINATION_REASON_BYTES } }
     }, (_status, transition) => transition, options);
   }
 }

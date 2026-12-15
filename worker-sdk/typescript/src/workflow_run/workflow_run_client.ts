@@ -13,6 +13,10 @@ import type {
   WorkflowRunSummary
 } from './types/workflow_run.types.js';
 
+const MAX_WORKFLOW_INPUT_BYTES = 64 << 10;
+const MAX_INLINE_DEFINITION_BYTES = 1 << 20;
+const WORKFLOW_SUBMISSION_BODY_BYTES = MAX_INLINE_DEFINITION_BYTES + (320 << 10);
+
 export class WorkflowRunClient implements WorkflowRunClientInterface {
   constructor(private readonly operations: PublicOperations) {}
 
@@ -21,7 +25,10 @@ export class WorkflowRunClient implements WorkflowRunClientInterface {
       input,
       replay: 'durable_mutation',
       allow_correlation: true,
-      limits: { body_bytes: (1 << 20) + (320 << 10), json_fields: { input: 64 << 10, inline_definition: 1 << 20 } }
+      limits: {
+        body_bytes: WORKFLOW_SUBMISSION_BODY_BYTES,
+        json_fields: { input: MAX_WORKFLOW_INPUT_BYTES, inline_definition: MAX_INLINE_DEFINITION_BYTES }
+      }
     }, (status, run) => ({ run, created: status === 202 }), options);
   }
 

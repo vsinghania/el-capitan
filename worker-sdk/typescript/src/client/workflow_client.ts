@@ -31,6 +31,7 @@ export class WorkflowClient implements WorkflowClientInterface {
 
   /** Validate and copy configuration without opening a connection. */
   static create(options: ClientOptions): WorkflowClient {
-    return new WorkflowClient(new PublicOperations(HttpTransport.create(options)));
+    const transport = HttpTransport.create(options);
+    return new WorkflowClient(new PublicOperations(transport));
   }
 }

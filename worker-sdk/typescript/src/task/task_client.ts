@@ -11,6 +11,9 @@ import type {
   TaskPage
 } from './types/task.types.js';
 
+const MAX_TASK_INPUT_BYTES = 64 << 10;
+const TASK_SUBMISSION_BODY_BYTES = (64 + 4) << 10;
+
 export class TaskClient implements TaskClientInterface {
   constructor(private readonly operations: PublicOperations) {}
 
@@ -19,7 +22,7 @@ export class TaskClient implements TaskClientInterface {
       input,
       replay: 'durable_mutation',
       allow_correlation: true,
-      limits: { body_bytes: (64 + 4) << 10, json_fields: { input: 64 << 10 } }
+      limits: { body_bytes: TASK_SUBMISSION_BODY_BYTES, json_fields: { input: MAX_TASK_INPUT_BYTES } }
     }, (status, task) => ({ task, created: status === 202 }), options);
   }
 

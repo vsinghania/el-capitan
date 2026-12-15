@@ -33,6 +33,24 @@ func TestOwnershipWindowIgnoresWallClockAndDiscountsResponseDelay(t *testing.T) 
 	}
 }
 
+func TestHeartbeatDelayUsesCadenceAndRemainingLease(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		remaining time.Duration
+		want      time.Duration
+	}{
+		{name: "normal cadence", remaining: 9 * time.Second, want: time.Second},
+		{name: "short lease", remaining: 6 * time.Millisecond, want: 2 * time.Millisecond},
+		{name: "minimum delay", remaining: time.Millisecond, want: time.Millisecond},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := heartbeatDelay(time.Second, test.remaining); got != test.want {
+				t.Fatalf("heartbeat delay = %s, want %s", got, test.want)
+			}
+		})
+	}
+}
+
 type workerTestTransport func(*http.Request) (*http.Response, error)
 
 func (transport workerTestTransport) RoundTrip(request *http.Request) (*http.Response, error) {

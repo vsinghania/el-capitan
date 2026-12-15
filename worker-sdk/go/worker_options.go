@@ -15,6 +15,12 @@ import (
 	"github.com/vsinghania/workflow-engine/worker-sdk/go/internal/protocol"
 )
 
+const (
+	maxWorkerConcurrency = 64
+	defaultShutdownDrain = 5 * time.Second
+	maxShutdownDrain     = 5 * time.Minute
+)
+
 // Task describes a claimed task. TaskID is stable across attempts and may be
 // used as an idempotency key by a consumer's external side effects.
 type Task struct {
@@ -78,17 +84,8 @@ func (options WorkerOptions) validate() (WorkerOptions, []DefinitionReference, e
 	if !identity.ValidDurableIdentifier(options.WorkerID) {
 		return options, nil, errors.New("worker ID must contain 1 to 128 ASCII letters, digits, underscores or hyphens")
 	}
-	if options.Concurrency == 0 {
-		options.Concurrency = 1
-	}
-	if options.Concurrency < 1 || options.Concurrency > 64 {
-		return options, nil, errors.New("worker concurrency must be between 1 and 64")
-	}
-	if options.ShutdownDrain == 0 {
-		options.ShutdownDrain = 5 * time.Second
-	}
-	if options.ShutdownDrain < time.Millisecond || options.ShutdownDrain > 5*time.Minute {
-		return options, nil, errors.New("worker shutdown drain must be between 1ms and 5m")
+	if err := options.resolveExecutionLimits(); err != nil {
+		return options, nil, err
 	}
 	handlers, references, err := normalizeHandlerRegistrations(options.Handlers)
 	if err != nil {
@@ -96,6 +93,22 @@ func (options WorkerOptions) validate() (WorkerOptions, []DefinitionReference, e
 	}
 	options.Handlers = handlers
 	return options, references, nil
+}
+
+func (options *WorkerOptions) resolveExecutionLimits() error {
+	if options.Concurrency == 0 {
+		options.Concurrency = 1
+	}
+	if options.Concurrency < 1 || options.Concurrency > maxWorkerConcurrency {
+		return errors.New("worker concurrency must be between 1 and 64")
+	}
+	if options.ShutdownDrain == 0 {
+		options.ShutdownDrain = defaultShutdownDrain
+	}
+	if options.ShutdownDrain < time.Millisecond || options.ShutdownDrain > maxShutdownDrain {
+		return errors.New("worker shutdown drain must be between 1ms and 5m")
+	}
+	return nil
 }
 
 func validWorkerBrokerURL(rawURL string) bool {

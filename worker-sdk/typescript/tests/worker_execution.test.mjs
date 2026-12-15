@@ -272,6 +272,43 @@ test('locally expired ownership suppresses a late handler outcome before timers 
   assert.deepEqual(calls, []);
 });
 
+test('only a definitive invalid result with current ownership triggers a failure completion', async t => {
+  for (const scenario of [
+    { name: 'definitive rejection', ambiguous: false, expired: false, retry: true },
+    { name: 'ambiguous rejection', ambiguous: true, expired: false, retry: false },
+    { name: 'ownership expired', ambiguous: false, expired: true, retry: false }
+  ]) {
+    await t.test(scenario.name, async () => {
+      let now_ms = 1000;
+      const clock = new WorkerClock(() => now_ms);
+      const attempts = [];
+      const api = {
+        prepare: (operation, body) => ({ operation, body }),
+        send: async request => {
+          assert.equal(request.operation, 'completeAttempt');
+          attempts.push(request.body);
+          if (attempts.length === 1) {
+            if (scenario.expired) {
+              now_ms += assignment.lease_remaining_ms;
+            }
+            return { status: 422, ambiguous: scenario.ambiguous };
+          }
+          return { status: 204 };
+        }
+      };
+      const executor = new AssignmentExecutor(api, clock, new WorkerDiagnostics(owner.worker_id),
+        new AbortController().signal, assert.fail);
+      await executor.execute(owner.worker_id, subscription, assignment, now_ms);
+
+      const expected = [{ ...owner, result: null }];
+      if (scenario.retry) {
+        expected.push({ ...owner, error_code: 'invalid_result' });
+      }
+      assert.deepEqual(attempts, expected);
+    });
+  }
+});
+
 test('unknown checkpoint revision allows completion but prevents suspension', async () => {
   for (const outcome of [WorkerOutcome.success(null), WorkerOutcome.suspend({ checkpoint: null, request: false })]) {
     const calls = [];

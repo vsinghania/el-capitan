@@ -80,12 +80,12 @@ test('registry sorts normalized scopes, snapshots metadata and verifies exact su
       { definition: { ...definition }, definition_version_id: version_id, queue, content_hash: 'a'.repeat(64) }
     ]
   };
-  assert.equal(registry.resolve(result)[1].handler, registration.handler);
-  assert.throws(() => registry.resolve({ ...result, tenant_id: 'system' }), WorkerProtocolError);
-  assert.throws(() => registry.resolve({ ...result, subscriptions: result.subscriptions.toReversed() }), WorkerProtocolError);
-  assert.throws(() => registry.resolve({ ...result, subscriptions: [result.subscriptions[0],
+  assert.equal(registry.resolveWorkerSubscriptions(result)[1].handler, registration.handler);
+  assert.throws(() => registry.resolveWorkerSubscriptions({ ...result, tenant_id: 'system' }), WorkerProtocolError);
+  assert.throws(() => registry.resolveWorkerSubscriptions({ ...result, subscriptions: result.subscriptions.toReversed() }), WorkerProtocolError);
+  assert.throws(() => registry.resolveWorkerSubscriptions({ ...result, subscriptions: [result.subscriptions[0],
     { ...result.subscriptions[1], content_hash: 'c'.repeat(64) }] }), WorkerProtocolError);
-  assert.throws(() => registry.resolve({ ...result, subscriptions: [result.subscriptions[0],
+  assert.throws(() => registry.resolveWorkerSubscriptions({ ...result, subscriptions: [result.subscriptions[0],
     { ...result.subscriptions[1], queue: 'other-queue' }] }), WorkerProtocolError);
 });
 

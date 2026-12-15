@@ -14,7 +14,7 @@ export class ExecutionPool {
   offer(delivery: WorkerDelivery): void {
     if (this.intake.aborted || delivery.session.aborted) return;
     this.pending.push(delivery);
-    this.startAvailableSlots();
+    this.startPendingDeliveries();
   }
 
   discardClosed(): void {
@@ -28,17 +28,26 @@ export class ExecutionPool {
     await Promise.all(this.active);
   }
 
-  private startAvailableSlots(): void {
-    while (!this.intake.aborted && this.active.size < this.concurrency && this.pending.length > 0) {
+  private startPendingDeliveries(): void {
+    while (this.canStartDelivery()) {
       const delivery = this.pending.shift()!;
-      if (delivery.session.aborted) continue;
+      if (delivery.session.aborted) {
+        continue;
+      }
       const execution = this.runSlot(delivery);
       this.active.add(execution);
-      void execution.then(() => {
-        this.active.delete(execution);
-        this.startAvailableSlots();
-      });
+      // Refill only after the tracked execution settles, including its cleanup.
+      void execution.then(() => this.releaseSlot(execution));
     }
+  }
+
+  private canStartDelivery(): boolean {
+    return !this.intake.aborted && this.active.size < this.concurrency && this.pending.length > 0;
+  }
+
+  private releaseSlot(execution: Promise<void>): void {
+    this.active.delete(execution);
+    this.startPendingDeliveries();
   }
 
   private async runSlot(delivery: WorkerDelivery): Promise<void> {

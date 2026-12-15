@@ -4,6 +4,19 @@ import { ConfigurationError } from '../../common/errors.js';
 import { taskReadyTopology as topology } from '../../protocol/amqp-models.gen.js';
 import type { BrokerInterface, BrokerSession, BrokerSubscriptionRequest, WorkerDelivery, WorkerSubscription } from './broker_interface.js';
 
+const CONNECTION_TIMEOUT_MS = 5000;
+const DEFAULT_HEARTBEAT_SECONDS = '10';
+
+interface DeadLetterTopology {
+  readonly exchange: string;
+  readonly quarantine: string;
+}
+
+interface SubscriptionIntake {
+  readonly buffered: WorkerDelivery[];
+  ready: boolean;
+}
+
 export class RabbitBroker implements BrokerInterface {
   readonly #broker_url: string;
 
@@ -13,32 +26,36 @@ export class RabbitBroker implements BrokerInterface {
 
   static create(broker_url: string): RabbitBroker {
     try {
-      if (typeof broker_url !== 'string' || /[\s\\#]/u.test(broker_url) || !/^amqps?:\/\/[^/]+/.test(broker_url)) {
-        throw new TypeError();
-      }
-      const url = new URL(broker_url);
-      if (!url.hostname || url.port === '0') throw new TypeError();
-      for (const part of [url.username, url.password, url.pathname]) decodeURIComponent(part);
-      const heartbeat = url.searchParams.get('heartbeat');
-      if (heartbeat === null) url.searchParams.set('heartbeat', '10');
-      else if (!/^\d{1,5}$/.test(heartbeat) || Number(heartbeat) > 65535) throw new TypeError();
-      return new RabbitBroker(url.href);
+      return new RabbitBroker(this.normalizeBrokerUrl(broker_url));
     } catch {
       throw new ConfigurationError('A valid AMQP or AMQPS broker URL is required');
     }
   }
 
+  private static normalizeBrokerUrl(broker_url: string): string {
+    if (typeof broker_url !== 'string' || /[\s\\#]/u.test(broker_url) || !/^amqps?:\/\/[^/]+/.test(broker_url)) {
+      throw new TypeError();
+    }
+    const url = new URL(broker_url);
+    if (!url.hostname || url.port === '0') throw new TypeError();
+    for (const part of [url.username, url.password, url.pathname]) decodeURIComponent(part);
+    const heartbeat = url.searchParams.get('heartbeat');
+    if (heartbeat === null) url.searchParams.set('heartbeat', DEFAULT_HEARTBEAT_SECONDS);
+    else if (!/^\d{1,5}$/.test(heartbeat) || Number(heartbeat) > 65535) throw new TypeError();
+    return url.href;
+  }
+
   async open(request: BrokerSubscriptionRequest): Promise<BrokerSession> {
     const socket = new AbortController();
     const interrupt = () => socket.abort();
-    const timer = setTimeout(interrupt, 5000);
+    const timer = setTimeout(interrupt, CONNECTION_TIMEOUT_MS);
     request.signal.addEventListener('abort', interrupt, { once: true });
     let session: RabbitSession | undefined;
     try {
       request.signal.throwIfAborted();
       // Keep the socket signal after setup so stalled AMQP RPCs can be
       // interrupted even when the broker never answers a close handshake.
-      const socket_options = { timeout: 5000, signal: socket.signal, rejectUnauthorized: true };
+      const socket_options = { timeout: CONNECTION_TIMEOUT_MS, signal: socket.signal, rejectUnauthorized: true };
       const connection = await connect(this.#broker_url, socket_options);
       session = new RabbitSession(connection, socket);
       socket.signal.throwIfAborted();
@@ -73,48 +90,77 @@ class RabbitSession implements BrokerSession {
   }
 
   async subscribe(request: BrokerSubscriptionRequest): Promise<void> {
+    const channel = await this.openSubscriptionChannel(request.prefetch);
+    const dead_letter = await this.declareDeadLetterTopology(channel, request.tenant_id);
+    const intake: SubscriptionIntake = { buffered: [], ready: false };
+
+    for (const subscription of request.subscriptions) {
+      await this.declareReadyQueue(channel, subscription.queue, dead_letter);
+      await channel.consume(subscription.queue,
+        message => this.receiveDelivery(channel, subscription, message, request, intake),
+        { noAck: false, consumerTag: subscription.queue });
+      this.consumer_tags.push(subscription.queue);
+    }
+
+    if (!this.signal.aborted && !request.signal.aborted) {
+      intake.ready = true;
+      for (const delivery of intake.buffered) {
+        request.onDelivery(delivery);
+      }
+    }
+    intake.buffered.length = 0;
+  }
+
+  private async openSubscriptionChannel(prefetch: number): Promise<Channel> {
     const channel = await this.connection.createChannel();
     this.channel = channel;
     channel.on('error', this.interrupt);
     channel.on('close', this.interrupt);
-    await channel.prefetch(request.prefetch, false);
+    await channel.prefetch(prefetch, false);
+    return channel;
+  }
 
-    const quarantine = topology.quarantineQueue.replace('{tenant_id}', request.tenant_id);
-    const exchange = topology.deadLetterExchange.replace('{tenant_id}', request.tenant_id);
+  private async declareDeadLetterTopology(channel: Channel, tenant_id: string): Promise<DeadLetterTopology> {
+    const quarantine = topology.quarantineQueue.replace('{tenant_id}', tenant_id);
+    const exchange = topology.deadLetterExchange.replace('{tenant_id}', tenant_id);
     await channel.assertExchange(exchange, topology.deadLetterExchangeType, { durable: true });
     await channel.assertQueue(quarantine, { durable: true, arguments: { 'x-queue-type': topology.quorumQueueType } });
     await channel.bindQueue(quarantine, exchange, quarantine);
-    const buffered: WorkerDelivery[] = [];
-    let ready = false;
-    for (const subscription of request.subscriptions) {
-      await channel.assertQueue(subscription.queue, {
-        durable: true,
-        arguments: {
-          'x-queue-type': topology.quorumQueueType,
-          'x-delivery-limit': topology.deliveryLimit,
-          'x-dead-letter-exchange': exchange,
-          'x-dead-letter-routing-key': quarantine,
-          'x-overflow': topology.overflow,
-          'x-dead-letter-strategy': topology.deadLetterStrategy
-        }
-      });
-      await channel.consume(subscription.queue, message => {
-        if (message === null) {
-          this.interrupt();
-          return;
-        }
-        if (this.signal.aborted || request.signal.aborted) return;
-        const delivery = this.delivery(channel, subscription, message);
-        if (ready) request.onDelivery(delivery);
-        else buffered.push(delivery);
-      }, { noAck: false, consumerTag: subscription.queue });
-      this.consumer_tags.push(subscription.queue);
+    return { exchange, quarantine };
+  }
+
+  private declareReadyQueue(channel: Channel, queue: string, dead_letter: DeadLetterTopology) {
+    return channel.assertQueue(queue, {
+      durable: true,
+      arguments: {
+        'x-queue-type': topology.quorumQueueType,
+        'x-delivery-limit': topology.deliveryLimit,
+        'x-dead-letter-exchange': dead_letter.exchange,
+        'x-dead-letter-routing-key': dead_letter.quarantine,
+        'x-overflow': topology.overflow,
+        'x-dead-letter-strategy': topology.deadLetterStrategy
+      }
+    });
+  }
+
+  private receiveDelivery(
+    channel: Channel, subscription: WorkerSubscription, message: ConsumeMessage | null,
+    request: BrokerSubscriptionRequest, intake: SubscriptionIntake
+  ): void {
+    if (message === null) {
+      this.interrupt();
+      return;
     }
-    if (!this.signal.aborted && !request.signal.aborted) {
-      ready = true;
-      for (const delivery of buffered) request.onDelivery(delivery);
+    if (this.signal.aborted || request.signal.aborted) {
+      return;
     }
-    buffered.length = 0;
+
+    const delivery = this.createDelivery(channel, subscription, message);
+    if (intake.ready) {
+      request.onDelivery(delivery);
+    } else {
+      intake.buffered.push(delivery);
+    }
   }
 
   close(return_outstanding: boolean, timeout_ms: number): Promise<void> {
@@ -144,18 +190,18 @@ class RabbitSession implements BrokerSession {
     this.#closed.abort();
   };
 
-  private delivery(channel: Channel, subscription: WorkerSubscription, message: ConsumeMessage): WorkerDelivery {
+  private createDelivery(channel: Channel, subscription: WorkerSubscription, message: ConsumeMessage): WorkerDelivery {
     return {
       subscription, session: this.signal, body: message.content,
       content_type: message.properties.contentType,
       message_id: message.properties.messageId,
       routing_key: message.fields.routingKey,
-      acknowledge: () => this.settle(() => channel.ack(message)),
-      reject: requeue => this.settle(() => channel.reject(message, requeue))
+      acknowledge: () => this.settleDelivery(() => channel.ack(message)),
+      reject: requeue => this.settleDelivery(() => channel.reject(message, requeue))
     };
   }
 
-  private settle(operation: () => void): void {
+  private settleDelivery(operation: () => void): void {
     if (!this.settling) throw new Error('AMQP delivery session closed');
     try {
       operation();

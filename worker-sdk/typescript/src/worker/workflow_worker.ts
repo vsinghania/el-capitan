@@ -103,7 +103,8 @@ export class WorkflowWorker {
     const request = this.api.prepare('registerWorker', {
       worker_id: this.settings.worker_id, capabilities: this.registry.capabilities()
     });
-    const reply = await this.api.send<RegistrationResult>(request, signal);
+    const budget = new WorkerBudget(this.clock, signal);
+    const reply = await this.api.send<RegistrationResult>(request, budget);
     if (signal.aborted) return undefined;
     if (reply.status !== 200 || reply.value === undefined) {
       throw new WorkerProtocolError('Worker registration returned HTTP ' + reply.status);
@@ -148,16 +149,18 @@ export class WorkflowWorker {
       return;
     }
 
-    const claim_signal = AbortSignal.any([intake, delivery.session]);
-    if (claim_signal.aborted) return;
+    if (intake.aborted || delivery.session.aborted) return;
     const claim = this.api.prepare('claimDispatch', {
       worker_id: this.settings.worker_id, request_id: randomUUID(), task_id: notification.task_id,
       definition_version_id: notification.definition_version_id, dispatch_id: notification.dispatch_id
     });
-    const budget = new WorkerBudget(15_000, claim_signal);
+    // Once the claim is sent, its HTTP identity can survive the broker
+    // session. Settlement remains bound to the original delivery.
+    if (intake.aborted || delivery.session.aborted) return;
+    const budget = new WorkerBudget(this.clock, intake, 15_000);
     let reply;
     try {
-      reply = await this.api.send<Assignment>(claim, budget.signal, assignment =>
+      reply = await this.api.send<Assignment>(claim, budget, assignment =>
         AssignmentLease.validateAssignment(assignment, notification.task_id, notification.definition_version_id));
     } finally {
       budget.close();
@@ -167,7 +170,7 @@ export class WorkflowWorker {
       if (reply.value !== undefined) {
         await executor.execute(this.settings.worker_id, delivery.subscription, reply.value, reply.sent_at_ms);
       }
-    } else if (!claim_signal.aborted) {
+    } else if (!intake.aborted && !delivery.session.aborted) {
       this.diagnostics.warn('worker claim deferred', 'claim was not accepted', {
         dispatch_id: notification.dispatch_id, task_id: notification.task_id, status: reply.status
       });

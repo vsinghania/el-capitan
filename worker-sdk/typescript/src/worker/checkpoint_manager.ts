@@ -3,7 +3,7 @@ import { WireJson } from '../protocol/wire_json.js';
 import type { AssignmentLease } from './assignment_lease.js';
 import type { CheckpointRequest } from './types/worker.types.js';
 import type { AttemptOwner, WorkerApiInterface, WorkerReply } from './worker_api_interface.js';
-import { WorkerBudget } from './worker_clock.js';
+import { WorkerBudget, WorkerClock } from './worker_clock.js';
 import { WorkerDocuments } from './worker_documents.js';
 import {
   CheckpointClosedError, CheckpointRejectedError, CheckpointUncertainError, WorkerAuthenticationError
@@ -27,7 +27,7 @@ export class CheckpointManager {
     private readonly api: WorkerApiInterface, private readonly lease: AssignmentLease,
     private readonly owner: AttemptOwner, private revision: bigint,
     private readonly onAuthentication: (error: WorkerAuthenticationError) => void,
-    private readonly onUncertainty: () => void
+    private readonly onUncertainty: () => void, private readonly clock: WorkerClock
   ) {}
 
   checkpoint(request: CheckpointRequest, caller?: AbortSignal): Promise<void> {
@@ -39,7 +39,7 @@ export class CheckpointManager {
 
   async finish(): Promise<bigint | undefined> {
     this.closed = true;
-    for (const waiter of this.waiting) waiter.wake();
+    this.wakeWaiters();
     try {
       await this.active;
     } catch {
@@ -62,8 +62,14 @@ export class CheckpointManager {
       await operation;
     } finally {
       this.active = undefined;
-      this.waiting.values().next().value?.wake();
+      // A waiter can exit before starting a write. Let every waiter recheck
+      // the gate, including those that need a terminal revision error.
+      this.wakeWaiters();
     }
+  }
+
+  private wakeWaiters(): void {
+    for (const waiter of this.waiting) waiter.wake();
   }
 
   private waitForSlot(signal: AbortSignal): Promise<void> {
@@ -123,9 +129,9 @@ export class CheckpointManager {
   private async send(
     prepared: ReturnType<WorkerApiInterface['prepare']>, signal: AbortSignal, validate: (reply: CheckpointReply) => void
   ): Promise<WorkerReply<CheckpointReply>> {
-    const budget = new WorkerBudget(5000, signal);
+    const budget = new WorkerBudget(this.clock, signal, 5000, () => this.lease.valid());
     try {
-      return await this.api.send(prepared, budget.signal, validate);
+      return await this.api.send(prepared, budget, validate);
     } finally {
       budget.close();
     }

@@ -14,12 +14,29 @@ export class WorkerClock {
 
 export class WorkerBudget {
   readonly #controller = new AbortController();
-  readonly #timer: ReturnType<typeof setTimeout>;
+  readonly #timer: ReturnType<typeof setTimeout> | undefined;
+  readonly #deadline_ms: number;
   readonly signal: AbortSignal;
 
-  constructor(duration_ms: number, parent?: AbortSignal) {
-    this.#timer = setTimeout(() => this.#controller.abort(), Math.max(0, Math.ceil(duration_ms)));
-    this.signal = parent === undefined ? this.#controller.signal : AbortSignal.any([parent, this.#controller.signal]);
+  constructor(
+    private readonly clock: WorkerClock, parent: AbortSignal, duration_ms = Infinity,
+    private readonly canContinue?: () => boolean
+  ) {
+    this.#deadline_ms = clock.now() + duration_ms;
+    if (Number.isFinite(duration_ms)) {
+      this.#timer = setTimeout(() => this.#controller.abort(), Math.max(0, Math.ceil(duration_ms)));
+    }
+    this.signal = AbortSignal.any([parent, this.#controller.signal]);
+  }
+
+  remaining(): number {
+    return Math.max(0, this.#deadline_ms - this.clock.now());
+  }
+
+  active(): boolean {
+    if (this.signal.aborted) return false;
+    if (this.remaining() === 0 || this.canContinue?.() === false) this.#controller.abort();
+    return !this.signal.aborted;
   }
 
   close(): void {

@@ -35,7 +35,7 @@ export class AssignmentExecutor {
       task_id: owner.task_id, attempt_id: owner.attempt_id, correlation_id: assignment.correlation_id
     };
     const checkpoints = new CheckpointManager(this.api, lease, owner, assignment.checkpoint_revision, this.onAuthentication,
-      () => this.diagnostics.warn('worker checkpoint uncertain', 'checkpoint revision could not be reconciled', identity));
+      () => this.diagnostics.warn('worker checkpoint uncertain', 'checkpoint revision could not be reconciled', identity), this.clock);
     const task = this.publicTask(assignment, subscription, checkpoints);
     const heartbeat = lease.renew(owner, assignment.heartbeat_interval_ms, this.onAuthentication);
     try {
@@ -81,7 +81,10 @@ export class AssignmentExecutor {
       this.lifecycle.addEventListener('abort', detach, { once: true });
       // Only final worker cancellation can detach a consumer promise. The
       // promise is still observed and the SDK separately closes its resources.
-      void this.invokeHandler(subscription, task, lease).then(done);
+      void this.invokeHandler(subscription, task, lease).then(done, () => {
+        // Inspecting a rejection can itself throw, for example with a Proxy.
+        done({ failure: 'retryable_failure' });
+      });
     });
   }
 
@@ -106,9 +109,9 @@ export class AssignmentExecutor {
       if (revision === undefined) return;
       const prepared = this.prepareSuspension(owner, revision, outcome);
       if (!lease.valid()) return;
-      const budget = new WorkerBudget(15_000, this.lifecycle);
+      const budget = new WorkerBudget(this.clock, this.lifecycle, 15_000);
       try {
-        const reply = await this.api.send(prepared, budget.signal);
+        const reply = await this.api.send(prepared, budget);
         if (reply.status !== 200) this.unresolved('suspension', owner, reply.status);
       } finally {
         budget.close();
@@ -128,12 +131,12 @@ export class AssignmentExecutor {
       operation = this.api.prepare('completeAttempt', { ...owner, error_code: failure });
     }
     if (!lease.valid()) return;
-    const budget = new WorkerBudget(15_000, this.lifecycle);
+    const budget = new WorkerBudget(this.clock, this.lifecycle, 15_000);
     try {
-      let reply = await this.api.send(operation, budget.signal);
+      let reply = await this.api.send(operation, budget);
       if (reply.status === 422 && successful && !reply.ambiguous && lease.valid()) {
         const invalid = this.api.prepare('completeAttempt', { ...owner, error_code: 'invalid_result' });
-        reply = await this.api.send(invalid, budget.signal);
+        reply = await this.api.send(invalid, budget);
       }
       if (reply.status !== 204) this.unresolved('completion', owner, reply.status);
     } finally {

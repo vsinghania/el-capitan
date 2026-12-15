@@ -46,11 +46,11 @@ export class AssignmentLease {
       const heartbeat = this.api.prepare('renewLease', owner);
       while (this.valid()) {
         const remaining_ms = this.window.lease_until_ms - this.clock.now();
-        const budget = new WorkerBudget(remaining_ms, this.signal);
+        const budget = new WorkerBudget(this.clock, this.signal, remaining_ms, () => this.valid());
         try {
           await this.clock.pause(Math.max(1, Math.min(interval_ms, remaining_ms / 3)), budget.signal);
-          if (!this.valid() || budget.signal.aborted) return;
-          const reply = await this.api.send<LeaseTiming>(heartbeat, budget.signal, timing => {
+          if (!this.valid() || !budget.active()) return;
+          const reply = await this.api.send<LeaseTiming>(heartbeat, budget, timing => {
             AssignmentLease.windowFromTiming(timing, 0);
           });
           if (!this.valid() || reply.status !== 200 || reply.value === undefined) return;

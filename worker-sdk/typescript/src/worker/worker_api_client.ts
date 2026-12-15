@@ -35,26 +35,29 @@ export class WorkerApiClient implements WorkerApiInterface {
   }
 
   async send<Result>(
-    request: PreparedWorkerRequest, signal: AbortSignal, validate?: (result: Result) => void
+    request: PreparedWorkerRequest, operation_budget: WorkerBudget, validate?: (result: Result) => void
   ): Promise<WorkerReply<Result>> {
     let delay_ms = 200;
     let ambiguous = false;
-    while (!signal.aborted) {
-      const attempt = await this.attempt(request, signal, validate);
-      if (attempt !== undefined) return { ...attempt, ambiguous };
+    while (operation_budget.active()) {
+      const attempt = await this.attempt(request, operation_budget, validate);
+      if (attempt !== undefined && operation_budget.active()) return { ...attempt, ambiguous };
       ambiguous = true;
-      await this.clock.pause(delay_ms / 2 + Math.random() * delay_ms / 2, signal);
+      if (!operation_budget.active()) break;
+      const pause_ms = Math.min(operation_budget.remaining(), delay_ms / 2 + Math.random() * delay_ms / 2);
+      await this.clock.pause(pause_ms, operation_budget.signal);
       delay_ms = Math.min(2000, delay_ms * 2);
     }
     return { status: 0, sent_at_ms: this.clock.now(), ambiguous };
   }
 
   private async attempt<Result>(
-    request: PreparedWorkerRequest, signal: AbortSignal, validate?: (result: Result) => void
+    request: PreparedWorkerRequest, operation_budget: WorkerBudget, validate?: (result: Result) => void
   ): Promise<Omit<WorkerReply<Result>, 'ambiguous'> | undefined> {
     const operation = workerOperations[request.operation];
     const replies: Readonly<Record<number, WireReference | null>> = operation.responses;
-    const budget = new WorkerBudget(5000, signal);
+    const budget = new WorkerBudget(this.clock, operation_budget.signal,
+      Math.min(5000, operation_budget.remaining()), () => operation_budget.active());
     let response: Response | undefined;
     let sent_at_ms = this.clock.now();
     try {
@@ -63,29 +66,37 @@ export class WorkerApiClient implements WorkerApiInterface {
         'Content-Type': 'application/json',
         Accept: 'application/json'
       };
+      if (!budget.active()) return undefined;
       sent_at_ms = this.clock.now();
       response = await this.sendHttp(this.endpoint + operation.path, {
         method: operation.method, headers, body: request.body, redirect: 'manual', signal: budget.signal
       });
+      if (!budget.active()) {
+        await HttpResponseBody.discard(response.body);
+        return undefined;
+      }
       const status = response.status;
       if (status === 401) {
         await HttpResponseBody.discard(response.body);
-        throw new WorkerAuthenticationError();
+        if (budget.active()) throw new WorkerAuthenticationError();
+        return undefined;
       }
       const schema = replies[status];
       if (schema) {
         const limit_bytes = request.operation === 'claimDispatch'
           ? workerLimits.AssignmentResponseLimit : workerLimits.MaxWorkerRequestBytes;
-        const value = ProtocolValidator.decodeStrict<Result>(schema, await HttpResponseBody.readJson(response, limit_bytes));
+        const body = await HttpResponseBody.readJson(response, limit_bytes);
+        if (!budget.active()) return undefined;
+        const value = ProtocolValidator.decodeStrict<Result>(schema, body);
         validate?.(value);
-        return { status, value, sent_at_ms };
+        return budget.active() ? { status, value, sent_at_ms } : undefined;
       }
       await HttpResponseBody.discard(response.body);
-      if (status === 429 || status >= 500 || schema === undefined && status >= 200 && status < 300) return undefined;
+      if (!budget.active() || status === 429 || status >= 500 || schema === undefined && status >= 200 && status < 300) return undefined;
       return { status, sent_at_ms };
     } catch (error) {
       if (error instanceof WorkerAuthenticationError) throw error;
-      if (request.operation === 'registerWorker' && response?.status === 200 && !budget.signal.aborted &&
+      if (request.operation === 'registerWorker' && response?.status === 200 && budget.active() &&
           !(error instanceof InterruptedBody)) {
         throw new WorkerProtocolError('Invalid worker registration response');
       }

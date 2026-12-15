@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/vsinghania/workflow-engine/worker-sdk/go/internal/protocol"
 )
 
 func TestPublicRetryPolicyContract(t *testing.T) {
@@ -82,7 +84,7 @@ func TestPublicClientRetriesInterruptedResponsesWithExactSnapshot(t *testing.T) 
 		case 2:
 			return definitionTestResponse(http.StatusServiceUnavailable, `{"error":{"code":"unavailable","message":"temporary"}}`), nil
 		default:
-			return definitionTestResponse(http.StatusOK, `{"id":"retained-id"}`), nil
+			return definitionTestResponse(http.StatusOK, submittedTaskReply("retained-id")), nil
 		}
 	})
 	task, created, err := client.SubmitTask(t.Context(), SubmitTaskRequest{
@@ -137,7 +139,7 @@ func TestPublicClientRetryDiagnosticsAndExclusions(t *testing.T) {
 				t.Fatal(err)
 			}
 			request.Header.Set("Idempotency-Key", "operation-key")
-			var target map[string]any
+			var target protocol.TaskExecution
 			_, err = client.send(request, example.replay, &target, http.StatusOK)
 			var diagnostic *RequestError
 			if !errors.As(err, &diagnostic) || diagnostic.Attempts != example.wantAttempts ||
@@ -182,7 +184,7 @@ func TestPublicClientCancellationAndAttemptDeadline(t *testing.T) {
 				<-request.Context().Done()
 				return nil, request.Context().Err()
 			}
-			return definitionTestResponse(http.StatusOK, `{"id":"recovered"}`), nil
+			return definitionTestResponse(http.StatusOK, submittedTaskReply("recovered")), nil
 		})
 		if task, err := client.GetTask(t.Context(), "task"); err != nil || attempts != 2 || task.ID != "recovered" {
 			t.Fatalf("attempt timeout did not recover: task=%v attempts=%d err=%v", task.ID, attempts, err)

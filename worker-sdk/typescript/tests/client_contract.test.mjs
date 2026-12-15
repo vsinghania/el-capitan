@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
   APIError, ConfigurationError, ExactJson, LosslessNumber, ProtocolError, RequestValidationError, WorkflowClient
@@ -42,6 +43,34 @@ const suspension = {
   checkpoint_revision: max_int64, suspended_at: date, expires_at: null
 };
 const transition = { suspension_id: suspension.id, status: 'resumed', dispatch_id: 'dispatch' };
+
+test('public client rejects the shared malformed success responses without retrying', async t => {
+  const fixtures = JSON.parse(readFileSync(new URL('../../../api/fixtures/public-http-responses-v1.json', import.meta.url), 'utf8'));
+  const idempotency_key = 'operation-key';
+  const calls = {
+    submitTask: client => client.tasks.submit({ idempotency_key, definition, input: null }),
+    registerTaskDefinition: client => client.task_definitions.register({
+      idempotency_key, name: definition.name, input_schema: true, output_schema: true
+    }),
+    registerWorkflowDefinition: client => client.workflow_definitions.register({
+      idempotency_key, name: workflow_version.name, ...workflow_definition
+    }),
+    submitWorkflow: client => client.workflow_runs.submit({
+      idempotency_key, definition: { name: workflow_version.name, version: max_int64 }, input: null
+    }),
+    resumeTaskSuspension: client => client.suspensions.resume('task-1', 'suspension-1', { idempotency_key, input: null }),
+    terminateTaskSuspension: client => client.suspensions.terminate('task-1', 'suspension-1', { idempotency_key, reason: 'done' }),
+    listTasks: client => client.tasks.list()
+  };
+  for (const fixture of fixtures) {
+    await t.test(fixture.name, async t => {
+      const fetch = t.mock.method(globalThis, 'fetch', async () => json(fixture.body, fixture.status));
+      const client = WorkflowClient.create({ endpoint, api_key });
+      await assert.rejects(() => calls[fixture.operation](client), ProtocolError);
+      assert.equal(fetch.mock.callCount(), 1);
+    });
+  }
+});
 
 test('construction validates endpoint, key and retry settings without I/O', t => {
   const fetch = t.mock.method(globalThis, 'fetch', () => assert.fail('construction initiated I/O'));

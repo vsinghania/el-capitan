@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vsinghania/workflow-engine/worker-sdk/go/internal/identity"
 	"github.com/vsinghania/workflow-engine/worker-sdk/go/internal/protocol"
 )
 
@@ -91,7 +92,10 @@ func (client *Client) RegisterTaskDefinition(ctx context.Context, request Regist
 	}
 	httpRequest.Header.Set("Content-Type", "application/json")
 	httpRequest.Header.Set("Idempotency-Key", request.IdempotencyKey)
-	status, err := client.send(httpRequest, replayMutation, &version, http.StatusCreated, http.StatusOK)
+	response := expectMutationResponse(&version, func(reply protocol.TaskDefinitionVersionSummary) bool {
+		return reply.Name == request.Name && reply.Scope == string(TenantScope)
+	})
+	status, err := client.send(httpRequest, replayMutation, response, http.StatusCreated, http.StatusOK)
 	return taskDefinitionSummaryFromWire(version), status == http.StatusCreated && err == nil, err
 }
 
@@ -183,7 +187,7 @@ func (client *Client) sendBounded(request *http.Request, replay replayClass, tar
 				request.Method != http.MethodGet && result.err == nil, err: err}
 		}
 		if result.err == nil {
-			if err := json.Unmarshal(result.body, target); err != nil {
+			if err := decodeClientSuccess(result.body, target); err != nil {
 				return result.status, &RequestError{Attempts: attempt, OutcomeUnknown: request.Method != http.MethodGet,
 					err: errors.New("invalid engine API success response")}
 			}
@@ -316,7 +320,10 @@ func (client *Client) SubmitTask(ctx context.Context, submission SubmitTaskReque
 	if submission.CorrelationID != "" {
 		request.Header.Set("X-Correlation-ID", submission.CorrelationID)
 	}
-	status, err := client.send(request, replayMutation, &accepted, http.StatusAccepted, http.StatusOK)
+	response := expectMutationResponse(&accepted, func(reply protocol.TaskExecution) bool {
+		return matchesSubmittedTask(reply, submission.Definition)
+	})
+	status, err := client.send(request, replayMutation, response, http.StatusAccepted, http.StatusOK)
 	return taskExecutionFromWire(accepted), status == http.StatusAccepted && err == nil, err
 }
 
@@ -366,7 +373,11 @@ func (client *Client) RegisterWorkflowDefinition(ctx context.Context, registrati
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Idempotency-Key", registration.IdempotencyKey)
-	status, err := client.send(request, replayMutation, &version, http.StatusCreated, http.StatusOK)
+	response := expectMutationResponse(&version, func(reply protocol.WorkflowDefinitionVersionSummary) bool {
+		return reply.Name == registration.Name && identity.ValidDurableIdentifier(reply.ID) &&
+			identity.ValidDurableIdentifier(reply.WorkflowDefinitionID)
+	})
+	status, err := client.send(request, replayMutation, response, http.StatusCreated, http.StatusOK)
 	return workflowDefinitionSummaryFromWire(version), status == http.StatusCreated && err == nil, err
 }
 
@@ -444,7 +455,10 @@ func (client *Client) postSuspensionTransition(ctx context.Context, taskID, susp
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Idempotency-Key", key)
-	_, err = client.sendBounded(request, replayMutation, &result, 4<<10, http.StatusOK)
+	response := expectMutationResponse(&result, func(reply protocol.SuspensionTransition) bool {
+		return matchesSuspensionTransition(reply, suspensionID, action)
+	})
+	_, err = client.sendBounded(request, replayMutation, response, 4<<10, http.StatusOK)
 	return TaskSuspensionTransition(result), err
 }
 
@@ -477,7 +491,10 @@ func (client *Client) SubmitWorkflow(ctx context.Context, submission SubmitWorkf
 	if submission.CorrelationID != "" {
 		request.Header.Set("X-Correlation-ID", submission.CorrelationID)
 	}
-	status, err := client.send(request, replayMutation, &run, http.StatusAccepted, http.StatusOK)
+	response := expectMutationResponse(&run, func(reply protocol.WorkflowRunSummary) bool {
+		return matchesSubmittedWorkflow(reply, submission.Definition)
+	})
+	status, err := client.send(request, replayMutation, response, http.StatusAccepted, http.StatusOK)
 	return workflowRunSummaryFromWire(run), status == http.StatusAccepted && err == nil, err
 }
 

@@ -7,7 +7,7 @@ import {
 const options = {
   endpoint: process.env.SDK_ENDPOINT, api_key: process.env.SDK_API_KEY,
   broker_url: process.env.SDK_BROKER_URL, worker_id: process.env.SDK_WORKER_ID,
-  shutdown_drain_ms: 150, concurrency: 1
+  shutdown_drain_ms: 150, concurrency: Number(process.env.SDK_CONCURRENCY ?? 1)
 };
 const definition = { name: 'phase3.interop', version: 1n };
 

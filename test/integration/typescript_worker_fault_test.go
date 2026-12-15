@@ -47,7 +47,7 @@ type typeScriptWorkerFaultFixture struct {
 
 func (fixture typeScriptWorkerFaultFixture) verifyFaults(t *testing.T, ctx context.Context) {
 	t.Helper()
-	proxy := newWorkerHTTPFaultProxy(t, fixture.endpoint)
+	proxy := newWorkerHTTPFaultProxy(t, fixture.endpoint, nil)
 	brokerFault := &workerACKFault{dropped: make(chan struct{})}
 	broker := integrationtest.NewTCPPartitionWithForwarders(t, fixture.restricted, "5672", func(dst io.Writer, src io.Reader) {
 		_, _ = io.Copy(dst, src)
@@ -75,7 +75,7 @@ func (fixture typeScriptWorkerFaultFixture) verifyFaults(t *testing.T, ctx conte
 	worker.stop(t, syscall.SIGTERM)
 	integrationtest.AwaitConsumers(t, ctx, fixture.broker, fixture.queue, 0)
 
-	conflict := newWorkerHTTPFaultProxy(t, fixture.endpoint)
+	conflict := newWorkerHTTPFaultProxy(t, fixture.endpoint, nil)
 	conflict.conflictCheckpoint.Store(true)
 	worker = startTypeScriptWorker(t, ctx, fixture.script, conflict.URL, fixture.actor.Key, fixture.restricted, "node-uncertain-checkpoint")
 	integrationtest.AwaitConsumers(t, ctx, fixture.broker, fixture.queue, 1)
@@ -99,6 +99,46 @@ func (fixture typeScriptWorkerFaultFixture) verifyFaults(t *testing.T, ctx conte
 		t.Fatalf("expected durable stale-attempt recovery: %+v %v", attempts, err)
 	}
 	worker.stop(t, syscall.SIGTERM)
+}
+
+func (fixture typeScriptWorkerFaultFixture) verifyLostClaimAcrossBrokerDisconnect(t *testing.T, ctx context.Context) {
+	t.Helper()
+	partition := integrationtest.NewTCPPartition(t, fixture.restricted, "5672")
+	gate := &workerClaimGate{committed: make(chan struct{}), release: make(chan struct{}), redelivery: make(chan struct{})}
+	defer gate.unblock()
+	proxy := newWorkerHTTPFaultProxy(t, fixture.endpoint, gate)
+	worker := startTypeScriptWorker(t, ctx, fixture.script, proxy.URL, fixture.actor.Key, partition.URL, "node-recover-claim", "SDK_CONCURRENCY=2")
+	integrationtest.AwaitConsumers(t, ctx, fixture.broker, fixture.queue, 1)
+
+	taskID := fixture.submit(t, ctx, "fault-claim-session-loss", `{"action":"delay","delay_ms":1500}`)
+	select {
+	case <-gate.committed:
+	case <-ctx.Done():
+		t.Fatal("claim did not commit")
+	}
+	partition.SetOnline(false)
+	integrationtest.Await(t, ctx, "worker observed broker disconnection with claim response held", func() bool {
+		events, err := os.ReadFile(worker.logPath)
+		return err == nil && strings.Contains(string(events), "worker subscription interrupted")
+	})
+	gate.unblock()
+	partition.SetOnline(true)
+
+	result := awaitReliabilityTask(t, ctx, fixture.client, taskID, workflow.TaskStatusSucceeded)
+	if result.AttemptCount != 1 || string(result.Result) != `{"delayed":true}` {
+		t.Fatal("worker did not complete under the originally committed claim")
+	}
+	integrationtest.Await(t, ctx, "redelivery became obsolete after recovering the original attempt", func() bool {
+		proxy.mu.Lock()
+		defer proxy.mu.Unlock()
+		return proxy.replayed["claim"] && proxy.obsoleteClaim
+	})
+	attempts, err := fixture.client.ListTaskAttempts(ctx, taskID, workflow.ListTaskAttemptsOptions{})
+	if err != nil || len(attempts.Items) != 1 || attempts.Items[0].FencingToken != 1 || attempts.Items[0].WorkerID != "node-recover-claim" {
+		t.Fatalf("broker redelivery changed ownership: %+v %v", attempts, err)
+	}
+	worker.stop(t, syscall.SIGTERM)
+	integrationtest.AwaitConsumers(t, ctx, fixture.broker, fixture.queue, 0)
 }
 
 func (fixture typeScriptWorkerFaultFixture) verifyRevocationAndShutdown(t *testing.T, ctx context.Context) {
@@ -235,6 +275,17 @@ func (fault *workerACKFault) forward(dst io.Writer, src io.Reader) {
 	}
 }
 
+type workerClaimGate struct {
+	committed  chan struct{}
+	release    chan struct{}
+	redelivery chan struct{}
+	once       sync.Once
+}
+
+func (gate *workerClaimGate) unblock() {
+	gate.once.Do(func() { close(gate.release) })
+}
+
 type workerHTTPFaultProxy struct {
 	*httptest.Server
 	mu                 sync.Mutex
@@ -243,9 +294,11 @@ type workerHTTPFaultProxy struct {
 	stale              map[string]bool
 	replayed           map[string]bool
 	conflictCheckpoint atomic.Bool
+	claimGate          *workerClaimGate
+	obsoleteClaim      bool
 }
 
-func newWorkerHTTPFaultProxy(t *testing.T, endpoint string) *workerHTTPFaultProxy {
+func newWorkerHTTPFaultProxy(t *testing.T, endpoint string, claimGate *workerClaimGate) *workerHTTPFaultProxy {
 	t.Helper()
 	target, err := url.Parse(endpoint)
 	if err != nil {
@@ -254,7 +307,7 @@ func newWorkerHTTPFaultProxy(t *testing.T, endpoint string) *workerHTTPFaultProx
 	forward := httputil.NewSingleHostReverseProxy(target)
 	proxy := &workerHTTPFaultProxy{
 		bodies: map[string][]string{}, waiting: map[string]chan struct{}{}, stale: map[string]bool{},
-		replayed: map[string]bool{},
+		replayed: map[string]bool{}, claimGate: claimGate,
 	}
 	proxy.Server = httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		proxy.forward(writer, request, forward)
@@ -266,7 +319,16 @@ func newWorkerHTTPFaultProxy(t *testing.T, endpoint string) *workerHTTPFaultProx
 func (proxy *workerHTTPFaultProxy) forward(writer http.ResponseWriter, request *http.Request, backend http.Handler) {
 	const prefix = "/v1/workers/"
 	operation := strings.TrimPrefix(request.URL.Path, prefix)
-	if !strings.HasPrefix(request.URL.Path, prefix) || operation == "register" {
+	if proxy.claimGate != nil && operation == "complete" {
+		// Keep the original attempt active until the broker redelivery has
+		// tried to claim. The engine must refuse a different request ID.
+		select {
+		case <-proxy.claimGate.redelivery:
+		case <-request.Context().Done():
+			return
+		}
+	}
+	if !strings.HasPrefix(request.URL.Path, prefix) || operation == "register" || proxy.claimGate != nil && operation != "claim" {
 		backend.ServeHTTP(writer, request)
 		return
 	}
@@ -312,6 +374,11 @@ func (proxy *workerHTTPFaultProxy) forward(writer http.ResponseWriter, request *
 		if response.Code >= 200 && response.Code < 300 && string(body) == proxy.bodies[operation][0] {
 			proxy.replayed[operation] = true
 		}
+		if operation == "claim" && proxy.claimGate != nil && !proxy.obsoleteClaim &&
+			response.Code == http.StatusNoContent && string(body) != proxy.bodies[operation][0] {
+			proxy.obsoleteClaim = true
+			close(proxy.claimGate.redelivery)
+		}
 		proxy.mu.Unlock()
 		return
 	}
@@ -320,6 +387,13 @@ func (proxy *workerHTTPFaultProxy) forward(writer http.ResponseWriter, request *
 	if response.Code < 200 || response.Code >= 300 {
 		copyWorkerProxyResponse(writer, response)
 		return
+	}
+	if operation == "claim" && proxy.claimGate != nil {
+		close(proxy.claimGate.committed)
+		select {
+		case <-proxy.claimGate.release:
+		case <-request.Context().Done():
+		}
 	}
 	if operation == "suspend" || operation == "complete" {
 		proxy.awaitStaleHeartbeat(request.Context(), identity.AttemptID)

@@ -73,14 +73,39 @@ TypeScript client → TypeScript worker requests across the combined Phase 2–3
 suites. The Phase 3 fixture also compares both SDKs' SHA-256 results on the
 same global version and checks higher fencing on checkpoint recovery.
 
+## PR #11 review remediation
+
+All five findings reproduced at `bb1cd4f8f14c01bacac5625a291410f121f13069`,
+the draft PR head at the start of remediation.
+
+| Finding | Baseline reproduction and cause | Correction and regression evidence |
+| --- | --- | --- |
+| P1.1 Checkpoint waiter liveness | In two four-caller tests, remaining promises timed out. Releasing one waiter transferred the only notification to a caller that could exit on uncertainty or cancellation before starting a write. | Gate release and closure wake every waiter to check state and cancellation. Each wake removes its abort listener. The tests check that all callers observe uncertainty, cancellation during handover leaves valid callers able to commit, and the gate drains with consecutive revisions. |
+| P1.2 Claim reconciliation after broker loss | The live fault test produced a second attempt after the first claim committed. Disconnecting the AMQP session aborted the exact HTTP reconciliation along with broker settlement. | The original session must be valid at claim initiation. The serialized claim and request ID then stay eligible for replay within the 15-second claim window under intake cancellation. Settlement uses the original delivery channel. With PostgreSQL and RabbitMQ, the test holds the committed claim response until the broker disconnect is observed, drops that response, and verifies byte-identical replay. A distinct redelivery claim receives HTTP 204 before completion commits. The recovered worker completes the first attempt with fencing token 1. |
+| P2.1 Monotonic HTTP budgets | A clock-controlled HTTP 204 was accepted after the attempt deadline had elapsed and before the timer callback fired. | Each attempt and operation checks its monotonic deadline before issuing HTTP, after retry backoff, and while interpreting the response. Tests cover late headers, a real event-loop stall in backoff, and ownership loss during checkpoint retry. Heartbeat and checkpoint budgets remain ownership-bound. An already-sent completion or suspension can reconcile the exact request within its operation window after a stale-owner heartbeat. |
+| P2.2 Go public response validation | Ten shared fixture cases returned success in Go. Typed decoding silently produced zero values for missing or null fields. | Go validates the OpenAPI response shapes and checks the identity and action on mutation acknowledgements. Both SDKs reject all ten malformed success fixtures without retrying. Go also tests wrong mutation identities, duplicate fields, additive fields, explicit JSON null, signed 64-bit precision, and the original correlation ID on replay. An invalid successful mutation still reports `RequestError.OutcomeUnknown`. |
+| P2.3 Handler exception containment | A rejection with a throwing prototype trap raised an unhandled promise rejection during `instanceof` and stranded the slot. | An explicit rejection callback covers unexpected classification errors and settles the handler as retryable. A one-slot regression exercises synchronous and asynchronous throws with hostile and revoked proxies, then processes a subsequent assignment through the same slot. |
+
+The Go client uses a generated projection of the OpenAPI response schemas.
+The projection checks required members, JSON types, identifiers, enums, and
+selected bounds. Wider parity would require implementing the remaining
+schema constraints, including uniqueness of list elements and response-wide
+semantic relationships. The engine continues to validate opaque application
+documents against tenant contracts. Public Go signatures and models are
+unchanged, and new response members remain compatible with the decoder.
+
+The [PR checks](https://github.com/vsinghania/workflow-engine/pull/11/checks)
+record CI on the remediation commit. The runs linked in the PR description
+identify the exact verified head.
+
 ## Verification commands
 
 | Command | Local result |
 | --- | --- |
-| `go fmt ./...` in both Go modules and `make check` | Passed. Go formatting, vet, unit tests and independent builds. TypeScript build, type checking and all 34 tests. |
-| `make generate-sdk` and `make check-generated-sdk` | Passed. Deterministic generated worker and existing public-client protocol artifacts. |
+| `go fmt ./...` in both Go modules and `make check` | Passed. Go formatting, vet, unit tests and independent builds. TypeScript build, type checking and all 51 tests, including shared fixtures. |
+| `make generate-sdk` and `make check-generated-sdk` | Passed. Deterministic generated worker contracts and public response artifacts for both SDKs. |
 | `make test-race` and `go vet -tags=integration,reliability ./...` | Passed. Go race tests and tagged integration vet. |
-| `make test-typescript-worker-integration` | Passed. Independently installed Node package, strict declaration resolution, live interoperability and worker-specific fault cases. |
+| `make test-typescript-worker-integration` | Passed. Independently installed Node package, strict declaration resolution, live interoperability and worker-specific faults, including claim reconciliation across broker session loss. |
 | `make test-typescript-client-integration` | Passed. Phase 2 clients, mixed execution and public HTTP post-commit replay. |
 | `make test-integration` | Passed. Existing engine and worker integration, including the independent Go consumer. |
 | `make test-workflow-reliability` and `make test-workflow-fault-injection` | Passed. Existing durability and fault scenarios. |

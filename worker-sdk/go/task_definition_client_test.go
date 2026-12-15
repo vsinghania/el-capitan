@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -36,7 +37,7 @@ func TestDefinitionClientRegistrationPreservesKeyAndRequest(t *testing.T) {
 		if string(raw) != encoded {
 			t.Fatalf("registration body does not match the API contract: %s", raw)
 		}
-		return definitionTestResponse(http.StatusOK, `{"id":"definition-version-id","name":"repo.parse","version":1}`), nil
+		return definitionTestResponse(http.StatusOK, taskDefinitionVersionReply("definition-version-id", 1, "")), nil
 	})
 	request := RegisterTaskDefinitionRequest{
 		IdempotencyKey: "original-key", Name: "repo.parse",
@@ -60,14 +61,15 @@ func TestDefinitionClientPathsQueriesAndErrors(t *testing.T) {
 			if request.URL.RawQuery != "after_name=repo.clone&limit=2" {
 				t.Fatalf("unexpected definition cursor: %s", request.URL.RawQuery)
 			}
-			return definitionTestResponse(http.StatusOK, `{"items":[{"id":"logical","name":"repo.parse","latest_version":4}]}`), nil
+			return definitionTestResponse(http.StatusOK, `{"items":[{"id":"logical","name":"repo.parse","scope":"tenant","latest_version":4}]}`), nil
 		case "/api/v1/task-definitions/repo.parse/versions":
 			if request.URL.RawQuery != "after_version=3&limit=2" {
 				t.Fatalf("unexpected version cursor: %s", request.URL.RawQuery)
 			}
-			return definitionTestResponse(http.StatusOK, `{"items":[{"id":"version-4","version":4}],"next_after_version":4}`), nil
+			return definitionTestResponse(http.StatusOK, `{"items":[`+taskDefinitionVersionReply("version-4", 4, "")+`],"next_after_version":4}`), nil
 		case "/api/v1/task-definitions/repo.parse/versions/4":
-			return definitionTestResponse(http.StatusOK, `{"id":"version-4","version":4,"input_schema":{"const":9223372036854775807},"output_schema":false}`), nil
+			return definitionTestResponse(http.StatusOK, taskDefinitionVersionReply("version-4", 4,
+				`,"input_schema":{"const":9223372036854775807},"output_schema":false`)), nil
 		case "/api/v1/task-definitions/repo.parse/versions/5":
 			return definitionTestResponse(http.StatusOK, `{`), nil
 		case "/api/v1/task-definitions/not%2Fa%20name/versions/4":
@@ -130,6 +132,12 @@ func newDefinitionTestClient(t *testing.T) *Client {
 
 func definitionTestResponse(status int, body string) *http.Response {
 	return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}
+}
+
+func taskDefinitionVersionReply(id string, version int, extraFields string) string {
+	return fmt.Sprintf(`{"id":%q,"name":"repo.parse","scope":"tenant","version":%d,"task_definition_id":"logical",`+
+		`"content_hash":%q,"default_execution_policy":%s,"created_at":%q%s}`,
+		id, version, strings.Repeat("a", 64), responseTestPolicy, responseTestTimestamp, extraFields)
 }
 
 func TestDefinitionClientAuthenticatesAndDoesNotForwardRedirects(t *testing.T) {

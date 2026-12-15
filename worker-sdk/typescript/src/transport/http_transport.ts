@@ -5,6 +5,7 @@ import {
 import type { RequestDiagnostics } from '../common/errors.js';
 import type { RequestOptions } from '../common/types/request_options.types.js';
 import { ProtocolValidator } from '../protocol/protocol_validator.js';
+import type { JSONValue } from '../protocol/wire_json.js';
 import { HttpResponseBody, InvalidResponse, InterruptedBody } from './http_response_body.js';
 import { EngineCredentials } from './engine_credentials.js';
 import type { HttpRequest, HttpTransportInterface } from './http_transport_interface.js';
@@ -181,7 +182,7 @@ export class HttpTransport implements HttpTransportInterface {
   }
 
   private decodeSuccess<Result>(
-    request: HttpRequest<Result>, status: number, json: Parameters<HttpRequest<Result>['decode']>[1]
+    request: HttpRequest<Result>, status: number, json: JSONValue
   ): Result {
     try {
       return request.decode(status, json);

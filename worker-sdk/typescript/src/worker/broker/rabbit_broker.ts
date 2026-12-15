@@ -13,6 +13,7 @@ interface DeadLetterTopology {
 }
 
 interface SubscriptionIntake {
+  readonly request: BrokerSubscriptionRequest;
   readonly buffered: WorkerDelivery[];
   ready: boolean;
 }
@@ -92,20 +93,20 @@ class RabbitSession implements BrokerSession {
   async subscribe(request: BrokerSubscriptionRequest): Promise<void> {
     const channel = await this.openSubscriptionChannel(request.prefetch);
     const dead_letter = await this.declareDeadLetterTopology(channel, request.tenant_id);
-    const intake: SubscriptionIntake = { buffered: [], ready: false };
+    const intake: SubscriptionIntake = { request, buffered: [], ready: false };
 
     for (const subscription of request.subscriptions) {
       await this.declareReadyQueue(channel, subscription.queue, dead_letter);
       await channel.consume(subscription.queue,
-        message => this.receiveDelivery(channel, subscription, message, request, intake),
+        message => this.receiveDelivery(channel, subscription, message, intake),
         { noAck: false, consumerTag: subscription.queue });
       this.consumer_tags.push(subscription.queue);
     }
 
-    if (!this.signal.aborted && !request.signal.aborted) {
+    if (!this.signal.aborted && !intake.request.signal.aborted) {
       intake.ready = true;
       for (const delivery of intake.buffered) {
-        request.onDelivery(delivery);
+        intake.request.onDelivery(delivery);
       }
     }
     intake.buffered.length = 0;
@@ -145,19 +146,19 @@ class RabbitSession implements BrokerSession {
 
   private receiveDelivery(
     channel: Channel, subscription: WorkerSubscription, message: ConsumeMessage | null,
-    request: BrokerSubscriptionRequest, intake: SubscriptionIntake
+    intake: SubscriptionIntake
   ): void {
     if (message === null) {
       this.interrupt();
       return;
     }
-    if (this.signal.aborted || request.signal.aborted) {
+    if (this.signal.aborted || intake.request.signal.aborted) {
       return;
     }
 
     const delivery = this.createDelivery(channel, subscription, message);
     if (intake.ready) {
-      request.onDelivery(delivery);
+      intake.request.onDelivery(delivery);
     } else {
       intake.buffered.push(delivery);
     }

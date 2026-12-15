@@ -187,12 +187,12 @@ export class WorkflowWorker {
 
   private async processTaskDelivery(delivery: WorkerDelivery, context: DeliveryContext): Promise<void> {
     const notification = this.decodeTaskDelivery(delivery, context.tenant_id);
-    if (notification === undefined || !this.canClaimDelivery(delivery, context.intake)) {
+    if (notification === undefined || !this.isDeliveryActive(delivery, context.intake)) {
       return;
     }
 
     const claim = this.prepareDeliveryClaim(notification);
-    if (!this.canClaimDelivery(delivery, context.intake)) {
+    if (!this.isDeliveryActive(delivery, context.intake)) {
       return;
     }
     // A sent claim can outlive its broker session. Settlement stays on its delivery.
@@ -216,7 +216,7 @@ export class WorkflowWorker {
     }
   }
 
-  private canClaimDelivery(delivery: WorkerDelivery, intake: AbortSignal): boolean {
+  private isDeliveryActive(delivery: WorkerDelivery, intake: AbortSignal): boolean {
     return !intake.aborted && !delivery.session.aborted;
   }
 
@@ -244,7 +244,7 @@ export class WorkflowWorker {
       }
       return;
     }
-    if (this.canClaimDelivery(delivery, context.intake)) {
+    if (this.isDeliveryActive(delivery, context.intake)) {
       this.diagnostics.warn('worker claim deferred', 'claim was not accepted', {
         dispatch_id: notification.dispatch_id, task_id: notification.task_id, status: reply.status
       });

@@ -28,8 +28,8 @@ export class WorkerRegistry {
         throw new TypeError();
       }
       const copied: WorkerHandlerRegistration[] = [];
-      for (const entry of handlers as readonly WorkerHandlerRegistration[]) {
-        copied.push(this.normalizeHandlerRegistration(entry));
+      for (let index = 0; index < handlers.length; index++) {
+        copied.push(this.normalizeHandlerRegistration(handlers[index]!));
       }
       this.validateDistinctDefinitions(copied);
       copied.sort((first, second) => this.compareDefinitions(first.definition, second.definition));

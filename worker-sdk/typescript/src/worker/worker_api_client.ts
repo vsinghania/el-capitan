@@ -2,6 +2,7 @@ import type { WireReference } from '../protocol/contract.types.js';
 import { ProtocolValidator } from '../protocol/protocol_validator.js';
 import { workerLimits, workerOperations } from '../protocol/worker-contracts.gen.js';
 import { WireJson } from '../protocol/wire_json.js';
+import type { JSONValue } from '../protocol/wire_json.js';
 import { EngineCredentials } from '../transport/engine_credentials.js';
 import { HttpResponseBody, InterruptedBody } from '../transport/http_response_body.js';
 import type {
@@ -132,7 +133,7 @@ export class WorkerApiClient implements WorkerApiInterface {
   }
 
   private validateSuccessReply<Result>(
-    schema: WireReference, body: Awaited<ReturnType<typeof HttpResponseBody.readJson>>, validate?: (result: Result) => void
+    schema: WireReference, body: JSONValue, validate?: (result: Result) => void
   ): Result {
     const value = ProtocolValidator.decodeStrict<Result>(schema, body);
     validate?.(value);

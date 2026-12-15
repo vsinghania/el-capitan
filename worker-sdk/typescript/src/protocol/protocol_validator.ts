@@ -61,7 +61,10 @@ export class ProtocolValidator {
   }
 
   private static mapResponseMode(
-    field: Field, arms: readonly ContractSchema[], value: unknown, direction: Direction
+    field: Field,
+    arms: readonly ContractSchema[],
+    value: unknown,
+    direction: Direction
   ): unknown {
     const matches: unknown[] = [];
     for (const arm of arms) {
@@ -163,10 +166,19 @@ export class ProtocolValidator {
     if (schema.uniqueItems && new Set(items).size !== items.length) {
       throw new TypeError('Invalid protocol array');
     }
-    return items.map(item => ProtocolValidator.mapField({ name: '', schema: schema.items ?? {} }, item, direction));
+    return items.map(item => ProtocolValidator.mapField(
+      { name: '', schema: schema.items ?? {} },
+      item,
+      direction
+    ));
   }
 
-  private static mapInteger(name: string, schema: ContractSchema, value: unknown, direction: Direction): WireNumber | bigint | number {
+  private static mapInteger(
+    name: string,
+    schema: ContractSchema,
+    value: unknown,
+    direction: Direction
+  ): WireNumber | bigint | number {
     const precise = schema.format === 'int64' && !name.endsWith('_ms');
     const wire = direction === 'encode' && this.isIntegerInput(value, precise) ? new WireNumber(String(value)) : value;
     if (!(wire instanceof WireNumber)) {
@@ -184,7 +196,12 @@ export class ProtocolValidator {
     return precise ? typeof value === 'bigint' : typeof value === 'number' && Number.isSafeInteger(value);
   }
 
-  private static validateIntegerBounds(name: string, schema: ContractSchema, integer: bigint, precise: boolean): void {
+  private static validateIntegerBounds(
+    name: string,
+    schema: ContractSchema,
+    integer: bigint,
+    precise: boolean
+  ): void {
     if ((!precise && !Number.isSafeInteger(Number(integer))) ||
         (typeof schema.const === 'number' && integer !== BigInt(schema.const)) ||
         (name.endsWith('_ms') && integer > MAX_INT64_DURATION_MS) ||

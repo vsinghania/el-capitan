@@ -11,16 +11,23 @@ interface OwnershipWindow {
   readonly deadline_ms: number;
 }
 
+interface LeaseStart {
+  readonly timing: LeaseTiming;
+  readonly sent_at_ms: number;
+}
+
 export class AssignmentLease {
   readonly #ownership = new AbortController();
   readonly signal: AbortSignal;
   private window: OwnershipWindow;
 
   constructor(
-    private readonly clock: WorkerClock, private readonly api: WorkerApiInterface,
-    timing: LeaseTiming, sent_at_ms: number, lifecycle: AbortSignal
+    private readonly clock: WorkerClock,
+    private readonly api: WorkerApiInterface,
+    start: LeaseStart,
+    lifecycle: AbortSignal
   ) {
-    this.window = AssignmentLease.windowFromTiming(timing, sent_at_ms);
+    this.window = AssignmentLease.windowFromTiming(start.timing, start.sent_at_ms);
     this.signal = AbortSignal.any([this.#ownership.signal, lifecycle]);
   }
 
@@ -58,7 +65,9 @@ export class AssignmentLease {
   }
 
   async renewAssignmentLease(
-    owner: AttemptOwner, interval_ms: number, stopForAuthentication: (error: WorkerAuthenticationError) => void
+    owner: AttemptOwner,
+    interval_ms: number,
+    stopForAuthentication: (error: WorkerAuthenticationError) => void
   ): Promise<void> {
     try {
       const heartbeat = this.api.prepare('renewLease', owner);
@@ -70,7 +79,11 @@ export class AssignmentLease {
           if (!this.hasValidOwnership() || !budget.active()) {
             return;
           }
-          const reply = await this.api.send<LeaseTiming>(heartbeat, budget, AssignmentLease.validateRenewalTiming);
+          const reply = await this.api.send<LeaseTiming>(
+            heartbeat,
+            budget,
+            AssignmentLease.validateRenewalTiming
+          );
           if (!this.applyRenewedOwnership(reply)) {
             return;
           }
@@ -102,12 +115,17 @@ export class AssignmentLease {
       return false;
     }
 
-    const deadline_ms = Math.min(this.window.deadline_ms, renewed.deadline_ms);
-    this.window = {
-      deadline_ms,
-      lease_until_ms: Math.min(deadline_ms, Math.max(this.window.lease_until_ms, renewed.lease_until_ms))
-    };
+    this.window = this.calculateRenewedOwnershipWindow(renewed);
     return true;
+  }
+
+  private calculateRenewedOwnershipWindow(renewed: OwnershipWindow): OwnershipWindow {
+    const deadline_ms = Math.min(this.window.deadline_ms, renewed.deadline_ms);
+    const longest_lease_ms = Math.max(this.window.lease_until_ms, renewed.lease_until_ms);
+    return {
+      deadline_ms,
+      lease_until_ms: Math.min(deadline_ms, longest_lease_ms)
+    };
   }
 
   private static windowFromTiming(timing: LeaseTiming, sent_at_ms: number): OwnershipWindow {

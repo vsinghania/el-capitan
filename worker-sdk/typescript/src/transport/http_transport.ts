@@ -8,6 +8,7 @@ import { ProtocolValidator } from '../protocol/protocol_validator.js';
 import type { JSONValue } from '../protocol/wire_json.js';
 import { HttpResponseBody, InvalidResponse, InterruptedBody } from './http_response_body.js';
 import { EngineCredentials } from './engine_credentials.js';
+import type { EngineConnection } from './engine_credentials.js';
 import type { HttpRequest, HttpTransportInterface } from './http_transport_interface.js';
 import { RetryPolicy } from './retry_policy.js';
 import type { ClientOptions, RetryLogger } from '../common/types/client_options.types.js';
@@ -36,7 +37,12 @@ type Failure = {
   readonly ambiguous: boolean;
 } & (
   | { readonly kind: 'timeout' | 'transport' | 'protocol'; readonly status?: number }
-  | { readonly kind: 'api'; readonly status: number; readonly code?: string; readonly retry_after_ms: number }
+  | {
+    readonly kind: 'api';
+    readonly status: number;
+    readonly code?: string;
+    readonly retry_after_ms: number
+  }
 );
 
 const MAX_ERROR_RESPONSE_BYTES = 4096;
@@ -45,25 +51,33 @@ type Attempt<Result> = { readonly result: Result } | Failure;
 
 export class HttpTransport implements HttpTransportInterface {
   readonly #api_key: string;
+  private readonly endpoint: string;
 
   private constructor(
-    private readonly endpoint: string,
-    api_key: string,
+    connection: EngineConnection,
     private readonly policy: RetryPolicy,
     private readonly logger: RetryLogger | undefined,
     private readonly runtime: Runtime
   ) {
-    this.#api_key = api_key;
+    this.endpoint = connection.endpoint;
+    this.#api_key = connection.api_key;
   }
 
-  static create(options: ClientOptions, runtime: Runtime = {
-    fetch: globalThis.fetch, monotonicNow: () => performance.now(), wallNow: Date.now, random: Math.random
-  }): HttpTransport {
+  static create(
+    options: ClientOptions,
+    runtime: Runtime = {
+      fetch: globalThis.fetch,
+      monotonicNow: () => performance.now(),
+      wallNow: Date.now,
+      random: Math.random
+    }
+  ): HttpTransport {
     HttpTransport.validateClientOptions(options);
-    return new HttpTransport(
-      EngineCredentials.validate(options.endpoint), options.api_key,
-      RetryPolicy.create(options), options.logger, runtime
-    );
+    const connection = {
+      endpoint: EngineCredentials.validate(options.endpoint),
+      api_key: options.api_key
+    };
+    return new HttpTransport(connection, RetryPolicy.create(options), options.logger, runtime);
   }
 
   private static validateClientOptions(options: ClientOptions): void {
@@ -173,8 +187,10 @@ export class HttpTransport implements HttpTransportInterface {
       return { result };
     } catch (error) {
       return this.classifyAttemptFailure(error, {
-        aborted: attempt_signal.aborted, operation_aborted: budget.signal.aborted,
-        received_response: response !== undefined, success
+        aborted: attempt_signal.aborted,
+        operation_aborted: budget.signal.aborted,
+        received_response: response !== undefined,
+        success
       });
     } finally {
       clearTimeout(timer);
@@ -182,7 +198,9 @@ export class HttpTransport implements HttpTransportInterface {
   }
 
   private decodeSuccess<Result>(
-    request: HttpRequest<Result>, status: number, json: JSONValue
+    request: HttpRequest<Result>,
+    status: number,
+    json: JSONValue
   ): Result {
     try {
       return request.decode(status, json);
@@ -191,11 +209,21 @@ export class HttpTransport implements HttpTransportInterface {
     }
   }
 
-  private classifyAttemptFailure(error: unknown, state: {
-    aborted: boolean; operation_aborted: boolean; received_response: boolean; success: boolean;
-  }): Failure {
+  private classifyAttemptFailure(
+    error: unknown,
+    state: {
+      aborted: boolean;
+      operation_aborted: boolean;
+      received_response: boolean;
+      success: boolean;
+    }
+  ): Failure {
     if (state.aborted) {
-      return { kind: 'timeout', retryable: !state.operation_aborted, ambiguous: true };
+      return {
+        kind: 'timeout',
+        retryable: !state.operation_aborted,
+        ambiguous: true
+      };
     }
     if (state.received_response && this.isMalformedResponseError(error)) {
       return { kind: 'protocol', retryable: false, ambiguous: state.success };
@@ -216,7 +244,12 @@ export class HttpTransport implements HttpTransportInterface {
     const retryable = RetryPolicy.retryableStatus(status);
     if (status >= 200 && status < 400) {
       await HttpResponseBody.discard(response.body);
-      return { kind: 'protocol', retryable: false, ambiguous: status < 300, status };
+      return {
+        kind: 'protocol',
+        retryable: false,
+        ambiguous: status < 300,
+        status
+      };
     }
     let code: string | undefined;
     try {
@@ -227,7 +260,13 @@ export class HttpTransport implements HttpTransportInterface {
       // Proxies can supply empty or non-JSON errors. The HTTP status remains authoritative.
     }
     const retry_after_ms = RetryPolicy.retryAfter(response.headers.get('retry-after'), this.runtime.wallNow());
-    const failure: Failure = { kind: 'api', retryable, ambiguous: status === 408 || status >= 500, status, retry_after_ms };
+    const failure: Failure = {
+      kind: 'api',
+      retryable,
+      ambiguous: status === 408 || status >= 500,
+      status,
+      retry_after_ms
+    };
     return code === undefined ? failure : { ...failure, code };
   }
 
@@ -236,7 +275,11 @@ export class HttpTransport implements HttpTransportInterface {
     return /^[a-zA-Z0-9_-]{1,128}$/.test(code) || code === '[redacted]' ? code : undefined;
   }
 
-  private checkDeadline(caller: AbortSignal | undefined, deadline_ms: number, diagnostics: RequestDiagnostics): void {
+  private checkDeadline(
+    caller: AbortSignal | undefined,
+    deadline_ms: number,
+    diagnostics: RequestDiagnostics
+  ): void {
     if (caller?.aborted) throw new RequestCancelledError('Engine request cancelled', diagnostics);
     if (this.runtime.monotonicNow() >= deadline_ms) {
       throw new RequestTimeoutError('Engine operation deadline exceeded', diagnostics);

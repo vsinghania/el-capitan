@@ -43,14 +43,18 @@ export class PublicOperations {
   }
 
   mutate<Response, Result>(
-    name: OperationName, mutation: MutationOptions, mapResult: (status: number, wire: Response) => Result,
+    name: OperationName,
+    mutation: MutationOptions,
+    mapResult: (status: number, wire: Response) => Result,
     options?: RequestOptions
   ): Promise<Result> {
     return this.transport.execute(() => this.prepareMutation(name, mutation, mapResult), options);
   }
 
   private prepareMutation<Response, Result>(
-    name: OperationName, mutation: MutationOptions, mapResult: (status: number, wire: Response) => Result
+    name: OperationName,
+    mutation: MutationOptions,
+    mapResult: (status: number, wire: Response) => Result
   ): HttpRequest<Result> {
     try {
       const fields = WireJson.ownFields(mutation.input);
@@ -61,7 +65,12 @@ export class PublicOperations {
       const prepared = this.prepare(name, mutation, mutation.replay, mapResult);
       return correlation_id === undefined
         ? { ...prepared, body, idempotency_key }
-        : { ...prepared, body, idempotency_key, correlation_id };
+        : {
+          ...prepared,
+          body,
+          idempotency_key,
+          correlation_id
+        };
     } catch (error) {
       if (error instanceof RequestValidationError) {
         throw error;
@@ -79,7 +88,11 @@ export class PublicOperations {
     return correlation_id;
   }
 
-  private encodeMutationBody(name: OperationName, fields: Record<string, unknown>, limits: MutationLimits): string {
+  private encodeMutationBody(
+    name: OperationName,
+    fields: Record<string, unknown>,
+    limits: MutationLimits
+  ): string {
     const operation: ContractOperation = clientOperations[name];
     if (!operation.body) {
       throw new TypeError('Missing request schema');
@@ -90,7 +103,9 @@ export class PublicOperations {
   }
 
   private prepare<Response, Result>(
-    name: OperationName, parameters: ReadOptions, replay: HttpRequest<Result>['replay'],
+    name: OperationName,
+    parameters: ReadOptions,
+    replay: HttpRequest<Result>['replay'],
     mapResult: (status: number, data: Response) => Result
   ): HttpRequest<Result> {
     const operation: ContractOperation = clientOperations[name];

@@ -2,6 +2,7 @@ import { ConfigurationError } from '../common/errors.js';
 import type { ClientOptions } from '../common/types/client_options.types.js';
 
 const MAX_TIMEOUT_MS = 300_000;
+const MAX_RETRIES = 10;
 const MILLISECONDS_PER_SECOND = 1000;
 // IMF-fixdate and the two obsolete HTTP-date forms.
 const HTTP_DATE_PATTERN =
@@ -24,17 +25,26 @@ export class RetryPolicy {
     const max_retries = retry?.max_retries === undefined ? 2 : retry.max_retries;
     const initial_backoff_ms = RetryPolicy.timeout(retry?.initial_backoff_ms, 200);
     const max_backoff_ms = RetryPolicy.timeout(retry?.max_backoff_ms, 2000);
-    this.validateRetryBounds(max_retries, initial_backoff_ms, max_backoff_ms);
+    this.validateMaxRetries(max_retries);
+    this.validateBackoffBounds(initial_backoff_ms, max_backoff_ms);
     return new RetryPolicy(
-      max_retries, initial_backoff_ms, max_backoff_ms,
+      max_retries,
+      initial_backoff_ms,
+      max_backoff_ms,
       RetryPolicy.timeout(options.attempt_timeout_ms, 5000),
       RetryPolicy.timeout(options.operation_timeout_ms, 15000)
     );
   }
 
-  private static validateRetryBounds(max_retries: number, initial_backoff_ms: number, max_backoff_ms: number): void {
-    if (!Number.isInteger(max_retries) || max_retries < 0 || max_retries > 10 || max_backoff_ms < initial_backoff_ms) {
-      throw new ConfigurationError('Invalid retry limits or backoff bounds');
+  private static validateMaxRetries(max_retries: number): void {
+    if (!Number.isInteger(max_retries) || max_retries < 0 || max_retries > MAX_RETRIES) {
+      throw new ConfigurationError('max_retries must be an integer between 0 and ' + MAX_RETRIES);
+    }
+  }
+
+  private static validateBackoffBounds(initial_backoff_ms: number, max_backoff_ms: number): void {
+    if (max_backoff_ms < initial_backoff_ms) {
+      throw new ConfigurationError('max_backoff_ms must be greater than or equal to initial_backoff_ms');
     }
   }
 

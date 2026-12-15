@@ -20,32 +20,45 @@ export class WorkflowDefinitionClient implements WorkflowDefinitionClientInterfa
   constructor(private readonly operations: PublicOperations) {}
 
   register(input: RegisterWorkflowDefinitionRequest, options?: RequestOptions): Promise<RegisterWorkflowDefinitionResult> {
-    return this.operations.mutate<WorkflowDefinitionVersionSummary, RegisterWorkflowDefinitionResult>('registerWorkflowDefinition', {
-      input,
-      replay: 'durable_mutation',
-      limits: {
-        body_bytes: MAX_DEFINITION_BYTES,
-        json_fields: {
-          input_schema: MAX_DEFINITION_DOCUMENT_BYTES,
-          output_schema: MAX_DEFINITION_DOCUMENT_BYTES,
-          output: MAX_DEFINITION_DOCUMENT_BYTES
+    return this.operations.mutate<WorkflowDefinitionVersionSummary, RegisterWorkflowDefinitionResult>(
+      'registerWorkflowDefinition',
+      {
+        input,
+        replay: 'durable_mutation',
+        limits: {
+          body_bytes: MAX_DEFINITION_BYTES,
+          json_fields: {
+            input_schema: MAX_DEFINITION_DOCUMENT_BYTES,
+            output_schema: MAX_DEFINITION_DOCUMENT_BYTES,
+            output: MAX_DEFINITION_DOCUMENT_BYTES
+          }
         }
-      }
-    }, (status, version) => ({ version, created: status === 201 }), options);
+      },
+      (status, version) => ({ version, created: status === 201 }),
+      options
+    );
   }
 
   list(query: ListWorkflowDefinitionsQuery = {}, options?: RequestOptions): Promise<WorkflowDefinitionPage> {
     return this.operations.read('listWorkflowDefinitions', { query }, options);
   }
 
-  listVersions(name: string, query: ListWorkflowDefinitionVersionsQuery = {}, options?: RequestOptions): Promise<WorkflowDefinitionVersionPage> {
+  listVersions(
+    name: string,
+    query: ListWorkflowDefinitionVersionsQuery = {},
+    options?: RequestOptions
+  ): Promise<WorkflowDefinitionVersionPage> {
     return this.operations.read('listWorkflowDefinitionVersions', { path: { name }, query }, options);
   }
 
   getVersion(name: string, version: bigint, options?: RequestOptions): Promise<WorkflowDefinitionVersion> {
-    return this.operations.read('getWorkflowDefinitionVersion', {
-      path: { name, version },
-      max_response_bytes: GET_DEFINITION_RESPONSE_BYTES
-    }, options);
+    return this.operations.read(
+      'getWorkflowDefinitionVersion',
+      {
+        path: { name, version },
+        max_response_bytes: GET_DEFINITION_RESPONSE_BYTES
+      },
+      options
+    );
   }
 }

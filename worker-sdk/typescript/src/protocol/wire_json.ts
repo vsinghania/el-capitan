@@ -86,9 +86,15 @@ export class WireJson {
   }
 
   static fromApplication(value: unknown, allow_bigint = false, max_bytes = DEFAULT_MAX_BYTES): JSONValue {
-    return WireJson.mapApplication(value, 0, {
-      allow_bigint, remaining_bytes: max_bytes, ancestors: new Set()
-    });
+    return WireJson.mapApplication(
+      value,
+      0,
+      {
+        allow_bigint,
+        remaining_bytes: max_bytes,
+        ancestors: new Set()
+      }
+    );
   }
 
   private static consumeBudget(mapping: ApplicationMapping, characters: number): void {
@@ -172,7 +178,11 @@ export class WireJson {
     }
   }
 
-  private static mapApplicationArray(value: unknown[], depth: number, mapping: ApplicationMapping): JSONValue[] {
+  private static mapApplicationArray(
+    value: unknown[],
+    depth: number,
+    mapping: ApplicationMapping
+  ): JSONValue[] {
     if (value.length > mapping.remaining_bytes) {
       throw new RangeError('JSON byte limit exceeded');
     }
@@ -180,7 +190,9 @@ export class WireJson {
   }
 
   private static mapApplicationObject(
-    value: object, depth: number, mapping: ApplicationMapping
+    value: object,
+    depth: number,
+    mapping: ApplicationMapping
   ): Record<string, JSONValue> {
     const mapped: [string, JSONValue][] = [];
     for (const [key, item] of Object.entries(WireJson.ownFields(value))) {

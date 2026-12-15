@@ -35,7 +35,8 @@ export class WorkerRegistry {
       copied.sort((first, second) => this.compareDefinitions(first.definition, second.definition));
       const registry = new WorkerRegistry(copied);
       ProtocolValidator.encode(workerOperations.registerWorker.body, {
-        worker_id, capabilities: registry.capabilities()
+        worker_id,
+        capabilities: registry.capabilities()
       });
       return registry;
     } catch {
@@ -62,8 +63,10 @@ export class WorkerRegistry {
       }
       version_ids.add(subscription.definition_version_id);
       subscriptions.push({
-        definition: configured.definition, definition_version_id: subscription.definition_version_id,
-        queue: subscription.queue, handler: configured.handler
+        definition: configured.definition,
+        definition_version_id: subscription.definition_version_id,
+        queue: subscription.queue,
+        handler: configured.handler
       });
     }
     return subscriptions;
@@ -75,10 +78,12 @@ export class WorkerRegistry {
       throw new TypeError();
     }
     const reference = Object.freeze({
-      ...definition, scope: definition.scope === undefined ? 'tenant' : definition.scope
+      ...definition,
+      scope: definition.scope === undefined ? 'tenant' : definition.scope
     });
     return {
-      definition: reference, handler,
+      definition: reference,
+      handler,
       ...(expected_content_hash === undefined ? {} : { expected_content_hash })
     };
   }
@@ -99,7 +104,9 @@ export class WorkerRegistry {
   }
 
   private static matchesSubscription(
-    configured: WorkerHandlerRegistration, subscription: RegisteredSubscription, tenant_id: string
+    configured: WorkerHandlerRegistration,
+    subscription: RegisteredSubscription,
+    tenant_id: string
   ): boolean {
     const expected_queue = taskReadyTopology.readyQueue.replace('{tenant_id}', tenant_id)
       .replace('{definition_version_id}', subscription.definition_version_id);

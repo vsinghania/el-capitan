@@ -4,6 +4,7 @@ import { WireJson } from '../protocol/wire_json.js';
 import type { WorkerSubscription } from './broker/broker_interface.js';
 import { AssignmentLease } from './assignment_lease.js';
 import { CheckpointManager } from './checkpoint_manager.js';
+import type { CheckpointAssignment } from './checkpoint_manager.js';
 import type { WorkerTask } from './types/worker.types.js';
 import type {
   Assignment, AttemptOwner, CompletionCode, PreparedWorkerRequest, WorkerApiInterface, WorkerReply
@@ -33,31 +34,57 @@ interface PreparedCompletion {
   readonly reports_success: boolean;
 }
 
+interface AssignmentLifecycle {
+  readonly signal: AbortSignal;
+  readonly onAuthentication: (error: WorkerAuthenticationError) => void;
+}
+
 export class AssignmentExecutor {
   constructor(
-    private readonly api: WorkerApiInterface, private readonly clock: WorkerClock,
-    private readonly diagnostics: WorkerDiagnostics, private readonly lifecycle: AbortSignal,
-    private readonly onAuthentication: (error: WorkerAuthenticationError) => void
+    private readonly api: WorkerApiInterface,
+    private readonly clock: WorkerClock,
+    private readonly diagnostics: WorkerDiagnostics,
+    private readonly lifecycle: AssignmentLifecycle
   ) {}
 
-  async execute(worker_id: string, subscription: WorkerSubscription, assignment: Assignment, sent_at_ms: number): Promise<void> {
-    const lease = new AssignmentLease(this.clock, this.api, assignment, sent_at_ms, this.lifecycle);
+  async execute(
+    worker_id: string,
+    subscription: WorkerSubscription,
+    assignment: Assignment,
+    sent_at_ms: number
+  ): Promise<void> {
+    const lease = new AssignmentLease(
+      this.clock,
+      this.api,
+      { timing: assignment, sent_at_ms },
+      this.lifecycle.signal
+    );
     if (!lease.hasValidOwnership()) {
       return;
     }
 
     const owner = this.createAttemptOwner(worker_id, assignment);
     const identity = {
-      task_id: owner.task_id, attempt_id: owner.attempt_id, correlation_id: assignment.correlation_id
+      task_id: owner.task_id,
+      attempt_id: owner.attempt_id,
+      correlation_id: assignment.correlation_id
     };
-    const checkpoints = this.createCheckpointManager(owner, lease, assignment.checkpoint_revision, identity);
+    const checkpoints = this.createCheckpointManager({ owner, lease, initial_revision: assignment.checkpoint_revision }, identity);
     const task = this.createPublicTask(assignment, subscription, checkpoints);
-    const heartbeat = lease.renewAssignmentLease(owner, assignment.heartbeat_interval_ms, this.onAuthentication);
+    const heartbeat = lease.renewAssignmentLease(
+      owner,
+      assignment.heartbeat_interval_ms,
+      this.lifecycle.onAuthentication
+    );
     try {
       const result = await this.awaitHandler(subscription, task, lease);
       const revision = await checkpoints.finalizeCheckpointOperations();
       if (result.kind === 'detached') {
-        this.diagnostics.warn('worker handler detached', 'worker shutdown interrupted a running handler', identity);
+        this.diagnostics.warn(
+          'worker handler detached',
+          'worker shutdown interrupted a running handler',
+          identity
+        );
         return;
       }
       if (!lease.hasValidOwnership()) {
@@ -66,7 +93,7 @@ export class AssignmentExecutor {
       }
       await this.commitAssignmentOutcome(owner, result, revision, lease);
     } catch (error) {
-      if (error instanceof WorkerAuthenticationError) this.onAuthentication(error);
+      if (error instanceof WorkerAuthenticationError) this.lifecycle.onAuthentication(error);
       else throw error;
     } finally {
       lease.close();
@@ -76,38 +103,65 @@ export class AssignmentExecutor {
 
   private createAttemptOwner(worker_id: string, assignment: Assignment): AttemptOwner {
     return {
-      worker_id, task_id: assignment.task_id, attempt_id: assignment.attempt_id, fencing_token: assignment.fencing_token
+      worker_id,
+      task_id: assignment.task_id,
+      attempt_id: assignment.attempt_id,
+      fencing_token: assignment.fencing_token
     };
   }
 
   private createCheckpointManager(
-    owner: AttemptOwner, lease: AssignmentLease, revision: bigint, identity: AssignmentIdentity
+    assignment: CheckpointAssignment,
+    identity: AssignmentIdentity
   ): CheckpointManager {
-    return new CheckpointManager(this.api, lease, owner, revision, this.onAuthentication,
-      () => this.diagnostics.warn('worker checkpoint uncertain', 'checkpoint revision could not be reconciled', identity),
-      this.clock);
+    return new CheckpointManager(
+      this.api,
+      this.clock,
+      assignment,
+      {
+        onAuthentication: this.lifecycle.onAuthentication,
+        onUncertainty: () => this.diagnostics.warn(
+          'worker checkpoint uncertain',
+          'checkpoint revision could not be reconciled',
+          identity
+        )
+      }
+    );
   }
 
-  private createPublicTask(assignment: Assignment, subscription: WorkerSubscription, checkpoints: CheckpointManager): WorkerTask {
+  private createPublicTask(
+    assignment: Assignment,
+    subscription: WorkerSubscription,
+    checkpoints: CheckpointManager
+  ): WorkerTask {
     const {
-      lease_remaining_ms, deadline_remaining_ms, heartbeat_interval_ms, checkpoint, ...fields
+      lease_remaining_ms,
+      deadline_remaining_ms,
+      heartbeat_interval_ms,
+      checkpoint,
+      ...fields
     } = assignment;
     return Object.freeze({
-      ...fields, definition: subscription.definition,
+      ...fields,
+      definition: subscription.definition,
       ...(checkpoint === undefined ? {} : { checkpoint_state: checkpoint }),
       checkpoint: checkpoints.checkpoint.bind(checkpoints)
     });
   }
 
-  private awaitHandler(subscription: WorkerSubscription, task: WorkerTask, lease: AssignmentLease): Promise<HandlerResult> {
+  private awaitHandler(
+    subscription: WorkerSubscription,
+    task: WorkerTask,
+    lease: AssignmentLease
+  ): Promise<HandlerResult> {
     return new Promise(resolve => {
       const done = (result: HandlerResult) => {
-        this.lifecycle.removeEventListener('abort', detach);
+        this.lifecycle.signal.removeEventListener('abort', detach);
         resolve(result);
       };
       const detach = () => done({ kind: 'detached' });
-      if (this.lifecycle.aborted) return detach();
-      this.lifecycle.addEventListener('abort', detach, { once: true });
+      if (this.lifecycle.signal.aborted) return detach();
+      this.lifecycle.signal.addEventListener('abort', detach, { once: true });
       // Only final worker cancellation can detach a consumer promise. The
       // promise is still observed and the SDK separately closes its resources.
       void this.invokeHandler(subscription, task, lease).then(done, () => {
@@ -117,7 +171,11 @@ export class AssignmentExecutor {
     });
   }
 
-  private async invokeHandler(subscription: WorkerSubscription, task: WorkerTask, lease: AssignmentLease): Promise<HandlerResult> {
+  private async invokeHandler(
+    subscription: WorkerSubscription,
+    task: WorkerTask,
+    lease: AssignmentLease
+  ): Promise<HandlerResult> {
     try {
       if (!lease.hasValidOwnership()) return { kind: 'failed', code: 'retryable_failure' };
       return { kind: 'returned', value: await subscription.handler(task, lease.signal) };
@@ -128,8 +186,10 @@ export class AssignmentExecutor {
   }
 
   private async commitAssignmentOutcome(
-    owner: AttemptOwner, result: Exclude<HandlerResult, { kind: 'detached' }>,
-    revision: bigint | undefined, lease: AssignmentLease
+    owner: AttemptOwner,
+    result: Exclude<HandlerResult, { kind: 'detached' }>,
+    revision: bigint | undefined,
+    lease: AssignmentLease
   ): Promise<void> {
     const outcome = this.readHandlerOutcome(result);
     if (outcome.kind === 'suspension') {
@@ -153,7 +213,9 @@ export class AssignmentExecutor {
   }
 
   private prepareCompletion(
-    owner: AttemptOwner, outcome: Record<string, unknown>, failure: CompletionCode
+    owner: AttemptOwner,
+    outcome: Record<string, unknown>,
+    failure: CompletionCode
   ): PreparedCompletion {
     try {
       if (outcome.kind !== 'success' || Object.keys(outcome).length !== 2) {
@@ -172,12 +234,16 @@ export class AssignmentExecutor {
     }
   }
 
-  private async commitCompletion(owner: AttemptOwner, completion: PreparedCompletion, lease: AssignmentLease): Promise<void> {
+  private async commitCompletion(
+    owner: AttemptOwner,
+    completion: PreparedCompletion,
+    lease: AssignmentLease
+  ): Promise<void> {
     if (!lease.hasValidOwnership()) {
       return;
     }
     // A sent completion may reconcile after the original ownership window.
-    const budget = new WorkerBudget(this.clock, this.lifecycle, OUTCOME_TIMEOUT_MS);
+    const budget = new WorkerBudget(this.clock, this.lifecycle.signal, OUTCOME_TIMEOUT_MS);
     try {
       let reply = await this.api.send(completion.request, budget);
       if (this.canReportInvalidResult(reply, completion, lease)) {
@@ -193,19 +259,24 @@ export class AssignmentExecutor {
   }
 
   private canReportInvalidResult(
-    reply: WorkerReply<unknown>, completion: PreparedCompletion, lease: AssignmentLease
+    reply: WorkerReply<unknown>,
+    completion: PreparedCompletion,
+    lease: AssignmentLease
   ): boolean {
     return reply.status === 422 && completion.reports_success && !reply.ambiguous && lease.hasValidOwnership();
   }
 
   private async commitSuspension(
-    owner: AttemptOwner, revision: bigint, outcome: Record<string, unknown>, lease: AssignmentLease
+    owner: AttemptOwner,
+    revision: bigint,
+    outcome: Record<string, unknown>,
+    lease: AssignmentLease
   ): Promise<void> {
     const prepared = this.prepareSuspension(owner, revision, outcome);
     if (!lease.hasValidOwnership()) {
       return;
     }
-    const budget = new WorkerBudget(this.clock, this.lifecycle, OUTCOME_TIMEOUT_MS);
+    const budget = new WorkerBudget(this.clock, this.lifecycle.signal, OUTCOME_TIMEOUT_MS);
     try {
       const reply = await this.api.send(prepared, budget);
       if (reply.status !== 200) {
@@ -216,13 +287,26 @@ export class AssignmentExecutor {
     }
   }
 
-  private prepareSuspension(owner: AttemptOwner, revision: bigint, outcome: Record<string, unknown>): PreparedWorkerRequest {
-    const identity = { ...owner, operation_id: OperationId.generate(), expected_checkpoint_revision: revision };
+  private prepareSuspension(
+    owner: AttemptOwner,
+    revision: bigint,
+    outcome: Record<string, unknown>
+  ): PreparedWorkerRequest {
+    const identity = {
+      ...owner,
+      operation_id: OperationId.generate(),
+      expected_checkpoint_revision: revision
+    };
     try {
       const fields = this.validateSuspensionFields(outcome);
       return this.api.prepare('suspendWorkerAttempt', { ...fields, ...identity });
     } catch {
-      return this.api.prepare('suspendWorkerAttempt', { ...identity, checkpoint: null, request: null, invalid_payload: true });
+      return this.api.prepare('suspendWorkerAttempt', {
+        ...identity,
+        checkpoint: null,
+        request: null,
+        invalid_payload: true
+      });
     }
   }
 
@@ -245,8 +329,14 @@ export class AssignmentExecutor {
   }
 
   private reportUnresolvedOutcome(operation: string, owner: AttemptOwner, status: number): void {
-    this.diagnostics.warn('worker ' + operation + ' unresolved', 'durable outcome was not acknowledged', {
-      task_id: owner.task_id, attempt_id: owner.attempt_id, status
-    });
+    this.diagnostics.warn(
+      'worker ' + operation + ' unresolved',
+      'durable outcome was not acknowledged',
+      {
+        task_id: owner.task_id,
+        attempt_id: owner.attempt_id,
+        status
+      }
+    );
   }
 }

@@ -56,7 +56,11 @@ export class RabbitBroker implements BrokerInterface {
       request.signal.throwIfAborted();
       // Keep the socket signal after setup so stalled AMQP RPCs can be
       // interrupted even when the broker never answers a close handshake.
-      const socket_options = { timeout: CONNECTION_TIMEOUT_MS, signal: socket.signal, rejectUnauthorized: true };
+      const socket_options = {
+        timeout: CONNECTION_TIMEOUT_MS,
+        signal: socket.signal,
+        rejectUnauthorized: true
+      };
       const connection = await connect(this.#broker_url, socket_options);
       session = new RabbitSession(connection, socket);
       socket.signal.throwIfAborted();
@@ -97,9 +101,11 @@ class RabbitSession implements BrokerSession {
 
     for (const subscription of request.subscriptions) {
       await this.declareReadyQueue(channel, subscription.queue, dead_letter);
-      await channel.consume(subscription.queue,
+      await channel.consume(
+        subscription.queue,
         message => this.receiveDelivery(channel, subscription, message, intake),
-        { noAck: false, consumerTag: subscription.queue });
+        { noAck: false, consumerTag: subscription.queue }
+      );
       this.consumer_tags.push(subscription.queue);
     }
 
@@ -125,7 +131,10 @@ class RabbitSession implements BrokerSession {
     const quarantine = topology.quarantineQueue.replace('{tenant_id}', tenant_id);
     const exchange = topology.deadLetterExchange.replace('{tenant_id}', tenant_id);
     await channel.assertExchange(exchange, topology.deadLetterExchangeType, { durable: true });
-    await channel.assertQueue(quarantine, { durable: true, arguments: { 'x-queue-type': topology.quorumQueueType } });
+    await channel.assertQueue(quarantine, {
+      durable: true,
+      arguments: { 'x-queue-type': topology.quorumQueueType }
+    });
     await channel.bindQueue(quarantine, exchange, quarantine);
     return { exchange, quarantine };
   }
@@ -145,7 +154,9 @@ class RabbitSession implements BrokerSession {
   }
 
   private receiveDelivery(
-    channel: Channel, subscription: WorkerSubscription, message: ConsumeMessage | null,
+    channel: Channel,
+    subscription: WorkerSubscription,
+    message: ConsumeMessage | null,
     intake: SubscriptionIntake
   ): void {
     if (message === null) {
@@ -191,9 +202,15 @@ class RabbitSession implements BrokerSession {
     this.#closed.abort();
   };
 
-  private createDelivery(channel: Channel, subscription: WorkerSubscription, message: ConsumeMessage): WorkerDelivery {
+  private createDelivery(
+    channel: Channel,
+    subscription: WorkerSubscription,
+    message: ConsumeMessage
+  ): WorkerDelivery {
     return {
-      subscription, session: this.signal, body: message.content,
+      subscription,
+      session: this.signal,
+      body: message.content,
       content_type: message.properties.contentType,
       message_id: message.properties.messageId,
       routing_key: message.fields.routingKey,

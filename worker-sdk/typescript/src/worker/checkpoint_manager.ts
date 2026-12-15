@@ -19,18 +19,36 @@ interface CheckpointWaiter {
   readonly wake: () => void;
 }
 
+export interface CheckpointAssignment {
+  readonly lease: AssignmentLease;
+  readonly owner: AttemptOwner;
+  readonly initial_revision: bigint;
+}
+
+interface CheckpointCallbacks {
+  readonly onAuthentication: (error: WorkerAuthenticationError) => void;
+  readonly onUncertainty: () => void;
+}
+
 export class CheckpointManager {
   private closed = false;
   private known = true;
   private active: Promise<void> | undefined;
   private readonly waiting = new Set<CheckpointWaiter>();
+  private readonly lease: AssignmentLease;
+  private readonly owner: AttemptOwner;
+  private revision: bigint;
 
   constructor(
-    private readonly api: WorkerApiInterface, private readonly lease: AssignmentLease,
-    private readonly owner: AttemptOwner, private revision: bigint,
-    private readonly onAuthentication: (error: WorkerAuthenticationError) => void,
-    private readonly onUncertainty: () => void, private readonly clock: WorkerClock
-  ) {}
+    private readonly api: WorkerApiInterface,
+    private readonly clock: WorkerClock,
+    assignment: CheckpointAssignment,
+    private readonly callbacks: CheckpointCallbacks
+  ) {
+    this.lease = assignment.lease;
+    this.owner = assignment.owner;
+    this.revision = assignment.initial_revision;
+  }
 
   checkpoint(request: CheckpointRequest, caller?: AbortSignal): Promise<void> {
     const operation = this.enqueueCheckpoint(request, caller);
@@ -110,7 +128,7 @@ export class CheckpointManager {
       const authentication_failure = error instanceof WorkerAuthenticationError;
       this.markUncertain();
       if (authentication_failure) {
-        this.onAuthentication(error);
+        this.callbacks.onAuthentication(error);
         throw error;
       }
       throw new CheckpointUncertainError('The checkpoint response could not be reconciled');
@@ -129,7 +147,10 @@ export class CheckpointManager {
       }
       WorkerDocuments.validateCheckpointState(fields.state);
       return this.api.prepare('saveWorkerCheckpoint', {
-        ...fields, ...this.owner, operation_id: OperationId.generate(), expected_checkpoint_revision: expected_revision
+        ...fields,
+        ...this.owner,
+        operation_id: OperationId.generate(),
+        expected_checkpoint_revision: expected_revision
       });
     } catch {
       throw new CheckpointRejectedError('Checkpoint state or options are invalid');
@@ -137,12 +158,22 @@ export class CheckpointManager {
   }
 
   private async sendCheckpoint(
-    prepared: PreparedWorkerRequest, signal: AbortSignal, expected_revision: bigint
+    prepared: PreparedWorkerRequest,
+    signal: AbortSignal,
+    expected_revision: bigint
   ): Promise<WorkerReply<CheckpointReply>> {
-    const budget = new WorkerBudget(this.clock, signal, CHECKPOINT_WINDOW_MS, () => this.lease.hasValidOwnership());
+    const budget = new WorkerBudget(
+      this.clock,
+      signal,
+      CHECKPOINT_WINDOW_MS,
+      () => this.lease.hasValidOwnership()
+    );
     try {
-      return await this.api.send<CheckpointReply>(prepared, budget,
-        reply => this.validateCheckpointRevision(reply, expected_revision));
+      return await this.api.send<CheckpointReply>(
+        prepared,
+        budget,
+        reply => this.validateCheckpointRevision(reply, expected_revision)
+      );
     } finally {
       budget.close();
     }
@@ -167,6 +198,6 @@ export class CheckpointManager {
 
   private markUncertain(): void {
     this.known = false;
-    this.onUncertainty();
+    this.callbacks.onUncertainty();
   }
 }

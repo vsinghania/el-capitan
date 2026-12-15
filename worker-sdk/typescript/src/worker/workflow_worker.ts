@@ -80,9 +80,12 @@ export class WorkflowWorker {
   #started = false;
 
   private constructor(
-    private readonly settings: WorkerSettings, private readonly registry: WorkerRegistry,
-    private readonly api: WorkerApiInterface, private readonly broker: BrokerInterface,
-    private readonly clock: WorkerClock, private readonly diagnostics: WorkerDiagnostics
+    private readonly settings: WorkerSettings,
+    private readonly registry: WorkerRegistry,
+    private readonly api: WorkerApiInterface,
+    private readonly broker: BrokerInterface,
+    private readonly clock: WorkerClock,
+    private readonly diagnostics: WorkerDiagnostics
   ) {}
 
   static create(options: WorkerOptions): WorkflowWorker {
@@ -133,15 +136,28 @@ export class WorkflowWorker {
 
   private createExecutionPool(tenant_id: string, run: WorkerRun): ExecutionPool {
     const fail = (error: unknown) => run.fail(error);
-    const executor = new AssignmentExecutor(this.api, this.clock, this.diagnostics, run.lifecycle, fail);
+    const executor = new AssignmentExecutor(
+      this.api,
+      this.clock,
+      this.diagnostics,
+      {
+        signal: run.lifecycle,
+        onAuthentication: fail
+      }
+    );
     const context = { tenant_id, intake: run.intake, executor };
-    return new ExecutionPool(this.settings.concurrency, run.intake,
-      delivery => this.processTaskDelivery(delivery, context), fail);
+    return new ExecutionPool(
+      this.settings.concurrency,
+      run.intake,
+      delivery => this.processTaskDelivery(delivery, context),
+      fail
+    );
   }
 
   private async registerWorkerCapabilities(signal: AbortSignal): Promise<RegisteredWorker | undefined> {
     const request = this.api.prepare('registerWorker', {
-      worker_id: this.settings.worker_id, capabilities: this.registry.capabilities()
+      worker_id: this.settings.worker_id,
+      capabilities: this.registry.capabilities()
     });
     const budget = new WorkerBudget(this.clock, signal);
     const reply = await this.api.send<RegistrationResult>(request, budget);
@@ -149,11 +165,16 @@ export class WorkflowWorker {
     if (reply.status !== 200 || reply.value === undefined) {
       throw new WorkerProtocolError('Worker registration returned HTTP ' + reply.status);
     }
-    return { tenant_id: reply.value.tenant_id, subscriptions: this.registry.resolveWorkerSubscriptions(reply.value) };
+    return {
+      tenant_id: reply.value.tenant_id,
+      subscriptions: this.registry.resolveWorkerSubscriptions(reply.value)
+    };
   }
 
   private async consumeTaskNotifications(
-    registration: RegisteredWorker, intake: AbortSignal, pool: ExecutionPool
+    registration: RegisteredWorker,
+    intake: AbortSignal,
+    pool: ExecutionPool
   ): Promise<void> {
     while (!intake.aborted) {
       await this.monitorBrokerSession(registration, intake, pool);
@@ -165,12 +186,16 @@ export class WorkflowWorker {
   }
 
   private async monitorBrokerSession(
-    registration: RegisteredWorker, intake: AbortSignal, pool: ExecutionPool
+    registration: RegisteredWorker,
+    intake: AbortSignal,
+    pool: ExecutionPool
   ): Promise<void> {
     let session: BrokerSession | undefined;
     try {
       session = await this.broker.open({
-        ...registration, signal: intake, prefetch: this.settings.concurrency,
+        ...registration,
+        signal: intake,
+        prefetch: this.settings.concurrency,
         onDelivery: delivery => pool.offer(delivery)
       });
       this.diagnostics.event('worker subscriptions opened');
@@ -222,32 +247,55 @@ export class WorkflowWorker {
 
   private prepareDeliveryClaim(notification: TaskDispatch) {
     return this.api.prepare('claimDispatch', {
-      worker_id: this.settings.worker_id, request_id: OperationId.generate(), task_id: notification.task_id,
-      definition_version_id: notification.definition_version_id, dispatch_id: notification.dispatch_id
+      worker_id: this.settings.worker_id,
+      request_id: OperationId.generate(),
+      task_id: notification.task_id,
+      definition_version_id: notification.definition_version_id,
+      dispatch_id: notification.dispatch_id
     });
   }
 
   private sendDeliveryClaim(
-    claim: ReturnType<WorkerApiInterface['prepare']>, notification: TaskDispatch, budget: WorkerBudget
+    claim: ReturnType<WorkerApiInterface['prepare']>,
+    notification: TaskDispatch,
+    budget: WorkerBudget
   ): Promise<WorkerReply<Assignment>> {
-    return this.api.send<Assignment>(claim, budget, assignment =>
-      AssignmentLease.validateAssignment(assignment, notification.task_id, notification.definition_version_id));
+    return this.api.send<Assignment>(
+      claim,
+      budget,
+      assignment =>
+        AssignmentLease.validateAssignment(assignment, notification.task_id, notification.definition_version_id)
+    );
   }
 
   private async handleClaimOutcome(
-    delivery: WorkerDelivery, notification: TaskDispatch, reply: WorkerReply<Assignment>, context: DeliveryContext
+    delivery: WorkerDelivery,
+    notification: TaskDispatch,
+    reply: WorkerReply<Assignment>,
+    context: DeliveryContext
   ): Promise<void> {
     if (reply.status === 204 || (reply.status === 200 && reply.value !== undefined)) {
       this.settleBrokerDelivery(() => delivery.acknowledge(), notification.dispatch_id);
       if (reply.value !== undefined) {
-        await context.executor.execute(this.settings.worker_id, delivery.subscription, reply.value, reply.sent_at_ms);
+        await context.executor.execute(
+          this.settings.worker_id,
+          delivery.subscription,
+          reply.value,
+          reply.sent_at_ms
+        );
       }
       return;
     }
     if (this.isDeliveryActive(delivery, context.intake)) {
-      this.diagnostics.warn('worker claim deferred', 'claim was not accepted', {
-        dispatch_id: notification.dispatch_id, task_id: notification.task_id, status: reply.status
-      });
+      this.diagnostics.warn(
+        'worker claim deferred',
+        'claim was not accepted',
+        {
+          dispatch_id: notification.dispatch_id,
+          task_id: notification.task_id,
+          status: reply.status
+        }
+      );
       this.settleBrokerDelivery(() => delivery.reject(reply.status !== 400), notification.dispatch_id);
     }
   }
@@ -256,8 +304,11 @@ export class WorkflowWorker {
     try {
       operation();
     } catch {
-      this.diagnostics.warn('worker delivery settlement interrupted', 'AMQP settlement failed',
-        dispatch_id === undefined ? {} : { dispatch_id });
+      this.diagnostics.warn(
+        'worker delivery settlement interrupted',
+        'AMQP settlement failed',
+        dispatch_id === undefined ? {} : { dispatch_id }
+      );
     }
   }
 

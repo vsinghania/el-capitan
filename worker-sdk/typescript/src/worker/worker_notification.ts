@@ -24,7 +24,9 @@ export class WorkerNotification {
   }
 
   private static validateDispatchIdentity(
-    notification: TaskDispatch, delivery: WorkerDelivery, tenant_id: string
+    notification: TaskDispatch,
+    delivery: WorkerDelivery,
+    tenant_id: string
   ): void {
     if (notification.tenant_id !== tenant_id ||
         notification.definition_version_id !== delivery.subscription.definition_version_id ||

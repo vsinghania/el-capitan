@@ -1,0 +1,204 @@
+name: Container release
+
+on:
+  pull_request:
+    paths: ['.github/workflows/release-containers.yml', 'Dockerfile', '.dockerignore', 'compose.yaml', 'scripts/check-release-ref.sh', 'scripts/check-release-tags.sh', 'scripts/release-candidate.sh', 'scripts/release-image-config.sh', 'scripts/smoke-release-image.sh', 'scripts/collect-go-licenses.sh', 'CHANGELOG.md']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version without the v prefix'
+        default: '0.1.0'
+        required: true
+        type: string
+      mode:
+        description: 'Rehearse, prepare a candidate for review, or publish a reviewed candidate'
+        default: rehearse
+        type: choice
+        options: [rehearse, prepare, publish]
+      reviewed_run_id:
+        description: 'Successful preparation run ID, required for publish'
+        type: string
+      reviewed_sha256:
+        description: 'Reviewed REVIEW-SHA256SUMS digest, required for publish'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: inputs.mode != 'publish'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    env:
+      RELEASE_VERSION: ${{ inputs.version || '0.1.0' }}
+      RELEASE_MODE: ${{ inputs.mode || 'rehearse' }}
+      RELEASE_REPOSITORY_VISIBILITY: ${{ github.event.repository.visibility }}
+      ARCH: ${{ matrix.arch }}
+      TRIVY_IMAGE: ghcr.io/aquasecurity/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22.x'
+          package-manager-cache: false
+      - name: Validate version and build
+        run: |
+          scripts/check-release-ref.sh "$RELEASE_VERSION" "$RELEASE_MODE"
+          docker build --pull --provenance=false --platform "linux/$ARCH" --build-arg "VERSION=$RELEASE_VERSION" \
+            --build-arg "REVISION=$GITHUB_SHA" -t "workflow-engine:release-$ARCH" .
+          test "$(docker image inspect --format '{{.Architecture}}' "workflow-engine:release-$ARCH")" = "$ARCH"
+      - name: Archive and reload the release image
+        shell: bash
+        run: |
+          mkdir "$RUNNER_TEMP/image" "$RUNNER_TEMP/trivy"
+          image="workflow-engine:release-$ARCH"
+          archive="$RUNNER_TEMP/image/image-$ARCH.tar"
+          identity="$RUNNER_TEMP/image/identity-$ARCH.json"
+          roundtrip="$RUNNER_TEMP/roundtrip-$ARCH.tar"
+          docker save -o "$archive" "$image"
+          scripts/release-image-config.sh "$archive" > "$identity"
+          docker image rm "$image"
+          docker load -i "$archive"
+          docker save -o "$roundtrip" "$image"
+          scripts/release-image-config.sh "$roundtrip" | diff "$identity" -
+          rm "$roundtrip"
+      - name: Check migrations, health, readiness and runtime user
+        run: scripts/smoke-release-image.sh "workflow-engine:release-$ARCH"
+      - name: Scan and inventory the exact image
+        run: |
+          docker run --rm -v "$RUNNER_TEMP/image:/scan:ro" -v "$RUNNER_TEMP/trivy:/cache" "$TRIVY_IMAGE" \
+            image --cache-dir /cache --input "/scan/image-$ARCH.tar" --scanners vuln --exit-code 1 \
+            --severity HIGH,CRITICAL --ignore-unfixed
+          docker run --rm -v "$RUNNER_TEMP/image:/scan:ro" -v "$RUNNER_TEMP/trivy:/cache" "$TRIVY_IMAGE" \
+            image --cache-dir /cache --input "/scan/image-$ARCH.tar" --format cyclonedx > "$RUNNER_TEMP/image/sbom-$ARCH.cdx.json"
+          docker run --rm -v "$RUNNER_TEMP/image:/scan:ro" -v "$RUNNER_TEMP/trivy:/cache" "$TRIVY_IMAGE" \
+            image --cache-dir /cache --input "/scan/image-$ARCH.tar" --scanners vuln \
+            --severity HIGH,CRITICAL --format json > "$RUNNER_TEMP/image/vulnerabilities-$ARCH.json"
+          docker run --rm --entrypoint tar "workflow-engine:release-$ARCH" \
+            -C /usr/share/licenses/el-capitan -cf - . > "$RUNNER_TEMP/image/attribution-$ARCH.tar"
+          docker run --rm --entrypoint cat "workflow-engine:release-$ARCH" /lib/apk/db/installed \
+            > "$RUNNER_TEMP/image/alpine-$ARCH.txt"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: container-platform-${{ matrix.arch }}
+          path: ${{ runner.temp }}/image/
+          if-no-files-found: error
+
+  collect:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      RELEASE_VERSION: ${{ inputs.version || '0.1.0' }}
+      RELEASE_MODE: ${{ inputs.mode || 'rehearse' }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: container-platform-amd64
+          path: ${{ runner.temp }}/candidate/amd64
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: container-platform-arm64
+          path: ${{ runner.temp }}/candidate/arm64
+      - name: Seal both platform images and their review evidence
+        run: scripts/release-candidate.sh seal "$RUNNER_TEMP/candidate"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: release-containers-candidate
+          path: ${{ runner.temp }}/candidate/
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'publish' && github.ref == 'refs/heads/main' && github.event.repository.visibility == 'public'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: public-release
+    concurrency: release-containers-publish-${{ inputs.version }}
+    permissions:
+      actions: read
+      contents: read
+      packages: write
+    env:
+      RELEASE_VERSION: ${{ inputs.version }}
+      RELEASE_REPOSITORY_VISIBILITY: ${{ github.event.repository.visibility }}
+      REVIEWED_RUN_ID: ${{ inputs.reviewed_run_id }}
+      REVIEWED_SHA256: ${{ inputs.reviewed_sha256 }}
+      IMAGE: ghcr.io/vsinghania/workflow-engine
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22.x'
+          package-manager-cache: false
+      - name: Verify release revision and candidate run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          scripts/check-release-ref.sh "$RELEASE_VERSION" publish
+          scripts/release-candidate.sh check-run release-containers.yml
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: release-containers-candidate
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.reviewed_run_id }}
+          path: ${{ runner.temp }}/candidate
+      - name: Verify the reviewed candidate bytes
+        run: scripts/release-candidate.sh verify "$RUNNER_TEMP/candidate"
+      - name: Promote the reviewed images and assemble the version manifest
+        shell: bash
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          if result=$(docker buildx imagetools inspect "$IMAGE:$RELEASE_VERSION" 2>&1); then
+            echo 'Versioned manifest already exists'
+            exit 1
+          elif ! printf '%s' "$result" | grep -Eiq 'manifest unknown|not found'; then
+            echo 'Could not verify that the release tag is available'
+            exit 1
+          fi
+          for arch in amd64 arm64; do
+            candidate="$RUNNER_TEMP/candidate/$arch"
+            image="workflow-engine:release-$arch"
+            docker load -i "$candidate/image-$arch.tar"
+            config_id=$(jq -er --arg platform "linux/$arch" --arg revision "$GITHUB_SHA" \
+              --arg version "$RELEASE_VERSION" \
+              'select(.platform == $platform and .revision == $revision and .version == $version) | .id' \
+              "$candidate/identity-$arch.json")
+            roundtrip="$RUNNER_TEMP/roundtrip-$arch.tar"
+            docker save -o "$roundtrip" "$image"
+            scripts/release-image-config.sh "$roundtrip" | diff "$candidate/identity-$arch.json" -
+            rm "$roundtrip"
+            target="$IMAGE:$RELEASE_VERSION-$arch-${REVIEWED_SHA256:0:16}"
+            docker tag "$image" "$target"
+            scripts/check-release-tags.sh "$RELEASE_VERSION" "$GITHUB_SHA"
+            docker push "$target"
+            digest=$(docker buildx imagetools inspect "$target" --format '{{json .Manifest.Digest}}' | tr -d '"')
+            printf '%s\n' "$digest" | grep -Eq '^sha256:[a-f0-9]{64}$'
+            ref="$IMAGE@$digest"
+            remote_config=$(docker buildx imagetools inspect --raw "$ref" | jq -er '.config.digest')
+            test "$remote_config" = "$config_id"
+            printf '%s\n' "$ref" > "$RUNNER_TEMP/ref-$arch.txt"
+            printf '%s published manifest: `%s`\n' "$arch" "$ref" >> "$GITHUB_STEP_SUMMARY"
+          done
+          scripts/check-release-tags.sh "$RELEASE_VERSION" "$GITHUB_SHA"
+          docker buildx imagetools create -t "$IMAGE:$RELEASE_VERSION" \
+            "$(cat "$RUNNER_TEMP/ref-amd64.txt")" "$(cat "$RUNNER_TEMP/ref-arm64.txt")"
+          docker buildx imagetools inspect "$IMAGE:$RELEASE_VERSION" >> "$GITHUB_STEP_SUMMARY"

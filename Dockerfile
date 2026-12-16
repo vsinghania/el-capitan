@@ -1,4 +1,4 @@
-FROM golang:1.27.5-alpine AS build
+FROM public.ecr.aws/docker/library/golang:1.27.5-alpine AS build
 
 WORKDIR /src
 ENV CGO_ENABLED=0 GOWORK=off
@@ -13,7 +13,7 @@ COPY LICENSE ./
 COPY scripts/collect-go-licenses.sh ./scripts/
 RUN sh scripts/collect-go-licenses.sh /out/licenses engine
 
-FROM alpine:3.23
+FROM public.ecr.aws/docker/library/alpine:3.23
 
 ARG VERSION=development
 ARG REVISION=unknown

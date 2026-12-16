@@ -200,7 +200,7 @@ func startRestartTestDatabase(t *testing.T) (postgres.Options, string) {
 		"--env", "POSTGRES_PASSWORD="+password,
 		"--env", "POSTGRES_USER=workflow",
 		"--env", "POSTGRES_DB=workflow",
-		"postgres:18.7",
+		"public.ecr.aws/docker/library/postgres:18.7",
 	)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)

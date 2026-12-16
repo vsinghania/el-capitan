@@ -108,7 +108,8 @@ func StartBroker(t *testing.T) (string, string) {
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 	defer cancel()
 	container := BrokerCommand(t, ctx, nil, "run", "--detach", "--publish", "127.0.0.1::5672",
-		"--env", "RABBITMQ_DEFAULT_USER=workflow", "--env", "RABBITMQ_DEFAULT_PASS="+password, "rabbitmq:4.4.1")
+		"--env", "RABBITMQ_DEFAULT_USER=workflow", "--env", "RABBITMQ_DEFAULT_PASS="+password,
+		"public.ecr.aws/docker/library/rabbitmq:4.4.1")
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()

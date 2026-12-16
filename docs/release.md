@@ -36,6 +36,11 @@ The three release workflows build on relevant PRs and support manual
 available while the repository is private. Use `prepare` on protected, public `main` at
 the tagged release commit to create a candidate eligible for publication.
 
+Container builds and tests pull Docker Official Images from Docker's verified
+Amazon ECR Public namespace. Security and release scans pull the same
+digest-pinned Trivy image from Aqua Security's public GHCR package. These
+pulls work without registry credentials in fork pull requests.
+
 ## Review and approve the candidate
 
 1. Open the successful preparation run. Download its candidate artifact and

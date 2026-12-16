@@ -56,6 +56,23 @@ Task definitions register in the authenticated tenant's scope. Use
 definitions. Workflow submission takes either an exact `definition` reference
 or an `inline_definition` and requires an `input` value.
 
+## Validation
+
+The SDK validates configuration, request options, safe paths and headers,
+serializable JSON, numeric precision and payload size and nesting. Local
+encoding failures surface as `RequestValidationError` before an HTTP request.
+The engine
+validates task definition constraints, execution policy ranges, workflow
+topology and payloads against registered schemas. Safely serializable data
+that violates those business rules reaches the engine and can return
+`APIError` where earlier SDK versions returned `RequestValidationError`.
+
+Each capability method prepares its own request and decodes the corresponding
+response. The worker uses typed operations for registration and ownership
+changes, with strict acknowledgement checks and immutable request bytes for
+reconciliation. Tests check both clients and the broker adapter against the
+canonical API and notification specifications.
+
 ## Numeric values
 
 Versions, numeric version cursors, fencing tokens and checkpoint revisions
@@ -89,6 +106,16 @@ the logical operation must survive a process restart. An exhausted HTTP
 request can leave a committed mutation, and `diagnostics.outcome_unknown`
 reports that possibility. Engine task retry policy governs durable execution
 attempts separately.
+
+The internal `PublicApiClient` and `WorkerApiClient` share a single-attempt
+Fetch transport. Public calls use an `OperationBudget` for request preparation,
+response handling and eligible retries. Worker calls reconcile within each
+operation's replay and ownership limits. The shared `Clock` supplies monotonic
+time for deadlines and wall time for public `Retry-After` dates.
+
+The attempt deadline covers response reads and decoding for both success and
+error responses. Late responses take the timeout path. Replay eligibility
+and the operation budget still govern whether another attempt can run.
 
 `APIError` exposes the HTTP status and a validated engine code when
 available. `TransportError` includes connection failures plus the
@@ -164,8 +191,12 @@ unique among that tenant's live workers. Concurrency defaults to one and
 supports up to 64 active claims and assignments across at most 32 handlers.
 AMQP prefetch is per subscription, so at most `concurrency × handler count`
 deliveries can be outstanding before settlement, in addition to at most
-`concurrency` acknowledged assignments. Session reconnect preserves the pool
-and valid HTTP ownership.
+`concurrency` acknowledged assignments. Broker callbacks feed one execution
+pool shared across all subscriptions. A ready consumer can start processing
+while other subscriptions are opening. If setup fails, RabbitMQ handles
+unacknowledged deliveries from the closed session and the pool drops its pending
+deliveries from that session. Reconnect preserves the pool, in-flight claim
+reconciliation and valid HTTP ownership.
 
 Return `WorkerOutcome.success(value)` or `WorkerOutcome.suspend(options)`.
 Ordinary exceptions map to retryable handler failure. Throw

@@ -64,7 +64,7 @@ func newClientRetryPolicy(options ClientOptions) (clientRetryPolicy, error) {
 		policy.MaxBackoff = 2 * time.Second
 	}
 	if policy.attemptTimeout == 0 {
-		policy.attemptTimeout = 5 * time.Second
+		policy.attemptTimeout = defaultAttemptTimeout
 	}
 	if policy.operationTimeout == 0 {
 		policy.operationTimeout = 15 * time.Second

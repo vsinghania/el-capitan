@@ -8,12 +8,9 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"strings"
 	"syscall"
 	"testing"
 	"time"
-
-	"github.com/vsinghania/workflow-engine/worker-sdk/go/internal/protocol"
 )
 
 func TestPublicRetryPolicyContract(t *testing.T) {
@@ -134,13 +131,16 @@ func TestPublicClientRetryDiagnosticsAndExclusions(t *testing.T) {
 				}
 				return response, nil
 			})
-			request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, client.baseURL+"/v1/tasks", strings.NewReader("{}"))
+			ctx, cancel := context.WithTimeout(t.Context(), client.retry.operationTimeout)
+			defer cancel()
+			request, err := client.newMutationRequest(ctx, tasksPath, []byte("{}"), "operation-key")
 			if err != nil {
 				t.Fatal(err)
 			}
-			request.Header.Set("Idempotency-Key", "operation-key")
-			var target protocol.TaskExecution
-			_, err = client.send(request, example.replay, &target, http.StatusOK)
+			var target TaskExecution
+			_, err = client.send(request, example.replay, func(body []byte) error {
+				return decodePublicResponse(body, &target)
+			}, defaultResponseLimit, http.StatusOK)
 			var diagnostic *RequestError
 			if !errors.As(err, &diagnostic) || diagnostic.Attempts != example.wantAttempts ||
 				attempts != example.wantAttempts || diagnostic.OutcomeUnknown != example.unknown {

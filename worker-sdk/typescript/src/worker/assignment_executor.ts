@@ -1,5 +1,5 @@
 import { OperationId } from '../common/operation_id.js';
-import { workerLimits } from '../protocol/worker-contracts.gen.js';
+import { ProtocolFields as Fields } from '../protocol/protocol_fields.js';
 import { WireJson } from '../protocol/wire_json.js';
 import type { WorkerSubscription } from './broker/broker_interface.js';
 import { AssignmentLease } from './assignment_lease.js';
@@ -10,17 +10,18 @@ import type {
   Assignment,
   AttemptOwner,
   CompletionCode,
-  PreparedWorkerRequest,
+  PreparedCompletion,
+  PreparedSuspension,
+  SuspensionRequest,
   WorkerApiInterface,
   WorkerReply
 } from './worker_api_interface.js';
-import { WorkerBudget, WorkerClock } from './worker_clock.js';
+import type { Clock } from '../common/clock.js';
+import { OperationBudget } from '../common/operation_budget.js';
 import { WorkerDiagnostics } from './worker_diagnostics.js';
 import { PermanentTaskError, WorkerAuthenticationError } from './worker_errors.js';
-import { WorkerDocuments } from './worker_documents.js';
 
 const OUTCOME_TIMEOUT_MS = 15_000;
-const MAX_SUSPENSION_DOCUMENT_BYTES = 64 << 10;
 const SUSPENSION_FIELDS: readonly string[] = [
   'checkpoint',
   'request',
@@ -40,20 +41,20 @@ interface AssignmentIdentity {
   readonly correlation_id: string;
 }
 
-interface PreparedCompletion {
-  readonly request: PreparedWorkerRequest;
+interface AssignmentCompletion {
+  readonly request: PreparedCompletion;
   readonly reports_success: boolean;
 }
 
 interface AssignmentLifecycle {
-  readonly signal: AbortSignal;
+  readonly execution_signal: AbortSignal;
   readonly on_authentication: (error: WorkerAuthenticationError) => void;
 }
 
 export class AssignmentExecutor {
   constructor(
     private readonly api: WorkerApiInterface,
-    private readonly clock: WorkerClock,
+    private readonly clock: Clock,
     private readonly diagnostics: WorkerDiagnostics,
     private readonly lifecycle: AssignmentLifecycle
   ) {}
@@ -68,7 +69,7 @@ export class AssignmentExecutor {
       this.clock,
       this.api,
       { timing: assignment, sent_at_ms },
-      this.lifecycle.signal
+      this.lifecycle.execution_signal
     );
     if (!lease.hasValidOwnership()) {
       return;
@@ -173,14 +174,14 @@ export class AssignmentExecutor {
   ): Promise<HandlerResult> {
     return new Promise(resolve => {
       const done = (result: HandlerResult) => {
-        this.lifecycle.signal.removeEventListener('abort', detach);
+        this.lifecycle.execution_signal.removeEventListener('abort', detach);
         resolve(result);
       };
       const detach = () => done({ kind: 'detached' });
-      if (this.lifecycle.signal.aborted) {
+      if (this.lifecycle.execution_signal.aborted) {
         return detach();
       }
-      this.lifecycle.signal.addEventListener('abort', detach, { once: true });
+      this.lifecycle.execution_signal.addEventListener('abort', detach, { once: true });
       // Only final worker cancellation can detach a consumer promise. The
       // promise is still observed and the SDK separately closes its resources.
       void this.invokeHandler(subscription, task, lease).then(
@@ -240,39 +241,38 @@ export class AssignmentExecutor {
     owner: AttemptOwner,
     outcome: Record<string, unknown>,
     failure: CompletionCode
-  ): PreparedCompletion {
+  ): AssignmentCompletion {
     try {
       if (outcome.kind !== 'success' || Object.keys(outcome).length !== 2) {
         throw new TypeError();
       }
-      WorkerDocuments.validate(outcome.output, workerLimits.MaxResultBytes);
       return {
         reports_success: true,
-        request: this.api.prepare('completeAttempt', { ...owner, result: outcome.output })
+        request: this.api.prepareCompletion({ ...owner, result: outcome.output })
       };
     } catch {
       return {
         reports_success: false,
-        request: this.api.prepare('completeAttempt', { ...owner, error_code: failure })
+        request: this.api.prepareCompletion({ ...owner, error_code: failure })
       };
     }
   }
 
   private async commitCompletion(
     owner: AttemptOwner,
-    completion: PreparedCompletion,
+    completion: AssignmentCompletion,
     lease: AssignmentLease
   ): Promise<void> {
     if (!lease.hasValidOwnership()) {
       return;
     }
     // A sent completion may reconcile after the original ownership window.
-    const budget = new WorkerBudget(this.clock, this.lifecycle.signal, OUTCOME_TIMEOUT_MS);
+    const budget = new OperationBudget(this.clock, this.lifecycle.execution_signal, OUTCOME_TIMEOUT_MS);
     try {
-      let reply = await this.api.send(completion.request, budget);
+      let reply = await this.api.completeAssignment(completion.request, budget);
       if (this.canReportInvalidResult(reply, completion, lease)) {
-        const invalid = this.api.prepare('completeAttempt', { ...owner, error_code: 'invalid_result' });
-        reply = await this.api.send(invalid, budget);
+        const invalid = this.api.prepareCompletion({ ...owner, error_code: 'invalid_result' });
+        reply = await this.api.completeAssignment(invalid, budget);
       }
       if (reply.status !== 204) {
         this.reportUnresolvedOutcome('completion', owner, reply.status);
@@ -284,7 +284,7 @@ export class AssignmentExecutor {
 
   private canReportInvalidResult(
     reply: WorkerReply<unknown>,
-    completion: PreparedCompletion,
+    completion: AssignmentCompletion,
     lease: AssignmentLease
   ): boolean {
     return reply.status === 422 && completion.reports_success && !reply.ambiguous && lease.hasValidOwnership();
@@ -300,9 +300,9 @@ export class AssignmentExecutor {
     if (!lease.hasValidOwnership()) {
       return;
     }
-    const budget = new WorkerBudget(this.clock, this.lifecycle.signal, OUTCOME_TIMEOUT_MS);
+    const budget = new OperationBudget(this.clock, this.lifecycle.execution_signal, OUTCOME_TIMEOUT_MS);
     try {
-      const reply = await this.api.send(prepared, budget);
+      const reply = await this.api.suspendAssignment(prepared, budget);
       if (reply.status !== 200) {
         this.reportUnresolvedOutcome('suspension', owner, reply.status);
       }
@@ -315,7 +315,7 @@ export class AssignmentExecutor {
     owner: AttemptOwner,
     revision: bigint,
     outcome: Record<string, unknown>
-  ): PreparedWorkerRequest {
+  ): PreparedSuspension {
     const identity = {
       ...owner,
       operation_id: OperationId.generate(),
@@ -323,21 +323,19 @@ export class AssignmentExecutor {
     };
     try {
       const fields = this.validateSuspensionFields(outcome);
-      return this.api.prepare('suspendWorkerAttempt', { ...fields, ...identity });
+      return this.api.prepareSuspension({ ...fields, ...identity });
     } catch {
-      return this.api.prepare(
-        'suspendWorkerAttempt',
-        {
-          ...identity,
-          checkpoint: null,
-          request: null,
-          invalid_payload: true
-        }
-      );
+      return this.api.prepareSuspension({
+        ...identity,
+        checkpoint: null,
+        request: null,
+        invalid_payload: true
+      });
     }
   }
 
-  private validateSuspensionFields(outcome: Record<string, unknown>): Record<string, unknown> {
+  private validateSuspensionFields(outcome: Record<string, unknown>): Pick<SuspensionRequest,
+    'checkpoint' | 'request' | 'resume_input_schema' | 'timeout_ms' | 'consume_resume_input'> {
     if (Object.keys(outcome).length !== 2) {
       throw new TypeError();
     }
@@ -347,12 +345,19 @@ export class AssignmentExecutor {
         throw new TypeError();
       }
     }
-    WorkerDocuments.validateCheckpointState(fields.checkpoint);
-    WorkerDocuments.validate(fields.request, MAX_SUSPENSION_DOCUMENT_BYTES);
-    if (Object.hasOwn(fields, 'resume_input_schema')) {
-      WorkerDocuments.validate(fields.resume_input_schema, MAX_SUSPENSION_DOCUMENT_BYTES);
+    const timeout_ms = fields.timeout_ms;
+    if (Object.hasOwn(fields, 'timeout_ms') && typeof timeout_ms !== 'number') {
+      throw new TypeError('Expected a suspension timeout in milliseconds');
     }
-    return fields;
+    return {
+      checkpoint: fields.checkpoint,
+      request: fields.request,
+      ...(Object.hasOwn(fields, 'resume_input_schema') ? { resume_input_schema: fields.resume_input_schema } : {}),
+      ...(Object.hasOwn(fields, 'consume_resume_input')
+        ? { consume_resume_input: Fields.boolean(fields.consume_resume_input) }
+        : {}),
+      ...(typeof timeout_ms === 'number' ? { timeout_ms } : {})
+    };
   }
 
   private reportUnresolvedOutcome(operation: string, owner: AttemptOwner, status: number): void {

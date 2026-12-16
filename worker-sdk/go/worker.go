@@ -13,7 +13,6 @@ import (
 	"github.com/vsinghania/workflow-engine/worker-sdk/go/internal/identity"
 	"github.com/vsinghania/workflow-engine/worker-sdk/go/internal/jsondocument"
 	"github.com/vsinghania/workflow-engine/worker-sdk/go/internal/protocol"
-	"github.com/vsinghania/workflow-engine/worker-sdk/go/internal/rabbitmq"
 )
 
 const (
@@ -32,7 +31,7 @@ type Worker struct {
 // NewWorker validates options and copies the handler registry without opening a
 // connection. Configure handlers before constructing the worker.
 func NewWorker(options WorkerOptions) (*Worker, error) {
-	client, err := NewClient(ClientOptions{Endpoint: options.ServiceURL, APIKey: options.APIKey})
+	transport, err := newEngineHTTP(options.ServiceURL, options.APIKey)
 	if err != nil {
 		return nil, err
 	}
@@ -43,7 +42,7 @@ func NewWorker(options WorkerOptions) (*Worker, error) {
 	return &Worker{
 		options:    validatedOptions,
 		references: references,
-		apiClient:  workerAPIClient{baseURL: client.baseURL, apiKey: client.apiKey, httpClient: client.httpClient},
+		apiClient:  workerAPIClient{engineHTTP: transport},
 	}, nil
 }
 
@@ -65,61 +64,46 @@ func (worker *Worker) Run(ctx context.Context) error {
 		return err
 	}
 
-	claimCtx, stopClaims := context.WithCancelCause(ctx)
-	defer stopClaims(nil)
-	handlerLifecycleCtx, cancelHandlerLifecycle := context.WithCancel(context.WithoutCancel(ctx))
-	defer cancelHandlerLifecycle()
+	intakeCtx, cancelIntake := context.WithCancelCause(ctx)
+	defer cancelIntake(nil)
+	executionCtx, cancelExecution := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancelExecution()
 	var authenticationRejected atomic.Bool
-	stopForAuthenticationFailure := func() {
+	worker.apiClient.onAuthenticationRejected = func() {
 		// Authentication can also fail during the normal shutdown drain, after
 		// the caller's cancellation has already ended the claim context.
 		authenticationRejected.Store(true)
-		stopClaims(ErrWorkerAuthentication)
-		cancelHandlerLifecycle()
+		cancelIntake(ErrWorkerAuthentication)
+		cancelExecution()
 	}
-	pendingDeliveries, handlerSlots := worker.startExecutionSlots(claimCtx, handlerLifecycleCtx, stopForAuthenticationFailure)
-	worker.consumeWithReconnect(claimCtx, tenantID, subscriptions, pendingDeliveries)
+	pendingDeliveries := make(chan workerDelivery)
+	var executionSlots sync.WaitGroup
+	for range worker.options.Concurrency {
+		executionSlots.Go(func() { worker.runSlot(intakeCtx, executionCtx, pendingDeliveries) })
+	}
+
+	consumeWithReconnect(intakeCtx, worker.options, tenantID, subscriptions, pendingDeliveries)
 	close(pendingDeliveries)
-	drainExecutionSlots(handlerSlots, worker.options.ShutdownDrain, cancelHandlerLifecycle)
+	drainExecutionSlots(&executionSlots, worker.options.ShutdownDrain, cancelExecution)
 	if authenticationRejected.Load() {
 		return ErrWorkerAuthentication
 	}
 	return nil
 }
 
-func (worker *Worker) startExecutionSlots(claimCtx, handlerLifecycleCtx context.Context, stopForAuthenticationFailure func()) (chan workerDelivery, *sync.WaitGroup) {
-	pendingDeliveries := make(chan workerDelivery)
-	var handlerSlots sync.WaitGroup
-	for range worker.options.Concurrency {
-		handlerSlots.Go(func() { worker.runSlot(claimCtx, handlerLifecycleCtx, pendingDeliveries, stopForAuthenticationFailure) })
-	}
-	return pendingDeliveries, &handlerSlots
-}
-
-func (worker *Worker) consumeWithReconnect(claimCtx context.Context, tenantID string, subscriptions []protocol.Subscription, pendingDeliveries chan<- workerDelivery) {
-	for claimCtx.Err() == nil {
-		err := worker.consumeSubscriptions(claimCtx, tenantID, subscriptions, pendingDeliveries)
-		if err != nil && claimCtx.Err() == nil {
-			slog.WarnContext(claimCtx, "worker subscription interrupted", "worker_id", worker.options.WorkerID,
-				"error", "AMQP subscription unavailable")
-			pause(claimCtx, time.Second)
-		}
-	}
-}
-
-func drainExecutionSlots(handlerSlots *sync.WaitGroup, shutdownDrain time.Duration, cancelHandlerLifecycle context.CancelFunc) {
-	handlersDrained := make(chan struct{})
+func drainExecutionSlots(executionSlots *sync.WaitGroup, shutdownDrain time.Duration, cancelExecution context.CancelFunc) {
+	slotsDrained := make(chan struct{})
 	go func() {
-		handlerSlots.Wait()
-		close(handlersDrained)
+		executionSlots.Wait()
+		close(slotsDrained)
 	}()
 	drainTimer := time.NewTimer(shutdownDrain)
 	defer drainTimer.Stop()
 	select {
-	case <-handlersDrained:
+	case <-slotsDrained:
 	case <-drainTimer.C:
-		cancelHandlerLifecycle()
-		<-handlersDrained
+		cancelExecution()
+		<-slotsDrained
 	}
 }
 
@@ -167,73 +151,42 @@ func (worker *Worker) validateRegistration(result protocol.RegistrationResult) e
 }
 
 func validRegisteredSubscription(tenantID string, expectedReference DefinitionReference, subscription protocol.Subscription) bool {
-	return fromWireReference(subscription.Definition) == expectedReference &&
+	return definitionFromWorker(subscription.Definition) == expectedReference &&
 		identity.ValidDurableIdentifier(subscription.DefinitionVersionID) &&
 		len(subscription.DefinitionVersionID) <= 100 &&
 		subscription.Queue == protocol.ReadyQueue(tenantID, subscription.DefinitionVersionID) &&
 		validContentHash(subscription.ContentHash)
 }
 
-func (worker *Worker) consumeSubscriptions(ctx context.Context, tenantID string, definitions []protocol.Subscription, pendingDeliveries chan<- workerDelivery) error {
-	connection, err := rabbitmq.Open(ctx, worker.options.BrokerURL)
-	if err != nil {
-		return err
-	}
-	defer connection.Close()
-
-	subscriptions, err := openSubscriptions(ctx, connection, tenantID, definitions, worker.options.Concurrency)
-	if err != nil {
-		return err
-	}
-	sessionCtx, cancelSession := context.WithCancel(ctx)
-	var subscriptionReaders sync.WaitGroup
-	for subscription, deliveries := range subscriptions.deliveries {
-		subscriptionReaders.Go(func() {
-			subscriptions.forwardDeliveries(sessionCtx, tenantID, subscription, deliveries, pendingDeliveries)
-			// Reconnect the whole set if any subscription ends.
-			cancelSession()
-		})
-	}
-	<-sessionCtx.Done()
-	cancelSession()
-	subscriptionReaders.Wait()
-	if errors.Is(context.Cause(ctx), ErrWorkerAuthentication) {
-		releaseCtx, cancelRelease := context.WithTimeout(context.WithoutCancel(ctx), worker.options.ShutdownDrain)
-		defer cancelRelease()
-		if err := subscriptions.returnPending(releaseCtx, connection); err != nil {
-			slog.WarnContext(ctx, "worker delivery return interrupted", "worker_id", worker.options.WorkerID,
-				"error", "AMQP subscription shutdown interrupted")
-		}
-	}
-	return errors.New("broker subscriptions closed")
+func definitionFromWorker(reference protocol.DefinitionReference) DefinitionReference {
+	return DefinitionReference{Scope: DefinitionScope(reference.Scope), Name: reference.Name, Version: reference.Version}
 }
 
-func (worker *Worker) runSlot(claimCtx, handlerLifecycleCtx context.Context, pendingDeliveries <-chan workerDelivery, stopForAuthenticationFailure func()) {
+func (worker *Worker) runSlot(intakeCtx, executionCtx context.Context, pendingDeliveries <-chan workerDelivery) {
 	for delivery := range pendingDeliveries {
-		if claimCtx.Err() != nil {
+		if intakeCtx.Err() != nil {
 			return
 		}
-		worker.handleDelivery(claimCtx, handlerLifecycleCtx, delivery, stopForAuthenticationFailure)
+		worker.handleDelivery(intakeCtx, executionCtx, delivery)
 	}
 }
 
-func (worker *Worker) handleDelivery(claimCtx, handlerLifecycleCtx context.Context, delivery workerDelivery, stopForAuthenticationFailure func()) {
+func (worker *Worker) handleDelivery(intakeCtx, executionCtx context.Context, delivery workerDelivery) {
 	notification, err := delivery.decodeNotification()
 	if err != nil {
-		slog.WarnContext(claimCtx, "worker delivery quarantined", "worker_id", worker.options.WorkerID,
+		slog.WarnContext(intakeCtx, "worker delivery quarantined", "worker_id", worker.options.WorkerID,
 			"error", "invalid dispatch notification")
 		_ = delivery.reject(false)
 		return
 	}
-	assignment, invalidClaim, err := worker.claimNotification(claimCtx, notification)
+	assignment, invalidClaim, err := worker.claimNotification(intakeCtx, notification)
 	if errors.Is(err, ErrWorkerAuthentication) {
 		// Keep the delivery unacknowledged for the subscription shutdown to return.
-		stopForAuthenticationFailure()
 		return
 	}
 	if err != nil {
-		if claimCtx.Err() == nil {
-			slog.WarnContext(claimCtx, "worker claim deferred", "worker_id", worker.options.WorkerID,
+		if intakeCtx.Err() == nil {
+			slog.WarnContext(intakeCtx, "worker claim deferred", "worker_id", worker.options.WorkerID,
 				"dispatch_id", notification.DispatchID, "error", err.Error())
 			_ = delivery.reject(!invalidClaim)
 		}
@@ -242,19 +195,19 @@ func (worker *Worker) handleDelivery(claimCtx, handlerLifecycleCtx context.Conte
 	// A failed acknowledgement can redeliver the notification. The committed
 	// attempt still owns execution, and a different claim ID receives obsolete.
 	if err := delivery.acknowledge(); err != nil {
-		slog.WarnContext(claimCtx, "worker acknowledgement interrupted", "worker_id", worker.options.WorkerID,
+		slog.WarnContext(intakeCtx, "worker acknowledgement interrupted", "worker_id", worker.options.WorkerID,
 			"dispatch_id", notification.DispatchID, "error", "AMQP acknowledgement failed")
 	}
 	if assignment != nil {
-		assignment.definition = fromWireReference(delivery.subscription.Definition)
-		worker.executeAssignment(handlerLifecycleCtx, *assignment, stopForAuthenticationFailure)
+		assignment.definition = definitionFromWorker(delivery.subscription.Definition)
+		worker.executeAssignment(executionCtx, *assignment)
 	}
 }
 
-func (worker *Worker) claimNotification(ctx context.Context, notification protocol.Notification) (*claimedAssignment, bool, error) {
-	deliveryCtx, cancelClaim := context.WithTimeout(ctx, claimWindow)
+func (worker *Worker) claimNotification(intakeCtx context.Context, notification protocol.Notification) (*claimedAssignment, bool, error) {
+	claimCtx, cancelClaim := context.WithTimeout(intakeCtx, claimWindow)
 	defer cancelClaim()
-	return worker.apiClient.claimDispatch(deliveryCtx, protocol.Claim{
+	return worker.apiClient.claimDispatch(claimCtx, protocol.Claim{
 		WorkerID:            worker.options.WorkerID,
 		RequestID:           identity.NewID(),
 		DispatchID:          notification.DispatchID,
@@ -263,8 +216,8 @@ func (worker *Worker) claimNotification(ctx context.Context, notification protoc
 	})
 }
 
-func (worker *Worker) executeAssignment(ctx context.Context, assignment claimedAssignment, stopForAuthenticationFailure func()) {
-	attemptCtx, cancelAttempt := context.WithDeadline(ctx, assignment.window.deadline)
+func (worker *Worker) executeAssignment(executionCtx context.Context, assignment claimedAssignment) {
+	attemptCtx, cancelAttempt := context.WithDeadline(executionCtx, assignment.window.deadline)
 	if attemptCtx.Err() != nil || !time.Now().Before(assignment.window.leaseUntil) {
 		cancelAttempt()
 		return
@@ -279,9 +232,7 @@ func (worker *Worker) executeAssignment(ctx context.Context, assignment claimedA
 	go func() {
 		defer close(heartbeatDone)
 		defer cancelAttempt()
-		if err := worker.renewOwnership(attemptCtx, owner, assignment); errors.Is(err, ErrWorkerAuthentication) {
-			stopForAuthenticationFailure()
-		}
+		renewOwnership(attemptCtx, worker.apiClient, owner, assignment)
 	}()
 	defer func() {
 		cancelAttempt()
@@ -291,17 +242,15 @@ func (worker *Worker) executeAssignment(ctx context.Context, assignment claimedA
 	// A slot keeps waiting for a handler after lease loss, so a handler that
 	// ignores cancellation cannot cause overbooking. At final shutdown a slot
 	// can leave the consumer goroutine, which has no SDK resources to release.
-	checkpoints := newCheckpointManager(attemptCtx, worker.apiClient, owner, assignment.wire.CheckpointRevision, stopForAuthenticationFailure)
+	checkpoints := newCheckpointManager(attemptCtx, worker.apiClient, owner, assignment.wire.CheckpointRevision)
 	defer checkpoints.closed.Store(true)
 	handled := make(chan handlerOutcome, 1)
 	go worker.runAssignmentHandler(attemptCtx, assignment, checkpoints, handled)
 
 	select {
 	case outcome := <-handled:
-		if err := worker.reportHandlerOutcome(ctx, attemptCtx, owner, checkpoints, outcome); errors.Is(err, ErrWorkerAuthentication) {
-			stopForAuthenticationFailure()
-		}
-	case <-ctx.Done():
+		worker.reportHandlerOutcome(executionCtx, attemptCtx, owner, checkpoints, outcome)
+	case <-executionCtx.Done():
 	}
 }
 
@@ -310,72 +259,45 @@ type handlerOutcome struct {
 	err    error
 }
 
-func (worker *Worker) runAssignmentHandler(ctx context.Context, assignment claimedAssignment, checkpoints *checkpointManager, handled chan<- handlerOutcome) {
-	if err := ctx.Err(); err != nil {
+func (worker *Worker) runAssignmentHandler(attemptCtx context.Context, assignment claimedAssignment, checkpoints *checkpointManager, handled chan<- handlerOutcome) {
+	if err := attemptCtx.Err(); err != nil {
 		handled <- handlerOutcome{err: err}
 		return
 	}
-	result, err := invokeHandler(ctx, worker.options.Handlers[assignment.definition].Handler, assignment.task(checkpoints))
+	result, err := invokeHandler(attemptCtx, worker.options.Handlers[assignment.definition].Handler, assignment.task(checkpoints))
 	checkpoints.closed.Store(true)
 	handled <- handlerOutcome{result: result, err: err}
 }
 
-func (worker *Worker) reportHandlerOutcome(ctx, attemptCtx context.Context, owner protocol.Heartbeat, checkpoints *checkpointManager, outcome handlerOutcome) error {
+func (worker *Worker) reportHandlerOutcome(executionCtx, attemptCtx context.Context, owner protocol.Heartbeat, checkpoints *checkpointManager, outcome handlerOutcome) {
 	revision, checkpointKnown, err := checkpoints.finish(attemptCtx)
 	if err != nil || attemptCtx.Err() != nil {
-		return nil
+		return
 	}
 	if outcome.result.Suspension != nil {
 		if !checkpointKnown {
-			return nil
+			return
 		}
 		invalid := len(outcome.result.Output) != 0 || outcome.err != nil
-		return worker.suspendAssignment(ctx, owner, revision, *outcome.result.Suspension, invalid)
+		worker.suspendAssignment(executionCtx, owner, revision, *outcome.result.Suspension, invalid)
+		return
 	}
 	if len(outcome.result.Output) != 0 && outcome.err != nil {
 		outcome.err = nil
 		outcome.result.Output = nil
 	}
-	return worker.completeAssignment(ctx, attemptCtx, owner, outcome.result.Output, outcome.err)
+	worker.completeAssignment(executionCtx, attemptCtx, owner, outcome.result.Output, outcome.err)
 }
 
-func (worker *Worker) renewOwnership(ctx context.Context, owner protocol.Heartbeat, assignment claimedAssignment) error {
-	window := assignment.window
-	for ctx.Err() == nil {
-		remaining := time.Until(window.leaseUntil)
-		if remaining <= 0 {
-			return nil
-		}
-		renewCtx, cancelRenewal := context.WithDeadline(ctx, window.leaseUntil)
-		pause(renewCtx, heartbeatDelay(assignment.heartbeatInterval, remaining))
-		renewed, err := worker.apiClient.renewLease(renewCtx, owner)
-		now := time.Now()
-		cancelRenewal()
-		if err != nil {
-			return err
-		}
-		if !window.canAcceptRenewal(renewed, now) {
-			return nil
-		}
-		window = window.afterRenewal(renewed)
-	}
-	return ctx.Err()
-}
-
-func heartbeatDelay(interval, remaining time.Duration) time.Duration {
-	// A short deadline or a slow claim response can leave less time than the normal cadence.
-	return max(time.Millisecond, min(interval, remaining/3))
-}
-
-func (worker *Worker) completeAssignment(ctx, attemptCtx context.Context, owner protocol.Heartbeat, result json.RawMessage, handlerErr error) error {
+func (worker *Worker) completeAssignment(executionCtx, attemptCtx context.Context, owner protocol.Heartbeat, result json.RawMessage, handlerErr error) {
 	completion := completionForHandlerOutcome(owner, result, handlerErr)
-	// Execution cancellation must not interrupt replay of a potentially
+	// Attempt cancellation must not interrupt replay of a potentially
 	// committed response. The worker lifecycle still bounds reconciliation.
 	if attemptCtx.Err() != nil {
-		return nil
+		return
 	}
-	reconcileCtx, cancel := context.WithTimeout(ctx, completionWindow)
-	defer cancel()
+	reconcileCtx, cancelReconcile := context.WithTimeout(executionCtx, completionWindow)
+	defer cancelReconcile()
 	status, err := worker.apiClient.postWithRetry(reconcileCtx, protocol.CompletePath, completion, nil)
 	if err == nil && status == http.StatusUnprocessableEntity && completion.ErrorCode == "" && attemptCtx.Err() == nil {
 		// A definitive validation response means this result was not committed.
@@ -384,14 +306,13 @@ func (worker *Worker) completeAssignment(ctx, attemptCtx context.Context, owner 
 		status, err = worker.apiClient.postWithRetry(reconcileCtx, protocol.CompletePath, completion, nil)
 	}
 	if errors.Is(err, ErrWorkerAuthentication) {
-		return err
+		return
 	}
 	if err != nil || status != http.StatusNoContent {
-		slog.WarnContext(ctx, "worker completion unresolved", "worker_id", owner.WorkerID,
+		slog.WarnContext(executionCtx, "worker completion unresolved", "worker_id", owner.WorkerID,
 			"task_id", owner.TaskID, "attempt_id", owner.AttemptID,
 			"status", status, "error", "completion was not accepted")
 	}
-	return nil
 }
 
 func completionForHandlerOutcome(owner protocol.Heartbeat, result json.RawMessage, handlerErr error) protocol.Completion {
@@ -430,19 +351,18 @@ func invokeHandler(ctx context.Context, handler Handler, task Task) (result Hand
 	return handler(ctx, task)
 }
 
-func (worker *Worker) suspendAssignment(ctx context.Context, owner protocol.Heartbeat, revision int64, outcome Suspension, invalid bool) error {
+func (worker *Worker) suspendAssignment(executionCtx context.Context, owner protocol.Heartbeat, revision int64, outcome Suspension, invalid bool) {
 	operation := suspensionOperation(owner, revision, outcome, invalid)
 	// An accepted suspension ends the lease, so a heartbeat rejection must
 	// not cancel reconciliation of the exact same operation.
-	reconcileCtx, cancel := context.WithTimeout(ctx, completionWindow)
-	defer cancel()
+	reconcileCtx, cancelReconcile := context.WithTimeout(executionCtx, completionWindow)
+	defer cancelReconcile()
 	status, err := worker.apiClient.postWithRetry(reconcileCtx, protocol.SuspendPath, operation, decodeSuspensionOutcome)
 	if errors.Is(err, ErrWorkerAuthentication) {
-		return err
+		return
 	}
 	if err != nil || status != http.StatusOK {
-		slog.WarnContext(ctx, "worker suspension unresolved", "worker_id", owner.WorkerID, "task_id", owner.TaskID,
+		slog.WarnContext(executionCtx, "worker suspension unresolved", "worker_id", owner.WorkerID, "task_id", owner.TaskID,
 			"attempt_id", owner.AttemptID, "status", status, "error", "suspension outcome was not acknowledged")
 	}
-	return nil
 }

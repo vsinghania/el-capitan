@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { inspect } from 'node:util';
 import { WireJson } from '../dist/protocol/wire_json.js';
+import { ProtocolFields } from '../dist/protocol/protocol_fields.js';
+import { MAX_ASSIGNMENT_RESPONSE_BYTES } from '../dist/worker/worker_documents.js';
 import {
   CheckpointClosedError, CheckpointRejectedError, CheckpointUncertainError, ConfigurationError,
   ExactJson, PermanentTaskError, Sha256Handler, WorkerAuthenticationError, WorkerOutcome,
@@ -13,10 +15,16 @@ import { AssignmentLease } from '../dist/worker/assignment_lease.js';
 import { CheckpointManager } from '../dist/worker/checkpoint_manager.js';
 import { ExecutionPool } from '../dist/worker/execution_pool.js';
 import { WorkerApiClient } from '../dist/worker/worker_api_client.js';
-import { WorkerBudget, WorkerClock } from '../dist/worker/worker_clock.js';
+import { Clock } from '../dist/common/clock.js';
+import { OperationBudget } from '../dist/common/operation_budget.js';
 import { WorkerDiagnostics } from '../dist/worker/worker_diagnostics.js';
 import { WorkerNotification } from '../dist/worker/worker_notification.js';
 import { WorkerRegistry } from '../dist/worker/worker_registry.js';
+
+import { assertCanonicalExchange, assertCompleteCoverage, canonicalOperations, open_api } from './canonical_http.mjs';
+import {
+  MAX_CHECKPOINT_BODY_BYTES, MAX_RESULT_BYTES, MAX_SUSPENSION_BODY_BYTES, MAX_WORKER_REQUEST_BYTES
+} from '../dist/worker/worker_documents.js';
 
 const owner = { worker_id: 'test-worker', task_id: 'task-1', attempt_id: 'attempt-1', fencing_token: 9007199254740993n };
 const definition = { scope: 'tenant', name: 'demo.task', version: 9223372036854775807n };
@@ -37,6 +45,7 @@ const assignment = {
 };
 const endpoint = 'https://engine.invalid';
 const key = 'test-api-key';
+const validatingApi = WorkerApiClient.create(endpoint, key, new Clock(), () => assert.fail('unexpected fetch'));
 const settings = {
   endpoint, api_key: key, broker_url: 'amqps://worker:secret@broker.invalid/%2F',
   worker_id: owner.worker_id, handlers: [registration]
@@ -90,9 +99,9 @@ test('registry sorts normalized scopes, snapshots metadata and verifies exact su
 });
 
 test('worker notifications reject malformed envelopes and misrouted deliveries', () => {
-  const signal = new AbortController().signal;
+  const session_signal = new AbortController().signal;
   const payload = { version: 1, tenant_id, dispatch_id: 'dispatch-1', task_id: owner.task_id, definition_version_id: version_id };
-  const delivery = { subscription, session: signal, content_type: 'application/json', routing_key: queue,
+  const delivery = { subscription, session_signal, content_type: 'application/json', routing_key: queue,
     message_id: payload.dispatch_id, body: Buffer.from(JSON.stringify(payload)) };
   assert.deepEqual(WorkerNotification.decode(delivery, tenant_id), payload);
   const bad = [
@@ -108,12 +117,110 @@ test('worker notifications reject malformed envelopes and misrouted deliveries',
     { ...delivery, routing_key: 'other' },
     { ...delivery, message_id: 'other' }
   ];
+  const canonical = JSON.parse(readFileSync(new URL('../../../api/schemas/task-ready-v1.json', import.meta.url), 'utf8'));
+  for (const field of canonical.required) {
+    const missing = { ...payload };
+    delete missing[field];
+    bad.push({ ...delivery, body: Buffer.from(JSON.stringify(missing)) });
+  }
   for (const candidate of bad) assert.throws(() => WorkerNotification.decode(candidate, tenant_id));
+});
+
+test('typed worker methods cover every canonical worker operation and success status', async () => {
+  const operations = canonicalOperations(/^\/v1\/workers\//);
+  const observed = new Set();
+  const checkpoint = { ...owner, operation_id: 'checkpoint-op', expected_checkpoint_revision: 0n, state: null };
+  const suspension = {
+    ...owner, operation_id: 'suspension-op', expected_checkpoint_revision: 1n,
+    checkpoint: null, request: false, consume_resume_input: false, timeout_ms: 250
+  };
+  const completion = { ...owner, result: null };
+  const registration_request = { worker_id: owner.worker_id, capabilities: [definition] };
+  const registered = {
+    tenant_id, subscriptions: [{ definition, definition_version_id: version_id, queue, content_hash: 'a'.repeat(64) }]
+  };
+  const claim = {
+    worker_id: owner.worker_id, request_id: 'claim-op', dispatch_id: 'dispatch-1',
+    task_id: owner.task_id, definition_version_id: version_id
+  };
+  const clock = new Clock();
+  let exchange;
+  const api = WorkerApiClient.create(endpoint, key, clock, async (url, init) => {
+    assert.equal(init.headers.get('authorization'), 'Bearer ' + key);
+    assert.equal(init.headers.get('content-type'), 'application/json');
+    assert.equal(init.redirect, 'manual');
+    assertCanonicalExchange(operations, new URL(url), init, exchange.status, exchange.response !== undefined, observed);
+    assert.deepEqual(WireJson.parse(init.body), WireJson.parse(ExactJson.stringify(exchange.request)));
+    return exchange.response === undefined ? new Response(null, { status: exchange.status }) : json(exchange.response);
+  });
+  const budget = new OperationBudget(clock, undefined, 1000);
+  const cases = [
+    { request: registration_request, status: 200, response: registered, invoke: () => api.registerWorker(registration_request, budget) },
+    { request: claim, status: 200, response: assignment, invoke: () => api.claimAssignment(claim, budget) },
+    { request: claim, status: 204, invoke: () => api.claimAssignment(claim, budget) },
+    { request: owner, status: 200, response: timing, invoke: () => api.renewLease(owner, budget) },
+    { request: checkpoint, status: 200, response: { checkpoint_revision: 1n },
+      invoke: () => api.saveCheckpoint(api.prepareCheckpoint(checkpoint), budget) },
+    { request: completion, status: 204, invoke: () => api.completeAssignment(api.prepareCompletion(completion), budget) },
+    { request: suspension, status: 200, response: { suspension_id: 'suspension-1' },
+      invoke: () => api.suspendAssignment(api.prepareSuspension(suspension), budget) },
+    { request: suspension, status: 200, response: { error_code: 'invalid_suspension' },
+      invoke: () => api.suspendAssignment(api.prepareSuspension(suspension), budget) }
+  ];
+  try {
+    for (exchange of cases) {
+      const reply = await exchange.invoke();
+      assert.equal(reply.status, exchange.status);
+      assert.equal(reply.ambiguous, false);
+      assert.deepEqual(reply.value, exchange.response);
+    }
+    assertCompleteCoverage(operations, observed);
+  } finally {
+    budget.close();
+  }
+  assert.deepEqual(open_api['x-worker-limits'], {
+    MaxWorkerRequestBytes: MAX_WORKER_REQUEST_BYTES,
+    CheckpointBodyLimit: MAX_CHECKPOINT_BODY_BYTES,
+    SuspensionBodyLimit: MAX_SUSPENSION_BODY_BYTES,
+    AssignmentResponseLimit: MAX_ASSIGNMENT_RESPONSE_BYTES,
+    MaxResultBytes: MAX_RESULT_BYTES
+  });
+  const maximum_result = 'x'.repeat(MAX_RESULT_BYTES - 2);
+  assert.doesNotThrow(() => api.prepareCompletion({ ...owner, result: maximum_result }));
+  assert.throws(() => api.prepareCompletion({ ...owner, result: maximum_result + 'x' }), RangeError);
+});
+
+test('suspension reconciles an invalid acknowledgement without rebuilding the request', async () => {
+  const clock = new Clock();
+  clock.pause = async () => {};
+  const requests = [];
+  const request = {
+    ...owner, operation_id: 'suspend-stable', expected_checkpoint_revision: 9007199254740993n,
+    checkpoint: { progress: true }, request: null
+  };
+  const api = WorkerApiClient.create(endpoint, key, clock, async (_url, init) => {
+    requests.push(init.body);
+    request.checkpoint.progress = false;
+    if (requests.length === 1) return json({ suspension_id: 'suspension-1', error_code: 'invalid_suspension' });
+    if (requests.length === 2) return new Response(null, { status: 204 });
+    return json({ suspension_id: 'suspension-1' });
+  });
+  const budget = new OperationBudget(clock, undefined, 1000);
+  try {
+    const reply = await api.suspendAssignment(api.prepareSuspension(request), budget);
+    assert.equal(reply.ambiguous, true);
+    assert.deepEqual(reply.value, { suspension_id: 'suspension-1' });
+    assert.deepEqual(requests, [requests[0], requests[0], requests[0]]);
+    assert.match(requests[0], /"expected_checkpoint_revision":9007199254740993/);
+    assert.equal(JSON.parse(requests[0]).checkpoint.progress, true);
+  } finally {
+    budget.close();
+  }
 });
 
 test('worker HTTP preserves exact request bytes and reconciles malformed acknowledgements', async () => {
   const pauses = [];
-  const clock = new WorkerClock(() => 1000);
+  const clock = new Clock(() => 1000);
   clock.pause = async delay_ms => { pauses.push(delay_ms); };
   const calls = [];
   const body = { ...owner, operation_id: 'checkpoint-op', expected_checkpoint_revision: 9007199254740993n, state: { progress: true } };
@@ -126,7 +233,7 @@ test('worker HTTP preserves exact request bytes and reconciles malformed acknowl
     if (calls.length === 2) throw new TypeError('interrupted transport');
     return json({ checkpoint_revision: 9007199254740994n });
   });
-  const reply = await api.send(api.prepare('saveWorkerCheckpoint', body), new WorkerBudget(clock, new AbortController().signal));
+  const reply = await api.saveCheckpoint(api.prepareCheckpoint(body), new OperationBudget(clock, new AbortController().signal));
   assert.equal(reply.value.checkpoint_revision, 9007199254740994n);
   assert.equal(reply.sent_at_ms, 1000);
   assert.equal(reply.ambiguous, true);
@@ -135,40 +242,97 @@ test('worker HTTP preserves exact request bytes and reconciles malformed acknowl
   for (const { url, init } of calls) {
     assert.equal(url, endpoint + '/v1/workers/checkpoint');
     assert.equal(init.redirect, 'manual');
-    assert.equal(init.headers.Authorization, 'Bearer ' + key);
+    assert.equal(init.headers.get('authorization'), 'Bearer ' + key);
     assert.equal(init.body, calls[0].init.body);
     assert.match(init.body, /"fencing_token":9007199254740993/);
     assert.match(init.body, /"progress":true/);
   }
 });
 
+test('worker claim cancels oversized bodies and reconciles interrupted streams with exact replay', async () => {
+  let now_ms = 1000;
+  const clock = new Clock(() => now_ms);
+  clock.pause = async () => {};
+  let oversized_cancelled = false;
+  const oversized = new ReadableStream({
+    pull(controller) { controller.enqueue(new Uint8Array(MAX_ASSIGNMENT_RESPONSE_BYTES + 1)); },
+    cancel() { oversized_cancelled = true; }
+  }, { highWaterMark: 0 });
+  const interrupted = new ReadableStream({
+    pull(controller) { controller.error(Object.assign(new Error('interrupted stream'), { code: 'ECONNRESET' })); }
+  }, { highWaterMark: 0 });
+  const reply_headers = { 'content-type': 'application/json' };
+  const requests = [];
+  const api = WorkerApiClient.create(endpoint, key, clock, async (url, init) => {
+    requests.push({ url, body: init.body, authorization: init.headers.get('authorization'), redirect: init.redirect });
+    now_ms += 100;
+    if (requests.length === 1) return new Response(oversized, { headers: reply_headers });
+    if (requests.length === 2) return new Response(interrupted, { headers: reply_headers });
+    return json(assignment);
+  });
+  const budget = new OperationBudget(clock, undefined, 4000);
+  try {
+    const reply = await api.claimAssignment({
+      worker_id: owner.worker_id, task_id: owner.task_id, definition_version_id: version_id,
+      request_id: 'stable-claim', dispatch_id: 'dispatch-1'
+    }, budget);
+    assert.equal(reply.status, 200);
+    assert.equal(reply.ambiguous, true);
+    assert.equal(reply.sent_at_ms, 1200);
+    assert.equal(reply.value.fencing_token, owner.fencing_token);
+    assert.equal(oversized_cancelled, true);
+    assert.equal(oversized.locked, false);
+    assert.equal(interrupted.locked, false);
+    const sent = { url: endpoint + '/v1/workers/claim', body: requests[0].body, authorization: 'Bearer ' + key, redirect: 'manual' };
+    assert.deepEqual(requests, [sent, sent, sent]);
+    assert.equal(JSON.parse(sent.body).request_id, 'stable-claim');
+  } finally {
+    budget.close();
+  }
+});
+
 test('registration rejects a complete incompatible body, and 401 stops every worker operation', async () => {
-  const clock = new WorkerClock();
-  const budget = new WorkerBudget(clock, new AbortController().signal);
+  const clock = new Clock();
+  const budget = new OperationBudget(clock, new AbortController().signal);
   const api = WorkerApiClient.create(endpoint, key, clock, async () => json({ subscriptions: null }));
-  const snapshot = api.prepare('registerWorker', { worker_id: owner.worker_id, capabilities: [definition] });
-  await assert.rejects(api.send(snapshot, budget), WorkerProtocolError);
+  const request = { worker_id: owner.worker_id, capabilities: [definition] };
+  await assert.rejects(api.registerWorker(request, budget), WorkerProtocolError);
   let attempts = 0;
-  const auth = WorkerApiClient.create(endpoint, key, new WorkerClock(), async () => {
+  const auth = WorkerApiClient.create(endpoint, key, new Clock(), async () => {
     attempts++;
     return new Response(null, { status: 401 });
   });
-  await assert.rejects(auth.send(snapshot, budget), WorkerAuthenticationError);
-  assert.equal(attempts, 1);
+  const operations = [
+    () => auth.registerWorker(request, budget),
+    () => auth.claimAssignment({
+      worker_id: owner.worker_id, task_id: owner.task_id, definition_version_id: version_id,
+      request_id: 'claim', dispatch_id: 'dispatch'
+    }, budget),
+    () => auth.renewLease(owner, budget),
+    () => auth.saveCheckpoint(auth.prepareCheckpoint({
+      ...owner, operation_id: 'checkpoint', expected_checkpoint_revision: 0n, state: null
+    }), budget),
+    () => auth.completeAssignment(auth.prepareCompletion({ ...owner, result: null }), budget),
+    () => auth.suspendAssignment(auth.prepareSuspension({
+      ...owner, operation_id: 'suspension', expected_checkpoint_revision: 0n, checkpoint: null, request: null
+    }), budget)
+  ];
+  for (const invoke of operations) await assert.rejects(invoke(), WorkerAuthenticationError);
+  assert.equal(attempts, operations.length);
 });
 
 test('worker client validates the same canonical claim and interaction fixtures as Go', async () => {
   const fixtures = WireJson.parse(readFileSync(new URL('../../../api/fixtures/protocol-v1.json', import.meta.url), 'utf8'));
   const claim = fixtures.find(example => example.name === 'claim-with-checkpoint-and-resume').body;
   const source = WireJson.stringify(claim);
-  const clock = new WorkerClock();
+  const clock = new Clock();
   const api = WorkerApiClient.create(endpoint, key, clock, async () => new Response(source, {
     headers: { 'content-type': 'application/json' }
   }));
-  const reply = await api.send(api.prepare('claimDispatch', {
+  const reply = await api.claimAssignment({
     worker_id: owner.worker_id, request_id: 'request', task_id: claim.task_id,
     dispatch_id: 'dispatch', definition_version_id: claim.definition_version_id
-  }), new WorkerBudget(clock, AbortSignal.timeout(1200)));
+  }, new OperationBudget(clock, AbortSignal.timeout(1200)));
   assert.equal(reply.status, 200);
   assert.equal(reply.value.fencing_token, 9007199254740993n);
   assert.equal(reply.value.checkpoint_revision, 9223372036854775807n);
@@ -176,25 +340,25 @@ test('worker client validates the same canonical claim and interaction fixtures 
 });
 
 test('fixed execution slots are shared across subscriptions and reconnects', async () => {
-  const intake = new AbortController();
-  const session1 = new AbortController();
-  const session2 = new AbortController();
+  const intake_controller = new AbortController();
+  const first_session_controller = new AbortController();
+  const second_session_controller = new AbortController();
   const releases = [];
   const started = [];
-  const pool = new ExecutionPool(2, intake.signal, async delivery => {
+  const pool = new ExecutionPool(2, intake_controller.signal, async delivery => {
     started.push(delivery.id);
     await new Promise(resolve => releases.push(resolve));
   }, assert.fail);
-  for (const id of ['alpha', 'beta', 'stale']) pool.offer({ id, session: session1.signal });
+  for (const id of ['alpha', 'beta', 'stale']) pool.offer({ id, session_signal: first_session_controller.signal });
   assert.deepEqual(started, ['alpha', 'beta']);
-  session1.abort();
+  first_session_controller.abort();
   pool.discardClosed();
-  pool.offer({ id: 'gamma', session: session2.signal });
+  pool.offer({ id: 'gamma', session_signal: second_session_controller.signal });
   assert.equal(started.length, 2);
   releases[0]();
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(started, ['alpha', 'beta', 'gamma']);
-  intake.abort();
+  intake_controller.abort();
   for (const release of releases) release();
   await pool.drain();
 });
@@ -203,16 +367,15 @@ test('checkpoints serialize, reconcile the same operation, and reject a closed q
   const pending = [];
   const calls = [];
   const api = {
-    prepare: (operation, body) => ({ operation, body }),
-    send: async (request, signal, validate) => {
+    prepareCheckpoint: body => ({ body }),
+    saveCheckpoint: async request => {
       calls.push(request);
       const value = await new Promise(resolve => pending.push(resolve));
-      if (value.status === 200) validate(value.value);
       return value;
     }
   };
   const lease = { hasValidOwnership: () => true, signal: new AbortController().signal };
-  const manager = new CheckpointManager(api, new WorkerClock(), { lease, owner, initial_revision: 9007199254740993n }, {
+  const manager = new CheckpointManager(api, new Clock(), { lease, owner, initial_revision: 9007199254740993n }, {
     on_authentication: assert.fail,
     on_uncertainty: assert.fail
   });
@@ -240,14 +403,17 @@ test('definitive checkpoint rejection keeps revision, while conflict blocks subs
   const responses = [422, 409];
   const revisions = [];
   const api = {
-    prepare: (operation, body) => ({ operation, body }),
-    send: async request => {
+    prepareCheckpoint(body) {
+      validatingApi.prepareCheckpoint(body);
+      return { body };
+    },
+    saveCheckpoint: async request => {
       revisions.push(request.body.expected_checkpoint_revision);
       return { status: responses.shift() };
     }
   };
   const lease = { hasValidOwnership: () => true, signal: new AbortController().signal };
-  const manager = new CheckpointManager(api, new WorkerClock(), { lease, owner, initial_revision: 3n }, {
+  const manager = new CheckpointManager(api, new Clock(), { lease, owner, initial_revision: 3n }, {
     on_authentication: assert.fail,
     on_uncertainty: () => {}
   });
@@ -261,14 +427,14 @@ test('definitive checkpoint rejection keeps revision, while conflict blocks subs
 
 test('locally expired ownership suppresses a late handler outcome before timers run', async () => {
   let now_ms = 1000;
-  const clock = new WorkerClock(() => now_ms);
+  const clock = new Clock(() => now_ms);
   const calls = [];
   const api = {
-    prepare: (operation, body) => ({ operation, body }),
-    send: async request => { calls.push(request); return { status: 204 }; }
+    prepareCompletion: body => ({ body }),
+    completeAssignment: async request => { calls.push(request); return { status: 204 }; }
   };
   const executor = new AssignmentExecutor(api, clock, new WorkerDiagnostics(owner.worker_id),
-    { signal: new AbortController().signal, on_authentication: assert.fail });
+    { execution_signal: new AbortController().signal, on_authentication: assert.fail });
   await executor.execute(owner.worker_id, {
     ...subscription, handler() {
       now_ms = 2001;
@@ -286,12 +452,11 @@ test('only a definitive invalid result with current ownership triggers a failure
   ]) {
     await t.test(scenario.name, async () => {
       let now_ms = 1000;
-      const clock = new WorkerClock(() => now_ms);
+      const clock = new Clock(() => now_ms);
       const attempts = [];
       const api = {
-        prepare: (operation, body) => ({ operation, body }),
-        send: async request => {
-          assert.equal(request.operation, 'completeAttempt');
+        prepareCompletion: body => ({ body }),
+        completeAssignment: async request => {
           attempts.push(request.body);
           if (attempts.length === 1) {
             if (scenario.expired) {
@@ -303,7 +468,7 @@ test('only a definitive invalid result with current ownership triggers a failure
         }
       };
       const executor = new AssignmentExecutor(api, clock, new WorkerDiagnostics(owner.worker_id),
-        { signal: new AbortController().signal, on_authentication: assert.fail });
+        { execution_signal: new AbortController().signal, on_authentication: assert.fail });
       await executor.execute(owner.worker_id, subscription, assignment, now_ms);
 
       const expected = [{ ...owner, result: null }];
@@ -319,46 +484,49 @@ test('unknown checkpoint revision allows completion but prevents suspension', as
   for (const outcome of [WorkerOutcome.success(null), WorkerOutcome.suspend({ checkpoint: null, request: false })]) {
     const calls = [];
     const api = {
-      prepare: (operation, body) => ({ operation, body }),
-      send: async request => {
-        calls.push(request.operation);
-        return { status: request.operation === 'saveWorkerCheckpoint' ? 409 : 204 };
+      prepareCheckpoint: body => ({ body }),
+      prepareCompletion: body => ({ body }),
+      async saveCheckpoint() {
+        calls.push('checkpoint');
+        return { status: 409 };
+      },
+      async completeAssignment() {
+        calls.push('completion');
+        return { status: 204 };
       }
     };
-    const clock = new WorkerClock();
+    const clock = new Clock();
     const executor = new AssignmentExecutor(api, clock, new WorkerDiagnostics(owner.worker_id),
-      { signal: new AbortController().signal, on_authentication: assert.fail });
+      { execution_signal: new AbortController().signal, on_authentication: assert.fail });
     await executor.execute(owner.worker_id, {
       ...subscription, async handler(task) {
         await assert.rejects(task.checkpoint({ state: false }), CheckpointUncertainError);
         return outcome;
       }
     }, assignment, clock.now());
-    assert.deepEqual(calls, outcome.kind === 'success' ? ['saveWorkerCheckpoint', 'completeAttempt'] : ['saveWorkerCheckpoint']);
+    assert.deepEqual(calls, outcome.kind === 'success' ? ['checkpoint', 'completion'] : ['checkpoint']);
   }
 });
 
 test('recognized invalid suspension reports invalid_payload and SHA-256 uses the pinned global contract', async () => {
   const calls = [];
   const api = {
-    prepare: (operation, body) => ({ operation, body }),
-    send: async request => { calls.push(request); return { status: 200, value: { error_code: 'invalid_suspension' } }; }
+    prepareSuspension: body => validatingApi.prepareSuspension(body),
+    suspendAssignment: async request => { calls.push(request); return { status: 200, value: { error_code: 'invalid_suspension' } }; }
   };
-  const clock = new WorkerClock();
+  const clock = new Clock();
   const executor = new AssignmentExecutor(api, clock, new WorkerDiagnostics(owner.worker_id), {
-    signal: new AbortController().signal,
+    execution_signal: new AbortController().signal,
     on_authentication: assert.fail
   });
   await executor.execute(owner.worker_id, {
     ...subscription, handler: () => WorkerOutcome.suspend({ checkpoint: null, request: false, timeout_ms: 0 })
   }, assignment, clock.now());
-  // The fake transport cannot validate the schema for us. A definitely
-  // oversized document exercises local invalid_payload handling.
   await executor.execute(owner.worker_id, {
     ...subscription, handler: () => WorkerOutcome.suspend({ checkpoint: null, request: 'x'.repeat(64 << 10) })
   }, assignment, clock.now());
-  assert.deepEqual(calls.map(call => call.operation), ['suspendWorkerAttempt', 'suspendWorkerAttempt']);
-  assert.equal(calls[1].body.invalid_payload, true);
+  assert.equal(calls.length, 2);
+  for (const call of calls) assert.equal(JSON.parse(call.body).invalid_payload, true);
   const builtin = Sha256Handler.registration();
   assert.deepEqual(builtin.definition, { scope: 'global', name: 'data.sha256', version: 1n });
   assert.deepEqual(builtin.handler({ input: { value: 'hello' } }, new AbortController().signal), WorkerOutcome.success({
@@ -373,12 +541,11 @@ function json(body) {
 
 test('renewal keeps the original monotonic deadline even when a later estimate is longer', async () => {
   let now_ms = 1010;
-  const clock = new WorkerClock(() => now_ms);
+  const clock = new Clock(() => now_ms);
   clock.pause = async delay_ms => { now_ms += delay_ms; };
   let calls = 0;
   const api = {
-    prepare: (operation, body) => ({ operation, body }),
-    send: async () => {
+    renewLease: async () => {
       calls++;
       if (calls === 1) {
         return { status: 200, sent_at_ms: now_ms, value: {
@@ -448,10 +615,9 @@ test('renewal advances an owned lease within the conservative monotonic window',
       let pauses = 0;
       const ownership_checks = [];
       let cancelled_at_expiry = false;
-      const clock = new WorkerClock(() => now_ms);
+      const clock = new Clock(() => now_ms);
       const api = {
-        prepare: (operation, body) => ({ operation, body }),
-        async send(_request, _budget, validate) {
+        async renewLease() {
           renewals++;
           const sent_at_ms = now_ms;
           const value = {
@@ -460,7 +626,6 @@ test('renewal advances an owned lease within the conservative monotonic window',
             deadline_remaining_ms: scenario.deadline_ms
           };
           now_ms = scenario.arrival_ms;
-          validate(value);
           return { status: 200, value, sent_at_ms };
         }
       };
@@ -501,35 +666,34 @@ test('renewal advances an owned lease within the conservative monotonic window',
 });
 
 test('caller cancellation releases a waiting checkpoint and reconciles the started write under ownership', async () => {
-  const holder = new AbortController();
-  const waiting = new AbortController();
+  const active_caller_controller = new AbortController();
+  const queued_caller_controller = new AbortController();
   const requested = [];
   const api = {
-    prepare: (operation, data) => ({ operation, data }),
-    async send(request, { signal }, validate) {
+    prepareCheckpoint: data => ({ data }),
+    async saveCheckpoint(request, { signal: operation_signal }) {
       requested.push(request);
       if (requested.length === 1) {
-        assert.equal(signal.aborted, false);
-        await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+        assert.equal(operation_signal.aborted, false);
+        await new Promise(resolve => operation_signal.addEventListener('abort', resolve, { once: true }));
         return { status: 0 };
       }
-      assert.equal(signal.aborted, false);
+      assert.equal(operation_signal.aborted, false);
       const value = { checkpoint_revision: 1n };
-      validate(value);
       return { status: 200, value };
     }
   };
   const lease = { hasValidOwnership: () => true, signal: new AbortController().signal };
-  const manager = new CheckpointManager(api, new WorkerClock(), { lease, owner, initial_revision: 0n }, {
+  const manager = new CheckpointManager(api, new Clock(), { lease, owner, initial_revision: 0n }, {
     on_authentication: assert.fail,
     on_uncertainty: assert.fail
   });
   const request = { state: { progress: true } };
-  const in_flight = manager.checkpoint(request, holder.signal);
-  const queued = manager.checkpoint({ state: 'cancelled before admission' }, waiting.signal);
-  waiting.abort();
+  const in_flight = manager.checkpoint(request, active_caller_controller.signal);
+  const queued = manager.checkpoint({ state: 'cancelled before admission' }, queued_caller_controller.signal);
+  queued_caller_controller.abort();
   await assert.rejects(queued, { name: 'AbortError' });
-  holder.abort();
+  active_caller_controller.abort();
   await in_flight;
   assert.equal(requested.length, 2);
   assert.strictEqual(requested[0], requested[1]);
@@ -540,14 +704,14 @@ test('an uncertain checkpoint releases every queued operation without starting a
   let release;
   let writes = 0;
   const api = {
-    prepare: (operation, data) => ({ operation, data }),
-    async send() {
+    prepareCheckpoint: data => ({ data }),
+    async saveCheckpoint() {
       writes++;
       return await new Promise(resolve => { release = resolve; });
     }
   };
   const lease = { hasValidOwnership: () => true, signal: new AbortController().signal };
-  const manager = new CheckpointManager(api, new WorkerClock(), { lease, owner, initial_revision: 0n }, {
+  const manager = new CheckpointManager(api, new Clock(), { lease, owner, initial_revision: 0n }, {
     on_authentication: assert.fail,
     on_uncertainty: () => {}
   });
@@ -565,15 +729,14 @@ test('an uncertain checkpoint releases every queued operation without starting a
 test('cancellation as the checkpoint gate opens never strands the other waiters', async () => {
   let release;
   let cancel_on_handover = false;
-  const cancelled = new AbortController();
+  const caller_controller = new AbortController();
   const revisions = [];
   const api = {
-    prepare: (operation, data) => ({ operation, data }),
-    async send(request, _operation, validate) {
+    prepareCheckpoint: data => ({ data }),
+    async saveCheckpoint(request) {
       revisions.push(request.data.expected_checkpoint_revision);
       if (revisions.length === 1) await new Promise(resolve => { release = resolve; });
       const value = { checkpoint_revision: request.data.expected_checkpoint_revision + 1n };
-      validate(value);
       return { status: 200, value };
     }
   };
@@ -582,17 +745,17 @@ test('cancellation as the checkpoint gate opens never strands the other waiters'
     hasValidOwnership() {
       if (cancel_on_handover) {
         cancel_on_handover = false;
-        cancelled.abort();
+        caller_controller.abort();
       }
       return true;
     }
   };
-  const manager = new CheckpointManager(api, new WorkerClock(), { lease, owner, initial_revision: 0n }, {
+  const manager = new CheckpointManager(api, new Clock(), { lease, owner, initial_revision: 0n }, {
     on_authentication: assert.fail,
     on_uncertainty: assert.fail
   });
   const initial = manager.checkpoint({ state: null });
-  const interrupted = manager.checkpoint({ state: null }, cancelled.signal);
+  const interrupted = manager.checkpoint({ state: null }, caller_controller.signal);
   const valid = [manager.checkpoint({ state: 2 }), manager.checkpoint({ state: 3 })];
   try {
     cancel_on_handover = true;
@@ -618,34 +781,33 @@ test('an arbitrary handler rejection cannot strand an execution slot or bypass c
   const reports = [];
   let complete;
   const completed = new Promise(resolve => { complete = resolve; });
-  const lifecycle = new AbortController();
-  const intake = new AbortController();
-  const session = new AbortController();
-  const clock = new WorkerClock();
+  const execution_controller = new AbortController();
+  const intake_controller = new AbortController();
+  const session_controller = new AbortController();
+  const clock = new Clock();
   const api = {
-    prepare: (operation, data) => ({ operation, data }),
-    async send(request) {
-      assert.equal(request.operation, 'completeAttempt');
+    prepareCompletion: data => ({ data }),
+    async completeAssignment(request) {
       reports.push(request.data);
       if (reports.length === handlers.length) complete();
       return { status: 204 };
     }
   };
   const executor = new AssignmentExecutor(api, clock, new WorkerDiagnostics(owner.worker_id), {
-    signal: lifecycle.signal,
+    execution_signal: execution_controller.signal,
     on_authentication: assert.fail
   });
-  const pool = new ExecutionPool(1, intake.signal, ({ index }) =>
+  const pool = new ExecutionPool(1, intake_controller.signal, ({ index }) =>
     executor.execute(owner.worker_id, { ...subscription, handler: handlers[index] },
       { ...assignment, attempt_id: 'attempt-' + index }, clock.now()), assert.fail);
-  for (const index of handlers.keys()) pool.offer({ index, session: session.signal });
+  for (const index of handlers.keys()) pool.offer({ index, session_signal: session_controller.signal });
   try {
     await withinTestDeadline(completed);
     assert.deepEqual(reports.map(report => report.error_code ?? report.result),
       ['retryable_failure', 'retryable_failure', null]);
   } finally {
-    intake.abort();
-    lifecycle.abort();
+    intake_controller.abort();
+    execution_controller.abort();
     await pool.drain();
   }
 });
@@ -663,45 +825,46 @@ async function withinTestDeadline(operation) {
 
 test('worker HTTP discards a completion that arrives after its attempt budget before timers fire', async () => {
   let now_ms = 1000;
-  const clock = new WorkerClock(() => now_ms);
-  const stop = new AbortController();
-  clock.pause = async () => { stop.abort(); };
+  const clock = new Clock(() => now_ms);
+  const operation_controller = new AbortController();
+  clock.pause = async () => { operation_controller.abort(); };
   const api = WorkerApiClient.create(endpoint, key, clock, async (_url, request) => {
     now_ms += 5001;
     assert.equal(request.signal.aborted, false);
     return new Response(null, { status: 204 });
   });
-  const reply = await api.send(api.prepare('completeAttempt', { ...owner, result: null }), new WorkerBudget(clock, stop.signal));
+  const reply = await api.completeAssignment(api.prepareCompletion({ ...owner, result: null }), new OperationBudget(clock, operation_controller.signal));
   assert.equal(reply.status, 0);
   assert.equal(reply.ambiguous, true);
 });
 
 test('worker HTTP retains its send time and checks the attempt budget after response validation', async t => {
   for (const expired of [false, true]) {
-    await t.test(expired ? 'validation reaches the attempt deadline' : 'validation finishes within the budget', async () => {
+    await t.test(expired ? 'validation reaches the attempt deadline' : 'validation finishes within the budget', async t => {
       let now_ms = 1000;
       let validated_revision;
-      const clock = new WorkerClock(() => now_ms);
-      const stop = new AbortController();
-      clock.pause = async () => { stop.abort(); };
-      const budget = new WorkerBudget(clock, stop.signal);
+      const clock = new Clock(() => now_ms);
+      const operation_controller = new AbortController();
+      clock.pause = async () => { operation_controller.abort(); };
+      const budget = new OperationBudget(clock, operation_controller.signal);
       const api = WorkerApiClient.create(endpoint, key, clock, async () => {
         now_ms = 1100;
         return json({ checkpoint_revision: 1n });
       });
-      const request = api.prepare('saveWorkerCheckpoint', {
+      const request = api.prepareCheckpoint({
         ...owner,
         operation_id: 'checkpoint-op',
         expected_checkpoint_revision: 0n,
         state: null
       });
+      const decode_integer = ProtocolFields.int64.bind(ProtocolFields);
+      t.mock.method(ProtocolFields, 'int64', (value, minimum) => {
+        validated_revision = decode_integer(value, minimum);
+        if (expired) now_ms = 6000;
+        return validated_revision;
+      });
       try {
-        const reply = await api.send(request, budget, value => {
-          validated_revision = value.checkpoint_revision;
-          if (expired) {
-            now_ms = 6000;
-          }
-        });
+        const reply = await api.saveCheckpoint(request, budget);
 
         assert.equal(validated_revision, 1n);
         if (expired) {
@@ -720,12 +883,12 @@ test('worker HTTP retains its send time and checks the attempt budget after resp
 });
 
 test('an event-loop stall during backoff cannot start another worker HTTP attempt', async () => {
-  const clock = new WorkerClock();
-  const budget = new WorkerBudget(clock, new AbortController().signal, 200);
-  clock.pause = async (_delay_ms, signal) => {
+  const clock = new Clock();
+  const budget = new OperationBudget(clock, new AbortController().signal, 200);
+  clock.pause = async (_delay_ms, operation_signal) => {
     const stalled_until = clock.now() + budget.remaining() + 10;
     while (clock.now() < stalled_until) {}
-    assert.equal(signal.aborted, false, 'the timer callback cannot run during the stall');
+    assert.equal(operation_signal.aborted, false, 'the timer callback cannot run during the stall');
   };
   let requests = 0;
   const api = WorkerApiClient.create(endpoint, key, clock, async () => {
@@ -733,7 +896,7 @@ test('an event-loop stall during backoff cannot start another worker HTTP attemp
     return new Response(null, { status: 503 });
   });
   try {
-    const reply = await api.send(api.prepare('completeAttempt', { ...owner, result: null }), budget);
+    const reply = await api.completeAssignment(api.prepareCompletion({ ...owner, result: null }), budget);
     assert.equal(requests, 1);
     assert.equal(reply.status, 0);
     assert.equal(reply.ambiguous, true);
@@ -744,19 +907,19 @@ test('an event-loop stall during backoff cannot start another worker HTTP attemp
 
 test('ownership loss blocks checkpoint retries without waiting for a lease timer', async () => {
   let owned = true;
-  const clock = new WorkerClock(() => 1000);
+  const clock = new Clock(() => 1000);
   clock.pause = async () => { owned = false; };
-  const budget = new WorkerBudget(clock, new AbortController().signal, 5000, () => owned);
+  const budget = new OperationBudget(clock, new AbortController().signal, 5000, () => owned);
   let requests = 0;
   const api = WorkerApiClient.create(endpoint, key, clock, async () => {
     requests++;
     return new Response(null, { status: 503 });
   });
   try {
-    const request = api.prepare('saveWorkerCheckpoint', {
+    const request = api.prepareCheckpoint({
       ...owner, operation_id: 'checkpoint-op', expected_checkpoint_revision: 0n, state: null
     });
-    assert.equal((await api.send(request, budget)).status, 0);
+    assert.equal((await api.saveCheckpoint(request, budget)).status, 0);
     assert.equal(requests, 1);
   } finally {
     budget.close();

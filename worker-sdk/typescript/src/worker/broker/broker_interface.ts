@@ -9,7 +9,7 @@ export interface WorkerSubscription {
 
 export interface WorkerDelivery {
   readonly subscription: WorkerSubscription;
-  readonly session: AbortSignal;
+  readonly session_signal: AbortSignal;
   readonly body: Uint8Array;
   readonly content_type?: string;
   readonly message_id?: string;
@@ -19,7 +19,7 @@ export interface WorkerDelivery {
 }
 
 export interface BrokerSession {
-  readonly signal: AbortSignal;
+  readonly session_signal: AbortSignal;
   close(return_outstanding: boolean, timeout_ms: number): Promise<void>;
 }
 
@@ -27,7 +27,7 @@ export interface BrokerSubscriptionRequest {
   readonly tenant_id: string;
   readonly subscriptions: readonly WorkerSubscription[];
   readonly prefetch: number;
-  readonly signal: AbortSignal;
+  readonly intake_signal: AbortSignal;
   readonly on_delivery: (delivery: WorkerDelivery) => void;
 }
 

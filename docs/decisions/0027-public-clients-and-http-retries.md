@@ -13,10 +13,14 @@ client and one Fetch transport for each endpoint and credential pair. This
 lets one consumer process use multiple tenants and policies. The Go public
 API preserves its existing method organization.
 
-The package owns validation and mapping against generated OpenAPI metadata,
-using private generated wire models and handwritten public types. The Node.js
-22 ESM package has zero runtime dependencies. Its exports resolve only the
-root public entry point.
+Capability methods specify routes, headers, payloads, replay eligibility and
+success statuses. Focused decoders construct the handwritten public types.
+The SDK checks safe URL and header construction, exact JSON encoding,
+payload limits and response fields that callers use. The engine validates
+task definition constraints, execution policy ranges, workflow topology
+and application payloads against registered schemas. Safely encodable invalid
+business data can now return an `APIError` from the engine. The package
+exports one public ESM entry point.
 
 ## 69. Exact protocol integers and hybrid application JSON
 
@@ -45,9 +49,10 @@ The client treats a late response as an attempt timeout and retries only
 when replay is allowed and the operation has time remaining. Caller
 cancellation takes precedence over the operation deadline. [Issue #16](https://github.com/vsinghania/workflow-engine/issues/16)
 
-`PublicOperations` prepares requests from the generated contracts. The public
-API client budgets preparation and attempts, classifies responses and decides
-when to retry. The transport sends one attempt with
+The public API client starts the operation clock before resolving caller
+options. It budgets preparation and attempts, classifies responses and
+decides when to retry. Each capability serializes a mutation once and
+decodes its successful responses. The transport sends one attempt with
 instance-owned credentials, manual redirects and bounded response reads.
 The worker uses the same transport implementation, monotonic clock and budget
 mechanics. Public `Retry-After` dates use wall time. Worker reconciliation

@@ -6,7 +6,7 @@ api/schemas/task-ready-v1.json   RabbitMQ notification and topology constants
 api/worker-v1.md                 Ownership, replay and delivery behavior
 api/fixtures/                   Cross-language protocol examples
 worker-sdk/go/                  Go client, worker, private adapters and examples
-worker-sdk/typescript/          TypeScript HTTP client, worker, wire models and examples
+worker-sdk/typescript/          TypeScript HTTP client, worker, protocol code and examples
 ```
 
 ## Local checks and CI
@@ -76,10 +76,11 @@ contain no local replacements.
 ## Wire representation
 
 A token-based JSON reader rejects duplicates, bad UTF-8 and excessive depth
-before mapping a TypeScript HTTP response. The generator emits both private
-TypeScript wire models and the operation and schema metadata the runtime uses.
-The mapper validates wire field types, presence, enums, timestamp syntax and
-integer bounds. Public amounts can use native numbers or `LosslessNumber`.
+before mapping a TypeScript HTTP response. Handwritten TypeScript methods
+encode each operation and decode its response with focused checks for field
+types, presence, enums, timestamps and integer bounds. Tests compare captured
+requests, expected success statuses and AMQP topology with the canonical
+specifications. SDK generation only writes Go artifacts. Public amounts can use native numbers or `LosslessNumber`.
 Versions, cursors, fencing tokens and checkpoint revisions use `bigint`.
 Milliseconds and counts use safely bounded numbers. Application schemas and
 durable business decisions remain server-owned. [TypeScript numeric policy](../worker-sdk/typescript/README.md#numeric-values)

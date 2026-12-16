@@ -132,9 +132,17 @@ private async processTaskDelivery(delivery: WorkerDelivery): Promise<void> {
   multiline declarations and calls. Avoid packing unrelated statements,
   properties or parameters onto the same line. Keep small, obvious expressions
   and object literals compact where readability is unaffected.
+- Use explicit braces and multiline bodies for conditional statements and
+  loops. Put each conditional return, throw, break or other operation on its
+  own line inside the body.
 - Use early returns to simplify nesting. Avoid dense one-line branches and
   nested ternaries. Use comments for decisions and non-obvious behavior,
   especially concurrency, protocol and resource ownership guarantees.
+
+Run `make check-sdk-typescript` from the repository root to check handwritten
+source for packed multiline parameters, arguments, object members and object
+destructuring, and for unbraced or compressed conditional and loop bodies.
+Review naming, cohesion and the readability of single-line expressions manually.
 
 ## Logging
 

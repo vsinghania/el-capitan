@@ -7,7 +7,9 @@ export class WorkerClock {
     try {
       await delay(Math.max(0, Math.ceil(delay_ms)), undefined, { signal });
     } catch (error) {
-      if (!signal.aborted) throw error;
+      if (!signal.aborted) {
+        throw error;
+      }
     }
   }
 }
@@ -19,8 +21,10 @@ export class WorkerBudget {
   readonly signal: AbortSignal;
 
   constructor(
-    private readonly clock: WorkerClock, parent: AbortSignal, duration_ms = Infinity,
-    private readonly canContinue?: () => boolean
+    private readonly clock: WorkerClock,
+    parent: AbortSignal,
+    duration_ms = Infinity,
+    private readonly can_continue?: () => boolean
   ) {
     this.#deadline_ms = clock.now() + duration_ms;
     if (Number.isFinite(duration_ms)) {
@@ -34,9 +38,17 @@ export class WorkerBudget {
   }
 
   active(): boolean {
-    if (this.signal.aborted) return false;
-    if (this.remaining() === 0 || this.canContinue?.() === false) this.#controller.abort();
+    if (this.signal.aborted) {
+      return false;
+    }
+    if (this.shouldAbortOperation()) {
+      this.#controller.abort();
+    }
     return !this.signal.aborted;
+  }
+
+  private shouldAbortOperation(): boolean {
+    return this.remaining() === 0 || this.can_continue?.() === false;
   }
 
   close(): void {

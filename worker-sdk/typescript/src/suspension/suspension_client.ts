@@ -53,7 +53,10 @@ export class SuspensionClient implements SuspensionClientInterface {
         replay: 'durable_mutation',
         path: { task_id, suspension_id },
         max_response_bytes: TRANSITION_RESPONSE_BYTES,
-        limits: { body_bytes: RESUME_BODY_BYTES, json_fields: { input: MAX_RESUME_INPUT_BYTES } }
+        limits: {
+          body_bytes: RESUME_BODY_BYTES,
+          json_fields: { input: MAX_RESUME_INPUT_BYTES }
+        }
       },
       (_status, transition) => transition,
       options

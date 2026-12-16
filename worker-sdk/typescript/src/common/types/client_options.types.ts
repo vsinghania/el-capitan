@@ -1,11 +1,14 @@
 import type { RetryOptions } from './retry_options.types.js';
 
 export interface RetryLogger {
-  debug(fields: Readonly<{
-    completed_attempts: number;
-    next_delay_ms: number;
-    status?: number;
-  }>, event: string): void;
+  debug(
+    fields: Readonly<{
+      completed_attempts: number;
+      next_delay_ms: number;
+      status?: number;
+    }>,
+    event: string
+  ): void;
 }
 
 export interface ClientOptions {

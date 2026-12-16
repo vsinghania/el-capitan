@@ -13,6 +13,15 @@ import type {
 export interface TaskDefinitionClientInterface {
   register(input: RegisterTaskDefinitionRequest, options?: RequestOptions): Promise<RegisterTaskDefinitionResult>;
   list(query?: ListTaskDefinitionsQuery, options?: RequestOptions): Promise<TaskDefinitionPage>;
-  listVersions(name: string, query?: ListTaskDefinitionVersionsQuery, options?: RequestOptions): Promise<TaskDefinitionVersionPage>;
-  getVersion(name: string, version: bigint, query?: TaskDefinitionVersionQuery, options?: RequestOptions): Promise<TaskDefinitionVersion>;
+  listVersions(
+    name: string,
+    query?: ListTaskDefinitionVersionsQuery,
+    options?: RequestOptions
+  ): Promise<TaskDefinitionVersionPage>;
+  getVersion(
+    name: string,
+    version: bigint,
+    query?: TaskDefinitionVersionQuery,
+    options?: RequestOptions
+  ): Promise<TaskDefinitionVersion>;
 }

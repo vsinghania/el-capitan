@@ -7,7 +7,12 @@ import { CheckpointManager } from './checkpoint_manager.js';
 import type { CheckpointAssignment } from './checkpoint_manager.js';
 import type { WorkerTask } from './types/worker.types.js';
 import type {
-  Assignment, AttemptOwner, CompletionCode, PreparedWorkerRequest, WorkerApiInterface, WorkerReply
+  Assignment,
+  AttemptOwner,
+  CompletionCode,
+  PreparedWorkerRequest,
+  WorkerApiInterface,
+  WorkerReply
 } from './worker_api_interface.js';
 import { WorkerBudget, WorkerClock } from './worker_clock.js';
 import { WorkerDiagnostics } from './worker_diagnostics.js';
@@ -16,7 +21,13 @@ import { WorkerDocuments } from './worker_documents.js';
 
 const OUTCOME_TIMEOUT_MS = 15_000;
 const MAX_SUSPENSION_DOCUMENT_BYTES = 64 << 10;
-const SUSPENSION_FIELDS: readonly string[] = ['checkpoint', 'request', 'resume_input_schema', 'timeout_ms', 'consume_resume_input'];
+const SUSPENSION_FIELDS: readonly string[] = [
+  'checkpoint',
+  'request',
+  'resume_input_schema',
+  'timeout_ms',
+  'consume_resume_input'
+];
 
 type HandlerResult =
   | { readonly kind: 'returned'; readonly value: unknown }
@@ -36,7 +47,7 @@ interface PreparedCompletion {
 
 interface AssignmentLifecycle {
   readonly signal: AbortSignal;
-  readonly onAuthentication: (error: WorkerAuthenticationError) => void;
+  readonly on_authentication: (error: WorkerAuthenticationError) => void;
 }
 
 export class AssignmentExecutor {
@@ -69,12 +80,15 @@ export class AssignmentExecutor {
       attempt_id: owner.attempt_id,
       correlation_id: assignment.correlation_id
     };
-    const checkpoints = this.createCheckpointManager({ owner, lease, initial_revision: assignment.checkpoint_revision }, identity);
+    const checkpoints = this.createCheckpointManager(
+      { owner, lease, initial_revision: assignment.checkpoint_revision },
+      identity
+    );
     const task = this.createPublicTask(assignment, subscription, checkpoints);
     const heartbeat = lease.renewAssignmentLease(
       owner,
       assignment.heartbeat_interval_ms,
-      this.lifecycle.onAuthentication
+      this.lifecycle.on_authentication
     );
     try {
       const result = await this.awaitHandler(subscription, task, lease);
@@ -93,8 +107,11 @@ export class AssignmentExecutor {
       }
       await this.commitAssignmentOutcome(owner, result, revision, lease);
     } catch (error) {
-      if (error instanceof WorkerAuthenticationError) this.lifecycle.onAuthentication(error);
-      else throw error;
+      if (error instanceof WorkerAuthenticationError) {
+        this.lifecycle.on_authentication(error);
+      } else {
+        throw error;
+      }
     } finally {
       lease.close();
       await heartbeat;
@@ -119,8 +136,8 @@ export class AssignmentExecutor {
       this.clock,
       assignment,
       {
-        onAuthentication: this.lifecycle.onAuthentication,
-        onUncertainty: () => this.diagnostics.warn(
+        on_authentication: this.lifecycle.on_authentication,
+        on_uncertainty: () => this.diagnostics.warn(
           'worker checkpoint uncertain',
           'checkpoint revision could not be reconciled',
           identity
@@ -160,14 +177,19 @@ export class AssignmentExecutor {
         resolve(result);
       };
       const detach = () => done({ kind: 'detached' });
-      if (this.lifecycle.signal.aborted) return detach();
+      if (this.lifecycle.signal.aborted) {
+        return detach();
+      }
       this.lifecycle.signal.addEventListener('abort', detach, { once: true });
       // Only final worker cancellation can detach a consumer promise. The
       // promise is still observed and the SDK separately closes its resources.
-      void this.invokeHandler(subscription, task, lease).then(done, () => {
-        // Inspecting a rejection can itself throw, for example with a Proxy.
-        done({ kind: 'failed', code: 'retryable_failure' });
-      });
+      void this.invokeHandler(subscription, task, lease).then(
+        done,
+        () => {
+          // Inspecting a rejection can itself throw, for example with a Proxy.
+          done({ kind: 'failed', code: 'retryable_failure' });
+        }
+      );
     });
   }
 
@@ -177,7 +199,9 @@ export class AssignmentExecutor {
     lease: AssignmentLease
   ): Promise<HandlerResult> {
     try {
-      if (!lease.hasValidOwnership()) return { kind: 'failed', code: 'retryable_failure' };
+      if (!lease.hasValidOwnership()) {
+        return { kind: 'failed', code: 'retryable_failure' };
+      }
       return { kind: 'returned', value: await subscription.handler(task, lease.signal) };
     } catch (error) {
       const code = error instanceof PermanentTaskError ? 'permanent_failure' : 'retryable_failure';
@@ -301,12 +325,15 @@ export class AssignmentExecutor {
       const fields = this.validateSuspensionFields(outcome);
       return this.api.prepare('suspendWorkerAttempt', { ...fields, ...identity });
     } catch {
-      return this.api.prepare('suspendWorkerAttempt', {
-        ...identity,
-        checkpoint: null,
-        request: null,
-        invalid_payload: true
-      });
+      return this.api.prepare(
+        'suspendWorkerAttempt',
+        {
+          ...identity,
+          checkpoint: null,
+          request: null,
+          invalid_payload: true
+        }
+      );
     }
   }
 

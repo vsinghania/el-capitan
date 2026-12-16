@@ -24,7 +24,10 @@ export class TaskClient implements TaskClientInterface {
         input,
         replay: 'durable_mutation',
         allow_correlation: true,
-        limits: { body_bytes: TASK_SUBMISSION_BODY_BYTES, json_fields: { input: MAX_TASK_INPUT_BYTES } }
+        limits: {
+          body_bytes: TASK_SUBMISSION_BODY_BYTES,
+          json_fields: { input: MAX_TASK_INPUT_BYTES }
+        }
       },
       (status, task) => ({ task, created: status === 202 }),
       options

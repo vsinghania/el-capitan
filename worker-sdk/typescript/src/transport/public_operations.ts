@@ -45,16 +45,16 @@ export class PublicOperations {
   mutate<Response, Result>(
     name: OperationName,
     mutation: MutationOptions,
-    mapResult: (status: number, wire: Response) => Result,
+    map_result: (status: number, wire: Response) => Result,
     options?: RequestOptions
   ): Promise<Result> {
-    return this.transport.execute(() => this.prepareMutation(name, mutation, mapResult), options);
+    return this.transport.execute(() => this.prepareMutation(name, mutation, map_result), options);
   }
 
   private prepareMutation<Response, Result>(
     name: OperationName,
     mutation: MutationOptions,
-    mapResult: (status: number, wire: Response) => Result
+    map_result: (status: number, wire: Response) => Result
   ): HttpRequest<Result> {
     try {
       const fields = WireJson.ownFields(mutation.input);
@@ -62,7 +62,7 @@ export class PublicOperations {
       delete fields.idempotency_key;
       const correlation_id = this.extractCorrelationId(fields, mutation.allow_correlation);
       const body = this.encodeMutationBody(name, fields, mutation.limits);
-      const prepared = this.prepare(name, mutation, mutation.replay, mapResult);
+      const prepared = this.prepare(name, mutation, mutation.replay, map_result);
       return correlation_id === undefined
         ? { ...prepared, body, idempotency_key }
         : {
@@ -106,7 +106,7 @@ export class PublicOperations {
     name: OperationName,
     parameters: ReadOptions,
     replay: HttpRequest<Result>['replay'],
-    mapResult: (status: number, data: Response) => Result
+    map_result: (status: number, data: Response) => Result
   ): HttpRequest<Result> {
     const operation: ContractOperation = clientOperations[name];
     let path: string;
@@ -121,7 +121,10 @@ export class PublicOperations {
       replay,
       success_statuses: Object.keys(operation.responses).map(Number),
       max_response_bytes: parameters.max_response_bytes ?? (1 << 20),
-      decode: (status, json) => mapResult(status, ProtocolValidator.decode<Response>(operation.responses[status]!, json))
+      decode: (status, json) => map_result(
+        status,
+        ProtocolValidator.decode<Response>(operation.responses[status]!, json)
+      )
     };
   }
 
@@ -133,7 +136,9 @@ export class PublicOperations {
     for (const { location, name, schema, required } of operation.parameters) {
       const fields = location === 'path' ? path_fields : query_fields;
       if (!Object.hasOwn(fields, name)) {
-        if (required) throw new TypeError('Required HTTP parameter is missing');
+        if (required) {
+          throw new TypeError('Required HTTP parameter is missing');
+        }
         continue;
       }
       const value = ProtocolValidator.parameter(schema, fields[name]);
@@ -158,11 +163,15 @@ export class PublicOperations {
   }
 
   private validatePayloadLimits(wire: JSONValue, limits: MutationLimits): void {
-    if (limits.json_fields === undefined && limits.text_field === undefined) return;
+    if (limits.json_fields === undefined && limits.text_field === undefined) {
+      return;
+    }
     const fields = wire as Record<string, JSONValue>;
-    for (const [name, bytes] of Object.entries(limits.json_fields ?? {})) {
+    for (const [name, max_bytes] of Object.entries(limits.json_fields ?? {})) {
       const field = fields[name];
-      if (field !== undefined) WireJson.stringify(field, bytes);
+      if (field !== undefined) {
+        WireJson.stringify(field, max_bytes);
+      }
     }
     if (limits.text_field) {
       const value = fields[limits.text_field.name];

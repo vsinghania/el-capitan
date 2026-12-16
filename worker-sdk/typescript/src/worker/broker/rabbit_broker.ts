@@ -2,7 +2,13 @@ import { connect } from 'amqplib';
 import type { Channel, ChannelModel, ConsumeMessage } from 'amqplib';
 import { ConfigurationError } from '../../common/errors.js';
 import { taskReadyTopology as topology } from '../../protocol/amqp-models.gen.js';
-import type { BrokerInterface, BrokerSession, BrokerSubscriptionRequest, WorkerDelivery, WorkerSubscription } from './broker_interface.js';
+import type {
+  BrokerInterface,
+  BrokerSession,
+  BrokerSubscriptionRequest,
+  WorkerDelivery,
+  WorkerSubscription
+} from './broker_interface.js';
 
 const CONNECTION_TIMEOUT_MS = 5000;
 const DEFAULT_HEARTBEAT_SECONDS = '10';
@@ -38,11 +44,18 @@ export class RabbitBroker implements BrokerInterface {
       throw new TypeError();
     }
     const url = new URL(broker_url);
-    if (!url.hostname || url.port === '0') throw new TypeError();
-    for (const part of [url.username, url.password, url.pathname]) decodeURIComponent(part);
+    if (!url.hostname || url.port === '0') {
+      throw new TypeError();
+    }
+    for (const part of [url.username, url.password, url.pathname]) {
+      decodeURIComponent(part);
+    }
     const heartbeat = url.searchParams.get('heartbeat');
-    if (heartbeat === null) url.searchParams.set('heartbeat', DEFAULT_HEARTBEAT_SECONDS);
-    else if (!/^\d{1,5}$/.test(heartbeat) || Number(heartbeat) > 65535) throw new TypeError();
+    if (heartbeat === null) {
+      url.searchParams.set('heartbeat', DEFAULT_HEARTBEAT_SECONDS);
+    } else if (!/^\d{1,5}$/.test(heartbeat) || Number(heartbeat) > 65535) {
+      throw new TypeError();
+    }
     return url.href;
   }
 
@@ -68,8 +81,11 @@ export class RabbitBroker implements BrokerInterface {
       socket.signal.throwIfAborted();
       return session;
     } catch {
-      if (session !== undefined) await session.close(false, 1);
-      else socket.abort();
+      if (session !== undefined) {
+        await session.close(false, 1);
+      } else {
+        socket.abort();
+      }
       throw new Error('AMQP subscription setup failed');
     } finally {
       clearTimeout(timer);
@@ -112,7 +128,7 @@ class RabbitSession implements BrokerSession {
     if (!this.signal.aborted && !intake.request.signal.aborted) {
       intake.ready = true;
       for (const delivery of intake.buffered) {
-        intake.request.onDelivery(delivery);
+        intake.request.on_delivery(delivery);
       }
     }
     intake.buffered.length = 0;
@@ -131,26 +147,32 @@ class RabbitSession implements BrokerSession {
     const quarantine = topology.quarantineQueue.replace('{tenant_id}', tenant_id);
     const exchange = topology.deadLetterExchange.replace('{tenant_id}', tenant_id);
     await channel.assertExchange(exchange, topology.deadLetterExchangeType, { durable: true });
-    await channel.assertQueue(quarantine, {
-      durable: true,
-      arguments: { 'x-queue-type': topology.quorumQueueType }
-    });
+    await channel.assertQueue(
+      quarantine,
+      {
+        durable: true,
+        arguments: { 'x-queue-type': topology.quorumQueueType }
+      }
+    );
     await channel.bindQueue(quarantine, exchange, quarantine);
     return { exchange, quarantine };
   }
 
   private declareReadyQueue(channel: Channel, queue: string, dead_letter: DeadLetterTopology) {
-    return channel.assertQueue(queue, {
-      durable: true,
-      arguments: {
-        'x-queue-type': topology.quorumQueueType,
-        'x-delivery-limit': topology.deliveryLimit,
-        'x-dead-letter-exchange': dead_letter.exchange,
-        'x-dead-letter-routing-key': dead_letter.quarantine,
-        'x-overflow': topology.overflow,
-        'x-dead-letter-strategy': topology.deadLetterStrategy
+    return channel.assertQueue(
+      queue,
+      {
+        durable: true,
+        arguments: {
+          'x-queue-type': topology.quorumQueueType,
+          'x-delivery-limit': topology.deliveryLimit,
+          'x-dead-letter-exchange': dead_letter.exchange,
+          'x-dead-letter-routing-key': dead_letter.quarantine,
+          'x-overflow': topology.overflow,
+          'x-dead-letter-strategy': topology.deadLetterStrategy
+        }
       }
-    });
+    );
   }
 
   private receiveDelivery(
@@ -169,7 +191,7 @@ class RabbitSession implements BrokerSession {
 
     const delivery = this.createDelivery(channel, subscription, message);
     if (intake.ready) {
-      intake.request.onDelivery(delivery);
+      intake.request.on_delivery(delivery);
     } else {
       intake.buffered.push(delivery);
     }
@@ -185,7 +207,9 @@ class RabbitSession implements BrokerSession {
     const timer = setTimeout(() => this.socket.abort(), timeout_ms);
     try {
       if (return_outstanding && this.channel !== undefined) {
-        for (const tag of this.consumer_tags) await this.channel.cancel(tag);
+        for (const tag of this.consumer_tags) {
+          await this.channel.cancel(tag);
+        }
         this.channel.nackAll(true);
       }
       await this.connection.close();
@@ -220,7 +244,9 @@ class RabbitSession implements BrokerSession {
   }
 
   private settleDelivery(operation: () => void): void {
-    if (!this.settling) throw new Error('AMQP delivery session closed');
+    if (!this.settling) {
+      throw new Error('AMQP delivery session closed');
+    }
     try {
       operation();
     } catch {

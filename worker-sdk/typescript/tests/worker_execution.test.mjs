@@ -213,8 +213,8 @@ test('checkpoints serialize, reconcile the same operation, and reject a closed q
   };
   const lease = { hasValidOwnership: () => true, signal: new AbortController().signal };
   const manager = new CheckpointManager(api, new WorkerClock(), { lease, owner, initial_revision: 9007199254740993n }, {
-    onAuthentication: assert.fail,
-    onUncertainty: assert.fail
+    on_authentication: assert.fail,
+    on_uncertainty: assert.fail
   });
   const first = manager.checkpoint({ state: { first: true } });
   const second = manager.checkpoint({ state: { second: true }, consume_resume_input: true });
@@ -248,8 +248,8 @@ test('definitive checkpoint rejection keeps revision, while conflict blocks subs
   };
   const lease = { hasValidOwnership: () => true, signal: new AbortController().signal };
   const manager = new CheckpointManager(api, new WorkerClock(), { lease, owner, initial_revision: 3n }, {
-    onAuthentication: assert.fail,
-    onUncertainty: () => {}
+    on_authentication: assert.fail,
+    on_uncertainty: () => {}
   });
   await assert.rejects(manager.checkpoint({ state: 'x'.repeat(256 << 10) }), CheckpointRejectedError);
   await assert.rejects(manager.checkpoint({ state: 0 }), CheckpointRejectedError);
@@ -268,7 +268,7 @@ test('locally expired ownership suppresses a late handler outcome before timers 
     send: async request => { calls.push(request); return { status: 204 }; }
   };
   const executor = new AssignmentExecutor(api, clock, new WorkerDiagnostics(owner.worker_id),
-    { signal: new AbortController().signal, onAuthentication: assert.fail });
+    { signal: new AbortController().signal, on_authentication: assert.fail });
   await executor.execute(owner.worker_id, {
     ...subscription, handler() {
       now_ms = 2001;
@@ -303,7 +303,7 @@ test('only a definitive invalid result with current ownership triggers a failure
         }
       };
       const executor = new AssignmentExecutor(api, clock, new WorkerDiagnostics(owner.worker_id),
-        { signal: new AbortController().signal, onAuthentication: assert.fail });
+        { signal: new AbortController().signal, on_authentication: assert.fail });
       await executor.execute(owner.worker_id, subscription, assignment, now_ms);
 
       const expected = [{ ...owner, result: null }];
@@ -327,7 +327,7 @@ test('unknown checkpoint revision allows completion but prevents suspension', as
     };
     const clock = new WorkerClock();
     const executor = new AssignmentExecutor(api, clock, new WorkerDiagnostics(owner.worker_id),
-      { signal: new AbortController().signal, onAuthentication: assert.fail });
+      { signal: new AbortController().signal, on_authentication: assert.fail });
     await executor.execute(owner.worker_id, {
       ...subscription, async handler(task) {
         await assert.rejects(task.checkpoint({ state: false }), CheckpointUncertainError);
@@ -347,7 +347,7 @@ test('recognized invalid suspension reports invalid_payload and SHA-256 uses the
   const clock = new WorkerClock();
   const executor = new AssignmentExecutor(api, clock, new WorkerDiagnostics(owner.worker_id), {
     signal: new AbortController().signal,
-    onAuthentication: assert.fail
+    on_authentication: assert.fail
   });
   await executor.execute(owner.worker_id, {
     ...subscription, handler: () => WorkerOutcome.suspend({ checkpoint: null, request: false, timeout_ms: 0 })
@@ -521,8 +521,8 @@ test('caller cancellation releases a waiting checkpoint and reconciles the start
   };
   const lease = { hasValidOwnership: () => true, signal: new AbortController().signal };
   const manager = new CheckpointManager(api, new WorkerClock(), { lease, owner, initial_revision: 0n }, {
-    onAuthentication: assert.fail,
-    onUncertainty: assert.fail
+    on_authentication: assert.fail,
+    on_uncertainty: assert.fail
   });
   const request = { state: { progress: true } };
   const in_flight = manager.checkpoint(request, holder.signal);
@@ -548,8 +548,8 @@ test('an uncertain checkpoint releases every queued operation without starting a
   };
   const lease = { hasValidOwnership: () => true, signal: new AbortController().signal };
   const manager = new CheckpointManager(api, new WorkerClock(), { lease, owner, initial_revision: 0n }, {
-    onAuthentication: assert.fail,
-    onUncertainty: () => {}
+    on_authentication: assert.fail,
+    on_uncertainty: () => {}
   });
   const operations = Array.from({ length: 4 }, (_, state) => manager.checkpoint({ state }));
   try {
@@ -588,8 +588,8 @@ test('cancellation as the checkpoint gate opens never strands the other waiters'
     }
   };
   const manager = new CheckpointManager(api, new WorkerClock(), { lease, owner, initial_revision: 0n }, {
-    onAuthentication: assert.fail,
-    onUncertainty: assert.fail
+    on_authentication: assert.fail,
+    on_uncertainty: assert.fail
   });
   const initial = manager.checkpoint({ state: null });
   const interrupted = manager.checkpoint({ state: null }, cancelled.signal);
@@ -633,7 +633,7 @@ test('an arbitrary handler rejection cannot strand an execution slot or bypass c
   };
   const executor = new AssignmentExecutor(api, clock, new WorkerDiagnostics(owner.worker_id), {
     signal: lifecycle.signal,
-    onAuthentication: assert.fail
+    on_authentication: assert.fail
   });
   const pool = new ExecutionPool(1, intake.signal, ({ index }) =>
     executor.execute(owner.worker_id, { ...subscription, handler: handlers[index] },

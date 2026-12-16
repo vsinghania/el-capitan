@@ -21,9 +21,14 @@ export class Sha256Handler {
   }
 
   private static validateInput(value: WorkerTask['input']): asserts value is { readonly value: string } {
-    if (value === null || typeof value !== 'object' || Object.keys(value).length !== 1 ||
-        !Object.hasOwn(value, 'value') || !('value' in value) || typeof value.value !== 'string') {
+    if (!Sha256Handler.isSha256Input(value)) {
       throw new PermanentTaskError('data.sha256 requires a string value');
     }
+  }
+
+  private static isSha256Input(value: WorkerTask['input']): value is { readonly value: string } {
+    return value !== null && typeof value === 'object' &&
+      Object.keys(value).length === 1 && Object.hasOwn(value, 'value') &&
+      'value' in value && typeof value.value === 'string';
   }
 }

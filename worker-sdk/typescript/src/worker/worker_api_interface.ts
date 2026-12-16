@@ -41,6 +41,8 @@ export interface WorkerReply<Result> {
 export interface WorkerApiInterface {
   prepare(operation: WorkerOperationName, data: object): PreparedWorkerRequest;
   send<Result>(
-    request: PreparedWorkerRequest, budget: WorkerBudget, validate?: (result: Result) => void
+    request: PreparedWorkerRequest,
+    budget: WorkerBudget,
+    validate?: (result: Result) => void
   ): Promise<WorkerReply<Result>>;
 }

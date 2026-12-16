@@ -8,8 +8,14 @@ export type { JsonValue, JsonSchema } from './common/types/json.types.js';
 export { ExactJson } from './common/exact_json.js';
 export { LosslessNumber } from './common/lossless_number.js';
 export {
-  APIError, ConfigurationError, ProtocolError, RequestCancelledError, RequestTimeoutError,
-  RequestValidationError, TransportError, WorkflowSdkError
+  APIError,
+  ConfigurationError,
+  ProtocolError,
+  RequestCancelledError,
+  RequestTimeoutError,
+  RequestValidationError,
+  TransportError,
+  WorkflowSdkError
 } from './common/errors.js';
 export type { RequestDiagnostics } from './common/errors.js';
 
@@ -27,8 +33,12 @@ export type * from './suspension/types/suspension.types.js';
 export { WorkflowWorker } from './worker/workflow_worker.js';
 export { WorkerOutcome } from './worker/worker_outcome.js';
 export {
-  CheckpointClosedError, CheckpointRejectedError, CheckpointUncertainError, PermanentTaskError,
-  WorkerAuthenticationError, WorkerProtocolError
+  CheckpointClosedError,
+  CheckpointRejectedError,
+  CheckpointUncertainError,
+  PermanentTaskError,
+  WorkerAuthenticationError,
+  WorkerProtocolError
 } from './worker/worker_errors.js';
 export type * from './worker/types/worker.types.js';
 export { Sha256Handler } from './stdlib/sha256_handler.js';

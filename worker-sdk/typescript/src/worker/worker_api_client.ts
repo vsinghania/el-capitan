@@ -7,7 +7,10 @@ import { EngineCredentials } from '../transport/engine_credentials.js';
 import type { EngineConnection } from '../transport/engine_credentials.js';
 import { HttpResponseBody, InterruptedBody } from '../transport/http_response_body.js';
 import type {
-  PreparedWorkerRequest, WorkerApiInterface, WorkerOperationName, WorkerReply
+  PreparedWorkerRequest,
+  WorkerApiInterface,
+  WorkerOperationName,
+  WorkerReply
 } from './worker_api_interface.js';
 import { WorkerBudget, WorkerClock } from './worker_clock.js';
 import { WorkerAuthenticationError, WorkerProtocolError } from './worker_errors.js';
@@ -31,7 +34,7 @@ export class WorkerApiClient implements WorkerApiInterface {
   private constructor(
     connection: EngineConnection,
     private readonly clock: WorkerClock,
-    private readonly sendHttp: typeof fetch
+    private readonly send_http: typeof fetch
   ) {
     this.endpoint = connection.endpoint;
     this.#api_key = connection.api_key;
@@ -41,11 +44,11 @@ export class WorkerApiClient implements WorkerApiInterface {
     endpoint: string,
     api_key: string,
     clock: WorkerClock,
-    sendHttp = globalThis.fetch
+    send_http = globalThis.fetch
   ): WorkerApiClient {
     EngineCredentials.validateKey(api_key);
     const connection = { endpoint: EngineCredentials.validate(endpoint), api_key };
-    return new WorkerApiClient(connection, clock, sendHttp);
+    return new WorkerApiClient(connection, clock, send_http);
   }
 
   prepare(operation: WorkerOperationName, data: object): PreparedWorkerRequest {
@@ -56,9 +59,12 @@ export class WorkerApiClient implements WorkerApiInterface {
 
   private requestBodyLimitBytes(operation: WorkerOperationName): number {
     switch (operation) {
-      case 'saveWorkerCheckpoint': return workerLimits.CheckpointBodyLimit;
-      case 'suspendWorkerAttempt': return workerLimits.SuspensionBodyLimit;
-      default: return workerLimits.MaxWorkerRequestBytes;
+      case 'saveWorkerCheckpoint':
+        return workerLimits.CheckpointBodyLimit;
+      case 'suspendWorkerAttempt':
+        return workerLimits.SuspensionBodyLimit;
+      default:
+        return workerLimits.MaxWorkerRequestBytes;
     }
   }
 
@@ -137,13 +143,16 @@ export class WorkerApiClient implements WorkerApiInterface {
       return undefined;
     }
     const sent_at_ms = this.clock.now();
-    const response = this.sendHttp(this.endpoint + operation.path, {
-      method: operation.method,
-      headers,
-      body: request.body,
-      redirect: 'manual',
-      signal: budget.signal
-    });
+    const response = this.send_http(
+      this.endpoint + operation.path,
+      {
+        method: operation.method,
+        headers,
+        body: request.body,
+        redirect: 'manual',
+        signal: budget.signal
+      }
+    );
     return { response, sent_at_ms };
   }
 

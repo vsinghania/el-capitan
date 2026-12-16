@@ -15,7 +15,7 @@ export class HttpResponseBody {
     const reader = stream.getReader();
     const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
     const chunks: string[] = [];
-    let bytes = 0;
+    let received_bytes = 0;
     let complete = false;
     try {
       for (;;) {
@@ -24,15 +24,19 @@ export class HttpResponseBody {
           item = await reader.read();
         } catch (error) {
           const code = RetryPolicy.connectionCode(error);
-          if (code === undefined || RetryPolicy.transientConnection(error)) throw new InterruptedBody();
+          if (code === undefined || RetryPolicy.transientConnection(error)) {
+            throw new InterruptedBody();
+          }
           throw new InvalidResponse('Invalid response stream');
         }
         if (item.done) {
           complete = true;
           break;
         }
-        bytes += item.value.byteLength;
-        if (bytes > max_bytes) throw new InvalidResponse('Engine response exceeded its byte limit');
+        received_bytes += item.value.byteLength;
+        if (received_bytes > max_bytes) {
+          throw new InvalidResponse('Engine response exceeded its byte limit');
+        }
         chunks.push(this.decodeUtf8(decoder, item.value));
       }
       chunks.push(this.decodeUtf8(decoder));

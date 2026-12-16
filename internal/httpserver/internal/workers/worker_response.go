@@ -7,9 +7,9 @@ import (
 	"log/slog"
 	"net/http"
 
-	"github.com/vsinghania/workflow-engine/internal/execution"
-	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
-	"github.com/vsinghania/workflow-engine/internal/workerwire"
+	"github.com/vsinghania/el-capitan/internal/execution"
+	"github.com/vsinghania/el-capitan/internal/taskdefinition"
+	"github.com/vsinghania/el-capitan/internal/workerwire"
 )
 
 func writeWorkerOutcome(writer http.ResponseWriter, request *http.Request, err error) {

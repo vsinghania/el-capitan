@@ -9,7 +9,7 @@ process.chdir(fileURLToPath(new URL('..', import.meta.url)))
 const openAPI = JSON.parse(readFileSync('api/openapi.json', 'utf8'))
 const notification = JSON.parse(readFileSync('api/schemas/task-ready-v1.json', 'utf8'))
 const schemas = openAPI.components.schemas
-const goDirectory = 'worker-sdk/go/internal/protocol'
+const goDirectory = 'sdk/go/internal/protocol'
 const workerOperations = {
   registerWorker: 'RegisterPath',
   claimDispatch: 'ClaimPath',
@@ -246,7 +246,7 @@ function goPublicResponseShapes() {
   const shapes = new Map()
   for (const name of references) shapes.set(name, shape(schemas[name]))
   const entries = [...shapes.keys()].sort().map(name => literal(name) + ': ' + shapes.get(name) + ',\n')
-  write('worker-sdk/go/public_responses.gen.go', goHeader + '\npackage workflow\n\nimport "regexp"\n\n' +
+  write('sdk/go/public_responses.gen.go', goHeader + '\npackage workflow\n\nimport "regexp"\n\n' +
     'var publicResponseShapes = map[string]responseShape{\n' + entries.join('') + '}\n\n' +
     'func publicResponseName(destination any) string {\nswitch destination.(type) {\n' +
     responseNames.map(name => `case *${name === 'SuspensionTransition' ? 'TaskSuspensionTransition' : name}:\nreturn ${literal(name)}\n`).join('') + '}\nreturn ""\n}\n')

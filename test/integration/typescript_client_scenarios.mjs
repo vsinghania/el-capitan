@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
-import { APIError, ExactJson, LosslessNumber, RequestValidationError, WorkflowClient } from 'workflow-engine-worker';
+import { APIError, ExactJson, LosslessNumber, RequestValidationError, WorkflowClient } from 'el-capitan-sdk';
 
 const endpoint = process.env.SDK_ENDPOINT;
 const client = WorkflowClient.create({ endpoint, api_key: process.env.SDK_API_KEY, retry: { initial_backoff_ms: 1 } });

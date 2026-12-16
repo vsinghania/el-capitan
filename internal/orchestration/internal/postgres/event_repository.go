@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/vsinghania/workflow-engine/internal/orchestration"
-	platformpostgres "github.com/vsinghania/workflow-engine/internal/platform/postgres"
-	"github.com/vsinghania/workflow-engine/internal/workflowrun"
+	"github.com/vsinghania/el-capitan/internal/orchestration"
+	platformpostgres "github.com/vsinghania/el-capitan/internal/platform/postgres"
+	"github.com/vsinghania/el-capitan/internal/workflowrun"
 	"gorm.io/gorm"
 )
 

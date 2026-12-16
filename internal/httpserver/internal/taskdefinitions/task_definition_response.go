@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
+	"github.com/vsinghania/el-capitan/internal/taskdefinition"
 )
 
 type definitionResponse struct {

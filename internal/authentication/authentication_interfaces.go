@@ -3,7 +3,7 @@ package authentication
 import (
 	"context"
 
-	"github.com/vsinghania/workflow-engine/internal/tenant"
+	"github.com/vsinghania/el-capitan/internal/tenant"
 )
 
 type IAuthenticator interface {

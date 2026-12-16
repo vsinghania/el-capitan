@@ -32,10 +32,10 @@ jobs:
         run: |
           go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
           govulncheck ./...
-          cd worker-sdk/go
+          cd sdk/go
           govulncheck ./...
       - name: Audit runtime and development npm dependencies
-        run: npm audit --prefix worker-sdk/typescript
+        run: npm audit --prefix sdk/typescript
 
   secrets:
     runs-on: ubuntu-latest

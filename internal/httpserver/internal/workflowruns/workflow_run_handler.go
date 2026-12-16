@@ -8,11 +8,11 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
-	httpauth "github.com/vsinghania/workflow-engine/internal/httpserver/internal/authentication"
-	"github.com/vsinghania/workflow-engine/internal/task/taskpolicy"
-	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
-	"github.com/vsinghania/workflow-engine/internal/workflowdefinition"
-	"github.com/vsinghania/workflow-engine/internal/workflowrun"
+	httpauth "github.com/vsinghania/el-capitan/internal/httpserver/internal/authentication"
+	"github.com/vsinghania/el-capitan/internal/task/taskpolicy"
+	"github.com/vsinghania/el-capitan/internal/taskdefinition"
+	"github.com/vsinghania/el-capitan/internal/workflowdefinition"
+	"github.com/vsinghania/el-capitan/internal/workflowrun"
 )
 
 const runsPath = "/v1/workflow-runs"

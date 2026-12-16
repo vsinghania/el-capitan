@@ -1,6 +1,6 @@
 package tenant
 
-import "github.com/vsinghania/workflow-engine/internal/platform/identity"
+import "github.com/vsinghania/el-capitan/internal/platform/identity"
 
 type TenantID string
 type APIKeyID string

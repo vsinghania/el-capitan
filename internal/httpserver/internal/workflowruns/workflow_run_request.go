@@ -10,10 +10,10 @@ import (
 	"strconv"
 
 	httpjson "encoding/json/v2"
-	"github.com/vsinghania/workflow-engine/internal/httpserver/internal/workflowspec"
-	"github.com/vsinghania/workflow-engine/internal/platform/jsondocument"
-	"github.com/vsinghania/workflow-engine/internal/workflowdefinition"
-	"github.com/vsinghania/workflow-engine/internal/workflowrun"
+	"github.com/vsinghania/el-capitan/internal/httpserver/internal/workflowspec"
+	"github.com/vsinghania/el-capitan/internal/platform/jsondocument"
+	"github.com/vsinghania/el-capitan/internal/workflowdefinition"
+	"github.com/vsinghania/el-capitan/internal/workflowrun"
 )
 
 const maxSubmissionBytes = workflowdefinition.MaxDefinitionBytes + workflowrun.MaxInputBytes + 256<<10

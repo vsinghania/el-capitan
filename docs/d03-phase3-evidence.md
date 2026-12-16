@@ -1,5 +1,8 @@
 # D0.3 Phase 3 implementation and verification
 
+This record uses the SDK paths and repository name at the time of verification.
+See the [current distribution identities](decisions/0031-el-capitan-repository-identity.md).
+
 Phase 3 extends the reviewed Phase 2 commit
 `f1d99b2887c71d02e03dbe6ce63377e43599ed0b` on
 `codex/d03-typescript-client`. Review both phases together in

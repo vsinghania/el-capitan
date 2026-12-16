@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/vsinghania/workflow-engine/internal/platform/jsondocument"
+	"github.com/vsinghania/el-capitan/internal/platform/jsondocument"
 )
 
 var (

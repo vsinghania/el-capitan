@@ -1,7 +1,7 @@
 import {
   ExactJson, LosslessNumber, WorkflowClient,
   type ClientOptions, type SubmitWorkflowRequest, type WorkflowClientInterface
-} from 'workflow-engine-worker';
+} from 'el-capitan-sdk';
 
 const options: ClientOptions = { endpoint: 'http://localhost:8080', api_key: 'consumer-test-key' };
 const client: WorkflowClientInterface = WorkflowClient.create(options);

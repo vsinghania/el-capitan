@@ -1,7 +1,7 @@
 version: 2
 updates:
   - package-ecosystem: gomod
-    directories: ["/", "/worker-sdk/go"]
+    directories: ["/", "/sdk/go"]
     schedule:
       interval: weekly
     groups:
@@ -10,7 +10,7 @@ updates:
     open-pull-requests-limit: 3
 
   - package-ecosystem: npm
-    directory: /worker-sdk/typescript
+    directory: /sdk/typescript
     schedule:
       interval: weekly
     groups:

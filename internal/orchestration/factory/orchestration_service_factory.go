@@ -5,11 +5,11 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/vsinghania/workflow-engine/internal/orchestration"
-	adapter "github.com/vsinghania/workflow-engine/internal/orchestration/internal/postgres"
-	"github.com/vsinghania/workflow-engine/internal/platform/identity"
-	"github.com/vsinghania/workflow-engine/internal/platform/jsonschema"
-	"github.com/vsinghania/workflow-engine/internal/platform/postgres"
+	"github.com/vsinghania/el-capitan/internal/orchestration"
+	adapter "github.com/vsinghania/el-capitan/internal/orchestration/internal/postgres"
+	"github.com/vsinghania/el-capitan/internal/platform/identity"
+	"github.com/vsinghania/el-capitan/internal/platform/jsonschema"
+	"github.com/vsinghania/el-capitan/internal/platform/postgres"
 )
 
 func NewPostgresService(database *postgres.Database, observer orchestration.IObserver, options orchestration.Options) (*orchestration.Service, error) {

@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"regexp"
 
-	"github.com/vsinghania/workflow-engine/internal/platform/identity"
-	"github.com/vsinghania/workflow-engine/internal/platform/jsondocument"
+	"github.com/vsinghania/el-capitan/internal/platform/identity"
+	"github.com/vsinghania/el-capitan/internal/platform/jsondocument"
 )
 
 var (

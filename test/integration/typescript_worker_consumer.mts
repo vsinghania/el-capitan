@@ -1,7 +1,7 @@
 import {
   WorkflowWorker, Sha256Handler, WorkerOutcome,
   type WorkerOptions, type WorkerTask, type TaskHandler
-} from 'workflow-engine-worker';
+} from 'el-capitan-sdk';
 
 const consume: TaskHandler = async (task: WorkerTask) => {
   await task.checkpoint({ state: task.input });

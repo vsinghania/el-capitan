@@ -12,8 +12,8 @@ import (
 	"testing"
 )
 
-const modulePath = "github.com/vsinghania/workflow-engine/"
-const sdkModulePath = modulePath + "worker-sdk/go"
+const modulePath = "github.com/vsinghania/el-capitan/"
+const sdkModulePath = modulePath + "sdk/go"
 
 type packageBoundary struct {
 	dependencies []string
@@ -245,7 +245,7 @@ func TestServerSDKBoundary(t *testing.T) {
 			return err
 		}
 		if entry.IsDir() {
-			if path != "." && (strings.HasPrefix(entry.Name(), ".") || path == "worker-sdk" || entry.Name() == "vendor") {
+			if path != "." && (strings.HasPrefix(entry.Name(), ".") || path == "sdk" || entry.Name() == "vendor") {
 				return filepath.SkipDir
 			}
 			return nil

@@ -56,7 +56,7 @@ fi
 collect_modules "$output/engine" ./cmd/workflow-engine
 if [ "${2:-all}" = all ]; then
     (
-        cd worker-sdk/go
+        cd sdk/go
         collect_modules "$output/go-sdk" . ./stdlib
     )
 fi

@@ -5,10 +5,10 @@ package main
 import (
 	"testing"
 
-	"github.com/vsinghania/workflow-engine/internal/integrationtest"
-	"github.com/vsinghania/workflow-engine/internal/platform/postgres"
-	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
-	"github.com/vsinghania/workflow-engine/internal/tenant"
+	"github.com/vsinghania/el-capitan/internal/integrationtest"
+	"github.com/vsinghania/el-capitan/internal/platform/postgres"
+	"github.com/vsinghania/el-capitan/internal/taskdefinition"
+	"github.com/vsinghania/el-capitan/internal/tenant"
 )
 
 type integrationActor struct {

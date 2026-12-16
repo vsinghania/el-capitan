@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/vsinghania/workflow-engine/internal/platform/jsonschema"
+	"github.com/vsinghania/el-capitan/internal/platform/jsonschema"
 )
 
 func TestValidateSchema(t *testing.T) {

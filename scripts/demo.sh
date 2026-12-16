@@ -32,10 +32,10 @@ fi
 printf '%s\n' 'Starting the development demo (PostgreSQL, RabbitMQ, migrations and engine)...'
 docker compose -p "$project" --env-file .env.demo up -d --build --wait --wait-timeout 90
 docker compose -p "$project" --env-file .env.demo up -d --wait --wait-timeout 90 rabbitmq
-npm ci --prefix worker-sdk/typescript
-npm run build --prefix worker-sdk/typescript
+npm ci --prefix sdk/typescript
+npm run build --prefix sdk/typescript
 
 worker=$(mktemp "${TMPDIR:-/tmp}/el-capitan-demo-worker.XXXXXXXX")
 trap 'rm -f "$worker"' 0
-go build -o "$worker" ./worker-sdk/go/examples/demo-worker
-node worker-sdk/typescript/examples/demo.mjs "$project" "$worker"
+go build -o "$worker" ./sdk/go/examples/demo-worker
+node sdk/typescript/examples/demo.mjs "$project" "$worker"

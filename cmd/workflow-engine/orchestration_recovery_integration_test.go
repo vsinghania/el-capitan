@@ -10,14 +10,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/vsinghania/workflow-engine/internal/execution"
-	"github.com/vsinghania/workflow-engine/internal/integrationtest"
-	"github.com/vsinghania/workflow-engine/internal/orchestration"
-	"github.com/vsinghania/workflow-engine/internal/platform/postgres"
-	"github.com/vsinghania/workflow-engine/internal/platform/telemetry"
-	"github.com/vsinghania/workflow-engine/internal/task"
-	"github.com/vsinghania/workflow-engine/internal/workflowdefinition"
-	"github.com/vsinghania/workflow-engine/internal/workflowrun"
+	"github.com/vsinghania/el-capitan/internal/execution"
+	"github.com/vsinghania/el-capitan/internal/integrationtest"
+	"github.com/vsinghania/el-capitan/internal/orchestration"
+	"github.com/vsinghania/el-capitan/internal/platform/postgres"
+	"github.com/vsinghania/el-capitan/internal/platform/telemetry"
+	"github.com/vsinghania/el-capitan/internal/task"
+	"github.com/vsinghania/el-capitan/internal/workflowdefinition"
+	"github.com/vsinghania/el-capitan/internal/workflowrun"
 )
 
 func TestOrchestrationRecoversActivationAndFinalizationRollback(t *testing.T) {

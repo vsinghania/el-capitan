@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	workflow "github.com/vsinghania/workflow-engine/worker-sdk/go"
+	workflow "github.com/vsinghania/el-capitan/sdk/go"
 )
 
 func Request(t *testing.T, ctx context.Context, endpoint, apiKey, method, path string, requestPayload any, expectedStatus int, responseTarget any) {

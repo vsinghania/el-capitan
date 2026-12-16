@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/vsinghania/workflow-engine/internal/integrationtest"
-	"github.com/vsinghania/workflow-engine/internal/platform/postgres"
-	workflow "github.com/vsinghania/workflow-engine/worker-sdk/go"
+	"github.com/vsinghania/el-capitan/internal/integrationtest"
+	"github.com/vsinghania/el-capitan/internal/platform/postgres"
+	workflow "github.com/vsinghania/el-capitan/sdk/go"
 )
 
 func TestReliabilityCompositeWorkflowRegisteredAndInline(t *testing.T) {

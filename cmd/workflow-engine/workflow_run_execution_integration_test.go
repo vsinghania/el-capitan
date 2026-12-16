@@ -17,21 +17,21 @@ import (
 	"testing"
 	"time"
 
-	"github.com/vsinghania/workflow-engine/internal/config"
-	"github.com/vsinghania/workflow-engine/internal/execution"
-	"github.com/vsinghania/workflow-engine/internal/integrationtest"
-	"github.com/vsinghania/workflow-engine/internal/orchestration"
-	"github.com/vsinghania/workflow-engine/internal/platform/postgres"
-	"github.com/vsinghania/workflow-engine/internal/platform/postgres/postgrestest"
-	"github.com/vsinghania/workflow-engine/internal/platform/telemetry"
-	"github.com/vsinghania/workflow-engine/internal/task"
-	"github.com/vsinghania/workflow-engine/internal/task/taskpolicy"
-	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
-	"github.com/vsinghania/workflow-engine/internal/workflowdefinition"
-	workflowDefinitionServiceFactory "github.com/vsinghania/workflow-engine/internal/workflowdefinition/factory"
-	"github.com/vsinghania/workflow-engine/internal/workflowrun"
-	workflowRunServiceFactory "github.com/vsinghania/workflow-engine/internal/workflowrun/factory"
-	workflow "github.com/vsinghania/workflow-engine/worker-sdk/go"
+	"github.com/vsinghania/el-capitan/internal/config"
+	"github.com/vsinghania/el-capitan/internal/execution"
+	"github.com/vsinghania/el-capitan/internal/integrationtest"
+	"github.com/vsinghania/el-capitan/internal/orchestration"
+	"github.com/vsinghania/el-capitan/internal/platform/postgres"
+	"github.com/vsinghania/el-capitan/internal/platform/postgres/postgrestest"
+	"github.com/vsinghania/el-capitan/internal/platform/telemetry"
+	"github.com/vsinghania/el-capitan/internal/task"
+	"github.com/vsinghania/el-capitan/internal/task/taskpolicy"
+	"github.com/vsinghania/el-capitan/internal/taskdefinition"
+	"github.com/vsinghania/el-capitan/internal/workflowdefinition"
+	workflowDefinitionServiceFactory "github.com/vsinghania/el-capitan/internal/workflowdefinition/factory"
+	"github.com/vsinghania/el-capitan/internal/workflowrun"
+	workflowRunServiceFactory "github.com/vsinghania/el-capitan/internal/workflowrun/factory"
+	workflow "github.com/vsinghania/el-capitan/sdk/go"
 )
 
 func TestWorkflowTaskTerminalEvents(t *testing.T) {
@@ -512,7 +512,7 @@ func buildIndependentExample(t *testing.T, ctx context.Context, example string, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	sdk := filepath.Join(repository, "worker-sdk", "go")
+	sdk := filepath.Join(repository, "sdk", "go")
 	directory := t.TempDir()
 	sourceFiles := map[string]string{"go.sum": filepath.Join(sdk, "go.sum")}
 	for _, name := range sourceNames {
@@ -528,8 +528,8 @@ func buildIndependentExample(t *testing.T, ctx context.Context, example string, 
 		}
 	}
 	module := "module example.com/workflow-consumer\n\ngo 1.27.0\n\n" +
-		"require github.com/vsinghania/workflow-engine/worker-sdk/go v0.0.0\n" +
-		"replace github.com/vsinghania/workflow-engine/worker-sdk/go => " + strconv.Quote(sdk) + "\n"
+		"require github.com/vsinghania/el-capitan/sdk/go v0.0.0\n" +
+		"replace github.com/vsinghania/el-capitan/sdk/go => " + strconv.Quote(sdk) + "\n"
 	if err := os.WriteFile(filepath.Join(directory, "go.mod"), []byte(module), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -552,7 +552,7 @@ func buildIndependentExample(t *testing.T, ctx context.Context, example string, 
 		t.Fatalf("inspect independent consumer graph: %v\n%s", err, output)
 	}
 	for _, module := range strings.Fields(string(output)) {
-		if module == "github.com/vsinghania/workflow-engine" {
+		if module == "github.com/vsinghania/el-capitan" {
 			t.Fatal("independent consumer depends on the engine module")
 		}
 	}

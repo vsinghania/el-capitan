@@ -7,11 +7,11 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgconn"
-	dispatchServiceFactory "github.com/vsinghania/workflow-engine/internal/dispatch/factory"
-	"github.com/vsinghania/workflow-engine/internal/execution"
-	"github.com/vsinghania/workflow-engine/internal/integrationtest"
-	"github.com/vsinghania/workflow-engine/internal/task"
-	"github.com/vsinghania/workflow-engine/internal/workflowdefinition"
+	dispatchServiceFactory "github.com/vsinghania/el-capitan/internal/dispatch/factory"
+	"github.com/vsinghania/el-capitan/internal/execution"
+	"github.com/vsinghania/el-capitan/internal/integrationtest"
+	"github.com/vsinghania/el-capitan/internal/task"
+	"github.com/vsinghania/el-capitan/internal/workflowdefinition"
 )
 
 func TestReliabilityWorkerTransactionsRollBackAtFinalWrite(t *testing.T) {

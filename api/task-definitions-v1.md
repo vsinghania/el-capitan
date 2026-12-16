@@ -102,7 +102,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/vsinghania/workflow-engine/worker-sdk/go"
+	"github.com/vsinghania/el-capitan/sdk/go"
 )
 
 func main() {

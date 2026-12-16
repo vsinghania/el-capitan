@@ -3,7 +3,7 @@ package taskdefinition
 import (
 	"context"
 
-	"github.com/vsinghania/workflow-engine/internal/tenant"
+	"github.com/vsinghania/el-capitan/internal/tenant"
 )
 
 // IService registers and reads immutable executable contracts.

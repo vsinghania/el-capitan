@@ -2,21 +2,21 @@
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
-module=github.com/vsinghania/workflow-engine/worker-sdk/go
+module=github.com/vsinghania/el-capitan/sdk/go
 source=${1:-local}
 consumer=$(mktemp -d)
 trap 'rm -rf "$consumer"' 0
 export GOWORK=off
 
 if [ "$source" = local ]; then
-    (cd "$root/worker-sdk/go" && go build ./... && go test ./...)
-    cmp "$root/LICENSE" "$root/worker-sdk/go/LICENSE"
+    (cd "$root/sdk/go" && go build ./... && go test ./...)
+    cmp "$root/LICENSE" "$root/sdk/go/LICENSE"
 fi
 
 cd "$consumer"
 go mod init example.org/el-capitan-consumer
 case "$source" in
-    local) go mod edit "-require=$module@v0.0.0" "-replace=$module=$root/worker-sdk/go" ;;
+    local) go mod edit "-require=$module@v0.0.0" "-replace=$module=$root/sdk/go" ;;
     v*) go get "$module@$source" ;;
     *) printf 'Supply local or a published Go SDK version\n' >&2; exit 2 ;;
 esac
@@ -26,8 +26,8 @@ package main
 import (
 	"log"
 
-	workflow "github.com/vsinghania/workflow-engine/worker-sdk/go"
-	"github.com/vsinghania/workflow-engine/worker-sdk/go/stdlib"
+	workflow "github.com/vsinghania/el-capitan/sdk/go"
+	"github.com/vsinghania/el-capitan/sdk/go/stdlib"
 )
 
 func main() {

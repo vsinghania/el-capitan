@@ -11,8 +11,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/vsinghania/workflow-engine/internal/platform/jsondocument"
-	"github.com/vsinghania/workflow-engine/internal/tenant"
+	"github.com/vsinghania/el-capitan/internal/platform/jsondocument"
+	"github.com/vsinghania/el-capitan/internal/tenant"
 )
 
 const maxBodyBytes = 4 * 1024

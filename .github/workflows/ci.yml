@@ -26,7 +26,7 @@ jobs:
         with:
           node-version: '22.x'
       - name: Install pinned TypeScript development tools
-        run: npm ci --prefix worker-sdk/typescript
+        run: npm ci --prefix sdk/typescript
       - name: Check formatting, vet, test and build
         run: make check
       - name: Check capability and adapter tests for races
@@ -50,7 +50,7 @@ jobs:
         with:
           node-version: '22.x'
       - name: Install pinned TypeScript development tools
-        run: npm ci --prefix worker-sdk/typescript
+        run: npm ci --prefix sdk/typescript
       - name: Initialize and check the consolidated schema
         run: make env infra-up migrate startup-check
       - name: Vet integration packages in the Go workspace

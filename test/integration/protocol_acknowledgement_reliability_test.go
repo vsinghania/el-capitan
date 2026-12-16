@@ -17,10 +17,10 @@ import (
 
 	"github.com/jackc/pgx/v5/pgproto3"
 	amqp "github.com/rabbitmq/amqp091-go"
-	"github.com/vsinghania/workflow-engine/internal/integrationtest"
-	"github.com/vsinghania/workflow-engine/internal/platform/rabbitmq"
-	"github.com/vsinghania/workflow-engine/internal/workerwire"
-	workflow "github.com/vsinghania/workflow-engine/worker-sdk/go"
+	"github.com/vsinghania/el-capitan/internal/integrationtest"
+	"github.com/vsinghania/el-capitan/internal/platform/rabbitmq"
+	"github.com/vsinghania/el-capitan/internal/workerwire"
+	workflow "github.com/vsinghania/el-capitan/sdk/go"
 )
 
 func TestAdmissionRecoversWhenPostgresCommitReplyIsLost(t *testing.T) {

@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/vsinghania/workflow-engine/internal/task/taskpolicy"
+	"github.com/vsinghania/el-capitan/internal/task/taskpolicy"
 )
 
 func TestPolicyValidation(t *testing.T) {

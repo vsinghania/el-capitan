@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/vsinghania/workflow-engine/internal/config"
+	"github.com/vsinghania/el-capitan/internal/config"
 )
 
 func clearEnvironment(t *testing.T) {

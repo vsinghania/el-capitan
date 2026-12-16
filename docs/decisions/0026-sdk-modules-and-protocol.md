@@ -1,5 +1,7 @@
 # ADR 0026 — Independent SDK modules and canonical protocol
 
+[ADR 0031](0031-el-capitan-repository-identity.md) records the release identities.
+
 **Status:** Accepted
 
 The server and SDKs live in one repository. The server retains

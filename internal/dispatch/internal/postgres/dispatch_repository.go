@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/vsinghania/workflow-engine/internal/dispatch"
+	"github.com/vsinghania/el-capitan/internal/dispatch"
 	"gorm.io/gorm"
 )
 

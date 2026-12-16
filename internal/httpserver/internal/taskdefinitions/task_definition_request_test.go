@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/vsinghania/workflow-engine/internal/task/taskpolicy"
-	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
+	"github.com/vsinghania/el-capitan/internal/task/taskpolicy"
+	"github.com/vsinghania/el-capitan/internal/taskdefinition"
 )
 
 func TestStrictRegistrationRequest(t *testing.T) {

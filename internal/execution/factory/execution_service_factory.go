@@ -3,11 +3,11 @@ package factory
 import (
 	"context"
 	"errors"
-	"github.com/vsinghania/workflow-engine/internal/execution"
-	"github.com/vsinghania/workflow-engine/internal/execution/internal/postgres"
-	"github.com/vsinghania/workflow-engine/internal/platform/identity"
-	"github.com/vsinghania/workflow-engine/internal/platform/jsonschema"
-	platformPostgres "github.com/vsinghania/workflow-engine/internal/platform/postgres"
+	"github.com/vsinghania/el-capitan/internal/execution"
+	"github.com/vsinghania/el-capitan/internal/execution/internal/postgres"
+	"github.com/vsinghania/el-capitan/internal/platform/identity"
+	"github.com/vsinghania/el-capitan/internal/platform/jsonschema"
+	platformPostgres "github.com/vsinghania/el-capitan/internal/platform/postgres"
 )
 
 func NewPostgresService(database *platformPostgres.Database, definitions execution.IDefinitionResolver, lease execution.LeasePolicy, observer execution.ILifecycleObserver) (execution.IService, error) {

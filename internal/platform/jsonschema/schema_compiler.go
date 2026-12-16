@@ -8,7 +8,7 @@ import (
 	"fmt"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
-	"github.com/vsinghania/workflow-engine/internal/platform/jsondocument"
+	"github.com/vsinghania/el-capitan/internal/platform/jsondocument"
 )
 
 const dialect = "https://json-schema.org/draft/2020-12/schema"

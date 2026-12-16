@@ -3,8 +3,8 @@ package main
 import (
 	"context"
 
-	"github.com/vsinghania/workflow-engine/internal/config"
-	"github.com/vsinghania/workflow-engine/internal/platform/postgres"
+	"github.com/vsinghania/el-capitan/internal/config"
+	"github.com/vsinghania/el-capitan/internal/platform/postgres"
 )
 
 // openEngineDatabase returns ownership of a connection with the current schema.

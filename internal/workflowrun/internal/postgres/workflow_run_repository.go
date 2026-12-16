@@ -5,9 +5,9 @@ import (
 	"errors"
 	"fmt"
 
-	platformpostgres "github.com/vsinghania/workflow-engine/internal/platform/postgres"
-	"github.com/vsinghania/workflow-engine/internal/tenant"
-	"github.com/vsinghania/workflow-engine/internal/workflowrun"
+	platformpostgres "github.com/vsinghania/el-capitan/internal/platform/postgres"
+	"github.com/vsinghania/el-capitan/internal/tenant"
+	"github.com/vsinghania/el-capitan/internal/workflowrun"
 	"gorm.io/gorm"
 )
 

@@ -1,7 +1,7 @@
 // Package dispatch manages durable task-ready publication obligations.
 package dispatch
 
-import "github.com/vsinghania/workflow-engine/internal/tenant"
+import "github.com/vsinghania/el-capitan/internal/tenant"
 
 type Publication struct {
 	DispatchID          string

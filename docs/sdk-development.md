@@ -5,8 +5,8 @@ api/openapi.json                 HTTP operations and schemas
 api/schemas/task-ready-v1.json   RabbitMQ notification and topology constants
 api/worker-v1.md                 Ownership, replay and delivery behavior
 api/fixtures/                   Cross-language protocol examples
-worker-sdk/go/                  Go client, worker, private adapters and examples
-worker-sdk/typescript/          TypeScript HTTP client, worker, protocol code and examples
+sdk/go/                  Go client, worker, private adapters and examples
+sdk/typescript/          TypeScript HTTP client, worker, protocol code and examples
 ```
 
 ## Local checks and CI
@@ -14,7 +14,7 @@ worker-sdk/typescript/          TypeScript HTTP client, worker, protocol code an
 Use Go 1.27 and Node.js 22 or newer. Run these commands from the repository root.
 
 ```sh
-npm ci --prefix worker-sdk/typescript
+npm ci --prefix sdk/typescript
 make generate-sdk
 make check
 make test-race
@@ -84,7 +84,7 @@ specifications. SDK generation only writes Go artifacts. Public amounts can
 use native numbers or `LosslessNumber`.
 Versions, cursors, fencing tokens and checkpoint revisions use `bigint`.
 Milliseconds and counts use safely bounded numbers. Application schemas and
-durable business decisions remain server-owned. [TypeScript numeric policy](../worker-sdk/typescript/README.md#numeric-values)
+durable business decisions remain server-owned. [TypeScript numeric policy](../sdk/typescript/README.md#numeric-values)
 
 The TypeScript suite inspects the import graph with the TypeScript AST and
 checks the public export list. The live target builds and packs the local

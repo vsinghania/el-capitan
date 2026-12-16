@@ -176,7 +176,7 @@ application state during execution. The SDK shares revision tracking across
 task copies and retries the same request within bounded contexts. An
 unreconciled revision blocks further checkpoints and suspension on that
 attempt. Once the checkpoint operation has drained, a valid owner can still
-submit ordinary success or failure completion. [SDK example](../worker-sdk/go/examples/planning-worker/README.md)
+submit ordinary success or failure completion. [SDK example](../sdk/go/examples/planning-worker/README.md)
 
 ## Numeric values and JSON documents
 
@@ -202,4 +202,4 @@ and checkpoint lifecycle as the Go worker. TypeScript handlers receive an
 signal. Native asynchronous execution keeps ownership checks independent of
 broker reconnect. An event-loop stall can delay timers, so each new durable
 operation also checks the monotonic ownership bound at initiation.
-[TypeScript worker usage](../worker-sdk/typescript/README.md#run-a-typescript-worker)
+[TypeScript worker usage](../sdk/typescript/README.md#run-a-typescript-worker)

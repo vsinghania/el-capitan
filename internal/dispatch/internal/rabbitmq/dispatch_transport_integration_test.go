@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/vsinghania/workflow-engine/internal/dispatch/internal/rabbitmq"
+	"github.com/vsinghania/el-capitan/internal/dispatch/internal/rabbitmq"
 )
 
 func TestTransportOpensAndClosesPublishingSession(t *testing.T) {

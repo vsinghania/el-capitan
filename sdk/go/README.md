@@ -1,0 +1,236 @@
+# El Capitan Go SDK
+
+The Go SDK supplies an HTTP client and a RabbitMQ worker for El Capitan.
+Use a current Go 1.27 patch release and an authenticated tenant. Workers also
+need tenant-restricted broker credentials.
+
+## Install from a checkout
+
+Run the examples from the repository root using its Go workspace. For a
+separate temporary consumer module, add the SDK from your local checkout:
+
+```sh
+go mod edit -require=github.com/vsinghania/el-capitan/sdk/go@v0.0.0
+go mod edit -replace=github.com/vsinghania/el-capitan/sdk/go=/absolute/path/to/workflow-engine/sdk/go
+GOWORK=off go mod tidy
+```
+
+Use the replacement only in the local consumer. After the first public release,
+the tagged nested module will be available through the normal Go tooling.
+
+```sh
+go get github.com/vsinghania/el-capitan/sdk/go@v0.1.0
+```
+
+## HTTP client
+
+Import `github.com/vsinghania/el-capitan/sdk/go` as `workflow`.
+Initialize with `workflow.NewClient(workflow.ClientOptions{Endpoint: endpoint,
+APIKey: apiKey})`. Use a context with a deadline for calls.
+
+| Operation | Public API and example |
+| --- | --- |
+| Register a task version and submit a task | `RegisterTaskDefinition` and `SubmitTask`. See [sum client and worker](examples/sum-worker/). |
+| Register a versioned DAG | `RegisterWorkflowDefinition`. Specify each node's exact task definition, dependencies, input mapping, and the workflow output mapping. See [workflow definitions](examples/workflow-definitions/). |
+| Start and inspect a workflow | `SubmitWorkflow` accepts a registered version or inline definition. Poll `GetWorkflowRun` for a terminal status. See [workflow execution](examples/workflow-runs/). |
+| Inspect and resume suspended work | `ListTaskSuspensions`, `GetTaskSuspension`, and `ResumeTask`. See the [planning worker example](examples/planning-worker/). |
+
+## Worker
+
+Provide the service URL, tenant API key, restricted tenant broker URL and a
+unique worker ID to `workflow.NewWorker`. Map each exact
+`workflow.DefinitionReference` to a `workflow.HandlerRegistration`. Run
+`worker.Run(ctx)` with a context canceled on SIGINT or SIGTERM and wait for
+it to return. The worker stops claiming and drains active handlers according
+to its shutdown configuration.
+
+Handlers return `workflow.Success(result)`, `workflow.Suspend(options)`, or
+an error. Use `workflow.Permanent(err)` for a terminal error. Call
+`task.Checkpoint(ctx, request)` to store progress and use the task's checkpoint
+and pending resume input on resumed execution. See the
+[planning worker](examples/planning-worker/) for the resume acknowledgement.
+
+The engine fences expired attempts and can execute a handler again after
+failure or lease loss. Keep external effects idempotent. The
+[worker protocol](../../api/worker-v1.md) describes ownership and replay.
+
+### Worker lifecycle
+
+`NewWorker` validates configuration and copies the handler registry. `Run`
+authenticates and registers the pinned definitions, then starts a fixed pool
+of claim and execution slots. Each AMQP session opens a subscription per
+registered definition. If a subscription ends, the worker reconnects the set
+while keeping the execution pool. A claimed assignment can continue over
+HTTP. Its delivery is acknowledged on the original channel after the durable
+claim. An interrupted acknowledgement may cause redelivery.
+
+The intake context owns subscription setup, reconnect and new claims. Each
+assignment has an execution context with its own attempt deadline and a
+heartbeat that can cancel the handler when ownership is lost. Completion
+and suspension can reconcile an uncertain response by replaying the same
+request under a bounded context. On normal shutdown, `Run` stops intake and
+drains its slots. It signals cancellation after the configured drain period
+and waits for their shutdown. Handlers must honor cancellation. An
+authentication rejection cancels intake and execution immediately and
+returns `ErrWorkerAuthentication`.
+
+## Public HTTP retries
+
+`NewClient` and `NewWorker` use the same HTTP infrastructure. The public
+client encodes its typed requests directly and checks successful responses
+against generated shape validation before decoding the typed result. The
+worker client retains its operation-specific wire format and replay limits.
+
+`NewClient` retries transient failures of reads and durably replayable
+mutations, including a response lost after the server commits. It defaults
+to two retries, full-jitter backoff from 200 ms capped at 2 seconds, a
+5-second HTTP attempt timeout and a 15-second operation timeout. A valid
+`Retry-After` is honored within the operation budget. A caller context with an
+earlier deadline takes precedence.
+
+```go
+client, err := workflow.NewClient(workflow.ClientOptions{
+    Endpoint: endpoint,
+    APIKey: apiKey,
+    Retry: &workflow.RetryOptions{MaxRetries: 0},
+    OperationTimeout: 8 * time.Second,
+})
+```
+
+A nil `Retry` uses the defaults and a non-nil policy with `MaxRetries: 0`
+disables SDK-managed retries. `AttemptTimeout` and `OperationTimeout` override
+the defaults when supplied. Go's HTTP transport can perform its own narrowly
+scoped connection retries underneath SDK-managed attempts. Worker lease,
+checkpoint and reconciliation loops use their existing policy.
+
+Supply and retain the same idempotency key and request for a logical mutation
+across process restarts. `errors.As` still finds `*workflow.APIError`. It can
+also find `*workflow.RequestError` for the attempt count and
+`OutcomeUnknown` when a mutation may have committed.
+
+Run the examples from the repository root.
+
+| Example | Command |
+| --- | --- |
+| Global SHA-256 | `go run ./sdk/go/examples/sha256-worker` |
+| Private versioned sum | `go run ./sdk/go/examples/sum-worker` |
+| Task checkpoint, suspend and resume | `go run ./sdk/go/examples/planning-worker` |
+| Workflow definition registration | `go run ./sdk/go/examples/workflow-definitions` |
+| Workflow admission and execution | `go run ./sdk/go/examples/workflow-runs` |
+
+Set `WORKFLOW_API_KEY`, `BROKER_URL` for workers, and optionally
+`WORKFLOW_SERVICE_URL` (defaults to `http://127.0.0.1:8080`). The SHA-256 and
+sum workers also need `WORKER_ID`. See the [quickstart](../../README.md) for
+service setup and [worker protocol](../../api/worker-v1.md) for execution semantics.
+
+## Run a task and read its result
+
+This example registers an echo task, pins the handler to the returned version,
+and waits for its result. Pass a unique worker ID and a task key that you can
+reuse if submission has an uncertain outcome. Pass a context cancelled by your
+process's shutdown signal.
+
+```go
+package example
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	workflow "github.com/vsinghania/el-capitan/sdk/go"
+)
+
+func runEcho(ctx context.Context, endpoint, apiKey, brokerURL, workerID, taskKey string) (result json.RawMessage, err error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+
+	client, err := workflow.NewClient(workflow.ClientOptions{Endpoint: endpoint, APIKey: apiKey})
+	if err != nil {
+		return nil, err
+	}
+	version, _, err := client.RegisterTaskDefinition(ctx, workflow.RegisterTaskDefinitionRequest{
+		IdempotencyKey: "demo-echo-definition-v1",
+		Name:           "demo.echo",
+		InputSchema:    json.RawMessage(`{"type":"string"}`),
+		OutputSchema:   json.RawMessage(`{"type":"string"}`),
+	})
+	if err != nil {
+		return nil, err
+	}
+	definition := workflow.DefinitionReference{Scope: version.Scope, Name: version.Name, Version: version.Version}
+	worker, err := workflow.NewWorker(workflow.WorkerOptions{
+		ServiceURL: endpoint,
+		APIKey:     apiKey,
+		BrokerURL:  brokerURL,
+		WorkerID:   workerID,
+		Handlers: map[workflow.DefinitionReference]workflow.HandlerRegistration{
+			definition: {Handler: func(_ context.Context, task workflow.Task) (workflow.HandlerResult, error) {
+				return workflow.Success(task.Input), nil
+			}},
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	workerCtx, stopWorker := context.WithCancel(ctx)
+	workerDone := make(chan error, 1)
+	go func() {
+		defer close(workerDone)
+		workerDone <- worker.Run(workerCtx)
+	}()
+	defer func() {
+		stopWorker()
+		err = errors.Join(err, <-workerDone)
+	}()
+
+	task, _, err := client.SubmitTask(ctx, workflow.SubmitTaskRequest{
+		IdempotencyKey: taskKey,
+		Definition:     definition,
+		Input:          json.RawMessage(`"hello"`),
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	poll := time.NewTicker(200 * time.Millisecond)
+	defer poll.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case workerErr := <-workerDone:
+			return nil, errors.Join(errors.New("worker exited before the task finished"), workerErr)
+		case <-poll.C:
+			task, err = client.GetTask(ctx, task.ID)
+			if err != nil {
+				return nil, err
+			}
+			switch task.Status {
+			case workflow.TaskStatusSucceeded:
+				return task.Result, nil
+			case workflow.TaskStatusFailed, workflow.TaskStatusSkipped:
+				return nil, fmt.Errorf("task %s ended with status %s (%s)", task.ID, task.Status, task.ErrorCode)
+			}
+		}
+	}
+}
+```
+
+`Run` registers capabilities and subscribes to their RabbitMQ queues. A fixed
+pool of `Concurrency` execution slots serves all registered task types. Each
+slot claims through the engine before acknowledging the broker notification,
+then runs the handler, renews the lease, and reports the outcome. The worker
+reconnects after a broker interruption.
+
+Cancelling the context passed to `Run` stops intake. Wait for `Run` to return
+so active attempts can finish within `ShutdownDrain` (five seconds by default).
+At the end of the drain the SDK cancels remaining handler contexts. Handlers
+should observe cancellation and make external effects safe to repeat.
+
+Run `GOWORK=off go test -race ./...` from this directory to verify module
+independence. [Contributor commands](../../docs/sdk-development.md)
+
+[Apache License 2.0](LICENSE)

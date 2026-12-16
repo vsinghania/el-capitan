@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"context"
 	"errors"
 	"time"
 
@@ -76,4 +77,31 @@ func (window ownershipWindow) afterRenewal(renewed ownershipWindow) ownershipWin
 		window.leaseUntil = window.deadline
 	}
 	return window
+}
+
+func renewOwnership(attemptCtx context.Context, client workerAPIClient, owner protocol.Heartbeat, assignment claimedAssignment) {
+	window := assignment.window
+	for attemptCtx.Err() == nil {
+		remaining := time.Until(window.leaseUntil)
+		if remaining <= 0 {
+			return
+		}
+		heartbeatCtx, cancelHeartbeat := context.WithDeadline(attemptCtx, window.leaseUntil)
+		pause(heartbeatCtx, heartbeatDelay(assignment.heartbeatInterval, remaining))
+		renewed, err := client.renewLease(heartbeatCtx, owner)
+		now := time.Now()
+		cancelHeartbeat()
+		if err != nil {
+			return
+		}
+		if !window.canAcceptRenewal(renewed, now) {
+			return
+		}
+		window = window.afterRenewal(renewed)
+	}
+}
+
+func heartbeatDelay(interval, remaining time.Duration) time.Duration {
+	// A short deadline or a slow claim response can leave less time than the normal cadence.
+	return max(time.Millisecond, min(interval, remaining/3))
 }

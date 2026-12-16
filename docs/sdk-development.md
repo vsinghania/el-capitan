@@ -6,7 +6,7 @@ api/schemas/task-ready-v1.json   RabbitMQ notification and topology constants
 api/worker-v1.md                 Ownership, replay and delivery behavior
 api/fixtures/                   Cross-language protocol examples
 worker-sdk/go/                  Go client, worker, private adapters and examples
-worker-sdk/typescript/          TypeScript HTTP client, worker, wire models and examples
+worker-sdk/typescript/          TypeScript HTTP client, worker, protocol code and examples
 ```
 
 ## Local checks and CI
@@ -30,12 +30,12 @@ make benchmark-workflow
 ```
 
 The checked-in `scripts/generate-sdk.mjs` uses Node.js and the repository Go
-formatter. It follows SDK-facing OpenAPI references for Go and TypeScript.
-Go HTTP methods map handwritten public values to and from private generated
-request and response models. Public JSON tags remain available for callers
-that marshal SDK values directly. The client owns HTTP routing, headers and
-query serialization, while the worker owns its lifecycle. The TypeScript
-compiler version is pinned in `package-lock.json`.
+formatter. It generates Go public response validation from OpenAPI, along
+with private worker wire models and shared broker constants. The Go public
+client uses its handwritten, JSON-tagged types directly for requests and
+responses. The generated validation checks canonical field names, required
+fields and scalar constraints before decoding a successful response. The
+TypeScript compiler version is pinned in `package-lock.json`.
 
 Go preserves opaque documents as `json.RawMessage`, including explicit null.
 Pointers carry presence for optional nested values, times and policy
@@ -76,16 +76,18 @@ contain no local replacements.
 ## Wire representation
 
 A token-based JSON reader rejects duplicates, bad UTF-8 and excessive depth
-before mapping a TypeScript HTTP response. The generator emits both private
-TypeScript wire models and the operation and schema metadata the runtime uses.
-The mapper validates wire field types, presence, enums, timestamp syntax and
-integer bounds. Public amounts can use native numbers or `LosslessNumber`.
+before mapping a TypeScript HTTP response. Handwritten TypeScript methods
+encode each operation and decode its response with focused checks for field
+types, presence, enums, timestamps and integer bounds. Tests compare captured
+requests, expected success statuses and AMQP topology with the canonical
+specifications. SDK generation only writes Go artifacts. Public amounts can
+use native numbers or `LosslessNumber`.
 Versions, cursors, fencing tokens and checkpoint revisions use `bigint`.
 Milliseconds and counts use safely bounded numbers. Application schemas and
 durable business decisions remain server-owned. [TypeScript numeric policy](../worker-sdk/typescript/README.md#numeric-values)
 
 The TypeScript suite inspects the import graph with the TypeScript AST and
-checks the public export list. The live target builds and packs the private
+checks the public export list. The live target builds and packs the local
 package, installs it into a temporary independent ESM project, checks
 declaration resolution there, then exercises the real Go engine and Go
 workers. Its HTTP proxy drops committed responses for both SDKs and the test

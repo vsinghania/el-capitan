@@ -135,7 +135,7 @@ func TestWorkerCancelsAtLeaseWhenRenewalDelayedOrUnavailable(t *testing.T) {
 							return Success(json.RawMessage(`{"late":true}`)), nil
 						}},
 					}},
-					apiClient: workerAPIClient{baseURL: "http://worker.test", httpClient: &http.Client{
+					apiClient: workerAPIClient{engineHTTP: engineHTTP{baseURL: "http://worker.test", httpClient: &http.Client{
 						Transport: workerTestTransport(func(request *http.Request) (*http.Response, error) {
 							if request.URL.Path == protocol.HeartbeatPath {
 								heartbeatCount.Add(1)
@@ -144,13 +144,14 @@ func TestWorkerCancelsAtLeaseWhenRenewalDelayedOrUnavailable(t *testing.T) {
 							completions.Add(1)
 							return &http.Response{StatusCode: 204, Body: http.NoBody}, nil
 						}),
-					}},
+					}}},
 				}
+				worker.apiClient.onAuthenticationRejected = func() { t.Error("unexpected authentication rejection") }
 				worker.executeAssignment(t.Context(), claimedAssignment{
 					definition:        DefinitionReference{Scope: TenantScope, Name: "test", Version: 1},
 					window:            ownershipWindow{leaseUntil: start.Add(600 * time.Millisecond), deadline: start.Add(5 * time.Second)},
 					heartbeatInterval: 100 * time.Millisecond,
-				}, func() { t.Error("unexpected authentication rejection") })
+				})
 				if heartbeatCount.Load() == 0 || completions.Load() != 0 {
 					t.Fatalf("heartbeats = %d, completions = %d", heartbeatCount.Load(), completions.Load())
 				}
@@ -197,20 +198,21 @@ func TestWorkerKeepsSlotAfterOwnershipLossUntilHandlerReturns(t *testing.T) {
 					return Success(json.RawMessage(`{"late":true}`)), nil
 				}},
 			}},
-			apiClient: workerAPIClient{baseURL: "http://worker.test", httpClient: &http.Client{
+			apiClient: workerAPIClient{engineHTTP: engineHTTP{baseURL: "http://worker.test", httpClient: &http.Client{
 				Transport: workerTestTransport(func(_ *http.Request) (*http.Response, error) {
 					return &http.Response{StatusCode: http.StatusConflict, Body: http.NoBody}, nil
 				}),
-			}},
+			}}},
 		}
 		slotFreed := make(chan struct{})
 		go func() {
 			defer close(slotFreed)
+			worker.apiClient.onAuthenticationRejected = func() { t.Error("unexpected authentication rejection") }
 			worker.executeAssignment(t.Context(), claimedAssignment{
 				definition:        DefinitionReference{Scope: TenantScope, Name: "test", Version: 1},
 				window:            ownershipWindow{leaseUntil: start.Add(time.Second), deadline: start.Add(time.Second)},
 				heartbeatInterval: 100 * time.Millisecond,
-			}, func() { t.Error("unexpected authentication rejection") })
+			})
 		}()
 		<-wasCancelled
 		synctest.Wait()
@@ -235,7 +237,7 @@ func TestWorkerRenewsWhileRetryingAnUncertainCompletion(t *testing.T) {
 					return Success(json.RawMessage(`{"sum":6}`)), nil
 				}},
 			}},
-			apiClient: workerAPIClient{baseURL: "http://worker.test", httpClient: &http.Client{
+			apiClient: workerAPIClient{engineHTTP: engineHTTP{baseURL: "http://worker.test", httpClient: &http.Client{
 				Transport: workerTestTransport(func(request *http.Request) (*http.Response, error) {
 					if request.URL.Path == protocol.HeartbeatPath {
 						heartbeats.Add(1)
@@ -258,13 +260,14 @@ func TestWorkerRenewsWhileRetryingAnUncertainCompletion(t *testing.T) {
 					}
 					return &http.Response{StatusCode: 204, Body: http.NoBody}, nil
 				}),
-			}},
+			}}},
 		}
+		worker.apiClient.onAuthenticationRejected = func() { t.Error("unexpected authentication rejection") }
 		worker.executeAssignment(t.Context(), claimedAssignment{
 			definition:        DefinitionReference{Scope: TenantScope, Name: "test", Version: 1},
 			window:            ownershipWindow{leaseUntil: start.Add(500 * time.Millisecond), deadline: start.Add(5 * time.Second)},
 			heartbeatInterval: 50 * time.Millisecond,
-		}, func() { t.Error("unexpected authentication rejection") })
+		})
 		if heartbeats.Load() == 0 || len(completions) != 2 || completions[0] != completions[1] {
 			t.Fatalf("completion retries did not keep the same outcome under renewal: renewals=%d, attempts=%d", heartbeats.Load(), len(completions))
 		}
@@ -284,7 +287,7 @@ func TestWorkerReplaysCommittedCompletionAfterHeartbeatRejection(t *testing.T) {
 					return Success(json.RawMessage(`{"sum":6}`)), nil
 				}},
 			}},
-			apiClient: workerAPIClient{baseURL: "http://worker.test", httpClient: &http.Client{
+			apiClient: workerAPIClient{engineHTTP: engineHTTP{baseURL: "http://worker.test", httpClient: &http.Client{
 				Transport: workerTestTransport(func(request *http.Request) (*http.Response, error) {
 					if request.URL.Path == protocol.HeartbeatPath {
 						<-committed
@@ -303,13 +306,14 @@ func TestWorkerReplaysCommittedCompletionAfterHeartbeatRejection(t *testing.T) {
 					}
 					return &http.Response{StatusCode: http.StatusNoContent, Body: http.NoBody}, nil
 				}),
-			}},
+			}}},
 		}
+		worker.apiClient.onAuthenticationRejected = func() { t.Error("unexpected authentication rejection") }
 		worker.executeAssignment(t.Context(), claimedAssignment{
 			definition:        reference,
 			window:            ownershipWindow{leaseUntil: start.Add(time.Second), deadline: start.Add(2 * time.Second)},
 			heartbeatInterval: 20 * time.Millisecond,
-		}, func() { t.Error("unexpected authentication rejection") })
+		})
 		if len(deliveries) != 2 || deliveries[0] != deliveries[1] {
 			t.Fatalf("expected replay of one identical committed outcome, got %d deliveries", len(deliveries))
 		}

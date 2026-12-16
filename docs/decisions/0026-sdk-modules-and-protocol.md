@@ -17,11 +17,15 @@ Go SDK releases will use the nested-module tag prefix `worker-sdk/go/`.
 The server and both SDKs use Apache License 2.0.
 
 OpenAPI and JSON Schema own the wire contracts. The worker protocol text
-describes lease, checkpoint, replay and acknowledgement behavior. Generate
-private wire models during development and verify the committed output in CI.
-Application-facing APIs, client operations and worker lifecycle logic stay
-handwritten. The server keeps its own mappings from transport to domain types.
-Both broker adapters derive topology constants from the same notification schema.
+describes lease, checkpoint, replay and acknowledgement behavior. Generate private Go worker wire models during development and verify the
+committed output in CI. TypeScript writes HTTP operations, response decoders
+and AMQP topology directly and verifies them against the specifications in
+tests. The Go public client uses its handwritten JSON-tagged models directly
+and validates success envelopes against generated OpenAPI constraints. This
+keeps the client's API types and the SDK's JSON fields in one place while
+preserving strict response validation. The server keeps its own mappings from
+transport to domain types.
+Tests keep both broker adapters aligned with the canonical notification schema.
 
 SDK-private adapters handle RabbitMQ, identifiers and bounded JSON.
 The engine build has no SDK dependency. The Go workspace resolves the SDK

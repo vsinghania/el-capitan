@@ -1,10 +1,5 @@
 import { ConfigurationError } from '../common/errors.js';
 
-export interface EngineConnection {
-  readonly endpoint: string;
-  readonly api_key: string;
-}
-
 export class EngineCredentials {
   static validateKey(api_key: string): void {
     if (typeof api_key !== 'string' || !/^[!-~]{1,256}(?![\s\S])/.test(api_key)) {

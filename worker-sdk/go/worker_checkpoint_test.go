@@ -40,9 +40,9 @@ func TestCheckpointCopiesSerializeAndReplayIdentically(t *testing.T) {
 				return &http.Response{StatusCode: http.StatusConflict, Body: http.NoBody}, nil
 			}
 		})
-		manager := newCheckpointManager(t.Context(), workerAPIClient{
+		manager := newCheckpointManager(t.Context(), workerAPIClient{engineHTTP: engineHTTP{
 			baseURL: "http://worker.test", httpClient: &http.Client{Transport: transport},
-		}, protocol.Heartbeat{}, 7, func() {})
+		}}, protocol.Heartbeat{}, 7)
 		task := Task{checkpoints: manager}
 		copyOfTask := task
 		first, second := make(chan error, 1), make(chan error, 1)
@@ -94,9 +94,9 @@ func TestUncertainCheckpointPreventsFurtherWritesAndSuspension(t *testing.T) {
 			}
 			return nil, errors.New("connection unavailable")
 		})
-		manager := newCheckpointManager(t.Context(), workerAPIClient{
+		manager := newCheckpointManager(t.Context(), workerAPIClient{engineHTTP: engineHTTP{
 			baseURL: "http://worker.test", httpClient: &http.Client{Transport: transport},
-		}, protocol.Heartbeat{}, 0, func() {})
+		}}, protocol.Heartbeat{}, 0)
 		for _, input := range []string{"null", "false"} {
 			if err := manager.checkpoint(t.Context(), CheckpointRequest{State: json.RawMessage(input)}); !errors.Is(err, ErrCheckpointUncertain) {
 				t.Fatalf("checkpoint %s returned %v", input, err)
@@ -123,9 +123,9 @@ func TestHandlerFinishWaitsForActiveCheckpoint(t *testing.T) {
 			<-release
 			return checkpointReply(1), nil
 		})
-		manager := newCheckpointManager(t.Context(), workerAPIClient{
+		manager := newCheckpointManager(t.Context(), workerAPIClient{engineHTTP: engineHTTP{
 			baseURL: "http://worker.test", httpClient: &http.Client{Transport: transport},
-		}, protocol.Heartbeat{}, 0, func() {})
+		}}, protocol.Heartbeat{}, 0)
 		written, finished := make(chan error, 1), make(chan int64, 1)
 		go func() { written <- manager.checkpoint(t.Context(), CheckpointRequest{State: json.RawMessage("null")}) }()
 		<-started
@@ -185,7 +185,7 @@ func TestHandlerOutcomesAfterUnreconciledCheckpoint(t *testing.T) {
 							}},
 						},
 					},
-					apiClient: workerAPIClient{baseURL: "http://worker.test", httpClient: &http.Client{
+					apiClient: workerAPIClient{engineHTTP: engineHTTP{baseURL: "http://worker.test", httpClient: &http.Client{
 						Transport: workerTestTransport(func(request *http.Request) (*http.Response, error) {
 							switch request.URL.Path {
 							case protocol.CheckpointPath:
@@ -203,16 +203,17 @@ func TestHandlerOutcomesAfterUnreconciledCheckpoint(t *testing.T) {
 								return &http.Response{StatusCode: http.StatusConflict, Body: http.NoBody}, nil
 							}
 						}),
-					}},
+					}}},
 				}
 				// Both reconciliation windows fit within the execution lease,
 				// and the first heartbeat is due only after they elapse.
+				worker.apiClient.onAuthenticationRejected = func() { t.Error("unexpected authentication failure") }
 				worker.executeAssignment(t.Context(), claimedAssignment{
 					wire:              protocol.Assignment{TaskID: "task", AttemptID: "attempt", FencingToken: 4},
 					definition:        reference,
 					window:            ownershipWindow{leaseUntil: started.Add(time.Minute), deadline: started.Add(time.Minute)},
 					heartbeatInterval: 20 * time.Second,
-				}, func() { t.Error("unexpected authentication failure") })
+				})
 				if checkpointAttempts < 2 || time.Since(started) != 2*checkpointWindow {
 					t.Fatalf("checkpoint did not exhaust bounded reconciliation: %d requests, %s", checkpointAttempts, time.Since(started))
 				}

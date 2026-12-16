@@ -169,8 +169,9 @@ export class HttpTransport implements HttpTransportInterface {
 
   private async sendHttpRequestAttempt<Result>(snapshot: Snapshot<Result>, budget: RequestBudget): Promise<Attempt<Result>> {
     const controller = new AbortController();
-    const attempt_ms = Math.min(this.policy.attempt_timeout_ms, budget.deadline_ms - this.runtime.monotonicNow());
-    const attempt_deadline_ms = this.runtime.monotonicNow() + attempt_ms;
+    const started_ms = this.runtime.monotonicNow();
+    const attempt_deadline_ms = Math.min(started_ms + this.policy.attempt_timeout_ms, budget.deadline_ms);
+    const attempt_ms = attempt_deadline_ms - started_ms;
     const timer = setTimeout(() => controller.abort(), Math.max(0, Math.ceil(attempt_ms)));
     const attempt_signal = AbortSignal.any([budget.signal, controller.signal]);
     let response: Response | undefined;
@@ -178,13 +179,13 @@ export class HttpTransport implements HttpTransportInterface {
     try {
       response = await this.runtime.fetch(snapshot.url, { ...snapshot.init, signal: attempt_signal });
       success = snapshot.request.success_statuses.includes(response.status);
-      if (!success) return await this.readFailure(response);
-      const json = await HttpResponseBody.readJson(response, snapshot.request.max_response_bytes);
-      const result = this.decodeSuccess(snapshot.request, response.status, json);
+      const outcome = success
+        ? await this.readSuccess(snapshot.request, response)
+        : await this.readFailure(response);
       if (attempt_signal.aborted || this.runtime.monotonicNow() >= attempt_deadline_ms) {
         return { kind: 'timeout', retryable: true, ambiguous: true };
       }
-      return { result };
+      return outcome;
     } catch (error) {
       return this.classifyAttemptFailure(error, {
         aborted: attempt_signal.aborted,
@@ -195,6 +196,14 @@ export class HttpTransport implements HttpTransportInterface {
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  private async readSuccess<Result>(
+    request: HttpRequest<Result>,
+    response: Response
+  ): Promise<{ readonly result: Result }> {
+    const json = await HttpResponseBody.readJson(response, request.max_response_bytes);
+    return { result: this.decodeSuccess(request, response.status, json) };
   }
 
   private decodeSuccess<Result>(

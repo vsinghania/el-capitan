@@ -1,4 +1,4 @@
-FROM golang:1.27.4-alpine AS build
+FROM golang:1.27.5-alpine AS build
 
 WORKDIR /src
 ENV CGO_ENABLED=0 GOWORK=off
@@ -12,7 +12,7 @@ RUN go build -mod=readonly -trimpath -o /out/workflow-engine ./cmd/workflow-engi
 
 FROM alpine:3.23
 
-COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+RUN apk upgrade --no-cache && apk add --no-cache ca-certificates
 COPY --from=build /out/workflow-engine /usr/local/bin/workflow-engine
 
 USER 65534:65534

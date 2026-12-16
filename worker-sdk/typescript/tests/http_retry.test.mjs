@@ -184,6 +184,108 @@ test('transport rejects non-replayable retries even on transient server status',
   assert.equal(attempts, 1);
 });
 
+test('late terminal and retryable HTTP errors are attempt timeouts and can replay the prepared mutation', async t => {
+  for (const status of [404, 503]) {
+    await t.test(String(status), async () => {
+      const requests = [];
+      let late;
+      const transport = deadlineTransport(async (advance, url, init) => {
+        requests.push([url, init.body, init.headers.get('idempotency-key')]);
+        if (requests.length === 1) {
+          late = response({ error: { code: 'late', message: 'late response' } }, status, { 'retry-after': '60' });
+          if (status === 404) {
+            advance(1001);
+          } else {
+            late = new Response(new ReadableStream({
+              pull(controller) {
+                advance(1000);
+                controller.enqueue(new TextEncoder().encode('{"error":{"code":"late","message":"late response"}}'));
+                controller.close();
+              }
+            }, { highWaterMark: 0 }), { status, headers: late.headers });
+          }
+          return late;
+        }
+        return response({ accepted: true });
+      });
+
+      assert.deepEqual(await transport.execute(preparedMutation), { accepted: true });
+      assert.deepEqual(requests, Array(2).fill([endpoint + '/v1/tasks', '{"input":null}', 'stable']));
+      assert.equal(late.bodyUsed, true);
+      assert.equal(late.body.locked, false);
+    });
+  }
+});
+
+test('overall deadline and caller cancellation take precedence over a late response', async t => {
+  for (const cancel of [false, true]) {
+    await t.test(cancel ? 'caller cancellation' : 'overall deadline', async () => {
+      const caller = new AbortController();
+      let calls = 0;
+      let discarded = false;
+      const transport = deadlineTransport(async advance => {
+        calls++;
+        advance(10000);
+        if (cancel) caller.abort();
+        return new Response(new ReadableStream({
+          cancel() { discarded = true; }
+        }), { status: 404 });
+      });
+
+      await assert.rejects(transport.execute(preparedMutation, { signal: caller.signal }), {
+        name: cancel ? RequestCancelledError.name : RequestTimeoutError.name,
+        message: cancel ? 'Engine request cancelled' : 'Engine operation deadline exceeded',
+        diagnostics: { attempts: 1, outcome_unknown: true }
+      });
+      assert.equal(calls, 1);
+      assert.equal(discarded, true);
+    });
+  }
+});
+
+test('monotonic attempt expiry preserves success handling and non-replayable eligibility', async () => {
+  for (const { elapsed_ms, status } of [
+    { elapsed_ms: 999, status: 200 }, { elapsed_ms: 1000, status: 200 }, { elapsed_ms: 1001, status: 404 }
+  ]) {
+    let calls = 0;
+    const transport = deadlineTransport(async advance => {
+      calls++;
+      advance(elapsed_ms);
+      return response({ accepted: true }, status);
+    });
+    const operation = transport.execute(() => ({ ...preparedMutation(), replay: 'never' }));
+    if (elapsed_ms < 1000) {
+      assert.deepEqual(await operation, { accepted: true });
+    } else {
+      await assert.rejects(operation, {
+        name: RequestTimeoutError.name,
+        message: 'Engine HTTP attempt timed out',
+        diagnostics: { attempts: 1, outcome_unknown: true }
+      });
+    }
+    assert.equal(calls, 1);
+  }
+});
+
+function deadlineTransport(fetch) {
+  let now_ms = 0;
+  const advance = elapsed_ms => { now_ms += elapsed_ms; };
+  return HttpTransport.create({ endpoint, api_key, attempt_timeout_ms: 1000, operation_timeout_ms: 10000 }, {
+    fetch: (url, init) => fetch(advance, url, init),
+    random: () => 0,
+    wallNow: () => 0,
+    monotonicNow: () => now_ms
+  });
+}
+
+function preparedMutation() {
+  return {
+    method: 'POST', path: '/v1/tasks', success_statuses: [200], replay: 'durable_mutation',
+    idempotency_key: 'stable', body: '{"input":null}', max_response_bytes: 512,
+    decode: (_status, json) => json
+  };
+}
+
 function response(body, status = 200, headers = {}) {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
 }

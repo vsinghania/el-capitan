@@ -4,7 +4,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/vsinghania/workflow-engine/worker-sdk/go/internal/protocol"
+	"github.com/vsinghania/el-capitan/worker-sdk/go/internal/protocol"
 )
 
 type claimedAssignment struct {

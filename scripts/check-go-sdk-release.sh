@@ -2,7 +2,7 @@
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
-module=github.com/vsinghania/workflow-engine/worker-sdk/go
+module=github.com/vsinghania/el-capitan/worker-sdk/go
 source=${1:-local}
 consumer=$(mktemp -d)
 trap 'rm -rf "$consumer"' 0
@@ -26,8 +26,8 @@ package main
 import (
 	"log"
 
-	workflow "github.com/vsinghania/workflow-engine/worker-sdk/go"
-	"github.com/vsinghania/workflow-engine/worker-sdk/go/stdlib"
+	workflow "github.com/vsinghania/el-capitan/worker-sdk/go"
+	"github.com/vsinghania/el-capitan/worker-sdk/go/stdlib"
 )
 
 func main() {

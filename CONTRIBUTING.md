@@ -32,6 +32,7 @@ and the [TypeScript guidelines](worker-sdk/typescript/AGENTS.md).
 
 ## Open a pull request
 
+Open a pull request in the [El Capitan repository](https://github.com/vsinghania/el-capitan).
 Explain the problem and your approach, link related issues, and list the checks
 you ran. Include compatibility, security, schema and configuration implications
 where relevant. Keep unrelated changes out of the PR. Update documentation for

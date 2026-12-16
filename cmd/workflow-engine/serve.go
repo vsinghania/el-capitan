@@ -10,12 +10,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/vsinghania/workflow-engine/internal/config"
-	dispatchPublisherFactory "github.com/vsinghania/workflow-engine/internal/dispatch/factory"
-	executionServiceFactory "github.com/vsinghania/workflow-engine/internal/execution/factory"
-	orchestrationServiceFactory "github.com/vsinghania/workflow-engine/internal/orchestration/factory"
-	"github.com/vsinghania/workflow-engine/internal/platform/postgres"
-	"github.com/vsinghania/workflow-engine/internal/platform/telemetry"
+	"github.com/vsinghania/el-capitan/internal/config"
+	dispatchPublisherFactory "github.com/vsinghania/el-capitan/internal/dispatch/factory"
+	executionServiceFactory "github.com/vsinghania/el-capitan/internal/execution/factory"
+	orchestrationServiceFactory "github.com/vsinghania/el-capitan/internal/orchestration/factory"
+	"github.com/vsinghania/el-capitan/internal/platform/postgres"
+	"github.com/vsinghania/el-capitan/internal/platform/telemetry"
 )
 
 func serve(ctx context.Context, database *postgres.Database, options serverOptions) error {

@@ -5,8 +5,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/vsinghania/workflow-engine/worker-sdk/go/internal/jsondocument"
-	"github.com/vsinghania/workflow-engine/worker-sdk/go/internal/protocol"
+	"github.com/vsinghania/el-capitan/worker-sdk/go/internal/jsondocument"
+	"github.com/vsinghania/el-capitan/worker-sdk/go/internal/protocol"
 )
 
 func TestClientWireRequestsPreservePublicJSON(t *testing.T) {

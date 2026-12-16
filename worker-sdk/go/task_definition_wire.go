@@ -1,6 +1,6 @@
 package workflow
 
-import "github.com/vsinghania/workflow-engine/worker-sdk/go/internal/protocol"
+import "github.com/vsinghania/el-capitan/worker-sdk/go/internal/protocol"
 
 func fromWireReference(reference protocol.DefinitionReference) DefinitionReference {
 	return DefinitionReference{Scope: DefinitionScope(reference.Scope), Name: reference.Name, Version: reference.Version}

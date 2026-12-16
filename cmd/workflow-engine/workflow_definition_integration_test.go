@@ -12,14 +12,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/vsinghania/workflow-engine/internal/config"
-	"github.com/vsinghania/workflow-engine/internal/execution"
-	"github.com/vsinghania/workflow-engine/internal/platform/postgres/postgrestest"
-	"github.com/vsinghania/workflow-engine/internal/platform/telemetry"
-	"github.com/vsinghania/workflow-engine/internal/task/taskpolicy"
-	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
-	"github.com/vsinghania/workflow-engine/internal/tenant"
-	workflow "github.com/vsinghania/workflow-engine/worker-sdk/go"
+	"github.com/vsinghania/el-capitan/internal/config"
+	"github.com/vsinghania/el-capitan/internal/execution"
+	"github.com/vsinghania/el-capitan/internal/platform/postgres/postgrestest"
+	"github.com/vsinghania/el-capitan/internal/platform/telemetry"
+	"github.com/vsinghania/el-capitan/internal/task/taskpolicy"
+	"github.com/vsinghania/el-capitan/internal/taskdefinition"
+	"github.com/vsinghania/el-capitan/internal/tenant"
+	workflow "github.com/vsinghania/el-capitan/worker-sdk/go"
 )
 
 func TestWorkflowDefinitionRegistryConcurrentVersionsAndIsolation(t *testing.T) {

@@ -2,7 +2,7 @@
 
 An open-source, durable, multi-tenant workflow orchestration engine for distributed tasks and DAG-based workflows. Run the Go server and scale your Go and TypeScript workers independently.
 
-[![CI](https://github.com/vsinghania/workflow-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/vsinghania/workflow-engine/actions/workflows/ci.yml) [![Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+[![CI](https://github.com/vsinghania/el-capitan/actions/workflows/ci.yml/badge.svg)](https://github.com/vsinghania/el-capitan/actions/workflows/ci.yml) [![Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
 ## Why El Capitan?
 
@@ -29,9 +29,11 @@ PostgreSQL holds the authoritative workflow and attempt state. RabbitMQ delivers
 
 ## Quick start
 
-From a checkout, install Docker with Compose v2, Go 1.27.5 or later, Node.js 22 or later, npm, make, and OpenSSL. Then run:
+Install Docker with Compose v2, Go 1.27.5 or later, Node.js 22 or later, npm, make, and OpenSSL. Clone the repository and run the demo.
 
 ```sh
+git clone https://github.com/vsinghania/el-capitan.git
+cd el-capitan
 make demo
 ```
 
@@ -59,7 +61,7 @@ For a separate development server without the sample workflow, run `make env` an
 | TypeScript | [Node.js ESM SDK and runnable examples](worker-sdk/typescript/README.md) |
 | HTTP | [OpenAPI](api/openapi.json) and [worker protocol v1](api/worker-v1.md) |
 
-Both SDKs implement the same public contracts. The guides cover local installation from a checkout.
+Both SDKs implement the same public contracts. The guides cover installation from a checkout and from the public registries after release.
 
 ## Execution guarantees
 

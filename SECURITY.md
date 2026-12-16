@@ -9,7 +9,8 @@ project with best-effort security support.
 
 ## Reporting a vulnerability
 
-Use **Security → Report a vulnerability** on GitHub to open a private advisory.
+Use [Report a vulnerability](https://github.com/vsinghania/el-capitan/security/advisories/new)
+on GitHub to open a private advisory.
 If the button is unavailable, contact a maintainer privately and ask for a
 reporting channel before sharing details. Keep suspected vulnerabilities out of
 public issues, discussions, and pull requests.

@@ -3,7 +3,7 @@ package workflow
 import (
 	"errors"
 
-	"github.com/vsinghania/workflow-engine/worker-sdk/go/internal/protocol"
+	"github.com/vsinghania/el-capitan/worker-sdk/go/internal/protocol"
 )
 
 type clientResponseDecoder interface {

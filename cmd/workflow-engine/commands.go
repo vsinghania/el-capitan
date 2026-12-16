@@ -6,8 +6,8 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/vsinghania/workflow-engine/internal/config"
-	"github.com/vsinghania/workflow-engine/internal/platform/postgres"
+	"github.com/vsinghania/el-capitan/internal/config"
+	"github.com/vsinghania/el-capitan/internal/platform/postgres"
 )
 
 func run(ctx context.Context, arguments []string) error {

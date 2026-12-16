@@ -5,12 +5,12 @@ import (
 	"context"
 	"errors"
 
-	"github.com/vsinghania/workflow-engine/internal/platform/identity"
-	"github.com/vsinghania/workflow-engine/internal/platform/jsonschema"
-	platformpostgres "github.com/vsinghania/workflow-engine/internal/platform/postgres"
-	"github.com/vsinghania/workflow-engine/internal/task/taskpolicy"
-	"github.com/vsinghania/workflow-engine/internal/workflowrun"
-	"github.com/vsinghania/workflow-engine/internal/workflowrun/internal/postgres"
+	"github.com/vsinghania/el-capitan/internal/platform/identity"
+	"github.com/vsinghania/el-capitan/internal/platform/jsonschema"
+	platformpostgres "github.com/vsinghania/el-capitan/internal/platform/postgres"
+	"github.com/vsinghania/el-capitan/internal/task/taskpolicy"
+	"github.com/vsinghania/el-capitan/internal/workflowrun"
+	"github.com/vsinghania/el-capitan/internal/workflowrun/internal/postgres"
 )
 
 func NewPostgresService(database *platformpostgres.Database, workflows workflowrun.IWorkflowDefinitionReader, tasks workflowrun.ITaskDefinitionReader, limits taskpolicy.PolicyLimits) (workflowrun.IService, error) {

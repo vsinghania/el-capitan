@@ -13,7 +13,7 @@ import (
 	"testing"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
-	"github.com/vsinghania/workflow-engine/internal/platform/jsondocument"
+	"github.com/vsinghania/el-capitan/internal/platform/jsondocument"
 )
 
 const openAPIResource = "urn:workflow:openapi"

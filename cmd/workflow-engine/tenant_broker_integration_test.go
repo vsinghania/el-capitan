@@ -15,13 +15,13 @@ import (
 	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
-	dispatchPublisherFactory "github.com/vsinghania/workflow-engine/internal/dispatch/factory"
-	"github.com/vsinghania/workflow-engine/internal/integrationtest"
-	"github.com/vsinghania/workflow-engine/internal/platform/postgres/postgrestest"
-	"github.com/vsinghania/workflow-engine/internal/platform/rabbitmq"
-	"github.com/vsinghania/workflow-engine/internal/workerwire"
-	"github.com/vsinghania/workflow-engine/worker-sdk/go"
-	"github.com/vsinghania/workflow-engine/worker-sdk/go/stdlib"
+	dispatchPublisherFactory "github.com/vsinghania/el-capitan/internal/dispatch/factory"
+	"github.com/vsinghania/el-capitan/internal/integrationtest"
+	"github.com/vsinghania/el-capitan/internal/platform/postgres/postgrestest"
+	"github.com/vsinghania/el-capitan/internal/platform/rabbitmq"
+	"github.com/vsinghania/el-capitan/internal/workerwire"
+	"github.com/vsinghania/el-capitan/worker-sdk/go"
+	"github.com/vsinghania/el-capitan/worker-sdk/go/stdlib"
 )
 
 func TestRestrictedWorkerCredentialsAndRabbitMQRestart(t *testing.T) {

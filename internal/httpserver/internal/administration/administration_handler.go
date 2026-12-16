@@ -7,9 +7,9 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/vsinghania/workflow-engine/internal/authentication"
-	httpauth "github.com/vsinghania/workflow-engine/internal/httpserver/internal/authentication"
-	"github.com/vsinghania/workflow-engine/internal/tenant"
+	"github.com/vsinghania/el-capitan/internal/authentication"
+	httpauth "github.com/vsinghania/el-capitan/internal/httpserver/internal/authentication"
+	"github.com/vsinghania/el-capitan/internal/tenant"
 )
 
 const tenantsPath = "/v1/admin/tenants"

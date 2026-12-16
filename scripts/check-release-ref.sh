@@ -13,7 +13,7 @@ test "$(node -p 'require("./worker-sdk/typescript/package-lock.json").packages["
 case "$mode" in
     rehearse) ;;
     prepare|publish)
-        test "${GITHUB_REPOSITORY:-}" = vsinghania/workflow-engine
+        test "${GITHUB_REPOSITORY:-}" = vsinghania/el-capitan
         test "${GITHUB_REF:-}" = refs/heads/main
         test "${RELEASE_REPOSITORY_VISIBILITY:-}" = public
         revision=$(git rev-parse HEAD)

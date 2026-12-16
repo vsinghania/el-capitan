@@ -7,8 +7,8 @@ import (
 	"mime"
 	"net/http"
 
-	"github.com/vsinghania/workflow-engine/internal/platform/jsondocument"
-	"github.com/vsinghania/workflow-engine/internal/workerwire"
+	"github.com/vsinghania/el-capitan/internal/platform/jsondocument"
+	"github.com/vsinghania/el-capitan/internal/workerwire"
 )
 
 func decodeWorkerRequest(writer http.ResponseWriter, request *http.Request, workerRequest any) bool {

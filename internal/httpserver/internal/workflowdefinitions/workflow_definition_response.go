@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/vsinghania/workflow-engine/internal/httpserver/internal/workflowspec"
-	"github.com/vsinghania/workflow-engine/internal/workflowdefinition"
+	"github.com/vsinghania/el-capitan/internal/httpserver/internal/workflowspec"
+	"github.com/vsinghania/el-capitan/internal/workflowdefinition"
 )
 
 type definitionResponse struct {

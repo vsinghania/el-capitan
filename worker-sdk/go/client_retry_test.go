@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/vsinghania/workflow-engine/worker-sdk/go/internal/protocol"
+	"github.com/vsinghania/el-capitan/worker-sdk/go/internal/protocol"
 )
 
 func TestPublicRetryPolicyContract(t *testing.T) {

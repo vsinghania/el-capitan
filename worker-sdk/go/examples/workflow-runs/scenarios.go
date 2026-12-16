@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"time"
 
-	workflow "github.com/vsinghania/workflow-engine/worker-sdk/go"
+	workflow "github.com/vsinghania/el-capitan/worker-sdk/go"
 )
 
 func handler(releaseIndependent <-chan struct{}) workflow.Handler {

@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/vsinghania/workflow-engine/internal/platform/backoff"
+	"github.com/vsinghania/el-capitan/internal/platform/backoff"
 )
 
 // LeasePolicy applies to new claims and heartbeats. Previously granted leases

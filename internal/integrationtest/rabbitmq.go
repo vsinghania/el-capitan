@@ -14,8 +14,8 @@ import (
 	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
-	"github.com/vsinghania/workflow-engine/internal/platform/rabbitmq"
-	"github.com/vsinghania/workflow-engine/internal/workerwire"
+	"github.com/vsinghania/el-capitan/internal/platform/rabbitmq"
+	"github.com/vsinghania/el-capitan/internal/workerwire"
 )
 
 func AwaitConsumers(t *testing.T, ctx context.Context, operatorURL, queueName string, count int) {

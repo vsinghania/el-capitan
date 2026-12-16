@@ -32,12 +32,12 @@
   "description": "El Capitan HTTP client and durable workflow worker for Node.js",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/vsinghania/workflow-engine.git",
+    "url": "git+https://github.com/vsinghania/el-capitan.git",
     "directory": "worker-sdk/typescript"
   },
-  "homepage": "https://github.com/vsinghania/workflow-engine/tree/main/worker-sdk/typescript#readme",
+  "homepage": "https://github.com/vsinghania/el-capitan/tree/main/worker-sdk/typescript#readme",
   "bugs": {
-    "url": "https://github.com/vsinghania/workflow-engine/issues"
+    "url": "https://github.com/vsinghania/el-capitan/issues"
   },
   "keywords": [
     "workflow",

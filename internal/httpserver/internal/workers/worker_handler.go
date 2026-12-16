@@ -6,10 +6,10 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/vsinghania/workflow-engine/internal/execution"
-	httpauth "github.com/vsinghania/workflow-engine/internal/httpserver/internal/authentication"
-	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
-	"github.com/vsinghania/workflow-engine/internal/workerwire"
+	"github.com/vsinghania/el-capitan/internal/execution"
+	httpauth "github.com/vsinghania/el-capitan/internal/httpserver/internal/authentication"
+	"github.com/vsinghania/el-capitan/internal/taskdefinition"
+	"github.com/vsinghania/el-capitan/internal/workerwire"
 )
 
 type Handler struct {

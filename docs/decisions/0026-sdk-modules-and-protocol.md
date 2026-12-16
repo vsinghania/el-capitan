@@ -2,6 +2,9 @@
 
 **Status:** Accepted
 
+[ADR 0031](0031-el-capitan-repository-identity.md) records the Go module paths
+for the first public release.
+
 The server and SDKs live in one repository. The server retains
 `github.com/vsinghania/workflow-engine`. The Go SDK uses
 `github.com/vsinghania/workflow-engine/worker-sdk/go` and keeps the public package

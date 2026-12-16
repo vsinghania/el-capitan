@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	engineModule = "github.com/vsinghania/workflow-engine"
+	engineModule = "github.com/vsinghania/el-capitan"
 	sdkModule    = engineModule + "/worker-sdk/go"
 )
 

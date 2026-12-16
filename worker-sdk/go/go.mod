@@ -1,4 +1,4 @@
-module github.com/vsinghania/workflow-engine/worker-sdk/go
+module github.com/vsinghania/el-capitan/worker-sdk/go
 
 go 1.27.0
 

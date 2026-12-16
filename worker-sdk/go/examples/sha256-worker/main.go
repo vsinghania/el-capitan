@@ -8,8 +8,8 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/vsinghania/workflow-engine/worker-sdk/go"
-	"github.com/vsinghania/workflow-engine/worker-sdk/go/stdlib"
+	"github.com/vsinghania/el-capitan/worker-sdk/go"
+	"github.com/vsinghania/el-capitan/worker-sdk/go/stdlib"
 )
 
 func main() {

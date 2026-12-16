@@ -8,7 +8,7 @@ import (
 	"slices"
 	"unicode/utf8"
 
-	"github.com/vsinghania/workflow-engine/worker-sdk/go/internal/jsondocument"
+	"github.com/vsinghania/el-capitan/worker-sdk/go/internal/jsondocument"
 )
 
 type responseShape struct {

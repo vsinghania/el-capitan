@@ -3,8 +3,8 @@ package main
 import (
 	"time"
 
-	"github.com/vsinghania/workflow-engine/internal/authentication"
-	"github.com/vsinghania/workflow-engine/internal/tenant"
+	"github.com/vsinghania/el-capitan/internal/authentication"
+	"github.com/vsinghania/el-capitan/internal/tenant"
 )
 
 type cliTenant struct {

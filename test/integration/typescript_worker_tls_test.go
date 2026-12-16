@@ -19,8 +19,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/vsinghania/workflow-engine/internal/integrationtest"
-	workflow "github.com/vsinghania/workflow-engine/worker-sdk/go"
+	"github.com/vsinghania/el-capitan/internal/integrationtest"
+	workflow "github.com/vsinghania/el-capitan/worker-sdk/go"
 )
 
 func verifySecureTypeScriptBroker(t *testing.T, ctx context.Context, fixture typeScriptWorkerFaultFixture) {

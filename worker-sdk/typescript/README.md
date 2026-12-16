@@ -5,6 +5,12 @@ It exposes the engine's authenticated HTTP client and RabbitMQ worker. A
 consumer can use each independently, alongside workers using the
 [Go worker SDK](../go/README.md).
 
+## Install after the public release
+
+```sh
+npm install workflow-engine-worker
+```
+
 ## Install from a checkout
 
 From this package directory, run `npm ci`, `npm run build`, and `npm pack`.

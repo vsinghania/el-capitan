@@ -3,6 +3,9 @@
 - Status: Accepted
 - Date: 2026-11-28
 
+[ADR 0031](0031-el-capitan-repository-identity.md) updates the module path for
+the first public release.
+
 ## Context
 
 The engine needs a Go module identity and a toolchain baseline before implementation begins. Consumers must be able to use independently published versions without sibling checkouts or local path replacements.

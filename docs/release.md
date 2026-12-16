@@ -2,12 +2,14 @@
 
 The first public release aligns the engine and Go SDK at `v0.1.0`, the TypeScript
 SDK at `0.1.0`, and the container image at
-`ghcr.io/vsinghania/workflow-engine:0.1.0`. The repository and Go module
-paths retain their existing names. The HTTP API and worker protocol each stay
-at `v1`.
+`ghcr.io/vsinghania/el-capitan:0.1.0`. The product is El Capitan, the
+[GitHub repository](https://github.com/vsinghania/el-capitan) is `el-capitan`,
+and the root Go module is `github.com/vsinghania/el-capitan`. The executable
+is `workflow-engine` and the npm package is `workflow-engine-worker`.
+The HTTP API and worker protocol each stay at `v1`.
 
 The root tag is `v0.1.0`. The Go SDK module at
-`github.com/vsinghania/workflow-engine/worker-sdk/go` uses the nested tag
+`github.com/vsinghania/el-capitan/worker-sdk/go` uses the nested tag
 `worker-sdk/go/v0.1.0`. Follow Semantic Versioning for artifacts. Before 1.0,
 minor releases can make breaking changes with an explicit migration path.
 Patch releases are for compatible fixes. Internal D0.x milestones are
@@ -70,7 +72,7 @@ reviewed identities before creating the versioned index.
 
 ## Owner checklist for GitHub and registries
 
-- Keep the name `workflow-engine`, product El Capitan and default branch
+- Verify the repository name is `el-capitan`, product El Capitan and default branch
   `main`. Set the description to “Durable, multi-tenant workflow orchestration
   engine with Go and TypeScript SDKs.” Suggested topics include
   `workflow-engine`, `workflow-orchestration`, `durable-execution`,
@@ -105,7 +107,7 @@ reviewed identities before creating the versioned index.
   `scripts/check-release-tags.sh VERSION REVIEWED_COMMIT` just before the
   authorized manual publish. The first manual publish has no Actions OIDC
   provenance. Configure
-  the trusted publisher afterward for `vsinghania/workflow-engine`,
+  the trusted publisher afterward for `vsinghania/el-capitan`,
   `release-npm.yml`, environment `public-release`. The workflow uses a
   GitHub-hosted runner, Node.js 22 and a compatible npm 11 CLI. Use the
   trusted workflow for subsequent eligible publishes. npm provenance requires
@@ -119,9 +121,11 @@ reviewed identities before creating the versioned index.
 
 ## Publication order
 
-1. After explicit owner approval, merge the readiness PRs in phase order.
-   Confirm no open security or privacy blockers. Resolve any approved history
-   or credential remediation before the visibility change.
+1. After explicit owner approval, merge the three readiness PRs and the
+   migration PR in stack order. Complete the
+   [private repository cutover](#private-repository-cutover). Confirm no open
+   security or privacy blockers. Resolve any approved history or credential
+   remediation before the visibility change.
 2. Make the repository public. Configure and verify security controls.
    Clone anonymously from a clean environment and confirm the expected
    revision, SDK names and image path.
@@ -135,6 +139,46 @@ reviewed identities before creating the versioned index.
 6. Publish the reviewed **GitHub release** candidate at the existing root tag.
    The candidate contains the changelog notes, binary archives and checksums.
 7. Verify all public assets, links and independent installations.
+
+## Private repository cutover
+
+After all four PRs have merged and their checks have passed, the repository
+owner opens **Settings → General**, changes the repository name to
+`el-capitan`, and confirms the rename. Keep the repository private during
+this cutover.
+
+1. Check the canonical URL and confirm the repository still has GitHub ID
+   `1485734737` and private visibility. Confirm commit history, historical
+   issues and PRs, and intended branches are accessible.
+2. Update `origin` in existing checkouts. Choose the command for your transport.
+
+   ```sh
+   git remote set-url origin git@github.com:vsinghania/el-capitan.git
+   # For HTTPS instead
+   git remote set-url origin https://github.com/vsinghania/el-capitan.git
+   ```
+
+   ```sh
+   git remote -v
+   git fetch --all --prune
+   ```
+
+   Existing checkouts and linked worktrees can stay in place. If you move a
+   checkout separately, update any path-based trust entries in the local
+   Codex configuration and any development scripts that point to it.
+3. Verify workflow recognition, run correctness, integration and security CI,
+   and run all three release workflows in `rehearse` mode. Confirm that the
+   release scripts target `vsinghania/el-capitan`. Live `prepare` and
+   `publish` checks require the approved public release revision and remote
+   tags.
+4. Verify branch protection, rulesets, connected apps and integrations, and
+   Dependabot settings. Review the intended npm trusted publisher repository
+   and GHCR destination against the owner checklist above.
+5. Coordinate the SDK path change with private consumers. Knowledge Park's
+   workflow integration pins an SDK pseudo-version under the previous path
+   and fetches an engine commit from the previous repository URL. Update its
+   imports, module pin, checksums and source-fetch URL together when moving
+   to a revision that declares the renamed SDK.
 
 ## Verify after publication
 

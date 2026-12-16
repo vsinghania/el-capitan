@@ -6,7 +6,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/vsinghania/workflow-engine/worker-sdk/go"
+	"github.com/vsinghania/el-capitan/worker-sdk/go"
 )
 
 func StartWorker(t *testing.T, parent context.Context, options workflow.WorkerOptions) (context.CancelFunc, <-chan struct{}) {

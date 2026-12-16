@@ -6,8 +6,8 @@ import (
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 
-	"github.com/vsinghania/workflow-engine/worker-sdk/go"
-	"github.com/vsinghania/workflow-engine/worker-sdk/go/internal/jsondocument"
+	"github.com/vsinghania/el-capitan/worker-sdk/go"
+	"github.com/vsinghania/el-capitan/worker-sdk/go/internal/jsondocument"
 )
 
 func TestSHA256HandlerMatchesManifest(t *testing.T) {

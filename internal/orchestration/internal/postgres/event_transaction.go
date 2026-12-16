@@ -3,8 +3,8 @@ package postgres
 import (
 	"context"
 
-	"github.com/vsinghania/workflow-engine/internal/orchestration"
-	"github.com/vsinghania/workflow-engine/internal/task"
+	"github.com/vsinghania/el-capitan/internal/orchestration"
+	"github.com/vsinghania/el-capitan/internal/task"
 	"gorm.io/gorm"
 )
 

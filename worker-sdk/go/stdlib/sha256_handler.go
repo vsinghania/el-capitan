@@ -8,8 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 
-	"github.com/vsinghania/workflow-engine/worker-sdk/go"
-	"github.com/vsinghania/workflow-engine/worker-sdk/go/internal/jsondocument"
+	"github.com/vsinghania/el-capitan/worker-sdk/go"
+	"github.com/vsinghania/el-capitan/worker-sdk/go/internal/jsondocument"
 )
 
 // Manifest pins an executable contract to its expected global definition version.

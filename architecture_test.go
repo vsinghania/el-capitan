@@ -12,7 +12,7 @@ import (
 	"testing"
 )
 
-const modulePath = "github.com/vsinghania/workflow-engine/"
+const modulePath = "github.com/vsinghania/el-capitan/"
 const sdkModulePath = modulePath + "worker-sdk/go"
 
 type packageBoundary struct {

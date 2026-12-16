@@ -3,22 +3,22 @@ package main
 import (
 	"net/http"
 
-	authenticationServiceFactory "github.com/vsinghania/workflow-engine/internal/authentication/factory"
+	authenticationServiceFactory "github.com/vsinghania/el-capitan/internal/authentication/factory"
 
-	"github.com/vsinghania/workflow-engine/internal/config"
-	executionServiceFactory "github.com/vsinghania/workflow-engine/internal/execution/factory"
-	"github.com/vsinghania/workflow-engine/internal/health"
-	"github.com/vsinghania/workflow-engine/internal/httpserver"
-	httpHandlerFactory "github.com/vsinghania/workflow-engine/internal/httpserver/factory"
-	"github.com/vsinghania/workflow-engine/internal/platform/postgres"
-	"github.com/vsinghania/workflow-engine/internal/platform/telemetry"
-	taskServiceFactory "github.com/vsinghania/workflow-engine/internal/task/factory"
-	"github.com/vsinghania/workflow-engine/internal/task/taskpolicy"
-	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
-	taskDefinitionServiceFactory "github.com/vsinghania/workflow-engine/internal/taskdefinition/factory"
-	tenantServiceFactory "github.com/vsinghania/workflow-engine/internal/tenant/factory"
-	workflowDefinitionServiceFactory "github.com/vsinghania/workflow-engine/internal/workflowdefinition/factory"
-	workflowRunServiceFactory "github.com/vsinghania/workflow-engine/internal/workflowrun/factory"
+	"github.com/vsinghania/el-capitan/internal/config"
+	executionServiceFactory "github.com/vsinghania/el-capitan/internal/execution/factory"
+	"github.com/vsinghania/el-capitan/internal/health"
+	"github.com/vsinghania/el-capitan/internal/httpserver"
+	httpHandlerFactory "github.com/vsinghania/el-capitan/internal/httpserver/factory"
+	"github.com/vsinghania/el-capitan/internal/platform/postgres"
+	"github.com/vsinghania/el-capitan/internal/platform/telemetry"
+	taskServiceFactory "github.com/vsinghania/el-capitan/internal/task/factory"
+	"github.com/vsinghania/el-capitan/internal/task/taskpolicy"
+	"github.com/vsinghania/el-capitan/internal/taskdefinition"
+	taskDefinitionServiceFactory "github.com/vsinghania/el-capitan/internal/taskdefinition/factory"
+	tenantServiceFactory "github.com/vsinghania/el-capitan/internal/tenant/factory"
+	workflowDefinitionServiceFactory "github.com/vsinghania/el-capitan/internal/workflowdefinition/factory"
+	workflowRunServiceFactory "github.com/vsinghania/el-capitan/internal/workflowrun/factory"
 )
 
 type serverOptions struct {

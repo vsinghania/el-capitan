@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/vsinghania/workflow-engine/internal/httpserver"
+	"github.com/vsinghania/el-capitan/internal/httpserver"
 )
 
 type routesFunc func(chi.Router)

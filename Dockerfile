@@ -17,7 +17,7 @@ FROM alpine:3.23
 
 ARG VERSION=development
 ARG REVISION=unknown
-LABEL org.opencontainers.image.source="https://github.com/vsinghania/workflow-engine" \
+LABEL org.opencontainers.image.source="https://github.com/vsinghania/el-capitan" \
       org.opencontainers.image.description="El Capitan durable multi-tenant workflow orchestration engine" \
       org.opencontainers.image.version="$VERSION" \
       org.opencontainers.image.revision="$REVISION" \

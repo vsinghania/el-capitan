@@ -1,4 +1,4 @@
-module github.com/vsinghania/workflow-engine
+module github.com/vsinghania/el-capitan
 
 go 1.27.0
 

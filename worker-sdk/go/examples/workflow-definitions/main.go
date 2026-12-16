@@ -9,7 +9,7 @@ import (
 	"os"
 	"time"
 
-	workflow "github.com/vsinghania/workflow-engine/worker-sdk/go"
+	workflow "github.com/vsinghania/el-capitan/worker-sdk/go"
 )
 
 func main() {

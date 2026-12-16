@@ -9,9 +9,9 @@ import (
 	"fmt"
 	"slices"
 
-	platformpostgres "github.com/vsinghania/workflow-engine/internal/platform/postgres"
-	"github.com/vsinghania/workflow-engine/internal/tenant"
-	"github.com/vsinghania/workflow-engine/internal/workflowdefinition"
+	platformpostgres "github.com/vsinghania/el-capitan/internal/platform/postgres"
+	"github.com/vsinghania/el-capitan/internal/tenant"
+	"github.com/vsinghania/el-capitan/internal/workflowdefinition"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )

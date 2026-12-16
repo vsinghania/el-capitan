@@ -11,8 +11,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/vsinghania/workflow-engine/worker-sdk/go/internal/identity"
-	"github.com/vsinghania/workflow-engine/worker-sdk/go/internal/protocol"
+	"github.com/vsinghania/el-capitan/worker-sdk/go/internal/identity"
+	"github.com/vsinghania/el-capitan/worker-sdk/go/internal/protocol"
 )
 
 // ErrWorkerAuthentication indicates that the engine rejected the worker API key.

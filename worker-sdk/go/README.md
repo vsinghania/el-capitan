@@ -4,14 +4,20 @@ The Go SDK supplies an HTTP client and a RabbitMQ worker for El Capitan.
 Use a current Go 1.27 patch release and an authenticated tenant. Workers also
 need tenant-restricted broker credentials.
 
+## Install after the public release
+
+```sh
+go get github.com/vsinghania/el-capitan/worker-sdk/go@v0.1.0
+```
+
 ## Install from a checkout
 
 Run the examples from the repository root using its Go workspace. For a
 separate temporary consumer module, add the SDK from your local checkout:
 
 ```sh
-go mod edit -require=github.com/vsinghania/workflow-engine/worker-sdk/go@v0.0.0
-go mod edit -replace=github.com/vsinghania/workflow-engine/worker-sdk/go=/absolute/path/to/workflow-engine/worker-sdk/go
+go mod edit -require=github.com/vsinghania/el-capitan/worker-sdk/go@v0.0.0
+go mod edit -replace=github.com/vsinghania/el-capitan/worker-sdk/go=/absolute/path/to/el-capitan/worker-sdk/go
 GOWORK=off go mod tidy
 ```
 
@@ -20,7 +26,7 @@ resolve the tagged nested module through the normal Go tooling.
 
 ## HTTP client
 
-Import `github.com/vsinghania/workflow-engine/worker-sdk/go` as `workflow`.
+Import `github.com/vsinghania/el-capitan/worker-sdk/go` as `workflow`.
 Initialize with `workflow.NewClient(workflow.ClientOptions{Endpoint: endpoint,
 APIKey: apiKey})`. Use a context with a deadline for calls.
 

@@ -9,7 +9,7 @@ mkdir "$scratch/bin" "$scratch/candidate"
 # Exercise both tag representations and change the simulated remote after review.
 export GITHUB_SHA=0123456789abcdef0123456789abcdef01234567
 export GITHUB_RUN_ID=456 REVIEWED_RUN_ID=456 RELEASE_VERSION=0.1.0 RELEASE_MODE=prepare
-export GITHUB_REPOSITORY=vsinghania/workflow-engine
+export GITHUB_REPOSITORY=vsinghania/el-capitan
 export GITHUB_STEP_SUMMARY="$scratch/summary" REMOTE_REFS="$scratch/refs" RUN_RESPONSE="$scratch/run"
 export PATH="$scratch/bin:$PATH"
 export REAL_GIT
@@ -18,7 +18,7 @@ cat > "$scratch/bin/git" <<'STUB'
 #!/bin/sh
 set -eu
 if [ "$1" = ls-remote ]; then
-    test "$3" = https://github.com/vsinghania/workflow-engine.git
+    test "$3" = https://github.com/vsinghania/el-capitan.git
     cat "$REMOTE_REFS"
 else
     exec "$REAL_GIT" "$@"
@@ -27,7 +27,7 @@ STUB
 cat > "$scratch/bin/gh" <<'STUB'
 #!/bin/sh
 set -eu
-test "$1" = api && test "$2" = repos/vsinghania/workflow-engine/actions/runs/456
+test "$1" = api && test "$2" = repos/vsinghania/el-capitan/actions/runs/456
 cat "$RUN_RESPONSE"
 STUB
 chmod +x "$scratch/bin/git" "$scratch/bin/gh"
@@ -69,7 +69,7 @@ jq -n --arg sha "$GITHUB_SHA" '{
     path: ".github/workflows/release-containers.yml",
     event: "workflow_dispatch",
     head_branch: "main",
-    head_repository: {full_name: "vsinghania/workflow-engine"},
+    head_repository: {full_name: "vsinghania/el-capitan"},
     head_sha: $sha,
     conclusion: "success"
 }' > "$RUN_RESPONSE"

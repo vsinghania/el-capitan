@@ -1,11 +1,11 @@
 package factory
 
 import (
-	"github.com/vsinghania/workflow-engine/internal/dispatch"
-	"github.com/vsinghania/workflow-engine/internal/dispatch/internal/postgres"
-	"github.com/vsinghania/workflow-engine/internal/dispatch/internal/rabbitmq"
-	"github.com/vsinghania/workflow-engine/internal/platform/identity"
-	platformPostgres "github.com/vsinghania/workflow-engine/internal/platform/postgres"
+	"github.com/vsinghania/el-capitan/internal/dispatch"
+	"github.com/vsinghania/el-capitan/internal/dispatch/internal/postgres"
+	"github.com/vsinghania/el-capitan/internal/dispatch/internal/rabbitmq"
+	"github.com/vsinghania/el-capitan/internal/platform/identity"
+	platformPostgres "github.com/vsinghania/el-capitan/internal/platform/postgres"
 )
 
 func NewPostgresService(database *platformPostgres.Database) (dispatch.IService, error) {

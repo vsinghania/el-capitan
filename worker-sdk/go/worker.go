@@ -10,10 +10,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/vsinghania/workflow-engine/worker-sdk/go/internal/identity"
-	"github.com/vsinghania/workflow-engine/worker-sdk/go/internal/jsondocument"
-	"github.com/vsinghania/workflow-engine/worker-sdk/go/internal/protocol"
-	"github.com/vsinghania/workflow-engine/worker-sdk/go/internal/rabbitmq"
+	"github.com/vsinghania/el-capitan/worker-sdk/go/internal/identity"
+	"github.com/vsinghania/el-capitan/worker-sdk/go/internal/jsondocument"
+	"github.com/vsinghania/el-capitan/worker-sdk/go/internal/protocol"
+	"github.com/vsinghania/el-capitan/worker-sdk/go/internal/rabbitmq"
 )
 
 const (

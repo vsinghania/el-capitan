@@ -22,14 +22,14 @@ import (
 	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
-	"github.com/vsinghania/workflow-engine/internal/authentication"
-	authenticationServiceFactory "github.com/vsinghania/workflow-engine/internal/authentication/factory"
-	"github.com/vsinghania/workflow-engine/internal/integrationtest"
-	"github.com/vsinghania/workflow-engine/internal/platform/postgres"
-	"github.com/vsinghania/workflow-engine/internal/platform/rabbitmq"
-	"github.com/vsinghania/workflow-engine/internal/tenant"
-	"github.com/vsinghania/workflow-engine/internal/workerwire"
-	workflow "github.com/vsinghania/workflow-engine/worker-sdk/go"
+	"github.com/vsinghania/el-capitan/internal/authentication"
+	authenticationServiceFactory "github.com/vsinghania/el-capitan/internal/authentication/factory"
+	"github.com/vsinghania/el-capitan/internal/integrationtest"
+	"github.com/vsinghania/el-capitan/internal/platform/postgres"
+	"github.com/vsinghania/el-capitan/internal/platform/rabbitmq"
+	"github.com/vsinghania/el-capitan/internal/tenant"
+	"github.com/vsinghania/el-capitan/internal/workerwire"
+	workflow "github.com/vsinghania/el-capitan/worker-sdk/go"
 )
 
 type typeScriptWorkerFaultFixture struct {

@@ -4,22 +4,22 @@ package factory
 import (
 	"net/http"
 
-	"github.com/vsinghania/workflow-engine/internal/authentication"
+	"github.com/vsinghania/el-capitan/internal/authentication"
 
-	"github.com/vsinghania/workflow-engine/internal/execution"
-	"github.com/vsinghania/workflow-engine/internal/httpserver"
-	"github.com/vsinghania/workflow-engine/internal/httpserver/internal/administration"
-	httpauth "github.com/vsinghania/workflow-engine/internal/httpserver/internal/authentication"
-	"github.com/vsinghania/workflow-engine/internal/httpserver/internal/taskdefinitions"
-	"github.com/vsinghania/workflow-engine/internal/httpserver/internal/tasks"
-	"github.com/vsinghania/workflow-engine/internal/httpserver/internal/workers"
-	"github.com/vsinghania/workflow-engine/internal/httpserver/internal/workflowdefinitions"
-	"github.com/vsinghania/workflow-engine/internal/httpserver/internal/workflowruns"
-	"github.com/vsinghania/workflow-engine/internal/task"
-	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
-	"github.com/vsinghania/workflow-engine/internal/tenant"
-	"github.com/vsinghania/workflow-engine/internal/workflowdefinition"
-	"github.com/vsinghania/workflow-engine/internal/workflowrun"
+	"github.com/vsinghania/el-capitan/internal/execution"
+	"github.com/vsinghania/el-capitan/internal/httpserver"
+	"github.com/vsinghania/el-capitan/internal/httpserver/internal/administration"
+	httpauth "github.com/vsinghania/el-capitan/internal/httpserver/internal/authentication"
+	"github.com/vsinghania/el-capitan/internal/httpserver/internal/taskdefinitions"
+	"github.com/vsinghania/el-capitan/internal/httpserver/internal/tasks"
+	"github.com/vsinghania/el-capitan/internal/httpserver/internal/workers"
+	"github.com/vsinghania/el-capitan/internal/httpserver/internal/workflowdefinitions"
+	"github.com/vsinghania/el-capitan/internal/httpserver/internal/workflowruns"
+	"github.com/vsinghania/el-capitan/internal/task"
+	"github.com/vsinghania/el-capitan/internal/taskdefinition"
+	"github.com/vsinghania/el-capitan/internal/tenant"
+	"github.com/vsinghania/el-capitan/internal/workflowdefinition"
+	"github.com/vsinghania/el-capitan/internal/workflowrun"
 )
 
 // TaskHandlerDependencies supplies the dependencies used by the task controller.

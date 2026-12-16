@@ -2,7 +2,7 @@ name: Container release
 
 on:
   pull_request:
-    paths: ['.github/workflows/release-containers.yml', 'Dockerfile', '.dockerignore', 'compose.yaml', 'scripts/check-release-ref.sh', 'scripts/check-release-tags.sh', 'scripts/release-candidate.sh', 'scripts/smoke-release-image.sh', 'scripts/collect-go-licenses.sh', 'CHANGELOG.md']
+    paths: ['.github/workflows/release-containers.yml', 'Dockerfile', '.dockerignore', 'compose.yaml', 'scripts/check-release-ref.sh', 'scripts/check-release-tags.sh', 'scripts/release-candidate.sh', 'scripts/release-image-config.sh', 'scripts/smoke-release-image.sh', 'scripts/collect-go-licenses.sh', 'CHANGELOG.md']
   workflow_dispatch:
     inputs:
       version:
@@ -59,12 +59,25 @@ jobs:
           docker build --pull --provenance=false --platform "linux/$ARCH" --build-arg "VERSION=$RELEASE_VERSION" \
             --build-arg "REVISION=$GITHUB_SHA" -t "workflow-engine:release-$ARCH" .
           test "$(docker image inspect --format '{{.Architecture}}' "workflow-engine:release-$ARCH")" = "$ARCH"
+      - name: Archive and reload the release image
+        shell: bash
+        run: |
+          mkdir "$RUNNER_TEMP/image" "$RUNNER_TEMP/trivy"
+          image="workflow-engine:release-$ARCH"
+          archive="$RUNNER_TEMP/image/image-$ARCH.tar"
+          identity="$RUNNER_TEMP/image/identity-$ARCH.json"
+          roundtrip="$RUNNER_TEMP/roundtrip-$ARCH.tar"
+          docker save -o "$archive" "$image"
+          scripts/release-image-config.sh "$archive" > "$identity"
+          docker image rm "$image"
+          docker load -i "$archive"
+          docker save -o "$roundtrip" "$image"
+          scripts/release-image-config.sh "$roundtrip" | diff "$identity" -
+          rm "$roundtrip"
       - name: Check migrations, health, readiness and runtime user
         run: scripts/smoke-release-image.sh "workflow-engine:release-$ARCH"
       - name: Scan and inventory the exact image
         run: |
-          mkdir "$RUNNER_TEMP/image" "$RUNNER_TEMP/trivy"
-          docker save -o "$RUNNER_TEMP/image/image-$ARCH.tar" "workflow-engine:release-$ARCH"
           docker run --rm -v "$RUNNER_TEMP/image:/scan:ro" -v "$RUNNER_TEMP/trivy:/cache" "$TRIVY_IMAGE" \
             image --cache-dir /cache --input "/scan/image-$ARCH.tar" --scanners vuln --exit-code 1 \
             --severity HIGH,CRITICAL --ignore-unfixed
@@ -73,10 +86,6 @@ jobs:
           docker run --rm -v "$RUNNER_TEMP/image:/scan:ro" -v "$RUNNER_TEMP/trivy:/cache" "$TRIVY_IMAGE" \
             image --cache-dir /cache --input "/scan/image-$ARCH.tar" --scanners vuln \
             --severity HIGH,CRITICAL --format json > "$RUNNER_TEMP/image/vulnerabilities-$ARCH.json"
-          docker image inspect "workflow-engine:release-$ARCH" |
-            jq -e '.[0] | {id: .Id, platform: (.Os + "/" + .Architecture),
-              revision: .Config.Labels["org.opencontainers.image.revision"], version: .Config.Labels["org.opencontainers.image.version"]}' \
-            > "$RUNNER_TEMP/image/identity-$ARCH.json"
           docker run --rm --entrypoint tar "workflow-engine:release-$ARCH" \
             -C /usr/share/licenses/el-capitan -cf - . > "$RUNNER_TEMP/image/attribution-$ARCH.tar"
           docker run --rm --entrypoint cat "workflow-engine:release-$ARCH" /lib/apk/db/installed \
@@ -153,6 +162,7 @@ jobs:
       - name: Verify the reviewed candidate bytes
         run: scripts/release-candidate.sh verify "$RUNNER_TEMP/candidate"
       - name: Promote the reviewed images and assemble the version manifest
+        shell: bash
         env:
           GHCR_TOKEN: ${{ github.token }}
         run: |
@@ -172,7 +182,10 @@ jobs:
               --arg version "$RELEASE_VERSION" \
               'select(.platform == $platform and .revision == $revision and .version == $version) | .id' \
               "$candidate/identity-$arch.json")
-            test "$(docker image inspect --format '{{.Id}}' "$image")" = "$config_id"
+            roundtrip="$RUNNER_TEMP/roundtrip-$arch.tar"
+            docker save -o "$roundtrip" "$image"
+            scripts/release-image-config.sh "$roundtrip" | diff "$candidate/identity-$arch.json" -
+            rm "$roundtrip"
             target="$IMAGE:$RELEASE_VERSION-$arch-${REVIEWED_SHA256:0:16}"
             docker tag "$image" "$target"
             scripts/check-release-tags.sh "$RELEASE_VERSION" "$GITHUB_SHA"

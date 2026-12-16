@@ -211,6 +211,7 @@ export class WorkflowWorker {
       if (session !== undefined) {
         await session.close(intake.aborted, this.settings.shutdown_drain_ms);
       }
+      // A failed open closes its own session and can leave deliveries in the pool.
       pool.discardClosed();
     }
   }

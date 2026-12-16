@@ -18,22 +18,16 @@ interface DeadLetterTopology {
   readonly quarantine: string;
 }
 
-interface SubscriptionIntake {
-  readonly request: BrokerSubscriptionRequest;
-  readonly buffered: WorkerDelivery[];
-  ready: boolean;
-}
-
 export class RabbitBroker implements BrokerInterface {
   readonly #broker_url: string;
 
-  private constructor(broker_url: string) {
+  private constructor(broker_url: string, private readonly connect_to_broker: typeof connect) {
     this.#broker_url = broker_url;
   }
 
-  static create(broker_url: string): RabbitBroker {
+  static create(broker_url: string, connect_to_broker = connect): RabbitBroker {
     try {
-      return new RabbitBroker(this.normalizeBrokerUrl(broker_url));
+      return new RabbitBroker(this.normalizeBrokerUrl(broker_url), connect_to_broker);
     } catch {
       throw new ConfigurationError('A valid AMQP or AMQPS broker URL is required');
     }
@@ -74,8 +68,10 @@ export class RabbitBroker implements BrokerInterface {
         signal: socket.signal,
         rejectUnauthorized: true
       };
-      const connection = await connect(this.#broker_url, socket_options);
+      const connection = await this.connect_to_broker(this.#broker_url, socket_options);
       session = new RabbitSession(connection, socket);
+      // A consumer can be cancelled while a later subscription RPC is pending.
+      session.signal.addEventListener('abort', interrupt, { once: true });
       socket.signal.throwIfAborted();
       await session.subscribe(request);
       socket.signal.throwIfAborted();
@@ -90,6 +86,7 @@ export class RabbitBroker implements BrokerInterface {
     } finally {
       clearTimeout(timer);
       request.signal.removeEventListener('abort', interrupt);
+      session?.signal.removeEventListener('abort', interrupt);
     }
   }
 }
@@ -97,7 +94,6 @@ export class RabbitBroker implements BrokerInterface {
 class RabbitSession implements BrokerSession {
   readonly #closed = new AbortController();
   private channel: Channel | undefined;
-  private settling = true;
   private closing: Promise<void> | undefined;
   private readonly consumer_tags: string[] = [];
 
@@ -113,25 +109,15 @@ class RabbitSession implements BrokerSession {
   async subscribe(request: BrokerSubscriptionRequest): Promise<void> {
     const channel = await this.openSubscriptionChannel(request.prefetch);
     const dead_letter = await this.declareDeadLetterTopology(channel, request.tenant_id);
-    const intake: SubscriptionIntake = { request, buffered: [], ready: false };
-
     for (const subscription of request.subscriptions) {
       await this.declareReadyQueue(channel, subscription.queue, dead_letter);
       await channel.consume(
         subscription.queue,
-        message => this.receiveDelivery(channel, subscription, message, intake),
+        message => this.receiveDelivery(channel, subscription, message, request),
         { noAck: false, consumerTag: subscription.queue }
       );
       this.consumer_tags.push(subscription.queue);
     }
-
-    if (!this.signal.aborted && !intake.request.signal.aborted) {
-      intake.ready = true;
-      for (const delivery of intake.buffered) {
-        intake.request.on_delivery(delivery);
-      }
-    }
-    intake.buffered.length = 0;
   }
 
   private async openSubscriptionChannel(prefetch: number): Promise<Channel> {
@@ -179,22 +165,17 @@ class RabbitSession implements BrokerSession {
     channel: Channel,
     subscription: WorkerSubscription,
     message: ConsumeMessage | null,
-    intake: SubscriptionIntake
+    request: BrokerSubscriptionRequest
   ): void {
     if (message === null) {
       this.interrupt();
       return;
     }
-    if (this.signal.aborted || intake.request.signal.aborted) {
+    if (this.signal.aborted || request.signal.aborted) {
       return;
     }
 
-    const delivery = this.createDelivery(channel, subscription, message);
-    if (intake.ready) {
-      intake.request.on_delivery(delivery);
-    } else {
-      intake.buffered.push(delivery);
-    }
+    request.on_delivery(this.createDelivery(channel, subscription, message));
   }
 
   close(return_outstanding: boolean, timeout_ms: number): Promise<void> {
@@ -222,7 +203,6 @@ class RabbitSession implements BrokerSession {
   }
 
   private readonly interrupt = (): void => {
-    this.settling = false;
     this.#closed.abort();
   };
 
@@ -244,7 +224,7 @@ class RabbitSession implements BrokerSession {
   }
 
   private settleDelivery(operation: () => void): void {
-    if (!this.settling) {
+    if (this.signal.aborted) {
       throw new Error('AMQP delivery session closed');
     }
     try {

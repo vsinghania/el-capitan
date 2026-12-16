@@ -5,7 +5,10 @@ import {
   APIError, ConfigurationError, ExactJson, LosslessNumber, ProtocolError, RequestValidationError, WorkflowClient
 } from '../dist/index.js';
 
+import { assertCanonicalExchange, assertCompleteCoverage, canonicalOperations } from './canonical_http.mjs';
+
 const endpoint = 'https://example.invalid/engine';
+const operations = canonicalOperations(/^\/v1\/(?:tasks|task-definitions|workflow-definitions|workflow-runs)(?:\/|$)/);
 const api_key = 'tenant-private-key';
 const date = '2026-12-12T01:00:00.123456789Z';
 const max_int64 = 9223372036854775807n;
@@ -117,6 +120,9 @@ test('every public operation uses its canonical route, payload and response cont
       c => c.task_definitions.getVersion('test.echo', max_int64, { scope: 'global' }), { ...version, input_schema: true, output_schema: false }),
     call('/v1/workflow-definitions', workflow_version, c => c.workflow_definitions.register({ ...workflow_registration, idempotency_key: key }),
       { version: workflow_version, created: true }, { status: 201, body: workflow_registration }),
+    call('/v1/workflow-definitions', workflow_version,
+      c => c.workflow_definitions.register({ ...workflow_registration, idempotency_key: key }),
+      { version: workflow_version, created: false }, { status: 200, body: workflow_registration }),
     call('/v1/workflow-definitions?limit=1&after_name=test.cursor', { items: [] },
       c => c.workflow_definitions.list({ after_name: 'test.cursor', limit: 1 }), { items: [] }),
     call('/v1/workflow-definitions/test.pipeline/versions?limit=1&after_version=9223372036854775807', { items: [workflow_version] },
@@ -127,6 +133,8 @@ test('every public operation uses its canonical route, payload and response cont
       { ...workflow_version, input_schema: true, output_schema: true, nodes: [], output: null }),
     call('/v1/tasks', task, c => c.tasks.submit({ ...task_submission, idempotency_key: key, correlation_id: 'trace' }),
       { task, created: true }, { status: 202, body: task_submission, correlation: 'trace' }),
+    call('/v1/tasks', task, c => c.tasks.submit({ ...task_submission, idempotency_key: key }),
+      { task, created: false }, { status: 200, body: task_submission }),
     call('/v1/tasks/task', task, c => c.tasks.get('task'), task),
     call('/v1/tasks?limit=1&after_id=first&status=succeeded', { items: [task], next_after_id: 'task' },
       c => c.tasks.list({ limit: 1, after_id: 'first', status: 'succeeded' }), { items: [task], next_after_id: 'task' }),
@@ -156,12 +164,15 @@ test('every public operation uses its canonical route, payload and response cont
       { suspension_id: 'suspension', status: 'terminated' }, { body: { reason: 'cancelled' } })
   ];
   let next;
+  const observed = new Set();
   const fetch = t.mock.method(globalThis, 'fetch', async (url, init) => {
     const actual_url = new URL(url);
     const expected_url = new URL(endpoint + next.path);
     actual_url.searchParams.sort();
     expected_url.searchParams.sort();
     assert.equal(actual_url.href, expected_url.href);
+    actual_url.pathname = actual_url.pathname.slice(new URL(endpoint).pathname.length);
+    assertCanonicalExchange(operations, actual_url, init, next.status ?? 200, true, observed);
     assert.equal(init.redirect, 'manual');
     assert.equal(init.headers.get('authorization'), 'Bearer ' + api_key);
     assert.equal(init.headers.get('accept'), 'application/json');
@@ -183,6 +194,7 @@ test('every public operation uses its canonical route, payload and response cont
     await assert.doesNotReject(async () => assert.deepEqual(await next.invoke(client), next.expected), next.path);
   }
   assert.equal(fetch.mock.callCount(), cases.length);
+  assertCompleteCoverage(operations, observed);
 });
 
 test('instances keep tenant credentials, endpoints and retry options independent', async t => {
@@ -237,6 +249,27 @@ test('invalid values never reach fetch and prototype-sensitive JSON keys remain 
   const response = await client.tasks.submit({ idempotency_key: 'operation', definition, input });
   assert.deepEqual(response.task.input, input);
   assert.equal({}.polluted, undefined);
+});
+
+test('safe business validation reaches the engine and returns its API error', async t => {
+  const bodies = [];
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    bodies.push(JSON.parse(init.body));
+    return json({ error: { code: 'invalid_request', message: 'engine rejected business data' } }, 400);
+  });
+  const client = WorkflowClient.create({ endpoint, api_key });
+  const invalid = error => error instanceof APIError && error.status === 400 && error.code === 'invalid_request';
+  await assert.rejects(client.task_definitions.register({
+    idempotency_key: 'invalid-policy', name: 'demo.task', input_schema: true, output_schema: true,
+    default_execution_policy: { max_attempts: 0, max_suspensions: 101 }
+  }), invalid);
+  await assert.rejects(client.workflow_definitions.register({
+    idempotency_key: 'invalid-dag', name: 'demo.workflow',
+    nodes: [{ key: 'echo', kind: 'task', definition, depends_on: ['echo', 'echo'], input: null }],
+    output: null
+  }), invalid);
+  assert.deepEqual(bodies[0].default_execution_policy, { max_attempts: 0, max_suspensions: 101 });
+  assert.deepEqual(bodies[1].nodes[0].depends_on, ['echo', 'echo']);
 });
 
 test('wire numbers map to bounded native numbers or exact tokens according to decimal value', async t => {

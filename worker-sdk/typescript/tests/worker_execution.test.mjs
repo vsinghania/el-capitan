@@ -21,6 +21,11 @@ import { WorkerDiagnostics } from '../dist/worker/worker_diagnostics.js';
 import { WorkerNotification } from '../dist/worker/worker_notification.js';
 import { WorkerRegistry } from '../dist/worker/worker_registry.js';
 
+import { assertCanonicalExchange, assertCompleteCoverage, canonicalOperations, open_api } from './canonical_http.mjs';
+import {
+  MAX_CHECKPOINT_BODY_BYTES, MAX_RESULT_BYTES, MAX_SUSPENSION_BODY_BYTES, MAX_WORKER_REQUEST_BYTES
+} from '../dist/worker/worker_documents.js';
+
 const owner = { worker_id: 'test-worker', task_id: 'task-1', attempt_id: 'attempt-1', fencing_token: 9007199254740993n };
 const definition = { scope: 'tenant', name: 'demo.task', version: 9223372036854775807n };
 const registration = { definition, handler: () => WorkerOutcome.success(null) };
@@ -112,7 +117,105 @@ test('worker notifications reject malformed envelopes and misrouted deliveries',
     { ...delivery, routing_key: 'other' },
     { ...delivery, message_id: 'other' }
   ];
+  const canonical = JSON.parse(readFileSync(new URL('../../../api/schemas/task-ready-v1.json', import.meta.url), 'utf8'));
+  for (const field of canonical.required) {
+    const missing = { ...payload };
+    delete missing[field];
+    bad.push({ ...delivery, body: Buffer.from(JSON.stringify(missing)) });
+  }
   for (const candidate of bad) assert.throws(() => WorkerNotification.decode(candidate, tenant_id));
+});
+
+test('typed worker methods cover every canonical worker operation and success status', async () => {
+  const operations = canonicalOperations(/^\/v1\/workers\//);
+  const observed = new Set();
+  const checkpoint = { ...owner, operation_id: 'checkpoint-op', expected_checkpoint_revision: 0n, state: null };
+  const suspension = {
+    ...owner, operation_id: 'suspension-op', expected_checkpoint_revision: 1n,
+    checkpoint: null, request: false, consume_resume_input: false, timeout_ms: 250
+  };
+  const completion = { ...owner, result: null };
+  const registration_request = { worker_id: owner.worker_id, capabilities: [definition] };
+  const registered = {
+    tenant_id, subscriptions: [{ definition, definition_version_id: version_id, queue, content_hash: 'a'.repeat(64) }]
+  };
+  const claim = {
+    worker_id: owner.worker_id, request_id: 'claim-op', dispatch_id: 'dispatch-1',
+    task_id: owner.task_id, definition_version_id: version_id
+  };
+  const clock = new Clock();
+  let exchange;
+  const api = WorkerApiClient.create(endpoint, key, clock, async (url, init) => {
+    assert.equal(init.headers.get('authorization'), 'Bearer ' + key);
+    assert.equal(init.headers.get('content-type'), 'application/json');
+    assert.equal(init.redirect, 'manual');
+    assertCanonicalExchange(operations, new URL(url), init, exchange.status, exchange.response !== undefined, observed);
+    assert.deepEqual(WireJson.parse(init.body), WireJson.parse(ExactJson.stringify(exchange.request)));
+    return exchange.response === undefined ? new Response(null, { status: exchange.status }) : json(exchange.response);
+  });
+  const budget = new OperationBudget(clock, undefined, 1000);
+  const cases = [
+    { request: registration_request, status: 200, response: registered, invoke: () => api.registerWorker(registration_request, budget) },
+    { request: claim, status: 200, response: assignment, invoke: () => api.claimAssignment(claim, budget) },
+    { request: claim, status: 204, invoke: () => api.claimAssignment(claim, budget) },
+    { request: owner, status: 200, response: timing, invoke: () => api.renewLease(owner, budget) },
+    { request: checkpoint, status: 200, response: { checkpoint_revision: 1n },
+      invoke: () => api.saveCheckpoint(api.prepareCheckpoint(checkpoint), budget) },
+    { request: completion, status: 204, invoke: () => api.completeAssignment(api.prepareCompletion(completion), budget) },
+    { request: suspension, status: 200, response: { suspension_id: 'suspension-1' },
+      invoke: () => api.suspendAssignment(api.prepareSuspension(suspension), budget) },
+    { request: suspension, status: 200, response: { error_code: 'invalid_suspension' },
+      invoke: () => api.suspendAssignment(api.prepareSuspension(suspension), budget) }
+  ];
+  try {
+    for (exchange of cases) {
+      const reply = await exchange.invoke();
+      assert.equal(reply.status, exchange.status);
+      assert.equal(reply.ambiguous, false);
+      assert.deepEqual(reply.value, exchange.response);
+    }
+    assertCompleteCoverage(operations, observed);
+  } finally {
+    budget.close();
+  }
+  assert.deepEqual(open_api['x-worker-limits'], {
+    MaxWorkerRequestBytes: MAX_WORKER_REQUEST_BYTES,
+    CheckpointBodyLimit: MAX_CHECKPOINT_BODY_BYTES,
+    SuspensionBodyLimit: MAX_SUSPENSION_BODY_BYTES,
+    AssignmentResponseLimit: MAX_ASSIGNMENT_RESPONSE_BYTES,
+    MaxResultBytes: MAX_RESULT_BYTES
+  });
+  const maximum_result = 'x'.repeat(MAX_RESULT_BYTES - 2);
+  assert.doesNotThrow(() => api.prepareCompletion({ ...owner, result: maximum_result }));
+  assert.throws(() => api.prepareCompletion({ ...owner, result: maximum_result + 'x' }), RangeError);
+});
+
+test('suspension reconciles an invalid acknowledgement without rebuilding the request', async () => {
+  const clock = new Clock();
+  clock.pause = async () => {};
+  const requests = [];
+  const request = {
+    ...owner, operation_id: 'suspend-stable', expected_checkpoint_revision: 9007199254740993n,
+    checkpoint: { progress: true }, request: null
+  };
+  const api = WorkerApiClient.create(endpoint, key, clock, async (_url, init) => {
+    requests.push(init.body);
+    request.checkpoint.progress = false;
+    if (requests.length === 1) return json({ suspension_id: 'suspension-1', error_code: 'invalid_suspension' });
+    if (requests.length === 2) return new Response(null, { status: 204 });
+    return json({ suspension_id: 'suspension-1' });
+  });
+  const budget = new OperationBudget(clock, undefined, 1000);
+  try {
+    const reply = await api.suspendAssignment(api.prepareSuspension(request), budget);
+    assert.equal(reply.ambiguous, true);
+    assert.deepEqual(reply.value, { suspension_id: 'suspension-1' });
+    assert.deepEqual(requests, [requests[0], requests[0], requests[0]]);
+    assert.match(requests[0], /"expected_checkpoint_revision":9007199254740993/);
+    assert.equal(JSON.parse(requests[0]).checkpoint.progress, true);
+  } finally {
+    budget.close();
+  }
 });
 
 test('worker HTTP preserves exact request bytes and reconciles malformed acknowledgements', async () => {
@@ -199,8 +302,23 @@ test('registration rejects a complete incompatible body, and 401 stops every wor
     attempts++;
     return new Response(null, { status: 401 });
   });
-  await assert.rejects(auth.registerWorker(request, budget), WorkerAuthenticationError);
-  assert.equal(attempts, 1);
+  const operations = [
+    () => auth.registerWorker(request, budget),
+    () => auth.claimAssignment({
+      worker_id: owner.worker_id, task_id: owner.task_id, definition_version_id: version_id,
+      request_id: 'claim', dispatch_id: 'dispatch'
+    }, budget),
+    () => auth.renewLease(owner, budget),
+    () => auth.saveCheckpoint(auth.prepareCheckpoint({
+      ...owner, operation_id: 'checkpoint', expected_checkpoint_revision: 0n, state: null
+    }), budget),
+    () => auth.completeAssignment(auth.prepareCompletion({ ...owner, result: null }), budget),
+    () => auth.suspendAssignment(auth.prepareSuspension({
+      ...owner, operation_id: 'suspension', expected_checkpoint_revision: 0n, checkpoint: null, request: null
+    }), budget)
+  ];
+  for (const invoke of operations) await assert.rejects(invoke(), WorkerAuthenticationError);
+  assert.equal(attempts, operations.length);
 });
 
 test('worker client validates the same canonical claim and interaction fixtures as Go', async () => {

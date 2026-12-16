@@ -107,6 +107,7 @@ func TestWorkerDistinguishesRejectedCredentialsFromDeliveryFailures(t *testing.T
 }
 
 type workerAcknowledgementProbe struct {
+	ackError     error
 	acknowledged bool
 	rejected     bool
 	requeued     bool
@@ -114,7 +115,7 @@ type workerAcknowledgementProbe struct {
 
 func (probe *workerAcknowledgementProbe) Ack(uint64, bool) error {
 	probe.acknowledged = true
-	return nil
+	return probe.ackError
 }
 
 func (probe *workerAcknowledgementProbe) Nack(_ uint64, _ bool, requeue bool) error {

@@ -139,15 +139,15 @@ test('Retry-After prevents a premature retry and caller cancellation interrupts 
   const client = WorkflowClient.create({ endpoint, api_key });
   await assert.rejects(client.tasks.list({}, { timeout_ms: 100 }),
     error => error instanceof APIError && error.status === 429 && error.diagnostics.attempts === 1);
-  const controller = new AbortController();
+  const caller_controller = new AbortController();
   const delays = [];
   const cancellable = WorkflowClient.create({
     endpoint, api_key, logger: { debug(fields) {
       delays.push(fields.next_delay_ms);
-      setImmediate(() => controller.abort(new Error(api_key)));
+      setImmediate(() => caller_controller.abort(new Error(api_key)));
     } }
   });
-  await assert.rejects(cancellable.tasks.list({}, { signal: controller.signal }),
+  await assert.rejects(cancellable.tasks.list({}, { signal: caller_controller.signal }),
     error => error instanceof RequestCancelledError && error.diagnostics.attempts === 1 &&
       !String(error).includes(api_key));
   assert.deepEqual(delays, [1000]);
@@ -155,21 +155,21 @@ test('Retry-After prevents a premature retry and caller cancellation interrupts 
 });
 
 test('overall deadline and caller abort stop in-flight requests, while attempt timeout may retry', async t => {
-  const fetch = t.mock.method(globalThis, 'fetch', async (_url, { signal }) => untilCancelled(signal));
+  const fetch = t.mock.method(globalThis, 'fetch', async (_url, { signal: attempt_signal }) => untilCancelled(attempt_signal));
   const client = WorkflowClient.create({ endpoint, api_key, attempt_timeout_ms: 100, operation_timeout_ms: 15 });
   await assert.rejects(client.tasks.list(), error => error instanceof RequestTimeoutError && error.diagnostics.attempts === 1);
-  const caller = new AbortController();
-  fetch.mock.mockImplementation(async (_url, { signal }) => {
-    setImmediate(() => caller.abort());
-    return untilCancelled(signal);
+  const caller_controller = new AbortController();
+  fetch.mock.mockImplementation(async (_url, { signal: attempt_signal }) => {
+    setImmediate(() => caller_controller.abort());
+    return untilCancelled(attempt_signal);
   });
-  await assert.rejects(client.tasks.list({}, { signal: caller.signal }), error => error instanceof RequestCancelledError &&
+  await assert.rejects(client.tasks.list({}, { signal: caller_controller.signal }), error => error instanceof RequestCancelledError &&
     error.diagnostics.attempts === 1);
   const retry = WorkflowClient.create({
     endpoint, api_key, attempt_timeout_ms: 15, retry: { initial_backoff_ms: 1, max_backoff_ms: 1 }
   });
   fetch.mock.mockImplementation(async () => response({ items: [] }));
-  fetch.mock.mockImplementationOnce(async (_url, { signal }) => untilCancelled(signal));
+  fetch.mock.mockImplementationOnce(async (_url, { signal: attempt_signal }) => untilCancelled(attempt_signal));
   assert.deepEqual(await retry.tasks.list(), { items: [] });
   assert.equal(fetch.mock.callCount(), 4);
 });
@@ -352,9 +352,9 @@ function connection(code) {
   return new TypeError('fetch failed', { cause: Object.assign(new Error('internal connection failure'), { code }) });
 }
 
-function untilCancelled(signal) {
+function untilCancelled(attempt_signal) {
   return new Promise((_resolve, reject) => {
-    if (signal.aborted) reject(signal.reason);
-    else signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    if (attempt_signal.aborted) reject(attempt_signal.reason);
+    else attempt_signal.addEventListener('abort', () => reject(attempt_signal.reason), { once: true });
   });
 }

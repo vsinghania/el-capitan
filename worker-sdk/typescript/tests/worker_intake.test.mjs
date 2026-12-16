@@ -18,7 +18,7 @@ test('partial setup failure preserves active slots and reconnects with the same 
   const first = new BrokerConnection(beta.queue);
   const replacement = new BrokerConnection();
   const connections = [first, replacement];
-  const broker = RabbitBroker.create(broker_url, async (_url, { signal }) => connections.shift().connect(signal));
+  const broker = RabbitBroker.create(broker_url, async (_url, { signal: socket_signal }) => connections.shift().connect(socket_signal));
   t.mock.method(RabbitBroker, 'create', () => broker);
 
   const claim_response = Promise.withResolvers();
@@ -31,7 +31,7 @@ test('partial setup failure preserves active slots and reconnects with the same 
   }]));
   const claims = [];
   const completions = [];
-  t.mock.method(globalThis, 'fetch', async (url, { body, signal }) => {
+  t.mock.method(globalThis, 'fetch', async (url, { body, signal: attempt_signal }) => {
     const { task_id, definition_version_id } = JSON.parse(body);
     switch (new URL(url).pathname) {
       case '/v1/workers/register':
@@ -39,7 +39,7 @@ test('partial setup failure preserves active slots and reconnects with the same 
       case '/v1/workers/claim':
         claims.push({ task_id, body });
         if (task_id === 'reconciling' && claims.filter(claim => claim.task_id === task_id).length === 1) {
-          claim_sent.resolve(signal);
+          claim_sent.resolve(attempt_signal);
           return claim_response.promise;
         }
         return tasks[task_id] === undefined
@@ -66,9 +66,9 @@ test('partial setup failure preserves active slots and reconnects with the same 
     concurrency: 2,
     handlers: subscriptions.map(({ definition }) => ({
       definition: { ...definition, version: 1n },
-      handler: async (task, signal) => {
+      handler: async (task, lease_signal) => {
         const { started, finish } = tasks[task.task_id];
-        started.resolve(signal);
+        started.resolve(lease_signal);
         await finish.promise;
         return WorkerOutcome.success(null);
       }
@@ -142,7 +142,7 @@ test('partial setup failure preserves active slots and reconnects with the same 
 
 test('consumer cancellation interrupts a later setup RPC and invalidates original deliveries', { timeout: 1500 }, async () => {
   const connection = new BrokerConnection(beta.queue);
-  const broker = RabbitBroker.create(broker_url, async (_url, { signal }) => connection.connect(signal));
+  const broker = RabbitBroker.create(broker_url, async (_url, { signal: socket_signal }) => connection.connect(socket_signal));
   const deliveries = [];
   const opening = broker.open({
     tenant_id,
@@ -190,8 +190,8 @@ class BrokerConnection extends EventEmitter {
     this.blocked_queue = blocked_queue;
   }
 
-  connect(signal) {
-    this.socket_signal = signal;
+  connect(socket_signal) {
+    this.socket_signal = socket_signal;
     return this;
   }
 
@@ -218,14 +218,14 @@ class BrokerConnection extends EventEmitter {
   }
 
   async waitForSetupReply() {
-    const signal = this.socket_signal;
-    const interrupt = () => this.setup_reply.reject(signal.reason);
-    signal.addEventListener('abort', interrupt, { once: true });
+    const socket_signal = this.socket_signal;
+    const interrupt = () => this.setup_reply.reject(socket_signal.reason);
+    socket_signal.addEventListener('abort', interrupt, { once: true });
     try {
       this.setup_blocked.resolve();
       await this.setup_reply.promise;
     } finally {
-      signal.removeEventListener('abort', interrupt);
+      socket_signal.removeEventListener('abort', interrupt);
     }
   }
 

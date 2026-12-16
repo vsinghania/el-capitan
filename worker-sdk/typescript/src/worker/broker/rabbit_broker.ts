@@ -1,7 +1,7 @@
 import { connect } from 'amqplib';
 import type { Channel, ChannelModel, ConsumeMessage } from 'amqplib';
 import { ConfigurationError } from '../../common/errors.js';
-import { taskReadyTopology as topology } from '../../protocol/amqp-models.gen.js';
+import { TASK_READY_TOPOLOGY as topology, TaskReady } from './task_ready.js';
 import type {
   BrokerInterface,
   BrokerSession,
@@ -134,14 +134,14 @@ class RabbitSession implements BrokerSession {
   }
 
   private async declareDeadLetterTopology(channel: Channel, tenant_id: string): Promise<DeadLetterTopology> {
-    const quarantine = topology.quarantineQueue.replace('{tenant_id}', tenant_id);
-    const exchange = topology.deadLetterExchange.replace('{tenant_id}', tenant_id);
-    await channel.assertExchange(exchange, topology.deadLetterExchangeType, { durable: true });
+    const quarantine = TaskReady.quarantineQueue(tenant_id);
+    const exchange = TaskReady.deadLetterExchange(tenant_id);
+    await channel.assertExchange(exchange, topology.dead_letter_exchange_type, { durable: true });
     await channel.assertQueue(
       quarantine,
       {
         durable: true,
-        arguments: { 'x-queue-type': topology.quorumQueueType }
+        arguments: { 'x-queue-type': topology.quorum_queue_type }
       }
     );
     await channel.bindQueue(quarantine, exchange, quarantine);
@@ -154,12 +154,12 @@ class RabbitSession implements BrokerSession {
       {
         durable: true,
         arguments: {
-          'x-queue-type': topology.quorumQueueType,
-          'x-delivery-limit': topology.deliveryLimit,
+          'x-queue-type': topology.quorum_queue_type,
+          'x-delivery-limit': topology.delivery_limit,
           'x-dead-letter-exchange': dead_letter.exchange,
           'x-dead-letter-routing-key': dead_letter.quarantine,
           'x-overflow': topology.overflow,
-          'x-dead-letter-strategy': topology.deadLetterStrategy
+          'x-dead-letter-strategy': topology.dead_letter_strategy
         }
       }
     );

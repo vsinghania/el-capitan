@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { taskReadyTopology, taskReadyVersion } from '../dist/protocol/amqp-models.gen.js'
+import { TASK_READY_TOPOLOGY as topology, TASK_READY_VERSION, TaskReady } from '../dist/worker/broker/task_ready.js'
 import { WireJson, WireNumber } from '../dist/protocol/wire_json.js'
 import { ExactJson, LosslessNumber } from '../dist/index.js'
 
@@ -52,12 +52,25 @@ test('arbitrary JSON number tokens survive without converting to native numbers'
 
 test('AMQP topology matches the shared routing fixture', () => {
   const routing = JSON.parse(readFileSync(new URL('../../../api/fixtures/task-ready-routing.json', import.meta.url), 'utf8'))
-  const apply = template => template.replace(/\{([^}]+)\}/g, (_, key) => routing[key])
-  assert.equal(apply(taskReadyTopology.readyQueue), routing.ready)
-  assert.equal(apply(taskReadyTopology.quarantineQueue), routing.quarantine)
-  assert.equal(apply(taskReadyTopology.deadLetterExchange), routing.exchange)
-  assert.equal(taskReadyTopology.maxBodyBytes, routing.max_body_bytes)
-  assert.equal(fixture('task-ready-notification').version.toInt64(), BigInt(taskReadyVersion))
+  const canonical = JSON.parse(readFileSync(new URL('../../../api/schemas/task-ready-v1.json', import.meta.url), 'utf8'))
+  assert.deepEqual(canonical['x-amqp'], {
+    contentType: topology.content_type,
+    maxBodyBytes: topology.max_body_bytes,
+    readyQueue: topology.ready_queue,
+    quarantineQueue: topology.quarantine_queue,
+    deadLetterExchange: topology.dead_letter_exchange,
+    quorumQueueType: topology.quorum_queue_type,
+    deadLetterExchangeType: topology.dead_letter_exchange_type,
+    deliveryLimit: topology.delivery_limit,
+    overflow: topology.overflow,
+    deadLetterStrategy: topology.dead_letter_strategy
+  })
+  assert.equal(TaskReady.readyQueue(routing.tenant_id, routing.definition_version_id), routing.ready)
+  assert.equal(TaskReady.quarantineQueue(routing.tenant_id), routing.quarantine)
+  assert.equal(TaskReady.deadLetterExchange(routing.tenant_id), routing.exchange)
+  assert.equal(topology.max_body_bytes, routing.max_body_bytes)
+  assert.equal(TASK_READY_VERSION, canonical.properties.version.const)
+  assert.equal(fixture('task-ready-notification').version.toInt64(), BigInt(TASK_READY_VERSION))
 })
 
 test('exact serialization preserves own keys, token spelling and the UTF-8 byte limit', () => {

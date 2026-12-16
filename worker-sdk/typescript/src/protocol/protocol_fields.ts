@@ -39,7 +39,11 @@ export class ProtocolFields {
   }
 
   static name(value: unknown): string {
-    return this.string(value, /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}(?![\s\S])/);
+    const name = this.string(value, /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}(?![\s\S])/);
+    if (/\.[vV][0-9]+$/.test(name)) {
+      throw new TypeError('Invalid protocol definition name');
+    }
+    return name;
   }
 
   static hash(value: unknown): string {

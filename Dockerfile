@@ -1,4 +1,4 @@
-FROM golang:1.27.4-alpine AS build
+FROM public.ecr.aws/docker/library/golang:1.27.5-alpine AS build
 
 WORKDIR /src
 ENV CGO_ENABLED=0 GOWORK=off
@@ -10,9 +10,9 @@ COPY cmd/workflow-engine/ ./cmd/workflow-engine/
 COPY internal/ ./internal/
 RUN go build -mod=readonly -trimpath -o /out/workflow-engine ./cmd/workflow-engine
 
-FROM alpine:3.23
+FROM public.ecr.aws/docker/library/alpine:3.23
 
-COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+RUN apk upgrade --no-cache && apk add --no-cache ca-certificates
 COPY --from=build /out/workflow-engine /usr/local/bin/workflow-engine
 
 USER 65534:65534

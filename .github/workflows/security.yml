@@ -1,0 +1,98 @@
+name: Security
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '32 4 * * 2'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dependencies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22.x'
+      - name: Scan both independent Go modules
+        env:
+          GOWORK: 'off'
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          govulncheck ./...
+          cd worker-sdk/go
+          govulncheck ./...
+      - name: Audit runtime and development npm dependencies
+        run: npm audit --prefix worker-sdk/typescript
+
+  secrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Scan checked-out files and reachable Git history
+        env:
+          GOWORK: 'off'
+        run: |
+          go install github.com/zricethezav/gitleaks/v8@v8.30.1
+          gitleaks dir --redact=100 --no-banner
+          gitleaks git --redact=100 --no-banner --log-opts='--all --full-history -m'
+
+  container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TRIVY_IMAGE: ghcr.io/aquasecurity/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Build and archive the engine without pushing
+        id: archive
+        run: |
+          docker build --pull -t workflow-engine:security .
+          docker save -o "$RUNNER_TEMP/workflow-engine.tar" workflow-engine:security
+      - name: Scan the runtime image
+        run: |
+          docker run --rm -v "$RUNNER_TEMP/workflow-engine.tar:/scan/image.tar:ro" "$TRIVY_IMAGE" \
+            image --input /scan/image.tar --scanners vuln --exit-code 1 \
+            --severity HIGH,CRITICAL --ignore-unfixed
+      - name: Summarize unfixed high and critical vulnerabilities
+        if: ${{ !cancelled() && steps.archive.outcome == 'success' }}
+        continue-on-error: true
+        shell: bash
+        run: |
+          report="$RUNNER_TEMP/unfixed-image-vulnerabilities.json"
+          docker run --rm -v "$RUNNER_TEMP/workflow-engine.tar:/scan/image.tar:ro" "$TRIVY_IMAGE" \
+            image --input /scan/image.tar --scanners vuln --exit-code 0 \
+            --severity HIGH,CRITICAL --format json > "$report"
+          printf '### Unfixed high and critical vulnerabilities\n\n' >> "$GITHUB_STEP_SUMMARY"
+          jq -r '
+            [.Results[]?.Vulnerabilities[]? | select((.FixedVersion // "") == "")
+              | [.VulnerabilityID, .Severity, .PkgName, .InstalledVersion]
+              | map(gsub("[^A-Za-z0-9._:+@/-]"; "_"))] | unique |
+            if length == 0 then "No unfixed high or critical vulnerabilities detected."
+            else "| Advisory | Severity | Package | Installed |",
+                 "| --- | --- | --- | --- |",
+                 (.[] | "| " + join(" | ") + " |")
+            end
+          ' "$report" >> "$GITHUB_STEP_SUMMARY"

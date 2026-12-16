@@ -2,6 +2,8 @@ module github.com/vsinghania/workflow-engine
 
 go 1.27.0
 
+toolchain go1.27.5
+
 require (
 	github.com/go-chi/chi/v5 v5.5.0
 	github.com/golang-migrate/migrate/v4 v4.20.1

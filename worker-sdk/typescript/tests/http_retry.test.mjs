@@ -259,8 +259,15 @@ test('attempt deadlines include success decoding and error classification', asyn
 });
 
 test('overall expiry suppresses retry and caller cancellation takes precedence', async t => {
-  for (const caller_cancels of [false, true]) {
-    await t.test(caller_cancels ? 'caller cancellation' : 'overall timeout', async () => {
+  const scenarios = [
+    { caller_cancels: false, mutation: false },
+    { caller_cancels: true, mutation: false },
+    { caller_cancels: false, mutation: true },
+    { caller_cancels: true, mutation: true }
+  ];
+  for (const { caller_cancels, mutation } of scenarios) {
+    const outcome = caller_cancels ? 'caller cancellation' : 'overall timeout';
+    await t.test(`${outcome} during ${mutation ? 'a mutation' : 'a read'}`, async () => {
       const time = { now_ms: 0 };
       const caller_controller = new AbortController();
       let attempts = 0;
@@ -270,10 +277,13 @@ test('overall expiry suppresses retry and caller cancellation takes precedence',
         if (caller_cancels) caller_controller.abort(new Error('caller-only detail'));
         return errorResponse(503);
       }, { operation_timeout_ms: 200, retry: { max_retries: 2 } });
-      await assert.rejects(tasks.list({}, { signal: caller_controller.signal }), error => {
+      const submission = { idempotency_key: 'stable', definition, input: { count: 1 } };
+      const options = { signal: caller_controller.signal };
+      const request = mutation ? tasks.submit(submission, options) : tasks.list({}, options);
+      await assert.rejects(request, error => {
         assert.ok(error instanceof (caller_cancels ? RequestCancelledError : RequestTimeoutError));
         assert.equal(error.message, caller_cancels ? 'Engine request cancelled' : 'Engine operation deadline exceeded');
-        assert.deepEqual(error.diagnostics, { attempts: 1, outcome_unknown: false });
+        assert.deepEqual(error.diagnostics, { attempts: 1, outcome_unknown: mutation });
         return true;
       });
       assert.equal(attempts, 1);
@@ -324,6 +334,39 @@ test('an attempt timeout ignores late Retry-After and replays the original mutat
   assert.deepEqual(attempts[1].headers.filter(([name]) => ['idempotency-key', 'x-correlation-id'].includes(name)),
     [['idempotency-key', 'stable'], ['x-correlation-id', 'trace']]);
   assert.deepEqual(JSON.parse(attempts[1].body).input, { count: 1 });
+});
+
+test('a mutation replays after a terminal response or error body crosses the attempt deadline', async t => {
+  for (const status of [404, 503]) {
+    await t.test(String(status), async () => {
+      const time = { now_ms: 0 };
+      const requests = [];
+      let discarded = false;
+      const body = new ReadableStream({
+        pull(controller) {
+          time.now_ms = 100;
+          controller.enqueue(new TextEncoder().encode('{"error":{"code":"late","message":"late response"}}'));
+        },
+        cancel() { discarded = true; }
+      }, { highWaterMark: 0 });
+      const { tasks } = deadlineClient(time, async (url, init) => {
+        requests.push({ url, method: init.method, headers: [...init.headers], body: init.body });
+        if (requests.length > 1) return response(task);
+        if (status === 404) time.now_ms = 100;
+        return new Response(body, {
+          status,
+          headers: { 'content-type': 'application/json', 'retry-after': '120' }
+        });
+      }, { retry: { max_retries: 1 } });
+
+      const submission = { idempotency_key: 'stable', definition, input: { count: 1 } };
+      assert.equal((await tasks.submit(submission)).task.id, 'retained');
+      assert.equal(requests.length, 2);
+      assert.deepEqual(requests[0], requests[1]);
+      assert.equal(discarded, true);
+      assert.equal(body.locked, false);
+    });
+  }
 });
 
 test('public HTTP deadline does not replay a non-replayable request', async () => {

@@ -34,7 +34,7 @@ test('TypeScript import graph preserves capability and package boundaries', () =
       if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument) && ts.isStringLiteral(node.argument.literal)) {
         dependency(node.argument.literal.text, node);
       }
-      if (ts.isVariableStatement(node) && node.parent === source && !path.endsWith('.gen.ts')) {
+      if (ts.isVariableStatement(node) && node.parent === source) {
         assert.ok(node.declarationList.flags & ts.NodeFlags.Const, `${path} has mutable module state`);
       }
       if (ts.isPropertyDeclaration(node) && node.modifiers?.some(value => value.kind === ts.SyntaxKind.StaticKeyword)) {

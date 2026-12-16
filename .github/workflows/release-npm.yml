@@ -1,0 +1,74 @@
+name: npm release
+
+on:
+  pull_request:
+    paths: ['.github/workflows/release-npm.yml', 'scripts/check-*-release.sh', 'scripts/check-release-ref.sh', 'worker-sdk/typescript/**', 'CHANGELOG.md']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version without the v prefix'
+        default: '0.1.0'
+        required: true
+        type: string
+      publish:
+        description: 'Publish the validated tarball to npm'
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      RELEASE_VERSION: ${{ inputs.version || '0.1.0' }}
+      RELEASE_PUBLISH: ${{ inputs.publish || false }}
+      RELEASE_REPOSITORY_VISIBILITY: ${{ github.event.repository.visibility }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22.x'
+          package-manager-cache: false
+      - name: Test and validate the package and standalone consumer
+        run: |
+          scripts/check-release-ref.sh "$RELEASE_VERSION" "$RELEASE_PUBLISH"
+          npm ci --prefix worker-sdk/typescript
+          npm test --prefix worker-sdk/typescript
+          mkdir "$RUNNER_TEMP/package"
+          scripts/check-npm-release.sh "$RUNNER_TEMP/package"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: npm-release
+          path: ${{ runner.temp }}/package/*.tgz
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main' && github.event.repository.visibility == 'public'
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: public-release
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      RELEASE_VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22.x'
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: npm-release
+      - name: Publish with npm trusted publishing
+        run: |
+          npm install --global npm@11.21.3
+          npm publish "./workflow-engine-worker-$RELEASE_VERSION.tgz" --access public --provenance

@@ -1,0 +1,87 @@
+name: GitHub release
+
+on:
+  pull_request:
+    paths: ['.github/workflows/release.yml', 'CHANGELOG.md', 'scripts/check-release-ref.sh', 'scripts/check-go-sdk-release.sh', 'scripts/collect-go-licenses.sh']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version without the v prefix'
+        default: '0.1.0'
+        required: true
+        type: string
+      publish:
+        description: 'Create the GitHub release at the existing approved tag'
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      RELEASE_VERSION: ${{ inputs.version || '0.1.0' }}
+      RELEASE_PUBLISH: ${{ inputs.publish || false }}
+      RELEASE_REPOSITORY_VISIBILITY: ${{ github.event.repository.visibility }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22.x'
+          package-manager-cache: false
+      - name: Verify independent Go SDK and prepare checksummed binaries
+        run: |
+          scripts/check-release-ref.sh "$RELEASE_VERSION" "$RELEASE_PUBLISH"
+          scripts/check-go-sdk-release.sh local
+          mkdir "$RUNNER_TEMP/release"
+          for arch in amd64 arm64; do
+            name="workflow-engine-$RELEASE_VERSION-linux-$arch"
+            stage="$RUNNER_TEMP/$name"
+            mkdir "$stage"
+            CGO_ENABLED=0 GOWORK=off GOOS=linux GOARCH="$arch" go build -mod=readonly -trimpath \
+              -o "$stage/workflow-engine" ./cmd/workflow-engine
+            GOOS=linux GOARCH="$arch" scripts/collect-go-licenses.sh "$stage/licenses" engine
+            tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/release/$name.tar.gz" "$name"
+          done
+          awk -v heading="## [$RELEASE_VERSION]" '$0 == heading { active=1; next } /^## / && active { exit } active' \
+            CHANGELOG.md > "$RUNNER_TEMP/release/notes.md"
+          cd "$RUNNER_TEMP/release"
+          sha256sum ./*.tar.gz > SHA256SUMS
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: github-release
+          path: ${{ runner.temp }}/release/
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main' && github.event.repository.visibility == 'public'
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: public-release
+    permissions:
+      contents: write
+    env:
+      RELEASE_VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: github-release
+      - name: Create the release without creating tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum -c SHA256SUMS
+          gh release create "v$RELEASE_VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "El Capitan v$RELEASE_VERSION" --notes-file notes.md --latest=false \
+            ./*.tar.gz SHA256SUMS

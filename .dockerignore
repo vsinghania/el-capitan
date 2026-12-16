@@ -1,6 +1,9 @@
 **
 !go.mod
 !go.sum
+!LICENSE
+!scripts/
+!scripts/collect-go-licenses.sh
 !cmd/
 !cmd/workflow-engine/
 !cmd/workflow-engine/**

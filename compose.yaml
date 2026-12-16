@@ -1,7 +1,7 @@
 name: workflow-engine
 
 x-engine-container: &engine-container
-  image: workflow-engine:de
+  image: ${WORKFLOW_COMPOSE_IMAGE:-workflow-engine:de}
   build: .
   env_file:
     - path: ${WORKFLOW_COMPOSE_ENV_FILE:-.env}

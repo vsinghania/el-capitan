@@ -1,10 +1,11 @@
 #!/bin/sh
 set -eu
 
-if [ "$#" -ne 1 ] || [ -z "$1" ] || [ -e "$1" ]; then
-    printf '%s\n' 'Usage: scripts/collect-go-licenses.sh NEW_OUTPUT_DIRECTORY' >&2
+if [ "$#" -lt 1 ] || [ "$#" -gt 2 ] || [ -z "$1" ] || [ -e "$1" ]; then
+    printf '%s\n' 'Usage: scripts/collect-go-licenses.sh NEW_OUTPUT_DIRECTORY [engine]' >&2
     exit 2
 fi
+case "${2:-all}" in all|engine) ;; *) exit 2 ;; esac
 
 mkdir -p "$1"
 output=$(cd "$1" && pwd)
@@ -53,7 +54,9 @@ if [ -d "$go_root/src/vendor" ]; then
     )
 fi
 collect_modules "$output/engine" ./cmd/workflow-engine
-(
-    cd worker-sdk/go
-    collect_modules "$output/go-sdk" . ./stdlib
-)
+if [ "${2:-all}" = all ]; then
+    (
+        cd worker-sdk/go
+        collect_modules "$output/go-sdk" . ./stdlib
+    )
+fi

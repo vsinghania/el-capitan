@@ -1,7 +1,6 @@
 {
   "name": "workflow-engine-worker",
   "version": "0.1.0",
-  "private": true,
   "type": "module",
   "license": "Apache-2.0",
   "engines": {
@@ -29,5 +28,26 @@
   },
   "dependencies": {
     "amqplib": "2.4.4"
+  },
+  "description": "El Capitan HTTP client and durable workflow worker for Node.js",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vsinghania/workflow-engine.git",
+    "directory": "worker-sdk/typescript"
+  },
+  "homepage": "https://github.com/vsinghania/workflow-engine/tree/main/worker-sdk/typescript#readme",
+  "bugs": {
+    "url": "https://github.com/vsinghania/workflow-engine/issues"
+  },
+  "keywords": [
+    "workflow",
+    "durable-execution",
+    "rabbitmq",
+    "dag"
+  ],
+  "types": "./dist/index.d.ts",
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
   }
 }

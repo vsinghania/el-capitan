@@ -1,0 +1,112 @@
+name: Container release
+
+on:
+  pull_request:
+    paths: ['.github/workflows/release-containers.yml', 'Dockerfile', '.dockerignore', 'compose.yaml', 'scripts/check-release-ref.sh', 'scripts/smoke-release-image.sh', 'scripts/collect-go-licenses.sh', 'CHANGELOG.md']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version without the v prefix'
+        default: '0.1.0'
+        required: true
+        type: string
+      publish:
+        description: 'Publish the verified images and version manifest to GHCR'
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    env:
+      RELEASE_VERSION: ${{ inputs.version || '0.1.0' }}
+      RELEASE_PUBLISH: ${{ inputs.publish || false }}
+      RELEASE_REPOSITORY_VISIBILITY: ${{ github.event.repository.visibility }}
+      ARCH: ${{ matrix.arch }}
+      TRIVY_IMAGE: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22.x'
+          package-manager-cache: false
+      - name: Validate version and build
+        run: |
+          scripts/check-release-ref.sh "$RELEASE_VERSION" "$RELEASE_PUBLISH"
+          docker build --pull --platform "linux/$ARCH" --build-arg "VERSION=$RELEASE_VERSION" \
+            --build-arg "REVISION=$GITHUB_SHA" -t "workflow-engine:release-$ARCH" .
+          test "$(docker image inspect --format '{{.Architecture}}' "workflow-engine:release-$ARCH")" = "$ARCH"
+      - name: Check migrations, health, readiness and runtime user
+        run: scripts/smoke-release-image.sh "workflow-engine:release-$ARCH"
+      - name: Scan and inventory the exact image
+        run: |
+          mkdir "$RUNNER_TEMP/image" "$RUNNER_TEMP/trivy"
+          docker save -o "$RUNNER_TEMP/image/image-$ARCH.tar" "workflow-engine:release-$ARCH"
+          docker run --rm -v "$RUNNER_TEMP/image:/scan:ro" -v "$RUNNER_TEMP/trivy:/cache" "$TRIVY_IMAGE" \
+            image --cache-dir /cache --input "/scan/image-$ARCH.tar" --scanners vuln --exit-code 1 \
+            --severity HIGH,CRITICAL --ignore-unfixed
+          docker run --rm -v "$RUNNER_TEMP/image:/scan:ro" -v "$RUNNER_TEMP/trivy:/cache" "$TRIVY_IMAGE" \
+            image --cache-dir /cache --input "/scan/image-$ARCH.tar" --format cyclonedx > "$RUNNER_TEMP/image/sbom-$ARCH.cdx.json"
+          docker run --rm --entrypoint cat "workflow-engine:release-$ARCH" /lib/apk/db/installed \
+            > "$RUNNER_TEMP/image/alpine-$ARCH.txt"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: container-release-${{ matrix.arch }}
+          path: ${{ runner.temp }}/image/
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main' && github.event.repository.visibility == 'public'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: public-release
+    concurrency: publish-ghcr-${{ inputs.version }}
+    permissions:
+      contents: read
+      packages: write
+    env:
+      RELEASE_VERSION: ${{ inputs.version }}
+      IMAGE: ghcr.io/vsinghania/workflow-engine
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: container-release-*
+          merge-multiple: true
+      - name: Publish a manifest assembled from the verified platform images
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          if result=$(docker buildx imagetools inspect "$IMAGE:$RELEASE_VERSION" 2>&1); then
+            echo 'Versioned manifest already exists'
+            exit 1
+          elif ! printf '%s' "$result" | grep -Eiq 'manifest unknown|not found'; then
+            echo 'Could not verify that the release tag is available'
+            exit 1
+          fi
+          for arch in amd64 arm64; do
+            docker load -i "image-$arch.tar"
+            target="$IMAGE:$RELEASE_VERSION-$arch-$GITHUB_SHA"
+            docker tag "workflow-engine:release-$arch" "$target"
+            docker push "$target"
+            digest=$(docker buildx imagetools inspect "$target" --format '{{json .Manifest.Digest}}' | tr -d '"')
+            case "$digest" in sha256:*) ;; *) exit 1 ;; esac
+            printf '%s@%s\n' "$IMAGE" "$digest" > "ref-$arch.txt"
+          done
+          docker buildx imagetools create -t "$IMAGE:$RELEASE_VERSION" "$(cat ref-amd64.txt)" "$(cat ref-arm64.txt)"

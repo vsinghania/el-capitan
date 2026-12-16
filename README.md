@@ -73,6 +73,7 @@ Execution is at least once under the configured retry policy. A handler can be i
 - [Configuration and TLS](docs/configuration.md), [operations](docs/operations.md), and [tenant and broker provisioning](api/administration-v1.md)
 - [Fault and recovery verification](docs/reliability.md) and [local performance baseline](docs/performance-baseline.md)
 - [Known limitations](docs/known-limitations.md) and [roadmap](docs/plan.md)
+- [Versioning and release verification](docs/release.md)
 
 El Capitan is early-stage infrastructure. The verification covers local durable-state and recovery scenarios. Deployments should plan for database history growth, since automated retention is not available.
 

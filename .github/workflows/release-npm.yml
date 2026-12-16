@@ -2,7 +2,7 @@ name: npm release
 
 on:
   pull_request:
-    paths: ['.github/workflows/release-npm.yml', 'scripts/check-*-release.sh', 'scripts/check-release-ref.sh', 'worker-sdk/typescript/**', 'CHANGELOG.md']
+    paths: ['.github/workflows/release-npm.yml', 'scripts/check-*-release.sh', 'scripts/check-release-ref.sh', 'scripts/check-release-tags.sh', 'scripts/release-candidate.sh', 'worker-sdk/typescript/**', 'CHANGELOG.md']
   workflow_dispatch:
     inputs:
       version:
@@ -10,21 +10,29 @@ on:
         default: '0.1.0'
         required: true
         type: string
-      publish:
-        description: 'Publish the validated tarball to npm'
-        default: false
-        type: boolean
+      mode:
+        description: 'Rehearse, prepare a candidate for review, or publish a reviewed candidate'
+        default: rehearse
+        type: choice
+        options: [rehearse, prepare, publish]
+      reviewed_run_id:
+        description: 'Successful preparation run ID, required for publish'
+        type: string
+      reviewed_sha256:
+        description: 'Reviewed REVIEW-SHA256SUMS digest, required for publish'
+        type: string
 
 permissions:
   contents: read
 
 jobs:
   package:
+    if: inputs.mode != 'publish'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
       RELEASE_VERSION: ${{ inputs.version || '0.1.0' }}
-      RELEASE_PUBLISH: ${{ inputs.publish || false }}
+      RELEASE_MODE: ${{ inputs.mode || 'rehearse' }}
       RELEASE_REPOSITORY_VISIBILITY: ${{ github.event.repository.visibility }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -37,38 +45,59 @@ jobs:
           package-manager-cache: false
       - name: Test and validate the package and standalone consumer
         run: |
-          scripts/check-release-ref.sh "$RELEASE_VERSION" "$RELEASE_PUBLISH"
+          scripts/check-release-ref.sh "$RELEASE_VERSION" "$RELEASE_MODE"
           npm ci --prefix worker-sdk/typescript
           npm test --prefix worker-sdk/typescript
           mkdir "$RUNNER_TEMP/package"
           scripts/check-npm-release.sh "$RUNNER_TEMP/package"
+          npm audit --prefix worker-sdk/typescript --json > "$RUNNER_TEMP/package/npm-audit.json"
+          scripts/release-candidate.sh seal "$RUNNER_TEMP/package"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: npm-release
-          path: ${{ runner.temp }}/package/*.tgz
+          name: release-npm-candidate
+          path: ${{ runner.temp }}/package/
           if-no-files-found: error
 
   publish:
-    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main' && github.event.repository.visibility == 'public'
-    needs: package
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'publish' && github.ref == 'refs/heads/main' && github.event.repository.visibility == 'public'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     environment: public-release
+    concurrency: release-npm-publish-${{ inputs.version }}
     permissions:
+      actions: read
       contents: read
       id-token: write
     env:
       RELEASE_VERSION: ${{ inputs.version }}
+      RELEASE_REPOSITORY_VISIBILITY: ${{ github.event.repository.visibility }}
+      REVIEWED_RUN_ID: ${{ inputs.reviewed_run_id }}
+      REVIEWED_SHA256: ${{ inputs.reviewed_sha256 }}
     steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '22.x'
-          registry-url: https://registry.npmjs.org
           package-manager-cache: false
+          registry-url: https://registry.npmjs.org
+      - name: Verify release revision and candidate run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          scripts/check-release-ref.sh "$RELEASE_VERSION" publish
+          scripts/release-candidate.sh check-run release-npm.yml
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          name: npm-release
-      - name: Publish with npm trusted publishing
+          name: release-npm-candidate
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.reviewed_run_id }}
+          path: ${{ runner.temp }}/candidate
+      - name: Verify the reviewed candidate bytes
+        run: scripts/release-candidate.sh verify "$RUNNER_TEMP/candidate"
+      - name: Publish the approved tarball using npm trusted publishing
         run: |
           npm install --global npm@11.21.3
-          npm publish "./workflow-engine-worker-$RELEASE_VERSION.tgz" --access public --provenance
+          scripts/check-release-tags.sh "$RELEASE_VERSION" "$GITHUB_SHA"
+          npm publish "$RUNNER_TEMP/candidate/workflow-engine-worker-$RELEASE_VERSION.tgz" --access public --provenance

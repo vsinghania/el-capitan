@@ -31,11 +31,42 @@ and review results before deciding to publish.
 | Security and licensing | Check each image's vulnerability results, CycloneDX SBOM and APK version/license metadata. Review the exact release image's required notices and corresponding-source materials before publication. See [distribution licenses](distribution-licenses.md). |
 | Documentation | Check local links, compare public API examples with the current SDKs and check installation links after publication. |
 
-The GitHub release workflows generate dry-run artifacts on relevant PRs. A
-manual run on `main` defaults to validation only. Publication requires
-`publish=true`, public visibility, both release tags pointing to the selected
-`main` commit, and the `public-release` environment. Only publisher jobs
-receive write or OIDC permissions.
+The three release workflows build on relevant PRs and support manual
+`rehearse`, `prepare`, and `publish` runs. Rehearsal is the default. It is
+available while the repository is private. Use `prepare` on public `main` at
+the tagged release commit to create a candidate eligible for publication.
+
+## Review and approve the candidate
+
+1. Open the successful preparation run. Download its candidate artifact and
+   record the version, commit, run ID, and SHA-256 of `REVIEW-SHA256SUMS` from
+   the run summary. Confirm the digest locally and run
+   `sha256sum -c REVIEW-SHA256SUMS` from the extracted directory.
+2. Review the exact files listed in that manifest. For containers, review the
+   archive, image config identity, CycloneDX SBOM, APK version and license
+   inventory, and bundled attribution for **each** architecture. Review the
+   high and critical vulnerability report, including unfixed findings, and
+   resolve applicable Alpine notice and corresponding-source requirements.
+   For npm and binaries, check the tarballs, included licenses and notices,
+   and the audit or checksum evidence. Keep the downloaded evidence and record
+   the disposition privately before authorizing publication.
+3. Dispatch the same workflow from `main` in `publish` mode with the reviewed
+   version, candidate run ID, and checksum-list SHA-256. For a sole maintainer,
+   supplying those values after review is the approval step. The publisher
+   requires a successful preparation run from the same workflow, repository,
+   and `main` commit. It downloads and verifies that candidate's complete
+   file inventory and publishes the reviewed bytes without rebuilding.
+   If the artifact expires or `main` advances, prepare and review a new
+   candidate. Preserve the review evidence outside Actions before artifact
+   retention expires.
+
+The `public-release` environment can add a second approval when available.
+Only the publisher jobs receive the workflow's publishing permission.
+Each publisher checks the **remote** engine and Go SDK tags again immediately
+before a registry write or GitHub release creation. Both tags must resolve to
+the prepared commit, including through annotated tags. Container promotion also
+verifies the loaded image config IDs and matches both pushed manifests to the
+reviewed identities before creating the versioned index.
 
 ## Owner checklist for GitHub and registries
 
@@ -49,9 +80,12 @@ receive write or OIDC permissions.
   requests and the successful `check` and `integration` jobs, plus
   `dependencies`, `secrets` and `container` after verifying their stable GitHub
   check names. Keep independent approvals optional for a sole maintainer.
-  Block force pushes and branch deletion. Set tag rules for the two release
-  namespaces if supported. Review historical branch deletion candidates
-  privately before enabling automatic deletion of subsequently merged branches.
+  Block force pushes and branch deletion. Apply [tag rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets)
+  to `v*` and `worker-sdk/go/v*` before creating the release tags. Use a
+  creation ruleset with a maintainer bypass and a separate ruleset that
+  restricts updates and deletions without that bypass. Review historical branch deletion
+  candidates privately before enabling automatic deletion of subsequently
+  merged branches.
 - Keep repository Actions permissions read-only by default. Enable Dependabot
   alerts, secret scanning and push protection, and private vulnerability
   reporting. Keep CodeQL advanced workflow permissions scoped to analysis.
@@ -61,12 +95,16 @@ receive write or OIDC permissions.
   setting in the repository after publication.
 - Configure a `public-release` environment allowing deployments from
   `main`. If reviewers are available and the repository supports approval
-  rules, configure a reviewer. Otherwise the maintainer's explicit dispatch
-  is the release approval.
-- Confirm npm availability and ownership of `workflow-engine-worker`.
-  If the package has never been published, the owner can bootstrap the exact
-  verified tarball from a local npm account with publish access and 2FA.
-  That first manual publish does not use Actions OIDC provenance. Configure
+  rules, configure a reviewer. A sole maintainer can use the separate
+  candidate review and explicit publish dispatch described above.
+- Check `npm view workflow-engine-worker version maintainers --registry https://registry.npmjs.org`.
+  The readiness check returned HTTP 404 for this name. Confirm its status
+  again, and confirm the publishing account's identity and permissions. If
+  the package is new, the maintainer needs an authenticated npm account with
+  2FA to bootstrap the exact reviewed tarball. Revalidate the checksum and run
+  `scripts/check-release-tags.sh VERSION REVIEWED_COMMIT` just before the
+  authorized manual publish. The first manual publish has no Actions OIDC
+  provenance. Configure
   the trusted publisher afterward for `vsinghania/workflow-engine`,
   `release-npm.yml`, environment `public-release`. The workflow uses a
   GitHub-hosted runner, Node.js 22 and a compatible npm 11 CLI. Use the
@@ -88,14 +126,15 @@ receive write or OIDC permissions.
    Clone anonymously from a clean environment and confirm the expected
    revision, SDK names and image path.
 3. At the approved release revision, create and push the two version tags.
-   Dispatch the npm release workflow with publishing enabled, or use the
-   first-publication bootstrap if the package does not exist yet.
-4. Dispatch **Container release** with publishing enabled. Verify that the
-   published manifest has both platform digests. Record and retain the exact
-   published digests, SBOMs and license materials.
-5. Dispatch **GitHub release** with publishing enabled. It uses the existing
-   root tag, changelog notes, binary archives and checksums. It creates no tag.
-6. Verify all public assets, links and independent installations.
+   Run all three workflows in `prepare` mode and review their candidates.
+4. Publish the reviewed npm candidate through its workflow, or use the manual
+   first-publication bootstrap for a new package.
+5. Publish the reviewed **Container release** candidate. Verify the final
+   manifest has both platform digests. Retain the manifest digests, SBOMs,
+   APK inventories, attribution and review record.
+6. Publish the reviewed **GitHub release** candidate at the existing root tag.
+   The candidate contains the changelog notes, binary archives and checksums.
+7. Verify all public assets, links and independent installations.
 
 ## Verify after publication
 

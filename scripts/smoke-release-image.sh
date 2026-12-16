@@ -10,17 +10,27 @@ export WORKFLOW_COMPOSE_IMAGE="$image"
 export WORKFLOW_HTTP_PORT="${SMOKE_HTTP_PORT:-28095}"
 export POSTGRES_PORT="${SMOKE_POSTGRES_PORT:-25495}"
 export RABBITMQ_PORT="${SMOKE_RABBITMQ_PORT:-25695}"
-unset COMPOSE_DATABASE_URL COMPOSE_BROKER_URL
+unset POSTGRES_PASSWORD RABBITMQ_PASSWORD COMPOSE_DATABASE_URL COMPOSE_BROKER_URL COMPOSE_FILE
 
 compose() {
     docker compose -p "$project" --env-file "$file" "$@"
 }
 
 cleanup() {
-    compose stop || true
+    result=$?
+    trap - 0 HUP INT TERM
+    if ! compose down --volumes --remove-orphans; then
+        if [ "$result" -eq 0 ]; then
+            result=1
+        fi
+    fi
     rm -f "$file"
+    exit "$result"
 }
 trap cleanup 0
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 printf 'POSTGRES_PASSWORD=%s\nRABBITMQ_PASSWORD=%s\n' "$(openssl rand -hex 24)" "$(openssl rand -hex 24)" > "$file"
 compose up --no-build -d --wait --wait-timeout 90

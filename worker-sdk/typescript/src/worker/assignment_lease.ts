@@ -1,5 +1,6 @@
 import type { Assignment, AttemptOwner, LeaseTiming, WorkerApiInterface, WorkerReply } from './worker_api_interface.js';
-import { WorkerBudget, WorkerClock } from './worker_clock.js';
+import type { Clock } from '../common/clock.js';
+import { OperationBudget } from '../common/operation_budget.js';
 import { WorkerAuthenticationError } from './worker_errors.js';
 
 const MAX_HEARTBEAT_INTERVAL_MS = 3_600_000;
@@ -22,7 +23,7 @@ export class AssignmentLease {
   private window: OwnershipWindow;
 
   constructor(
-    private readonly clock: WorkerClock,
+    private readonly clock: Clock,
     private readonly api: WorkerApiInterface,
     start: LeaseStart,
     execution_signal: AbortSignal
@@ -73,7 +74,7 @@ export class AssignmentLease {
       const heartbeat = this.api.prepare('renewLease', owner);
       while (this.hasValidOwnership()) {
         const remaining_ms = this.window.lease_until_ms - this.clock.now();
-        const budget = new WorkerBudget(this.clock, this.signal, remaining_ms, () => this.hasValidOwnership());
+        const budget = new OperationBudget(this.clock, this.signal, remaining_ms, () => this.hasValidOwnership());
         try {
           await this.clock.pause(this.calculateHeartbeatDelayMs(interval_ms, remaining_ms), budget.signal);
           if (!this.hasValidOwnership() || !budget.active()) {

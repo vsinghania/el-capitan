@@ -8,7 +8,8 @@ import { ExecutionPool } from './execution_pool.js';
 import type { WorkerOptions } from './types/worker.types.js';
 import { WorkerApiClient } from './worker_api_client.js';
 import type { Assignment, WorkerApiInterface, WorkerReply } from './worker_api_interface.js';
-import { WorkerBudget, WorkerClock } from './worker_clock.js';
+import { Clock } from '../common/clock.js';
+import { OperationBudget } from '../common/operation_budget.js';
 import { WorkerConfig } from './worker_config.js';
 import type { WorkerSettings } from './worker_config.js';
 import { WorkerDiagnostics } from './worker_diagnostics.js';
@@ -84,13 +85,13 @@ export class WorkflowWorker {
     private readonly registry: WorkerRegistry,
     private readonly api: WorkerApiInterface,
     private readonly broker: BrokerInterface,
-    private readonly clock: WorkerClock,
+    private readonly clock: Clock,
     private readonly diagnostics: WorkerDiagnostics
   ) {}
 
   static create(options: WorkerOptions): WorkflowWorker {
     const settings = WorkerConfig.fromOptions(options);
-    const clock = new WorkerClock();
+    const clock = new Clock();
     const { endpoint, api_key, broker_url } = options;
     const registry = WorkerRegistry.create(settings.worker_id, options.handlers);
     const api = WorkerApiClient.create(endpoint, api_key, clock);
@@ -162,7 +163,7 @@ export class WorkflowWorker {
         capabilities: this.registry.capabilities()
       }
     );
-    const budget = new WorkerBudget(this.clock, shutdown_signal);
+    const budget = new OperationBudget(this.clock, shutdown_signal);
     const reply = await this.api.send<RegistrationResult>(request, budget);
     if (shutdown_signal.aborted) {
       return undefined;
@@ -227,7 +228,7 @@ export class WorkflowWorker {
       return;
     }
     // A sent claim can outlive its broker session. Settlement stays on its delivery.
-    const budget = new WorkerBudget(this.clock, context.intake_signal, CLAIM_TIMEOUT_MS);
+    const budget = new OperationBudget(this.clock, context.intake_signal, CLAIM_TIMEOUT_MS);
     let reply: WorkerReply<Assignment>;
     try {
       reply = await this.sendDeliveryClaim(claim, notification, budget);
@@ -267,7 +268,7 @@ export class WorkflowWorker {
   private sendDeliveryClaim(
     claim: ReturnType<WorkerApiInterface['prepare']>,
     notification: TaskDispatch,
-    budget: WorkerBudget
+    budget: OperationBudget
   ): Promise<WorkerReply<Assignment>> {
     return this.api.send<Assignment>(
       claim,

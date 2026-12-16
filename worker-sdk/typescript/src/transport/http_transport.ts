@@ -1,3 +1,5 @@
+import { Clock } from '../common/clock.js';
+import { OperationBudget } from '../common/operation_budget.js';
 import {
   APIError, ConfigurationError, ProtocolError, RequestCancelledError, RequestTimeoutError,
   RequestValidationError, TransportError
@@ -26,12 +28,6 @@ interface Snapshot<Result> {
   readonly init: RequestInit;
 }
 
-interface RequestBudget {
-  readonly caller_signal: AbortSignal | undefined;
-  readonly signal: AbortSignal;
-  readonly deadline_ms: number;
-}
-
 type Failure = {
   readonly retryable: boolean;
   readonly ambiguous: boolean;
@@ -52,6 +48,7 @@ type Attempt<Result> = { readonly result: Result } | Failure;
 export class HttpTransport implements HttpTransportInterface {
   readonly #api_key: string;
   private readonly endpoint: string;
+  private readonly clock: Clock;
 
   private constructor(
     connection: EngineConnection,
@@ -61,6 +58,7 @@ export class HttpTransport implements HttpTransportInterface {
   ) {
     this.endpoint = connection.endpoint;
     this.#api_key = connection.api_key;
+    this.clock = new Clock(runtime.monotonic_now_ms, runtime.wall_now_ms);
   }
 
   static create(
@@ -91,21 +89,15 @@ export class HttpTransport implements HttpTransportInterface {
   }
 
   async execute<Result>(prepare: () => HttpRequest<Result>, options: RequestOptions = {}): Promise<Result> {
-    const start_ms = this.runtime.monotonic_now_ms();
     const caller_signal = options?.signal;
-    const deadline_ms = start_ms + this.resolveRequestTimeoutMs(options, caller_signal);
-    const operation_controller = new AbortController();
-    const budget_timer = setTimeout(
-      () => operation_controller.abort(),
-      Math.max(0, Math.ceil(deadline_ms - this.runtime.monotonic_now_ms()))
-    );
-    const signal = caller_signal === undefined ? operation_controller.signal : AbortSignal.any([caller_signal, operation_controller.signal]);
+    const timeout_ms = this.resolveRequestTimeoutMs(options, caller_signal);
+    const operation_budget = new OperationBudget(this.clock, caller_signal, timeout_ms);
     try {
-      this.checkDeadline(caller_signal, deadline_ms, { attempts: 0, outcome_unknown: false });
+      this.checkDeadline(caller_signal, operation_budget, { attempts: 0, outcome_unknown: false });
       const snapshot = this.snapshotRequest(prepare());
-      return await this.executePreparedRequest(snapshot, { caller_signal, signal, deadline_ms });
+      return await this.executePreparedRequest(snapshot, operation_budget, caller_signal);
     } finally {
-      clearTimeout(budget_timer);
+      operation_budget.close();
     }
   }
 
@@ -121,19 +113,23 @@ export class HttpTransport implements HttpTransportInterface {
     }
   }
 
-  private async executePreparedRequest<Result>(snapshot: Snapshot<Result>, budget: RequestBudget): Promise<Result> {
+  private async executePreparedRequest<Result>(
+    snapshot: Snapshot<Result>,
+    operation_budget: OperationBudget,
+    caller_signal: AbortSignal | undefined
+  ): Promise<Result> {
     let attempts = 0;
     let outcome_unknown = false;
     const mutation = snapshot.request.method !== 'GET';
     for (;;) {
-      this.checkDeadline(budget.caller_signal, budget.deadline_ms, { attempts, outcome_unknown });
+      this.checkDeadline(caller_signal, operation_budget, { attempts, outcome_unknown });
       attempts++;
-      const attempt = await this.sendHttpRequestAttempt(snapshot, budget);
+      const attempt = await this.sendHttpRequestAttempt(snapshot, operation_budget);
       if (mutation && ('result' in attempt || attempt.ambiguous)) {
         outcome_unknown = true;
       }
       const diagnostics = { attempts, outcome_unknown };
-      this.checkDeadline(budget.caller_signal, budget.deadline_ms, diagnostics);
+      this.checkDeadline(caller_signal, operation_budget, diagnostics);
       if ('result' in attempt) {
         return attempt.result;
       }
@@ -143,11 +139,11 @@ export class HttpTransport implements HttpTransportInterface {
         throw failure;
       }
       const delay_ms = this.calculateRetryDelayMs(attempt, attempts);
-      if (delay_ms >= budget.deadline_ms - this.runtime.monotonic_now_ms()) {
+      if (delay_ms >= operation_budget.remaining()) {
         throw failure;
       }
       this.logRetry(attempts, delay_ms, attempt.status);
-      await HttpTransport.delay(delay_ms, budget.signal);
+      await this.clock.pause(delay_ms, operation_budget.signal);
     }
   }
 
@@ -180,24 +176,20 @@ export class HttpTransport implements HttpTransportInterface {
 
   private async sendHttpRequestAttempt<Result>(
     snapshot: Snapshot<Result>,
-    budget: RequestBudget
+    operation_budget: OperationBudget
   ): Promise<Attempt<Result>> {
-    const attempt_controller = new AbortController();
-    const attempt_ms = Math.min(this.policy.attempt_timeout_ms, budget.deadline_ms - this.runtime.monotonic_now_ms());
-    const attempt_deadline_ms = this.runtime.monotonic_now_ms() + attempt_ms;
-    const timer = setTimeout(() => attempt_controller.abort(), Math.max(0, Math.ceil(attempt_ms)));
-    const attempt_signal = AbortSignal.any([budget.signal, attempt_controller.signal]);
+    const attempt_budget = new OperationBudget(this.clock, operation_budget, this.policy.attempt_timeout_ms);
     let response: Response | undefined;
     let success = false;
     try {
-      response = await this.runtime.fetch(snapshot.url, { ...snapshot.init, signal: attempt_signal });
+      response = await this.runtime.fetch(snapshot.url, { ...snapshot.init, signal: attempt_budget.signal });
       success = snapshot.request.success_statuses.includes(response.status);
       if (!success) {
         return await this.readFailure(response);
       }
       const json = await HttpResponseBody.readJson(response, snapshot.request.max_response_bytes);
       const result = this.decodeSuccess(snapshot.request, response.status, json);
-      if (attempt_signal.aborted || this.runtime.monotonic_now_ms() >= attempt_deadline_ms) {
+      if (!attempt_budget.active()) {
         return { kind: 'timeout', retryable: true, ambiguous: true };
       }
       return { result };
@@ -205,14 +197,14 @@ export class HttpTransport implements HttpTransportInterface {
       return this.classifyAttemptFailure(
         error,
         {
-          aborted: attempt_signal.aborted,
-          operation_aborted: budget.signal.aborted,
+          aborted: attempt_budget.signal.aborted,
+          operation_aborted: operation_budget.signal.aborted,
           received_response: response !== undefined,
           success
         }
       );
     } finally {
-      clearTimeout(timer);
+      attempt_budget.close();
     }
   }
 
@@ -281,7 +273,7 @@ export class HttpTransport implements HttpTransportInterface {
     } catch {
       // Proxies can supply empty or non-JSON errors. The HTTP status remains authoritative.
     }
-    const retry_after_ms = RetryPolicy.retryAfter(response.headers.get('retry-after'), this.runtime.wall_now_ms());
+    const retry_after_ms = RetryPolicy.retryAfter(response.headers.get('retry-after'), this.clock.wallNow());
     const failure: Failure = {
       kind: 'api',
       retryable,
@@ -299,13 +291,13 @@ export class HttpTransport implements HttpTransportInterface {
 
   private checkDeadline(
     caller_signal: AbortSignal | undefined,
-    deadline_ms: number,
+    operation_budget: OperationBudget,
     diagnostics: RequestDiagnostics
   ): void {
     if (caller_signal?.aborted) {
       throw new RequestCancelledError('Engine request cancelled', diagnostics);
     }
-    if (this.runtime.monotonic_now_ms() >= deadline_ms) {
+    if (!operation_budget.active()) {
       throw new RequestTimeoutError('Engine operation deadline exceeded', diagnostics);
     }
   }
@@ -330,20 +322,5 @@ export class HttpTransport implements HttpTransportInterface {
     } catch {
       // Consumer diagnostics must not interfere with request completion.
     }
-  }
-
-  private static delay(delay_ms: number, signal: AbortSignal): Promise<void> {
-    if (signal.aborted || delay_ms === 0) {
-      return Promise.resolve();
-    }
-    return new Promise(resolve => {
-      const complete = () => {
-        clearTimeout(timer);
-        signal.removeEventListener('abort', complete);
-        resolve();
-      };
-      const timer = setTimeout(complete, delay_ms);
-      signal.addEventListener('abort', complete, { once: true });
-    });
   }
 }

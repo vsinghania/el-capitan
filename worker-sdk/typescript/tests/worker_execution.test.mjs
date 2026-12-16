@@ -13,7 +13,8 @@ import { AssignmentLease } from '../dist/worker/assignment_lease.js';
 import { CheckpointManager } from '../dist/worker/checkpoint_manager.js';
 import { ExecutionPool } from '../dist/worker/execution_pool.js';
 import { WorkerApiClient } from '../dist/worker/worker_api_client.js';
-import { WorkerBudget, WorkerClock } from '../dist/worker/worker_clock.js';
+import { Clock } from '../dist/common/clock.js';
+import { OperationBudget } from '../dist/common/operation_budget.js';
 import { WorkerDiagnostics } from '../dist/worker/worker_diagnostics.js';
 import { WorkerNotification } from '../dist/worker/worker_notification.js';
 import { WorkerRegistry } from '../dist/worker/worker_registry.js';
@@ -113,7 +114,7 @@ test('worker notifications reject malformed envelopes and misrouted deliveries',
 
 test('worker HTTP preserves exact request bytes and reconciles malformed acknowledgements', async () => {
   const pauses = [];
-  const clock = new WorkerClock(() => 1000);
+  const clock = new Clock(() => 1000);
   clock.pause = async delay_ms => { pauses.push(delay_ms); };
   const calls = [];
   const body = { ...owner, operation_id: 'checkpoint-op', expected_checkpoint_revision: 9007199254740993n, state: { progress: true } };
@@ -126,7 +127,7 @@ test('worker HTTP preserves exact request bytes and reconciles malformed acknowl
     if (calls.length === 2) throw new TypeError('interrupted transport');
     return json({ checkpoint_revision: 9007199254740994n });
   });
-  const reply = await api.send(api.prepare('saveWorkerCheckpoint', body), new WorkerBudget(clock, new AbortController().signal));
+  const reply = await api.send(api.prepare('saveWorkerCheckpoint', body), new OperationBudget(clock, new AbortController().signal));
   assert.equal(reply.value.checkpoint_revision, 9007199254740994n);
   assert.equal(reply.sent_at_ms, 1000);
   assert.equal(reply.ambiguous, true);
@@ -143,13 +144,13 @@ test('worker HTTP preserves exact request bytes and reconciles malformed acknowl
 });
 
 test('registration rejects a complete incompatible body, and 401 stops every worker operation', async () => {
-  const clock = new WorkerClock();
-  const budget = new WorkerBudget(clock, new AbortController().signal);
+  const clock = new Clock();
+  const budget = new OperationBudget(clock, new AbortController().signal);
   const api = WorkerApiClient.create(endpoint, key, clock, async () => json({ subscriptions: null }));
   const snapshot = api.prepare('registerWorker', { worker_id: owner.worker_id, capabilities: [definition] });
   await assert.rejects(api.send(snapshot, budget), WorkerProtocolError);
   let attempts = 0;
-  const auth = WorkerApiClient.create(endpoint, key, new WorkerClock(), async () => {
+  const auth = WorkerApiClient.create(endpoint, key, new Clock(), async () => {
     attempts++;
     return new Response(null, { status: 401 });
   });
@@ -161,14 +162,14 @@ test('worker client validates the same canonical claim and interaction fixtures 
   const fixtures = WireJson.parse(readFileSync(new URL('../../../api/fixtures/protocol-v1.json', import.meta.url), 'utf8'));
   const claim = fixtures.find(example => example.name === 'claim-with-checkpoint-and-resume').body;
   const source = WireJson.stringify(claim);
-  const clock = new WorkerClock();
+  const clock = new Clock();
   const api = WorkerApiClient.create(endpoint, key, clock, async () => new Response(source, {
     headers: { 'content-type': 'application/json' }
   }));
   const reply = await api.send(api.prepare('claimDispatch', {
     worker_id: owner.worker_id, request_id: 'request', task_id: claim.task_id,
     dispatch_id: 'dispatch', definition_version_id: claim.definition_version_id
-  }), new WorkerBudget(clock, AbortSignal.timeout(1200)));
+  }), new OperationBudget(clock, AbortSignal.timeout(1200)));
   assert.equal(reply.status, 200);
   assert.equal(reply.value.fencing_token, 9007199254740993n);
   assert.equal(reply.value.checkpoint_revision, 9223372036854775807n);
@@ -212,7 +213,7 @@ test('checkpoints serialize, reconcile the same operation, and reject a closed q
     }
   };
   const lease = { hasValidOwnership: () => true, signal: new AbortController().signal };
-  const manager = new CheckpointManager(api, new WorkerClock(), { lease, owner, initial_revision: 9007199254740993n }, {
+  const manager = new CheckpointManager(api, new Clock(), { lease, owner, initial_revision: 9007199254740993n }, {
     on_authentication: assert.fail,
     on_uncertainty: assert.fail
   });
@@ -247,7 +248,7 @@ test('definitive checkpoint rejection keeps revision, while conflict blocks subs
     }
   };
   const lease = { hasValidOwnership: () => true, signal: new AbortController().signal };
-  const manager = new CheckpointManager(api, new WorkerClock(), { lease, owner, initial_revision: 3n }, {
+  const manager = new CheckpointManager(api, new Clock(), { lease, owner, initial_revision: 3n }, {
     on_authentication: assert.fail,
     on_uncertainty: () => {}
   });
@@ -261,7 +262,7 @@ test('definitive checkpoint rejection keeps revision, while conflict blocks subs
 
 test('locally expired ownership suppresses a late handler outcome before timers run', async () => {
   let now_ms = 1000;
-  const clock = new WorkerClock(() => now_ms);
+  const clock = new Clock(() => now_ms);
   const calls = [];
   const api = {
     prepare: (operation, body) => ({ operation, body }),
@@ -286,7 +287,7 @@ test('only a definitive invalid result with current ownership triggers a failure
   ]) {
     await t.test(scenario.name, async () => {
       let now_ms = 1000;
-      const clock = new WorkerClock(() => now_ms);
+      const clock = new Clock(() => now_ms);
       const attempts = [];
       const api = {
         prepare: (operation, body) => ({ operation, body }),
@@ -325,7 +326,7 @@ test('unknown checkpoint revision allows completion but prevents suspension', as
         return { status: request.operation === 'saveWorkerCheckpoint' ? 409 : 204 };
       }
     };
-    const clock = new WorkerClock();
+    const clock = new Clock();
     const executor = new AssignmentExecutor(api, clock, new WorkerDiagnostics(owner.worker_id),
       { execution_signal: new AbortController().signal, on_authentication: assert.fail });
     await executor.execute(owner.worker_id, {
@@ -344,7 +345,7 @@ test('recognized invalid suspension reports invalid_payload and SHA-256 uses the
     prepare: (operation, body) => ({ operation, body }),
     send: async request => { calls.push(request); return { status: 200, value: { error_code: 'invalid_suspension' } }; }
   };
-  const clock = new WorkerClock();
+  const clock = new Clock();
   const executor = new AssignmentExecutor(api, clock, new WorkerDiagnostics(owner.worker_id), {
     execution_signal: new AbortController().signal,
     on_authentication: assert.fail
@@ -373,7 +374,7 @@ function json(body) {
 
 test('renewal keeps the original monotonic deadline even when a later estimate is longer', async () => {
   let now_ms = 1010;
-  const clock = new WorkerClock(() => now_ms);
+  const clock = new Clock(() => now_ms);
   clock.pause = async delay_ms => { now_ms += delay_ms; };
   let calls = 0;
   const api = {
@@ -448,7 +449,7 @@ test('renewal advances an owned lease within the conservative monotonic window',
       let pauses = 0;
       const ownership_checks = [];
       let cancelled_at_expiry = false;
-      const clock = new WorkerClock(() => now_ms);
+      const clock = new Clock(() => now_ms);
       const api = {
         prepare: (operation, body) => ({ operation, body }),
         async send(_request, _budget, validate) {
@@ -520,7 +521,7 @@ test('caller cancellation releases a waiting checkpoint and reconciles the start
     }
   };
   const lease = { hasValidOwnership: () => true, signal: new AbortController().signal };
-  const manager = new CheckpointManager(api, new WorkerClock(), { lease, owner, initial_revision: 0n }, {
+  const manager = new CheckpointManager(api, new Clock(), { lease, owner, initial_revision: 0n }, {
     on_authentication: assert.fail,
     on_uncertainty: assert.fail
   });
@@ -547,7 +548,7 @@ test('an uncertain checkpoint releases every queued operation without starting a
     }
   };
   const lease = { hasValidOwnership: () => true, signal: new AbortController().signal };
-  const manager = new CheckpointManager(api, new WorkerClock(), { lease, owner, initial_revision: 0n }, {
+  const manager = new CheckpointManager(api, new Clock(), { lease, owner, initial_revision: 0n }, {
     on_authentication: assert.fail,
     on_uncertainty: () => {}
   });
@@ -587,7 +588,7 @@ test('cancellation as the checkpoint gate opens never strands the other waiters'
       return true;
     }
   };
-  const manager = new CheckpointManager(api, new WorkerClock(), { lease, owner, initial_revision: 0n }, {
+  const manager = new CheckpointManager(api, new Clock(), { lease, owner, initial_revision: 0n }, {
     on_authentication: assert.fail,
     on_uncertainty: assert.fail
   });
@@ -621,7 +622,7 @@ test('an arbitrary handler rejection cannot strand an execution slot or bypass c
   const execution_controller = new AbortController();
   const intake_controller = new AbortController();
   const session_controller = new AbortController();
-  const clock = new WorkerClock();
+  const clock = new Clock();
   const api = {
     prepare: (operation, data) => ({ operation, data }),
     async send(request) {
@@ -663,7 +664,7 @@ async function withinTestDeadline(operation) {
 
 test('worker HTTP discards a completion that arrives after its attempt budget before timers fire', async () => {
   let now_ms = 1000;
-  const clock = new WorkerClock(() => now_ms);
+  const clock = new Clock(() => now_ms);
   const stop = new AbortController();
   clock.pause = async () => { stop.abort(); };
   const api = WorkerApiClient.create(endpoint, key, clock, async (_url, request) => {
@@ -671,7 +672,7 @@ test('worker HTTP discards a completion that arrives after its attempt budget be
     assert.equal(request.signal.aborted, false);
     return new Response(null, { status: 204 });
   });
-  const reply = await api.send(api.prepare('completeAttempt', { ...owner, result: null }), new WorkerBudget(clock, stop.signal));
+  const reply = await api.send(api.prepare('completeAttempt', { ...owner, result: null }), new OperationBudget(clock, stop.signal));
   assert.equal(reply.status, 0);
   assert.equal(reply.ambiguous, true);
 });
@@ -681,10 +682,10 @@ test('worker HTTP retains its send time and checks the attempt budget after resp
     await t.test(expired ? 'validation reaches the attempt deadline' : 'validation finishes within the budget', async () => {
       let now_ms = 1000;
       let validated_revision;
-      const clock = new WorkerClock(() => now_ms);
+      const clock = new Clock(() => now_ms);
       const stop = new AbortController();
       clock.pause = async () => { stop.abort(); };
-      const budget = new WorkerBudget(clock, stop.signal);
+      const budget = new OperationBudget(clock, stop.signal);
       const api = WorkerApiClient.create(endpoint, key, clock, async () => {
         now_ms = 1100;
         return json({ checkpoint_revision: 1n });
@@ -720,8 +721,8 @@ test('worker HTTP retains its send time and checks the attempt budget after resp
 });
 
 test('an event-loop stall during backoff cannot start another worker HTTP attempt', async () => {
-  const clock = new WorkerClock();
-  const budget = new WorkerBudget(clock, new AbortController().signal, 200);
+  const clock = new Clock();
+  const budget = new OperationBudget(clock, new AbortController().signal, 200);
   clock.pause = async (_delay_ms, signal) => {
     const stalled_until = clock.now() + budget.remaining() + 10;
     while (clock.now() < stalled_until) {}
@@ -744,9 +745,9 @@ test('an event-loop stall during backoff cannot start another worker HTTP attemp
 
 test('ownership loss blocks checkpoint retries without waiting for a lease timer', async () => {
   let owned = true;
-  const clock = new WorkerClock(() => 1000);
+  const clock = new Clock(() => 1000);
   clock.pause = async () => { owned = false; };
-  const budget = new WorkerBudget(clock, new AbortController().signal, 5000, () => owned);
+  const budget = new OperationBudget(clock, new AbortController().signal, 5000, () => owned);
   let requests = 0;
   const api = WorkerApiClient.create(endpoint, key, clock, async () => {
     requests++;

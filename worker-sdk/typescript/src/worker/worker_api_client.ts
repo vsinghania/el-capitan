@@ -12,7 +12,8 @@ import type {
   WorkerOperationName,
   WorkerReply
 } from './worker_api_interface.js';
-import { WorkerBudget, WorkerClock } from './worker_clock.js';
+import type { Clock } from '../common/clock.js';
+import { OperationBudget } from '../common/operation_budget.js';
 import { WorkerAuthenticationError, WorkerProtocolError } from './worker_errors.js';
 
 const WORKER_HTTP_ATTEMPT_TIMEOUT_MS = 5000;
@@ -33,7 +34,7 @@ export class WorkerApiClient implements WorkerApiInterface {
 
   private constructor(
     connection: EngineConnection,
-    private readonly clock: WorkerClock,
+    private readonly clock: Clock,
     private readonly send_http: typeof fetch
   ) {
     this.endpoint = connection.endpoint;
@@ -43,7 +44,7 @@ export class WorkerApiClient implements WorkerApiInterface {
   static create(
     endpoint: string,
     api_key: string,
-    clock: WorkerClock,
+    clock: Clock,
     send_http = globalThis.fetch
   ): WorkerApiClient {
     EngineCredentials.validateKey(api_key);
@@ -70,7 +71,7 @@ export class WorkerApiClient implements WorkerApiInterface {
 
   async send<Result>(
     request: PreparedWorkerRequest,
-    operation_budget: WorkerBudget,
+    operation_budget: OperationBudget,
     validate?: (result: Result) => void
   ): Promise<WorkerReply<Result>> {
     let delay_ms = WORKER_RETRY_INITIAL_BACKOFF_MS;
@@ -98,13 +99,13 @@ export class WorkerApiClient implements WorkerApiInterface {
 
   private async sendWorkerRequestAttempt<Result>(
     request: PreparedWorkerRequest,
-    operation_budget: WorkerBudget,
+    operation_budget: OperationBudget,
     validate?: (result: Result) => void
   ): Promise<WorkerAttemptResult<Result> | undefined> {
-    const budget = this.createAttemptBudget(operation_budget);
+    const attempt_budget = new OperationBudget(this.clock, operation_budget, WORKER_HTTP_ATTEMPT_TIMEOUT_MS);
     let response: Response | undefined;
     try {
-      const sent = this.sendPreparedRequest(request, budget);
+      const sent = this.sendPreparedRequest(request, attempt_budget);
       if (sent === undefined) {
         return undefined;
       }
@@ -112,34 +113,25 @@ export class WorkerApiClient implements WorkerApiInterface {
       return await this.interpretWorkerResponse(
         request.operation,
         { response, sent_at_ms: sent.sent_at_ms },
-        budget,
+        attempt_budget,
         validate
       );
     } catch (error) {
-      this.throwTerminalAttemptFailure(request.operation, response, budget, error);
+      this.throwTerminalAttemptFailure(request.operation, response, attempt_budget, error);
       // A network failure or a malformed acknowledgement can follow a durable commit.
       return undefined;
     } finally {
-      budget.close();
+      attempt_budget.close();
     }
   }
 
-  private createAttemptBudget(operation_budget: WorkerBudget): WorkerBudget {
-    return new WorkerBudget(
-      this.clock,
-      operation_budget.signal,
-      Math.min(WORKER_HTTP_ATTEMPT_TIMEOUT_MS, operation_budget.remaining()),
-      () => operation_budget.active()
-    );
-  }
-
-  private sendPreparedRequest(request: PreparedWorkerRequest, budget: WorkerBudget): {
+  private sendPreparedRequest(request: PreparedWorkerRequest, attempt_budget: OperationBudget): {
     response: Promise<Response>;
     sent_at_ms: number;
   } | undefined {
     const operation = workerOperations[request.operation];
     const headers = this.createRequestHeaders();
-    if (!budget.active()) {
+    if (!attempt_budget.active()) {
       return undefined;
     }
     const sent_at_ms = this.clock.now();
@@ -150,7 +142,7 @@ export class WorkerApiClient implements WorkerApiInterface {
         headers,
         body: request.body,
         redirect: 'manual',
-        signal: budget.signal
+        signal: attempt_budget.signal
       }
     );
     return { response, sent_at_ms };
@@ -159,18 +151,18 @@ export class WorkerApiClient implements WorkerApiInterface {
   private async interpretWorkerResponse<Result>(
     operation: WorkerOperationName,
     received: ReceivedWorkerResponse,
-    budget: WorkerBudget,
+    attempt_budget: OperationBudget,
     validate?: (result: Result) => void
   ): Promise<WorkerAttemptResult<Result> | undefined> {
     const { response, sent_at_ms } = received;
-    if (!budget.active()) {
+    if (!attempt_budget.active()) {
       await HttpResponseBody.discard(response.body);
       return undefined;
     }
 
     const status = response.status;
     if (status === 401) {
-      await this.handleAuthenticationResponse(response, budget);
+      await this.handleAuthenticationResponse(response, attempt_budget);
       return undefined;
     }
 
@@ -178,23 +170,23 @@ export class WorkerApiClient implements WorkerApiInterface {
     const schema = replies[status];
     if (schema) {
       const body = await HttpResponseBody.readJson(response, this.responseBodyLimitBytes(operation));
-      if (!budget.active()) {
+      if (!attempt_budget.active()) {
         return undefined;
       }
       const value = this.decodeSuccessfulResponse(schema, body, validate);
-      return budget.active() ? { status, value, sent_at_ms } : undefined;
+      return attempt_budget.active() ? { status, value, sent_at_ms } : undefined;
     }
 
     await HttpResponseBody.discard(response.body);
-    if (!budget.active() || this.isAmbiguousStatus(status, schema === undefined)) {
+    if (!attempt_budget.active() || this.isAmbiguousStatus(status, schema === undefined)) {
       return undefined;
     }
     return { status, sent_at_ms };
   }
 
-  private async handleAuthenticationResponse(response: Response, budget: WorkerBudget): Promise<void> {
+  private async handleAuthenticationResponse(response: Response, attempt_budget: OperationBudget): Promise<void> {
     await HttpResponseBody.discard(response.body);
-    if (budget.active()) {
+    if (attempt_budget.active()) {
       throw new WorkerAuthenticationError();
     }
   }
@@ -228,13 +220,13 @@ export class WorkerApiClient implements WorkerApiInterface {
   private throwTerminalAttemptFailure(
     operation: WorkerOperationName,
     response: Response | undefined,
-    budget: WorkerBudget,
+    attempt_budget: OperationBudget,
     error: unknown
   ): void {
     if (error instanceof WorkerAuthenticationError) {
       throw error;
     }
-    if (operation === 'registerWorker' && response?.status === 200 && budget.active() &&
+    if (operation === 'registerWorker' && response?.status === 200 && attempt_budget.active() &&
         !(error instanceof InterruptedBody)) {
       throw new WorkerProtocolError('Invalid worker registration response');
     }

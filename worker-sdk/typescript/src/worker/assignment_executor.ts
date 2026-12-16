@@ -14,7 +14,8 @@ import type {
   WorkerApiInterface,
   WorkerReply
 } from './worker_api_interface.js';
-import { WorkerBudget, WorkerClock } from './worker_clock.js';
+import type { Clock } from '../common/clock.js';
+import { OperationBudget } from '../common/operation_budget.js';
 import { WorkerDiagnostics } from './worker_diagnostics.js';
 import { PermanentTaskError, WorkerAuthenticationError } from './worker_errors.js';
 import { WorkerDocuments } from './worker_documents.js';
@@ -53,7 +54,7 @@ interface AssignmentLifecycle {
 export class AssignmentExecutor {
   constructor(
     private readonly api: WorkerApiInterface,
-    private readonly clock: WorkerClock,
+    private readonly clock: Clock,
     private readonly diagnostics: WorkerDiagnostics,
     private readonly lifecycle: AssignmentLifecycle
   ) {}
@@ -267,7 +268,7 @@ export class AssignmentExecutor {
       return;
     }
     // A sent completion may reconcile after the original ownership window.
-    const budget = new WorkerBudget(this.clock, this.lifecycle.execution_signal, OUTCOME_TIMEOUT_MS);
+    const budget = new OperationBudget(this.clock, this.lifecycle.execution_signal, OUTCOME_TIMEOUT_MS);
     try {
       let reply = await this.api.send(completion.request, budget);
       if (this.canReportInvalidResult(reply, completion, lease)) {
@@ -300,7 +301,7 @@ export class AssignmentExecutor {
     if (!lease.hasValidOwnership()) {
       return;
     }
-    const budget = new WorkerBudget(this.clock, this.lifecycle.execution_signal, OUTCOME_TIMEOUT_MS);
+    const budget = new OperationBudget(this.clock, this.lifecycle.execution_signal, OUTCOME_TIMEOUT_MS);
     try {
       const reply = await this.api.send(prepared, budget);
       if (reply.status !== 200) {

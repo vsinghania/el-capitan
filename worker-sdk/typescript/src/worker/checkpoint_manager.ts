@@ -3,7 +3,8 @@ import { WireJson } from '../protocol/wire_json.js';
 import type { AssignmentLease } from './assignment_lease.js';
 import type { CheckpointRequest } from './types/worker.types.js';
 import type { AttemptOwner, PreparedWorkerRequest, WorkerApiInterface, WorkerReply } from './worker_api_interface.js';
-import { WorkerBudget, WorkerClock } from './worker_clock.js';
+import type { Clock } from '../common/clock.js';
+import { OperationBudget } from '../common/operation_budget.js';
 import { WorkerDocuments } from './worker_documents.js';
 import {
   CheckpointClosedError,
@@ -44,7 +45,7 @@ export class CheckpointManager {
 
   constructor(
     private readonly api: WorkerApiInterface,
-    private readonly clock: WorkerClock,
+    private readonly clock: Clock,
     assignment: CheckpointAssignment,
     private readonly callbacks: CheckpointCallbacks
   ) {
@@ -171,7 +172,7 @@ export class CheckpointManager {
     operation_signal: AbortSignal,
     expected_revision: bigint
   ): Promise<WorkerReply<CheckpointReply>> {
-    const budget = new WorkerBudget(
+    const budget = new OperationBudget(
       this.clock,
       operation_signal,
       CHECKPOINT_WINDOW_MS,

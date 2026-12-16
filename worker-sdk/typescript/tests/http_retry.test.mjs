@@ -291,6 +291,19 @@ test('overall expiry suppresses retry and caller cancellation takes precedence',
   }), error => error instanceof RequestTimeoutError && error.diagnostics.attempts === 0);
 });
 
+test('the operation deadline includes time spent resolving request options', async () => {
+  const time = { now_ms: 0 };
+  const { tasks } = deadlineClient(time, async () => assert.fail('expired options must never fetch'), {
+    operation_timeout_ms: 100
+  });
+  await assert.rejects(tasks.list({}, {
+    get timeout_ms() {
+      time.now_ms = 100;
+      return 100;
+    }
+  }), error => error instanceof RequestTimeoutError && error.diagnostics.attempts === 0);
+});
+
 test('an attempt timeout ignores late Retry-After and replays the original mutation request', async () => {
   const time = { now_ms: 0 };
   const attempts = [];

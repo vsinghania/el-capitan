@@ -72,9 +72,16 @@ export class PublicApiClient {
   }
 
   async execute<Result>(prepare: () => PublicRequest<Result>, options: RequestOptions = {}): Promise<Result> {
+    const started_at_ms = this.clock.now();
     const caller_signal = options?.signal;
     const timeout_ms = this.resolveRequestTimeoutMs(options, caller_signal);
-    const operation_budget = new OperationBudget(this.clock, caller_signal, timeout_ms);
+    const operation_budget = new OperationBudget(
+      this.clock,
+      caller_signal,
+      timeout_ms,
+      undefined,
+      started_at_ms
+    );
     try {
       this.checkDeadline(caller_signal, operation_budget, { attempts: 0, outcome_unknown: false });
       const request = prepare();

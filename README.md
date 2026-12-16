@@ -65,7 +65,11 @@ Both SDKs implement the same public contracts. The guides cover local installati
 
 Accepted tasks and workflow runs survive process restarts when PostgreSQL retains its data. Expired ownership can be reassigned. Fencing prevents a superseded attempt from overwriting a newer one. An idempotency key lets a caller safely replay an eligible request with its original payload.
 
-Execution is at least once under the configured retry policy. A handler can be invoked again after a crash or lease loss. El Capitan does not guarantee exactly-once external side effects. Use a stable operation identity with your external system to make effects safe to repeat.
+Task delivery and handler execution can happen more than once, including after
+a crash or lease loss. Recovery depends on the configured execution policy,
+remaining attempts, and the availability of PostgreSQL, RabbitMQ, and workers.
+Make external effects idempotent using a stable operation identity that survives
+retries and worker restarts.
 
 ## Documentation
 

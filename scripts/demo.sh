@@ -7,7 +7,10 @@ export WORKFLOW_COMPOSE_ENV_FILE=.env.demo
 export POSTGRES_PORT="${DEMO_POSTGRES_PORT:-54339}"
 export RABBITMQ_PORT="${DEMO_RABBITMQ_PORT:-56739}"
 export WORKFLOW_HTTP_PORT="${DEMO_HTTP_PORT:-8089}"
-unset COMPOSE_DATABASE_URL COMPOSE_BROKER_URL
+# Compose gives shell variables precedence over --env-file. The demo owns
+# these inputs even when the caller has exported the regular project's .env.
+unset POSTGRES_PASSWORD RABBITMQ_PASSWORD COMPOSE_DATABASE_URL COMPOSE_BROKER_URL
+unset COMPOSE_FILE WORKFLOW_COMPOSE_IMAGE
 
 if [ "$1" = stop ]; then
     if [ -f .env.demo ]; then

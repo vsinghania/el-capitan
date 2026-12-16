@@ -28,7 +28,7 @@ export interface BrokerSubscriptionRequest {
   readonly subscriptions: readonly WorkerSubscription[];
   readonly prefetch: number;
   readonly signal: AbortSignal;
-  readonly onDelivery: (delivery: WorkerDelivery) => void;
+  readonly on_delivery: (delivery: WorkerDelivery) => void;
 }
 
 export interface BrokerInterface {

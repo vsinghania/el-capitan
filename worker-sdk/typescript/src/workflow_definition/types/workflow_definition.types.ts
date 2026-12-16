@@ -1,5 +1,8 @@
 import type { JsonSchema, JsonValue } from '../../common/types/json.types.js';
-import type { DefinitionReference, TaskDefinitionPolicyOverrides } from '../../task_definition/types/task_definition.types.js';
+import type {
+  DefinitionReference,
+  TaskDefinitionPolicyOverrides
+} from '../../task_definition/types/task_definition.types.js';
 
 export interface WorkflowNode {
   key: string;

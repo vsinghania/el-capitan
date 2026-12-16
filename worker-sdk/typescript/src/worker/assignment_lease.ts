@@ -67,7 +67,7 @@ export class AssignmentLease {
   async renewAssignmentLease(
     owner: AttemptOwner,
     interval_ms: number,
-    stopForAuthentication: (error: WorkerAuthenticationError) => void
+    stop_for_authentication: (error: WorkerAuthenticationError) => void
   ): Promise<void> {
     try {
       const heartbeat = this.api.prepare('renewLease', owner);
@@ -92,7 +92,9 @@ export class AssignmentLease {
         }
       }
     } catch (error) {
-      if (error instanceof WorkerAuthenticationError) stopForAuthentication(error);
+      if (error instanceof WorkerAuthenticationError) {
+        stop_for_authentication(error);
+      }
     } finally {
       this.close();
     }
@@ -142,7 +144,9 @@ export class AssignmentLease {
 
   private static compareTimestamps(first: string, second: string): number {
     const difference_ms = Date.parse(first) - Date.parse(second);
-    if (difference_ms !== 0) return difference_ms;
+    if (difference_ms !== 0) {
+      return difference_ms;
+    }
     const first_tail = this.subMillisecondDigits(first);
     const second_tail = this.subMillisecondDigits(second);
     if (first_tail === second_tail) {

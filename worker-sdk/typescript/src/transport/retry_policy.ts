@@ -49,7 +49,9 @@ export class RetryPolicy {
   }
 
   static timeout(value: number | undefined, fallback: number): number {
-    if (value === undefined) return fallback;
+    if (value === undefined) {
+      return fallback;
+    }
     if (!Number.isInteger(value) || value < 1 || value > MAX_TIMEOUT_MS) {
       throw new ConfigurationError('Timeouts and backoffs must be between 1 and 300000 milliseconds');
     }
@@ -62,7 +64,9 @@ export class RetryPolicy {
   }
 
   static retryAfter(value: string | null, now_ms: number): number {
-    if (value === null) return 0;
+    if (value === null) {
+      return 0;
+    }
     const field = value.trim();
     if (/^\d+$/.test(field)) {
       return Math.min(Number(field) * MILLISECONDS_PER_SECOND, MAX_TIMEOUT_MS + MILLISECONDS_PER_SECOND);
@@ -104,13 +108,21 @@ export class RetryPolicy {
   static connectionCode(error: unknown): string | undefined {
     if (error instanceof AggregateError) {
       for (const cause of error.errors as unknown[]) {
-        if (RetryPolicy.transientConnection(cause)) return 'ECONNREFUSED';
+        if (RetryPolicy.transientConnection(cause)) {
+          return 'ECONNREFUSED';
+        }
       }
       return undefined;
     }
-    if (!(error instanceof Error)) return undefined;
-    if ('code' in error && typeof error.code === 'string') return error.code;
-    if (error.cause instanceof Error && error.cause !== error) return RetryPolicy.connectionCode(error.cause);
+    if (!(error instanceof Error)) {
+      return undefined;
+    }
+    if ('code' in error && typeof error.code === 'string') {
+      return error.code;
+    }
+    if (error.cause instanceof Error && error.cause !== error) {
+      return RetryPolicy.connectionCode(error.cause);
+    }
     return undefined;
   }
 }

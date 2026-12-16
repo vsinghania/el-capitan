@@ -142,7 +142,7 @@ export class WorkflowWorker {
       this.diagnostics,
       {
         signal: run.lifecycle,
-        onAuthentication: fail
+        on_authentication: fail
       }
     );
     const context = { tenant_id, intake: run.intake, executor };
@@ -155,13 +155,18 @@ export class WorkflowWorker {
   }
 
   private async registerWorkerCapabilities(signal: AbortSignal): Promise<RegisteredWorker | undefined> {
-    const request = this.api.prepare('registerWorker', {
-      worker_id: this.settings.worker_id,
-      capabilities: this.registry.capabilities()
-    });
+    const request = this.api.prepare(
+      'registerWorker',
+      {
+        worker_id: this.settings.worker_id,
+        capabilities: this.registry.capabilities()
+      }
+    );
     const budget = new WorkerBudget(this.clock, signal);
     const reply = await this.api.send<RegistrationResult>(request, budget);
-    if (signal.aborted) return undefined;
+    if (signal.aborted) {
+      return undefined;
+    }
     if (reply.status !== 200 || reply.value === undefined) {
       throw new WorkerProtocolError('Worker registration returned HTTP ' + reply.status);
     }
@@ -196,7 +201,7 @@ export class WorkflowWorker {
         ...registration,
         signal: intake,
         prefetch: this.settings.concurrency,
-        onDelivery: delivery => pool.offer(delivery)
+        on_delivery: delivery => pool.offer(delivery)
       });
       this.diagnostics.event('worker subscriptions opened');
       await WorkflowWorker.awaitSessionEnd(AbortSignal.any([intake, session.signal]));
@@ -246,13 +251,16 @@ export class WorkflowWorker {
   }
 
   private prepareDeliveryClaim(notification: TaskDispatch) {
-    return this.api.prepare('claimDispatch', {
-      worker_id: this.settings.worker_id,
-      request_id: OperationId.generate(),
-      task_id: notification.task_id,
-      definition_version_id: notification.definition_version_id,
-      dispatch_id: notification.dispatch_id
-    });
+    return this.api.prepare(
+      'claimDispatch',
+      {
+        worker_id: this.settings.worker_id,
+        request_id: OperationId.generate(),
+        task_id: notification.task_id,
+        definition_version_id: notification.definition_version_id,
+        dispatch_id: notification.dispatch_id
+      }
+    );
   }
 
   private sendDeliveryClaim(
@@ -263,8 +271,11 @@ export class WorkflowWorker {
     return this.api.send<Assignment>(
       claim,
       budget,
-      assignment =>
-        AssignmentLease.validateAssignment(assignment, notification.task_id, notification.definition_version_id)
+      assignment => AssignmentLease.validateAssignment(
+        assignment,
+        notification.task_id,
+        notification.definition_version_id
+      )
     );
   }
 
@@ -313,7 +324,9 @@ export class WorkflowWorker {
   }
 
   private static awaitSessionEnd(signal: AbortSignal): Promise<void> {
-    if (signal.aborted) return Promise.resolve();
+    if (signal.aborted) {
+      return Promise.resolve();
+    }
     return new Promise(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
   }
 }

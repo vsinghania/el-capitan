@@ -6,7 +6,10 @@ import type { AttemptOwner, PreparedWorkerRequest, WorkerApiInterface, WorkerRep
 import { WorkerBudget, WorkerClock } from './worker_clock.js';
 import { WorkerDocuments } from './worker_documents.js';
 import {
-  CheckpointClosedError, CheckpointRejectedError, CheckpointUncertainError, WorkerAuthenticationError
+  CheckpointClosedError,
+  CheckpointRejectedError,
+  CheckpointUncertainError,
+  WorkerAuthenticationError
 } from './worker_errors.js';
 
 const CHECKPOINT_WINDOW_MS = 5000;
@@ -26,8 +29,8 @@ export interface CheckpointAssignment {
 }
 
 interface CheckpointCallbacks {
-  readonly onAuthentication: (error: WorkerAuthenticationError) => void;
-  readonly onUncertainty: () => void;
+  readonly on_authentication: (error: WorkerAuthenticationError) => void;
+  readonly on_uncertainty: () => void;
 }
 
 export class CheckpointManager {
@@ -93,7 +96,9 @@ export class CheckpointManager {
   }
 
   private wakeWaiters(): void {
-    for (const waiter of this.waiting) waiter.wake();
+    for (const waiter of this.waiting) {
+      waiter.wake();
+    }
   }
 
   private waitForSlot(signal: AbortSignal): Promise<void> {
@@ -128,7 +133,7 @@ export class CheckpointManager {
       const authentication_failure = error instanceof WorkerAuthenticationError;
       this.markUncertain();
       if (authentication_failure) {
-        this.callbacks.onAuthentication(error);
+        this.callbacks.on_authentication(error);
         throw error;
       }
       throw new CheckpointUncertainError('The checkpoint response could not be reconciled');
@@ -146,12 +151,15 @@ export class CheckpointManager {
         }
       }
       WorkerDocuments.validateCheckpointState(fields.state);
-      return this.api.prepare('saveWorkerCheckpoint', {
-        ...fields,
-        ...this.owner,
-        operation_id: OperationId.generate(),
-        expected_checkpoint_revision: expected_revision
-      });
+      return this.api.prepare(
+        'saveWorkerCheckpoint',
+        {
+          ...fields,
+          ...this.owner,
+          operation_id: OperationId.generate(),
+          expected_checkpoint_revision: expected_revision
+        }
+      );
     } catch {
       throw new CheckpointRejectedError('Checkpoint state or options are invalid');
     }
@@ -198,6 +206,6 @@ export class CheckpointManager {
 
   private markUncertain(): void {
     this.known = false;
-    this.callbacks.onUncertainty();
+    this.callbacks.on_uncertainty();
   }
 }

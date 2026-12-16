@@ -20,7 +20,7 @@ func TestWorkerRunReturnsCredentialSafeAuthenticationError(t *testing.T) {
 	var requests int
 	worker := &Worker{
 		options: WorkerOptions{WorkerID: "worker"},
-		apiClient: workerAPIClient{
+		apiClient: workerAPIClient{engineHTTP: engineHTTP{
 			baseURL: "http://worker.test", apiKey: credential,
 			httpClient: &http.Client{Transport: workerTestTransport(func(request *http.Request) (*http.Response, error) {
 				requests++
@@ -29,7 +29,7 @@ func TestWorkerRunReturnsCredentialSafeAuthenticationError(t *testing.T) {
 				}
 				return &http.Response{StatusCode: http.StatusUnauthorized, Body: body}, nil
 			})},
-		},
+		}},
 	}
 	err := worker.Run(t.Context())
 	if !errors.Is(err, ErrWorkerAuthentication) || strings.Contains(err.Error(), credential) {
@@ -73,14 +73,14 @@ func TestWorkerDistinguishesRejectedCredentialsFromDeliveryFailures(t *testing.T
 			synctest.Test(t, func(t *testing.T) {
 				worker := &Worker{
 					options: WorkerOptions{WorkerID: "worker"},
-					apiClient: workerAPIClient{baseURL: "http://worker.test", httpClient: &http.Client{
+					apiClient: workerAPIClient{engineHTTP: engineHTTP{baseURL: "http://worker.test", httpClient: &http.Client{
 						Transport: workerTestTransport(func(request *http.Request) (*http.Response, error) {
 							if test.malformed || request.URL.Path != protocol.ClaimPath {
 								t.Error("unexpected worker API request")
 							}
 							return &http.Response{StatusCode: test.status, Body: http.NoBody}, nil
 						}),
-					}},
+					}}},
 				}
 				acknowledger := &workerAcknowledgementProbe{}
 				delivery := workerDelivery{
@@ -95,7 +95,8 @@ func TestWorkerDistinguishesRejectedCredentialsFromDeliveryFailures(t *testing.T
 					delivery.brokerDelivery.Body = []byte("{}")
 				}
 				authRejected := false
-				worker.handleDelivery(t.Context(), t.Context(), delivery, func() { authRejected = true })
+				worker.apiClient.onAuthenticationRejected = func() { authRejected = true }
+				worker.handleDelivery(t.Context(), t.Context(), delivery)
 				if authRejected != test.wantAuthError || acknowledger.acknowledged || acknowledger.rejected != test.wantReject ||
 					acknowledger.requeued != test.wantRequeue {
 					t.Fatalf("wrong delivery disposition: authentication rejection=%t, broker=%+v", authRejected, acknowledger)
@@ -165,7 +166,7 @@ func TestWorkerStopsOnAuthenticationRejectionDuringExecution(t *testing.T) {
 							return Success(json.RawMessage(`{"sum":6}`)), nil
 						}},
 					}},
-					apiClient: workerAPIClient{baseURL: "http://worker.test", httpClient: &http.Client{
+					apiClient: workerAPIClient{engineHTTP: engineHTTP{baseURL: "http://worker.test", httpClient: &http.Client{
 						Transport: workerTestTransport(func(request *http.Request) (*http.Response, error) {
 							requests++
 							if request.URL.Path != operation.path {
@@ -173,15 +174,16 @@ func TestWorkerStopsOnAuthenticationRejectionDuringExecution(t *testing.T) {
 							}
 							return &http.Response{StatusCode: http.StatusUnauthorized, Body: http.NoBody}, nil
 						}),
-					}},
+					}}},
+				}
+				worker.apiClient.onAuthenticationRejected = func() {
+					stopped = true
+					cancel()
 				}
 				worker.executeAssignment(ctx, claimedAssignment{
 					definition:        reference,
 					window:            ownershipWindow{leaseUntil: started.Add(time.Second), deadline: started.Add(3 * time.Second)},
 					heartbeatInterval: 100 * time.Millisecond,
-				}, func() {
-					stopped = true
-					cancel()
 				})
 				if !stopped || requests != 1 || time.Since(started) >= time.Second {
 					t.Fatalf("401 did not stop the worker promptly: stopped=%t requests=%d elapsed=%s", stopped, requests, time.Since(started))

@@ -1,4 +1,4 @@
-package protocol
+package workflow
 
 import (
 	"encoding/json"
@@ -25,9 +25,9 @@ type responseShape struct {
 
 var errInvalidPublicResponse = errors.New("invalid engine API success response")
 
-// DecodePublicResponse checks the canonical response shape before decoding
-// the wire model. Unknown fields are accepted for additive compatibility.
-func DecodePublicResponse(body []byte, destination any) error {
+// decodePublicResponse checks the canonical response shape before decoding
+// the SDK model. Unknown fields are accepted for additive compatibility.
+func decodePublicResponse(body []byte, destination any) error {
 	name := publicResponseName(destination)
 	if name == "" {
 		return errInvalidPublicResponse

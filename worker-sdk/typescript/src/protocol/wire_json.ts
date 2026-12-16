@@ -33,12 +33,16 @@ export class WireNumber {
     const [mantissa = '', exponent = '0'] = source.toLowerCase().split('e');
     const [integer = '', fraction = ''] = mantissa.replace(/^-/, '').split('.');
     const digits = (integer + fraction).replace(/^0+/, '');
-    if (digits === '') return '0';
+    if (digits === '') {
+      return '0';
+    }
     const coefficient = digits.replace(/0+$/, '');
     // A finite nonzero candidate cannot have an exponent exceeding the token's
     // character count plus the native exponent range.
     const significant_exponent = exponent.replace(/^[+-]?0*/, '');
-    if (significant_exponent.length > 9) return source;
+    if (significant_exponent.length > 9) {
+      return source;
+    }
     const power = Number(exponent) - fraction.length + digits.length - coefficient.length;
     return `${mantissa.startsWith('-') ? '-' : ''}${coefficient}e${power}`;
   }
@@ -105,8 +109,12 @@ export class WireJson {
   }
 
   static toApplication(value: JSONValue): JsonValue {
-    if (value instanceof WireNumber) return value.toApplicationNumber();
-    if (Array.isArray(value)) return value.map(item => WireJson.toApplication(item));
+    if (value instanceof WireNumber) {
+      return value.toApplicationNumber();
+    }
+    if (Array.isArray(value)) {
+      return value.map(item => WireJson.toApplication(item));
+    }
     if (value !== null && typeof value === 'object') {
       return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, WireJson.toApplication(item)]));
     }
@@ -206,10 +214,14 @@ export class WireJson {
     this.whitespace.lastIndex = this.offset;
     this.whitespace.exec(this.source);
     this.offset = this.whitespace.lastIndex;
-    if (this.source[this.offset] === '"') return this.readStringToken();
+    if (this.source[this.offset] === '"') {
+      return this.readStringToken();
+    }
     this.token.lastIndex = this.offset;
     const match = this.token.exec(this.source);
-    if (match === null) throw new SyntaxError('Invalid JSON token');
+    if (match === null) {
+      throw new SyntaxError('Invalid JSON token');
+    }
     this.offset = this.token.lastIndex;
     return match[0];
   }
@@ -218,22 +230,34 @@ export class WireJson {
     const start = this.offset++;
     while (this.offset < this.source.length) {
       const character = this.source[this.offset++];
-      if (character === '\\') this.offset++;
-      else if (character === '"') return this.source.slice(start, this.offset);
+      if (character === '\\') {
+        this.offset++;
+      } else if (character === '"') {
+        return this.source.slice(start, this.offset);
+      }
     }
     throw new SyntaxError('Unterminated JSON string');
   }
 
   private readValue(token: string, depth: number): JSONValue {
-    if (depth > this.max_depth) throw new RangeError('JSON nesting limit exceeded');
-    switch (token) {
-      case '{': return this.readObject(depth);
-      case '[': return this.readArray(depth);
-      case 'null': return null;
-      case 'true': return true;
-      case 'false': return false;
+    if (depth > this.max_depth) {
+      throw new RangeError('JSON nesting limit exceeded');
     }
-    if (token.startsWith('"')) return WireJson.parseString(token);
+    switch (token) {
+      case '{':
+        return this.readObject(depth);
+      case '[':
+        return this.readArray(depth);
+      case 'null':
+        return null;
+      case 'true':
+        return true;
+      case 'false':
+        return false;
+    }
+    if (token.startsWith('"')) {
+      return WireJson.parseString(token);
+    }
     return new WireNumber(token);
   }
 
@@ -244,22 +268,36 @@ export class WireJson {
   }
 
   private static validateUnicode(value: string): void {
-    if (/[\uD800-\uDFFF]/u.test(value)) throw new SyntaxError('JSON string contains an unpaired surrogate');
+    if (/[\uD800-\uDFFF]/u.test(value)) {
+      throw new SyntaxError('JSON string contains an unpaired surrogate');
+    }
   }
 
   private readObject(depth: number): JSONValue {
     const fields = new Map<string, JSONValue>();
     let token = this.readToken();
-    if (token === '}') return {};
+    if (token === '}') {
+      return {};
+    }
     for (;;) {
-      if (!token.startsWith('"')) throw new SyntaxError('Expected a JSON object key');
+      if (!token.startsWith('"')) {
+        throw new SyntaxError('Expected a JSON object key');
+      }
       const key = WireJson.parseString(token);
-      if (fields.has(key)) throw new SyntaxError('Duplicate JSON object member');
-      if (this.readToken() !== ':') throw new SyntaxError('Expected a JSON colon');
+      if (fields.has(key)) {
+        throw new SyntaxError('Duplicate JSON object member');
+      }
+      if (this.readToken() !== ':') {
+        throw new SyntaxError('Expected a JSON colon');
+      }
       fields.set(key, this.readValue(this.readToken(), depth + 1));
       const delimiter = this.readToken();
-      if (delimiter === '}') return Object.fromEntries(fields);
-      if (delimiter !== ',') throw new SyntaxError('Expected a JSON object delimiter');
+      if (delimiter === '}') {
+        return Object.fromEntries(fields);
+      }
+      if (delimiter !== ',') {
+        throw new SyntaxError('Expected a JSON object delimiter');
+      }
       token = this.readToken();
     }
   }
@@ -267,25 +305,39 @@ export class WireJson {
   private readArray(depth: number): JSONValue[] {
     const items: JSONValue[] = [];
     let token = this.readToken();
-    if (token === ']') return items;
+    if (token === ']') {
+      return items;
+    }
     for (;;) {
       items.push(this.readValue(token, depth + 1));
       const delimiter = this.readToken();
-      if (delimiter === ']') return items;
-      if (delimiter !== ',') throw new SyntaxError('Expected a JSON array delimiter');
+      if (delimiter === ']') {
+        return items;
+      }
+      if (delimiter !== ',') {
+        throw new SyntaxError('Expected a JSON array delimiter');
+      }
       token = this.readToken();
     }
   }
 
   private writeValue(value: JSONValue, depth: number): void {
-    if (depth > this.max_depth) throw new RangeError('JSON nesting limit exceeded');
-    if (value instanceof WireNumber) return this.append(value.source);
+    if (depth > this.max_depth) {
+      throw new RangeError('JSON nesting limit exceeded');
+    }
+    if (value instanceof WireNumber) {
+      return this.append(value.source);
+    }
     if (typeof value === 'string') {
-      if (value.length > this.max_bytes - this.byte_count) throw new RangeError('JSON byte limit exceeded');
+      if (value.length > this.max_bytes - this.byte_count) {
+        throw new RangeError('JSON byte limit exceeded');
+      }
       WireJson.validateUnicode(value);
       return this.append(JSON.stringify(value));
     }
-    if (value === null || typeof value === 'boolean') return this.append(String(value));
+    if (value === null || typeof value === 'boolean') {
+      return this.append(String(value));
+    }
     if (Array.isArray(value)) {
       this.writeArray(value, depth);
       return;
@@ -311,7 +363,9 @@ export class WireJson {
     this.append('{');
     const keys = Object.keys(value);
     for (const [index, key] of keys.entries()) {
-      if (index > 0) this.append(',');
+      if (index > 0) {
+        this.append(',');
+      }
       this.writeValue(key, depth);
       this.append(':');
       this.writeValue(value[key]!, depth + 1);
@@ -320,9 +374,13 @@ export class WireJson {
   }
 
   private append(fragment: string): void {
-    if (fragment.length > this.max_bytes - this.byte_count) throw new RangeError('JSON byte limit exceeded');
+    if (fragment.length > this.max_bytes - this.byte_count) {
+      throw new RangeError('JSON byte limit exceeded');
+    }
     this.byte_count += /^[\x00-\x7f]*$/.test(fragment) ? fragment.length : this.encoder.encode(fragment).length;
-    if (this.byte_count > this.max_bytes) throw new RangeError('JSON byte limit exceeded');
+    if (this.byte_count > this.max_bytes) {
+      throw new RangeError('JSON byte limit exceeded');
+    }
     this.fragments.push(fragment);
   }
 }

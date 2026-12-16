@@ -34,10 +34,10 @@ export class WorkerRegistry {
       this.validateDistinctDefinitions(copied);
       copied.sort((first, second) => this.compareDefinitions(first.definition, second.definition));
       const registry = new WorkerRegistry(copied);
-      ProtocolValidator.encode(workerOperations.registerWorker.body, {
-        worker_id,
-        capabilities: registry.capabilities()
-      });
+      ProtocolValidator.encode(
+        workerOperations.registerWorker.body,
+        { worker_id, capabilities: registry.capabilities() }
+      );
       return registry;
     } catch {
       throw new ConfigurationError('Invalid worker ID or handler registration');
@@ -111,8 +111,16 @@ export class WorkerRegistry {
     const expected_queue = taskReadyTopology.readyQueue.replace('{tenant_id}', tenant_id)
       .replace('{definition_version_id}', subscription.definition_version_id);
     return this.definitionKey(subscription.definition) === this.definitionKey(configured.definition) &&
-      (configured.expected_content_hash === undefined || configured.expected_content_hash === subscription.content_hash) &&
+      this.matchesExpectedContentHash(configured, subscription) &&
       subscription.queue === expected_queue;
+  }
+
+  private static matchesExpectedContentHash(
+    configured: WorkerHandlerRegistration,
+    subscription: RegisteredSubscription
+  ): boolean {
+    return configured.expected_content_hash === undefined ||
+      configured.expected_content_hash === subscription.content_hash;
   }
 
   private static definitionKey(definition: DefinitionReference): string {

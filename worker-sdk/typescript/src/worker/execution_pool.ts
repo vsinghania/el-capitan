@@ -12,14 +12,18 @@ export class ExecutionPool {
   ) {}
 
   offer(delivery: WorkerDelivery): void {
-    if (this.intake.aborted || delivery.session.aborted) return;
+    if (this.intake.aborted || delivery.session.aborted) {
+      return;
+    }
     this.pending.push(delivery);
     this.startPendingDeliveries();
   }
 
   discardClosed(): void {
     for (let index = this.pending.length - 1; index >= 0; index--) {
-      if (this.intake.aborted || this.pending[index]!.session.aborted) this.pending.splice(index, 1);
+      if (this.intake.aborted || this.pending[index]!.session.aborted) {
+        this.pending.splice(index, 1);
+      }
     }
   }
 

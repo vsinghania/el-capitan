@@ -19,7 +19,10 @@ const GET_DEFINITION_RESPONSE_BYTES = MAX_DEFINITION_BYTES + (256 << 10);
 export class WorkflowDefinitionClient implements WorkflowDefinitionClientInterface {
   constructor(private readonly operations: PublicOperations) {}
 
-  register(input: RegisterWorkflowDefinitionRequest, options?: RequestOptions): Promise<RegisterWorkflowDefinitionResult> {
+  register(
+    input: RegisterWorkflowDefinitionRequest,
+    options?: RequestOptions
+  ): Promise<RegisterWorkflowDefinitionResult> {
     return this.operations.mutate<WorkflowDefinitionVersionSummary, RegisterWorkflowDefinitionResult>(
       'registerWorkflowDefinition',
       {

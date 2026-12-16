@@ -1,6 +1,8 @@
 import type { JsonValue } from '../../common/types/json.types.js';
 import type {
-  DefinitionReference, TaskDefinitionPolicy, TaskDefinitionPolicyOverrides
+  DefinitionReference,
+  TaskDefinitionPolicy,
+  TaskDefinitionPolicyOverrides
 } from '../../task_definition/types/task_definition.types.js';
 
 export type TaskStatus = 'blocked' | 'queued' | 'running' | 'retry_wait'

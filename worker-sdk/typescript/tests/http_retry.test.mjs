@@ -175,7 +175,7 @@ test('transport rejects non-replayable retries even on transient server status',
   let attempts = 0;
   const transport = HttpTransport.create({ endpoint, api_key }, {
     fetch: async () => { attempts++; return response(null, 503); },
-    random: () => 0, wallNow: Date.now, monotonicNow: () => performance.now()
+    random: () => 0, wall_now_ms: Date.now, monotonic_now_ms: () => performance.now()
   });
   await assert.rejects(transport.execute(() => ({
     method: 'POST', path: '/v1/irreversible', success_statuses: [200], replay: 'never',

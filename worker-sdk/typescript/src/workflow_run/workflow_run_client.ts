@@ -29,7 +29,10 @@ export class WorkflowRunClient implements WorkflowRunClientInterface {
         allow_correlation: true,
         limits: {
           body_bytes: WORKFLOW_SUBMISSION_BODY_BYTES,
-          json_fields: { input: MAX_WORKFLOW_INPUT_BYTES, inline_definition: MAX_INLINE_DEFINITION_BYTES }
+          json_fields: {
+            input: MAX_WORKFLOW_INPUT_BYTES,
+            inline_definition: MAX_INLINE_DEFINITION_BYTES
+          }
         }
       },
       (status, run) => ({ run, created: status === 202 }),

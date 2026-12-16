@@ -58,7 +58,8 @@ func (connection *Connection) Close() {
 	_ = connection.socket.Close()
 }
 
-// NotifyClose subscribes to the terminal connection notification.
-func (connection *Connection) NotifyClose() <-chan *amqp.Error {
-	return connection.amqpConnection.NotifyClose(make(chan *amqp.Error, 1))
+// Channel opens an AMQP channel. The caller owns the negotiation deadline
+// and can close the underlying socket to interrupt synchronous AMQP calls.
+func (connection *Connection) Channel() (*amqp.Channel, error) {
+	return connection.amqpConnection.Channel()
 }

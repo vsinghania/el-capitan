@@ -1,23 +1,11 @@
 import { ConfigurationError } from '../common/errors.js';
-import { taskReadyTopology } from '../protocol/amqp-models.gen.js';
-import { ProtocolValidator } from '../protocol/protocol_validator.js';
-import { workerOperations } from '../protocol/worker-contracts.gen.js';
+import { TaskReady } from './broker/task_ready.js';
+import type { RegisteredSubscription, RegistrationResult } from './worker_api_interface.js';
+import { WorkerDocuments } from './worker_documents.js';
 import type { DefinitionReference } from '../task_definition/types/task_definition.types.js';
 import type { WorkerSubscription } from './broker/broker_interface.js';
 import type { WorkerHandlerRegistration } from './types/worker.types.js';
 import { WorkerProtocolError } from './worker_errors.js';
-
-interface RegisteredSubscription {
-  definition: DefinitionReference;
-  definition_version_id: string;
-  content_hash: string;
-  queue: string;
-}
-
-export interface RegistrationResult {
-  readonly tenant_id: string;
-  readonly subscriptions: readonly RegisteredSubscription[];
-}
 
 export class WorkerRegistry {
   private constructor(private readonly handlers: readonly WorkerHandlerRegistration[]) {}
@@ -34,10 +22,7 @@ export class WorkerRegistry {
       this.validateDistinctDefinitions(copied);
       copied.sort((first, second) => this.compareDefinitions(first.definition, second.definition));
       const registry = new WorkerRegistry(copied);
-      ProtocolValidator.encode(
-        workerOperations.registerWorker.body,
-        { worker_id, capabilities: registry.capabilities() }
-      );
+      WorkerDocuments.registrationFields({ worker_id, capabilities: registry.capabilities() });
       return registry;
     } catch {
       throw new ConfigurationError('Invalid worker ID or handler registration');
@@ -108,8 +93,7 @@ export class WorkerRegistry {
     subscription: RegisteredSubscription,
     tenant_id: string
   ): boolean {
-    const expected_queue = taskReadyTopology.readyQueue.replace('{tenant_id}', tenant_id)
-      .replace('{definition_version_id}', subscription.definition_version_id);
+    const expected_queue = TaskReady.readyQueue(tenant_id, subscription.definition_version_id);
     return this.definitionKey(subscription.definition) === this.definitionKey(configured.definition) &&
       this.matchesExpectedContentHash(configured, subscription) &&
       subscription.queue === expected_queue;

@@ -3,18 +3,25 @@
 ## Architecture and library boundaries
 
 - Organize production modules by capability. Keep public interfaces and
-  capability-local domain types separate from implementation classes and
-  generated wire models. The root client composes capability clients over one
-  instance-owned HTTP adapter. Keep dependencies directional and acyclic.
+  capability-local domain types separate from private request encoding and
+  response decoding. The root client composes five capability clients over
+  one instance-owned public API client. Keep dependencies directional and acyclic.
 - Use interfaces for service and adapter contracts with a distinct boundary.
   Inject dependencies through constructors and keep HTTP, RabbitMQ and other
   infrastructure details in their adapters. Keep the SDK independently
   buildable, testable and distributable, with generic task and workflow behavior
   and no dependency on a consuming product.
-- Keep wire models, protocol validation and protocol limits tied to the
-  canonical API specifications under [api/](../../api/). Regenerate contract
-  artifacts from the specifications when they change. Generated files follow
-  the generator's conventions.
+- Write public capability operations directly with their routes, query and
+  body fields, success statuses, limits and replay rules. Expose typed worker
+  API methods for registration, claim, renewal, checkpoint, completion and
+  suspension. Keep prepared bytes and operation identities stable across
+  reconciliation.
+- Use the shared HTTP transport for one attempt. Keep public retries in
+  `PublicApiClient` and worker reconciliation in `WorkerApiClient`.
+- Use focused boundary checks for safe request encoding, application JSON,
+  exact protocol integers, response decoding and assignment ownership. The
+  engine owns business validation. Verify operations and AMQP topology
+  against canonical specifications under [api/](../../api/) in tests.
 - Keep configuration, credentials and optional consumer-provided logging on
   the owning instance. Start worker activity through explicit lifecycle
   operations. Avoid global loggers, singleton registries or clients, implicit
@@ -74,8 +81,7 @@ private async processTaskDelivery(delivery: WorkerDelivery): Promise<void> {
 - Put substantial option validation, default resolution and normalization in
   named methods or a dedicated configuration class. Keep configuration,
   request, response and domain checks out of orchestration methods. Validate
-  untrusted inputs at the boundary and preserve canonical generated protocol
-  validation. Report the invalid property or violated constraint with a
+  untrusted inputs at the boundary with explicit field checks. Report the invalid property or violated constraint with a
   specific error. Use typed values after validation and enforce domain
   invariants in the owning class.
 - Keep parameter lists short and group related inputs in typed objects where
@@ -101,6 +107,10 @@ private async processTaskDelivery(delivery: WorkerDelivery): Promise<void> {
   refactoring.
 
 ## Naming, units and formatting
+
+- Name AbortSignal and AbortController variables for their cancellation scope
+  using `_signal` and `_controller` suffixes. Use `signal` when the scope is
+  unambiguous or an external API requires that property name.
 
 - Use PascalCase for classes, interfaces and types, camelCase for methods,
   snake_case for variables, parameters, properties and filenames, and
@@ -171,6 +181,9 @@ in async control flow.
   execution slot ownership, and serialized checkpoints with confirmed
   revisions. A broker session can end while an HTTP claim or assignment still
   needs reconciliation.
+- Forward deliveries from each active subscription to the worker-wide
+  execution pool, including during broker setup. The pool owns pending
+  deliveries across subscriptions and discards those from closed sessions.
 - Cancellation, graceful shutdown and resource cleanup. Preserve error
   classification and authentication handling.
 - Public API and wire compatibility, including exact JSON and numeric

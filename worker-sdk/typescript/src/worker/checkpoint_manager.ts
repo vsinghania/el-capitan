@@ -1,10 +1,11 @@
 import { OperationId } from '../common/operation_id.js';
+import { ProtocolFields as Fields } from '../protocol/protocol_fields.js';
 import { WireJson } from '../protocol/wire_json.js';
 import type { AssignmentLease } from './assignment_lease.js';
 import type { CheckpointRequest } from './types/worker.types.js';
-import type { AttemptOwner, PreparedWorkerRequest, WorkerApiInterface, WorkerReply } from './worker_api_interface.js';
-import { WorkerBudget, WorkerClock } from './worker_clock.js';
-import { WorkerDocuments } from './worker_documents.js';
+import type { AttemptOwner, CheckpointResult, PreparedCheckpoint, WorkerApiInterface, WorkerReply } from './worker_api_interface.js';
+import type { Clock } from '../common/clock.js';
+import { OperationBudget } from '../common/operation_budget.js';
 import {
   CheckpointClosedError,
   CheckpointRejectedError,
@@ -13,10 +14,6 @@ import {
 } from './worker_errors.js';
 
 const CHECKPOINT_WINDOW_MS = 5000;
-
-interface CheckpointReply {
-  readonly checkpoint_revision: bigint;
-}
 
 interface CheckpointWaiter {
   readonly wake: () => void;
@@ -44,7 +41,7 @@ export class CheckpointManager {
 
   constructor(
     private readonly api: WorkerApiInterface,
-    private readonly clock: WorkerClock,
+    private readonly clock: Clock,
     assignment: CheckpointAssignment,
     private readonly callbacks: CheckpointCallbacks
   ) {
@@ -53,8 +50,8 @@ export class CheckpointManager {
     this.revision = assignment.initial_revision;
   }
 
-  checkpoint(request: CheckpointRequest, caller?: AbortSignal): Promise<void> {
-    const operation = this.enqueueCheckpoint(request, caller);
+  checkpoint(request: CheckpointRequest, caller_signal?: AbortSignal): Promise<void> {
+    const operation = this.enqueueCheckpoint(request, caller_signal);
     // Observe rejections even when the handler returns without awaiting the write.
     void operation.catch(() => {});
     return operation;
@@ -71,10 +68,11 @@ export class CheckpointManager {
     return this.known ? this.revision : undefined;
   }
 
-  private async enqueueCheckpoint(request: CheckpointRequest, caller?: AbortSignal): Promise<void> {
-    const signal = caller === undefined ? this.lease.signal : AbortSignal.any([caller, this.lease.signal]);
-    while (this.active !== undefined && !this.closed && !signal.aborted) {
-      await this.waitForSlot(signal);
+  private async enqueueCheckpoint(request: CheckpointRequest, caller_signal?: AbortSignal): Promise<void> {
+    const lease_signal = this.lease.signal;
+    const operation_signal = caller_signal === undefined ? lease_signal : AbortSignal.any([caller_signal, lease_signal]);
+    while (this.active !== undefined && !this.closed && !operation_signal.aborted) {
+      await this.waitForSlot(operation_signal);
     }
     if (this.closed || !this.lease.hasValidOwnership()) {
       throw new CheckpointClosedError('Checkpoint operations are closed');
@@ -82,8 +80,8 @@ export class CheckpointManager {
     if (!this.known) {
       throw new CheckpointUncertainError('The committed checkpoint revision is uncertain');
     }
-    signal.throwIfAborted();
-    const operation = this.persistCheckpoint(request, signal);
+    operation_signal.throwIfAborted();
+    const operation = this.persistCheckpoint(request, operation_signal);
     this.active = operation;
     try {
       await operation;
@@ -101,33 +99,33 @@ export class CheckpointManager {
     }
   }
 
-  private waitForSlot(signal: AbortSignal): Promise<void> {
+  private waitForSlot(operation_signal: AbortSignal): Promise<void> {
     return new Promise(resolve => {
       const wake = () => {
         this.waiting.delete(waiter);
-        signal.removeEventListener('abort', wake);
+        operation_signal.removeEventListener('abort', wake);
         resolve();
       };
       const waiter = { wake };
       this.waiting.add(waiter);
-      signal.addEventListener('abort', wake, { once: true });
+      operation_signal.addEventListener('abort', wake, { once: true });
     });
   }
 
-  private async persistCheckpoint(request: CheckpointRequest, signal: AbortSignal): Promise<void> {
+  private async persistCheckpoint(request: CheckpointRequest, operation_signal: AbortSignal): Promise<void> {
     const expected_revision = this.revision;
     const prepared = this.prepareCheckpoint(request, expected_revision);
     if (!this.lease.hasValidOwnership()) {
       throw new CheckpointClosedError('Checkpoint operations are closed');
     }
-    signal.throwIfAborted();
+    operation_signal.throwIfAborted();
 
-    let reply: WorkerReply<CheckpointReply>;
+    let reply: WorkerReply<CheckpointResult>;
     try {
-      reply = await this.sendCheckpoint(prepared, signal, expected_revision);
+      reply = await this.sendCheckpoint(prepared, operation_signal);
       // Caller cancellation may interrupt the response after a durable write.
       if (reply.status === 0 && this.lease.hasValidOwnership()) {
-        reply = await this.sendCheckpoint(prepared, this.lease.signal, expected_revision);
+        reply = await this.sendCheckpoint(prepared, this.lease.signal);
       }
     } catch (error) {
       const authentication_failure = error instanceof WorkerAuthenticationError;
@@ -139,10 +137,10 @@ export class CheckpointManager {
       throw new CheckpointUncertainError('The checkpoint response could not be reconciled');
     }
 
-    this.applyCheckpointReply(reply);
+    this.applyCheckpointResult(reply);
   }
 
-  private prepareCheckpoint(request: CheckpointRequest, expected_revision: bigint): PreparedWorkerRequest {
+  private prepareCheckpoint(request: CheckpointRequest, expected_revision: bigint): PreparedCheckpoint {
     try {
       const fields = WireJson.ownFields(request);
       for (const name of Object.keys(fields)) {
@@ -150,50 +148,38 @@ export class CheckpointManager {
           throw new TypeError();
         }
       }
-      WorkerDocuments.validateCheckpointState(fields.state);
-      return this.api.prepare(
-        'saveWorkerCheckpoint',
-        {
-          ...fields,
-          ...this.owner,
-          operation_id: OperationId.generate(),
-          expected_checkpoint_revision: expected_revision
-        }
-      );
+      return this.api.prepareCheckpoint({
+        ...this.owner,
+        operation_id: OperationId.generate(),
+        expected_checkpoint_revision: expected_revision,
+        state: fields.state,
+        ...(Object.hasOwn(fields, 'consume_resume_input')
+          ? { consume_resume_input: Fields.boolean(fields.consume_resume_input) }
+          : {})
+      });
     } catch {
       throw new CheckpointRejectedError('Checkpoint state or options are invalid');
     }
   }
 
   private async sendCheckpoint(
-    prepared: PreparedWorkerRequest,
-    signal: AbortSignal,
-    expected_revision: bigint
-  ): Promise<WorkerReply<CheckpointReply>> {
-    const budget = new WorkerBudget(
+    prepared: PreparedCheckpoint,
+    operation_signal: AbortSignal
+  ): Promise<WorkerReply<CheckpointResult>> {
+    const budget = new OperationBudget(
       this.clock,
-      signal,
+      operation_signal,
       CHECKPOINT_WINDOW_MS,
       () => this.lease.hasValidOwnership()
     );
     try {
-      return await this.api.send<CheckpointReply>(
-        prepared,
-        budget,
-        reply => this.validateCheckpointRevision(reply, expected_revision)
-      );
+      return await this.api.saveCheckpoint(prepared, budget);
     } finally {
       budget.close();
     }
   }
 
-  private validateCheckpointRevision(reply: CheckpointReply, expected_revision: bigint): void {
-    if (reply.checkpoint_revision !== expected_revision + 1n) {
-      throw new TypeError('Inconsistent checkpoint revision');
-    }
-  }
-
-  private applyCheckpointReply(reply: WorkerReply<CheckpointReply>): void {
+  private applyCheckpointResult(reply: WorkerReply<CheckpointResult>): void {
     if (reply.status === 0 || reply.status === 409 || (reply.status === 200 && reply.value === undefined)) {
       this.markUncertain();
       throw new CheckpointUncertainError('The checkpoint response could not be reconciled');

@@ -39,22 +39,24 @@ broker adapter and durable execution state.
 The language-independent contracts live under `api/`. OpenAPI describes
 authenticated HTTP operations, JSON Schema describes AMQP notifications and
 topology, and the worker protocol documents ownership, acknowledgements and
-replay. Generation produces the Go worker wire models and TypeScript protocol
-models. Public Go types, HTTP orchestration and worker lifecycle logic are
-handwritten. Server integration tests resolve the public SDK through `go.work`.
+replay. Generation produces private Go wire models, constants and public response
+checks. TypeScript uses handwritten protocol code verified against the same
+canonical specifications. Server integration tests resolve the public SDK through `go.work`.
 [ADR 0026](decisions/0026-sdk-modules-and-protocol.md)
 
-The TypeScript composition root creates five capability clients over one
-instance-bound Fetch transport. Capability interfaces and public domain models
-are handwritten. Generated wire declarations and validation metadata remain
-internal. The protocol adapter converts exact JSON tokens using the canonical
-schemas and the transport owns authentication, bounded reads, cancellation,
-and retries. Both public clients classify replay eligibility at the operation
-boundary. Go worker registration, ownership and reconciliation retain their
-dedicated HTTP paths and policies. [ADR 0027](decisions/0027-public-clients-and-http-retries.md)
+The TypeScript composition root creates five capability clients. Each method
+defines its route and prepares the request within the public operation budget.
+`PublicApiClient` sends and retries through the shared single-attempt Fetch
+transport, then uses capability-specific response decoding. The SDK owns safe
+encoding, byte and depth limits and exact numeric conversion. The engine owns
+the business rules. [ADR 0027](decisions/0027-public-clients-and-http-retries.md)
 
 The TypeScript worker composes a private AMQP adapter, a shared execution pool
-for each instance and assignment-owned HTTP services. Broker disconnects end
+for each instance and assignment-owned HTTP services. A valid delivery flows
+through the pool to a durable claim, original-channel acknowledgement, handler
+execution and outcome persistence. `WorkerApiClient` exposes explicit typed
+methods and owns ownership-aware retries over the same Fetch transport.
+Broker disconnects end
 subscription sessions. Valid assignments continue over HTTP with independent
 ownership signals. Checkpoints serialize at the attempt boundary. Completion
 and suspension retain their exact request when a concurrent heartbeat

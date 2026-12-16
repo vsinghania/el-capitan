@@ -8,8 +8,7 @@ import { WorkflowDefinitionClient } from '../workflow_definition/workflow_defini
 import { TaskClient } from '../task/task_client.js';
 import { WorkflowRunClient } from '../workflow_run/workflow_run_client.js';
 import { SuspensionClient } from '../suspension/suspension_client.js';
-import { HttpTransport } from '../transport/http_transport.js';
-import { PublicOperations } from '../transport/public_operations.js';
+import { PublicApiClient } from '../transport/public_api_client.js';
 import type { ClientOptions } from '../common/types/client_options.types.js';
 import type { WorkflowClientInterface } from './workflow_client_interface.js';
 
@@ -20,18 +19,18 @@ export class WorkflowClient implements WorkflowClientInterface {
   readonly workflow_runs: WorkflowRunClientInterface;
   readonly suspensions: SuspensionClientInterface;
 
-  private constructor(operations: PublicOperations) {
-    this.task_definitions = new TaskDefinitionClient(operations);
-    this.workflow_definitions = new WorkflowDefinitionClient(operations);
-    this.tasks = new TaskClient(operations);
-    this.workflow_runs = new WorkflowRunClient(operations);
-    this.suspensions = new SuspensionClient(operations);
+  private constructor(api: PublicApiClient) {
+    this.task_definitions = new TaskDefinitionClient(api);
+    this.workflow_definitions = new WorkflowDefinitionClient(api);
+    this.tasks = new TaskClient(api);
+    this.workflow_runs = new WorkflowRunClient(api);
+    this.suspensions = new SuspensionClient(api);
     Object.freeze(this);
   }
 
   /** Validate and copy configuration without opening a connection. */
   static create(options: ClientOptions): WorkflowClient {
-    const transport = HttpTransport.create(options);
-    return new WorkflowClient(new PublicOperations(transport));
+    const api = PublicApiClient.create(options);
+    return new WorkflowClient(api);
   }
 }

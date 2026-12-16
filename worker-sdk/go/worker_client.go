@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"math/rand/v2"
 	"net/http"
 	"time"
@@ -19,9 +18,8 @@ import (
 var ErrWorkerAuthentication = errors.New("worker API key rejected (HTTP 401)")
 
 type workerAPIClient struct {
-	baseURL    string
-	apiKey     string
-	httpClient *http.Client
+	engineHTTP
+	onAuthenticationRejected func()
 }
 
 func (client workerAPIClient) registerWorker(ctx context.Context, registration protocol.Registration) (protocol.RegistrationResult, error) {
@@ -115,6 +113,9 @@ func (client workerAPIClient) postWithRetry(ctx context.Context, path string, re
 	for ctx.Err() == nil {
 		status, retry := client.sendRequest(ctx, path, requestBody.Bytes(), decodeResponse)
 		if status == http.StatusUnauthorized {
+			if client.onAuthenticationRejected != nil {
+				client.onAuthenticationRejected()
+			}
 			return status, ErrWorkerAuthentication
 		}
 		if !retry {
@@ -127,27 +128,25 @@ func (client workerAPIClient) postWithRetry(ctx context.Context, path string, re
 }
 
 func (client workerAPIClient) sendRequest(ctx context.Context, path string, requestBody []byte, decodeResponse func([]byte, time.Time) error) (int, bool) {
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, client.baseURL+path, bytes.NewReader(requestBody))
+	request, err := client.newRequest(ctx, http.MethodPost, path, requestBody)
 	if err != nil {
 		return 0, false
 	}
-	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("Authorization", "Bearer "+client.apiKey)
 	sentAt := time.Now()
 	response, err := client.httpClient.Do(request)
 	if err != nil {
 		return 0, true
 	}
-	defer response.Body.Close()
 	// The status is conclusive even if a proxy sends a broken or stalled body.
 	if response.StatusCode == http.StatusUnauthorized {
+		_ = response.Body.Close()
 		return response.StatusCode, false
 	}
 	limit := int64(96 << 10)
 	if path == protocol.ClaimPath {
 		limit = protocol.AssignmentResponseLimit
 	}
-	responseBody, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
+	responseBody, err := readResponseBody(response, limit)
 	if err != nil || response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= 500 {
 		return response.StatusCode, true
 	}

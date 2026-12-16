@@ -2,102 +2,153 @@ package workflow
 
 import (
 	"encoding/json"
-	"reflect"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/vsinghania/workflow-engine/worker-sdk/go/internal/jsondocument"
-	"github.com/vsinghania/workflow-engine/worker-sdk/go/internal/protocol"
 )
 
-func TestClientWireRequestsPreservePublicJSON(t *testing.T) {
-	definition := DefinitionReference{Scope: GlobalScope, Name: "data.sha256", Version: 9007199254740993}
+func TestPublicMutationsPreserveWireRequests(t *testing.T) {
+	const version = 9007199254740993
+	const key = "operation-key"
+	definition := DefinitionReference{Scope: GlobalScope, Name: "data.sha256", Version: version}
 	policy := &TaskDefinitionPolicyOverrides{MaxSuspensions: new(0), RetryBaseMS: new(int64(0))}
 	null := json.RawMessage("null")
-	task := SubmitTaskRequest{
-		IdempotencyKey: "task-key", CorrelationID: "task-correlation",
-		Definition: definition, Input: null, ExecutionPolicy: policy,
-	}
-	taskDefinition := RegisterTaskDefinitionRequest{
-		IdempotencyKey: "definition-key", Name: "define-task",
-		InputSchema: json.RawMessage("true"), OutputSchema: json.RawMessage("false"),
-		Suspension: &SuspensionSchemas{}, DefaultExecutionPolicy: policy,
-	}
-	workflowDefinition := RegisterWorkflowDefinitionRequest{
-		IdempotencyKey: "workflow-key", Name: "define-workflow", Output: null,
-		Nodes: []WorkflowNode{{Key: "hash", Kind: WorkflowTaskNode, Definition: definition, Input: null}},
-	}
-	registered := SubmitWorkflowRequest{
-		IdempotencyKey: "run-key", CorrelationID: "run-correlation", Input: null,
-		Definition: &WorkflowDefinitionReference{Name: "workflow", Version: definition.Version},
-	}
-	inline := SubmitWorkflowRequest{
-		Input: null, InlineDefinition: &InlineWorkflowDefinition{Nodes: []WorkflowNode{}, Output: null},
-	}
-	resume := ResumeTaskRequest{IdempotencyKey: "resume-key", Input: null}
-	terminate := TerminateTaskSuspensionRequest{IdempotencyKey: "terminate-key", Reason: "complete"}
 	for _, test := range []struct {
-		name         string
-		public, wire any
+		name   string
+		path   string
+		body   string
+		mutate func(*Client) error
 	}{
-		{"task submission", task, taskSubmissionWire(task)},
-		{"task definition", taskDefinition, taskDefinitionRegistrationWire(taskDefinition)},
-		{"workflow definition", workflowDefinition, workflowDefinitionRegistrationWire(workflowDefinition)},
-		{"registered workflow", registered, workflowSubmissionWire(registered)},
-		{"inline workflow", inline, workflowSubmissionWire(inline)},
-		{"resume", resume, protocol.ResumeSuspensionRequest{Input: resume.Input}},
-		{"terminate", terminate, protocol.TerminateSuspensionRequest{Reason: terminate.Reason}},
+		{
+			name: "task submission", path: "/v1/tasks",
+			body: `{"definition":{"scope":"global","name":"data.sha256","version":9007199254740993},"input":null,"execution_policy":{"max_suspensions":0,"retry_base_ms":0}}`,
+			mutate: func(client *Client) error {
+				_, _, err := client.SubmitTask(t.Context(), SubmitTaskRequest{
+					IdempotencyKey: key, Definition: definition, Input: null, ExecutionPolicy: policy,
+				})
+				return err
+			},
+		},
+		{
+			name: "task definition", path: "/v1/task-definitions",
+			body: `{"name":"define-task","input_schema":true,"output_schema":false,"suspension":{},"default_execution_policy":{"max_suspensions":0,"retry_base_ms":0}}`,
+			mutate: func(client *Client) error {
+				_, _, err := client.RegisterTaskDefinition(t.Context(), RegisterTaskDefinitionRequest{
+					IdempotencyKey: key, Name: "define-task", InputSchema: json.RawMessage("true"),
+					OutputSchema: json.RawMessage("false"), Suspension: &SuspensionSchemas{}, DefaultExecutionPolicy: policy,
+				})
+				return err
+			},
+		},
+		{
+			name: "workflow definition", path: "/v1/workflow-definitions",
+			body: `{"name":"define-workflow","nodes":[{"key":"hash","kind":"task","definition":{"scope":"global","name":"data.sha256","version":9007199254740993},"input":null}],"output":null}`,
+			mutate: func(client *Client) error {
+				_, _, err := client.RegisterWorkflowDefinition(t.Context(), RegisterWorkflowDefinitionRequest{
+					IdempotencyKey: key, Name: "define-workflow", Output: null,
+					Nodes: []WorkflowNode{{Key: "hash", Kind: WorkflowTaskNode, Definition: definition, Input: null}},
+				})
+				return err
+			},
+		},
+		{
+			name: "registered workflow", path: "/v1/workflow-runs",
+			body: `{"definition":{"name":"workflow","version":9007199254740993},"input":null}`,
+			mutate: func(client *Client) error {
+				_, _, err := client.SubmitWorkflow(t.Context(), SubmitWorkflowRequest{
+					IdempotencyKey: key, Input: null,
+					Definition: &WorkflowDefinitionReference{Name: "workflow", Version: version},
+				})
+				return err
+			},
+		},
+		{
+			name: "inline workflow", path: "/v1/workflow-runs",
+			body: `{"inline_definition":{"nodes":[],"output":null},"input":null}`,
+			mutate: func(client *Client) error {
+				_, _, err := client.SubmitWorkflow(t.Context(), SubmitWorkflowRequest{
+					IdempotencyKey: key, Input: null,
+					InlineDefinition: &InlineWorkflowDefinition{Nodes: []WorkflowNode{}, Output: null},
+				})
+				return err
+			},
+		},
+		{
+			name: "resume", path: "/v1/tasks/task/suspensions/suspension/resume",
+			body: `{"input":null}`,
+			mutate: func(client *Client) error {
+				_, err := client.ResumeTask(t.Context(), "task", "suspension", ResumeTaskRequest{IdempotencyKey: key, Input: null})
+				return err
+			},
+		},
+		{
+			name: "terminate", path: "/v1/tasks/task/suspensions/suspension/terminate",
+			body: `{"reason":"complete"}`,
+			mutate: func(client *Client) error {
+				_, err := client.TerminateTaskSuspension(t.Context(), "task", "suspension", TerminateTaskSuspensionRequest{IdempotencyKey: key, Reason: "complete"})
+				return err
+			},
+		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			want := canonicalClientJSON(t, test.public)
-			if got := canonicalClientJSON(t, test.wire); got != want {
-				t.Fatalf("wire document changed: got %s, want %s", got, want)
+			client := newDefinitionTestClient(t)
+			want, err := jsondocument.Canonicalize([]byte(test.body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			client.httpClient.Transport = definitionRoundTripper(func(request *http.Request) (*http.Response, error) {
+				defer request.Body.Close()
+				body, err := io.ReadAll(request.Body)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got, err := jsondocument.Canonicalize(body)
+				if err != nil || string(got) != string(want) {
+					t.Errorf("unexpected wire document %s, want %s: %v", body, want, err)
+				}
+				if request.Method != http.MethodPost || request.URL.Path != "/api"+test.path || request.Header.Get("Idempotency-Key") != key {
+					t.Errorf("unexpected request %s %s, key %q", request.Method, request.URL.Path, request.Header.Get("Idempotency-Key"))
+				}
+				return definitionTestResponse(http.StatusBadRequest, "{}"), nil
+			})
+			var rejection *APIError
+			if err := test.mutate(client); !errors.As(err, &rejection) || rejection.StatusCode != http.StatusBadRequest {
+				t.Fatalf("expected engine rejection, got %v", err)
 			}
 		})
 	}
 }
 
-func TestClientWireResponsesPreservePublicValues(t *testing.T) {
-	for _, raw := range []string{
-		`{"items":[{"id":"run","status":"succeeded","definition":{"name":"workflow","version":9007199254740993},"finished_at":null}]}`,
-		`{"items":[]}`,
-		`{"items":null}`,
-		`{}`,
-	} {
-		var wire protocol.WorkflowRunPage
-		var want WorkflowRunPage
-		for _, target := range []any{&wire, &want} {
-			if err := json.Unmarshal([]byte(raw), target); err != nil {
-				t.Fatal(err)
-			}
-		}
-		got := WorkflowRunPage{Items: mapWireItems(wire.Items, workflowRunSummaryFromWire), NextAfterID: wire.NextAfterID}
-		if !reflect.DeepEqual(got, want) {
-			t.Fatalf("response %s changed: got %#v, want %#v", raw, got, want)
-		}
+func TestWorkflowResponsesPreservePresenceAndExactValues(t *testing.T) {
+	client := newDefinitionTestClient(t)
+	body := `{"items":[]}`
+	client.httpClient.Transport = definitionRoundTripper(func(*http.Request) (*http.Response, error) {
+		return definitionTestResponse(http.StatusOK, body), nil
+	})
+	empty, err := client.ListWorkflowRuns(t.Context(), ListWorkflowRunsOptions{})
+	if err != nil || empty.Items == nil || len(empty.Items) != 0 {
+		t.Fatalf("expected a non-nil empty page, got %+v, %v", empty, err)
 	}
 
-	raw := []byte(`{"input":null,"output":false,"result":null,"status":"succeeded"}`)
-	var wire protocol.WorkflowRun
-	var want WorkflowRun
-	for _, target := range []any{&wire, &want} {
-		if err := json.Unmarshal(raw, target); err != nil {
-			t.Fatal(err)
-		}
+	base := fmt.Sprintf(`"id":"run","status":"succeeded","correlation_id":"trace","definition_content_hash":%q,"created_at":%q,"updated_at":%q`,
+		strings.Repeat("a", 64), responseTestTimestamp, responseTestTimestamp)
+	body = `{"items":[{` + base + `,"definition":{"name":"workflow","version":9007199254740993},"definition_version_id":"version"}],"next_after_id":"run"}`
+	page, err := client.ListWorkflowRuns(t.Context(), ListWorkflowRunsOptions{})
+	if err != nil || len(page.Items) != 1 || page.Items[0].Definition == nil ||
+		page.Items[0].Definition.Version != 9007199254740993 || page.Items[0].FinishedAt != nil ||
+		page.Items[0].Status != WorkflowRunSucceeded || page.NextAfterID != "run" {
+		t.Fatalf("unexpected workflow page %+v, %v", page, err)
 	}
-	if got := workflowRunFromWire(wire); !reflect.DeepEqual(got, want) {
-		t.Fatalf("workflow inspection changed: got %#v, want %#v", got, want)
-	}
-}
 
-func canonicalClientJSON(t *testing.T, value any) string {
-	t.Helper()
-	raw, err := json.Marshal(value)
-	if err != nil {
-		t.Fatal(err)
+	body = `{` + base + `,"input":null,"input_schema":true,"output_schema":false,"output":false,"result":null}`
+	run, err := client.GetWorkflowRun(t.Context(), "run")
+	if err != nil || run.Definition != nil || string(run.Input) != "null" ||
+		string(run.Output) != "false" || string(run.Result) != "null" {
+		t.Fatalf("unexpected workflow run %+v, %v", run, err)
 	}
-	canonical, err := jsondocument.Canonicalize(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(canonical)
 }

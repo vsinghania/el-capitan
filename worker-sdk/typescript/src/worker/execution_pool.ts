@@ -6,13 +6,13 @@ export class ExecutionPool {
 
   constructor(
     private readonly concurrency: number,
-    private readonly intake: AbortSignal,
+    private readonly intake_signal: AbortSignal,
     private readonly execute: (delivery: WorkerDelivery) => Promise<void>,
     private readonly fail: (error: unknown) => void
   ) {}
 
   offer(delivery: WorkerDelivery): void {
-    if (this.intake.aborted || delivery.session.aborted) {
+    if (this.intake_signal.aborted || delivery.session_signal.aborted) {
       return;
     }
     this.pending.push(delivery);
@@ -21,7 +21,7 @@ export class ExecutionPool {
 
   discardClosed(): void {
     for (let index = this.pending.length - 1; index >= 0; index--) {
-      if (this.intake.aborted || this.pending[index]!.session.aborted) {
+      if (this.intake_signal.aborted || this.pending[index]!.session_signal.aborted) {
         this.pending.splice(index, 1);
       }
     }
@@ -35,7 +35,7 @@ export class ExecutionPool {
   private startPendingDeliveries(): void {
     while (this.canStartDelivery()) {
       const delivery = this.pending.shift()!;
-      if (delivery.session.aborted) {
+      if (delivery.session_signal.aborted) {
         continue;
       }
       const execution = this.runSlot(delivery);
@@ -46,7 +46,7 @@ export class ExecutionPool {
   }
 
   private canStartDelivery(): boolean {
-    return !this.intake.aborted && this.active.size < this.concurrency && this.pending.length > 0;
+    return !this.intake_signal.aborted && this.active.size < this.concurrency && this.pending.length > 0;
   }
 
   private releaseSlot(execution: Promise<void>): void {

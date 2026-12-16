@@ -1,15 +1,28 @@
+import type { OperationBudget } from '../common/operation_budget.js';
 import { WireJson } from '../protocol/wire_json.js';
-import { RetryPolicy } from './retry_policy.js';
+import { HttpConnectionFailure } from './http_connection_failure.js';
 
 export class InvalidResponse extends Error {}
 export class InterruptedBody extends Error {}
 
-export class HttpResponseBody {
-  static async readJson(response: Response, max_bytes: number) {
-    const media_type = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
-    const stream = response.body;
+export class HttpResponse {
+  readonly status: number;
+  readonly headers: Headers;
+
+  constructor(
+    private readonly response: Response,
+    readonly sent_at_ms: number,
+    private readonly attempt_budget: OperationBudget
+  ) {
+    this.status = response.status;
+    this.headers = response.headers;
+  }
+
+  async readJson(max_bytes: number) {
+    const media_type = this.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
+    const stream = this.response.body;
     if (media_type !== 'application/json' || stream === null) {
-      await HttpResponseBody.discard(stream);
+      await this.discard();
       throw new InvalidResponse('Expected an HTTP JSON body');
     }
     const reader = stream.getReader();
@@ -19,12 +32,13 @@ export class HttpResponseBody {
     let complete = false;
     try {
       for (;;) {
+        this.requireActiveAttempt();
         let item: ReadableStreamReadResult<Uint8Array>;
         try {
           item = await reader.read();
         } catch (error) {
-          const code = RetryPolicy.connectionCode(error);
-          if (code === undefined || RetryPolicy.transientConnection(error)) {
+          const code = HttpConnectionFailure.connectionCode(error);
+          if (code === undefined || HttpConnectionFailure.transientConnection(error)) {
             throw new InterruptedBody();
           }
           throw new InvalidResponse('Invalid response stream');
@@ -33,14 +47,18 @@ export class HttpResponseBody {
           complete = true;
           break;
         }
+        this.requireActiveAttempt();
         received_bytes += item.value.byteLength;
         if (received_bytes > max_bytes) {
           throw new InvalidResponse('Engine response exceeded its byte limit');
         }
-        chunks.push(this.decodeUtf8(decoder, item.value));
+        chunks.push(HttpResponse.decodeUtf8(decoder, item.value));
       }
-      chunks.push(this.decodeUtf8(decoder));
-      return WireJson.parse(chunks.join(''), 72);
+      this.requireActiveAttempt();
+      chunks.push(HttpResponse.decodeUtf8(decoder));
+      const json = WireJson.parse(chunks.join(''), 72);
+      this.requireActiveAttempt();
+      return json;
     } finally {
       if (!complete) {
         try {
@@ -53,6 +71,12 @@ export class HttpResponseBody {
     }
   }
 
+  private requireActiveAttempt(): void {
+    if (!this.attempt_budget.active()) {
+      this.attempt_budget.signal.throwIfAborted();
+    }
+  }
+
   private static decodeUtf8(decoder: TextDecoder, bytes?: Uint8Array): string {
     try {
       return bytes === undefined ? decoder.decode() : decoder.decode(bytes, { stream: true });
@@ -61,9 +85,9 @@ export class HttpResponseBody {
     }
   }
 
-  static async discard(stream: ReadableStream<Uint8Array> | null): Promise<void> {
+  async discard(): Promise<void> {
     try {
-      await stream?.cancel();
+      await this.response.body?.cancel();
     } catch {
       // The connection can already be closed.
     }

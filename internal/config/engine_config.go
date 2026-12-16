@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/vsinghania/workflow-engine/internal/task/taskpolicy"
+	"github.com/vsinghania/el-capitan/internal/task/taskpolicy"
 )
 
 type Config struct {

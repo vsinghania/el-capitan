@@ -5,8 +5,8 @@ package integrationtest
 import (
 	"testing"
 
-	"github.com/vsinghania/workflow-engine/internal/platform/jsonschema"
-	"github.com/vsinghania/workflow-engine/internal/platform/postgres"
+	"github.com/vsinghania/el-capitan/internal/platform/jsonschema"
+	"github.com/vsinghania/el-capitan/internal/platform/postgres"
 )
 
 func AssertDatabaseInvariants(t *testing.T, database *postgres.Database) {

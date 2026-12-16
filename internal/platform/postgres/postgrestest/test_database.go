@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/vsinghania/workflow-engine/internal/platform/postgres"
+	"github.com/vsinghania/el-capitan/internal/platform/postgres"
 )
 
 // New opens a test-owned schema and optionally applies engine migrations.

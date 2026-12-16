@@ -13,10 +13,10 @@ import (
 
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
-	"github.com/vsinghania/workflow-engine/internal/platform/jsondocument"
-	"github.com/vsinghania/workflow-engine/internal/task"
-	"github.com/vsinghania/workflow-engine/internal/task/taskpolicy"
-	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
+	"github.com/vsinghania/el-capitan/internal/platform/jsondocument"
+	"github.com/vsinghania/el-capitan/internal/task"
+	"github.com/vsinghania/el-capitan/internal/task/taskpolicy"
+	"github.com/vsinghania/el-capitan/internal/taskdefinition"
 )
 
 var errMediaType = errors.New("unsupported task request media type")

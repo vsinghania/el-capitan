@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"testing"
 
-	"github.com/vsinghania/workflow-engine/internal/platform/jsondocument"
+	"github.com/vsinghania/el-capitan/internal/platform/jsondocument"
 )
 
 func TestCanonicalRequestIdentity(t *testing.T) {

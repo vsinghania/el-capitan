@@ -1,5 +1,7 @@
 # ADR 0001: Module identity and Go baseline
 
+[ADR 0031](0031-el-capitan-repository-identity.md) records the release identities.
+
 - Status: Accepted
 - Date: 2026-11-28
 

@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/vsinghania/workflow-engine/internal/execution"
+	"github.com/vsinghania/el-capitan/internal/execution"
 )
 
 func loadLifecycleOptions() (execution.LifecycleOptions, error) {

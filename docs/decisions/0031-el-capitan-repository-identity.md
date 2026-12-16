@@ -1,0 +1,23 @@
+# ADR 0031 — El Capitan release identities
+
+Status accepted for the first public release. This updates the distribution
+identities recorded in [ADR 0001](0001-module-and-toolchain.md) and
+[ADR 0026](0026-sdk-modules-and-protocol.md).
+
+The owner will rename the existing repository to `vsinghania/el-capitan`
+while it is private. The server module is `github.com/vsinghania/el-capitan`.
+Both language SDKs live under `sdk/` because each provides a client and a
+worker. The Go SDK keeps the `workflow` package name and uses the module
+`github.com/vsinghania/el-capitan/sdk/go` and tag `sdk/go/v0.1.0`. The npm
+package is `el-capitan-sdk`, and the container image is
+`ghcr.io/vsinghania/el-capitan`.
+
+Consumers of the old Go SDK path must update their imports and module
+requirement together. TypeScript consumers of the prior package name must
+update the dependency and import specifiers. The executable is
+`workflow-engine`. The existing HTTP and worker protocols, configuration
+names and persisted identifiers carry forward.
+
+Renaming the repository preserves its GitHub identity and review history.
+The [release guide](../release.md#rename-and-verify-while-private) records
+the cutover and verification sequence.

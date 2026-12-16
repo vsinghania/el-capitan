@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/vsinghania/workflow-engine/internal/orchestration"
+	"github.com/vsinghania/el-capitan/internal/orchestration"
 )
 
 func loadOrchestrationOptions() (orchestration.Options, error) {

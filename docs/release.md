@@ -2,13 +2,13 @@
 
 The first public release aligns the engine and Go SDK at `v0.1.0`, the TypeScript
 SDK at `0.1.0`, and the container image at
-`ghcr.io/vsinghania/workflow-engine:0.1.0`. The repository and Go module
-paths retain their existing names. The HTTP API and worker protocol each stay
-at `v1`.
+`ghcr.io/vsinghania/el-capitan:0.1.0`. The canonical repository is
+`vsinghania/el-capitan` and the TypeScript package is `el-capitan-sdk`. The
+HTTP API and worker protocol each stay at `v1`.
 
 The root tag is `v0.1.0`. The Go SDK module at
-`github.com/vsinghania/workflow-engine/worker-sdk/go` uses the nested tag
-`worker-sdk/go/v0.1.0`. Follow Semantic Versioning for artifacts. Before 1.0,
+`github.com/vsinghania/el-capitan/sdk/go` uses the nested tag
+`sdk/go/v0.1.0`. Follow Semantic Versioning for artifacts. Before 1.0,
 minor releases can make breaking changes with an explicit migration path.
 Patch releases are for compatible fixes. Internal D0.x milestones are
 historical. Components may version independently after the initial coordinated
@@ -17,7 +17,7 @@ component separately.
 
 ## Rehearse the release
 
-Run `npm ci --prefix worker-sdk/typescript`, `make check test-race`, and the
+Run `npm ci --prefix sdk/typescript`, `make check test-race`, and the
 [integration and fault checks](reliability.md). Run `make demo` from a clean
 checkout and confirm that all four DAG nodes finish. Run the security scans
 and review results before deciding to publish.
@@ -25,7 +25,7 @@ and review results before deciding to publish.
 | Artifact | Verification before publication |
 | --- | --- |
 | Go SDK | `scripts/check-go-sdk-release.sh local` runs tests with `GOWORK=off` and builds a separate external consumer using a temporary local replacement. Compiled examples and consumers use only public SDK packages. |
-| TypeScript SDK | Run `npm test --prefix worker-sdk/typescript` and `scripts/check-npm-release.sh /path/to/existing/artifact-directory`. It builds, inventories and packs the tarball, then installs it in an independent ESM project and compiles and runs client and worker examples. Run both TypeScript integration targets for live execution. |
+| TypeScript SDK | Run `npm test --prefix sdk/typescript` and `scripts/check-npm-release.sh /path/to/existing/artifact-directory`. It builds, inventories and packs the tarball, then installs it in an independent ESM project and compiles and runs client and worker examples. Run both TypeScript integration targets for live execution. |
 | Binaries | Build with Go 1.27.5 using `GOWORK=off` and `CGO_ENABLED=0` for linux/amd64 and linux/arm64. Inspect the packaged attribution and check `SHA256SUMS`. |
 | Containers | Build for linux/amd64 and linux/arm64. Run `scripts/smoke-release-image.sh IMAGE` for each local image. It verifies migration completion, both operational endpoints, the non-root UID, and bundled license material. Use separate `SMOKE_HTTP_PORT`, `SMOKE_POSTGRES_PORT` and `SMOKE_RABBITMQ_PORT` values when needed. |
 | Security and licensing | Check each image's vulnerability results, CycloneDX SBOM and APK version/license metadata. Review the exact release image's required notices and corresponding-source materials before publication. See [distribution licenses](distribution-licenses.md). |
@@ -33,7 +33,7 @@ and review results before deciding to publish.
 
 The three release workflows build on relevant PRs and support manual
 `rehearse`, `prepare`, and `publish` runs. Rehearsal is the default. It is
-available while the repository is private. Use `prepare` on public `main` at
+available while the repository is private. Use `prepare` on protected, public `main` at
 the tagged release commit to create a candidate eligible for publication.
 
 Container builds and tests pull Docker Official Images from Docker's verified
@@ -75,7 +75,7 @@ reviewed identities before creating the versioned index.
 
 ## Owner checklist for GitHub and registries
 
-- Keep the name `workflow-engine`, product El Capitan and default branch
+- Confirm the name `el-capitan`, product El Capitan and default branch
   `main`. Set the description to “Durable, multi-tenant workflow orchestration
   engine with Go and TypeScript SDKs.” Suggested topics include
   `workflow-engine`, `workflow-orchestration`, `durable-execution`,
@@ -86,7 +86,7 @@ reviewed identities before creating the versioned index.
   `dependencies`, `secrets` and `container` after verifying their stable GitHub
   check names. Keep independent approvals optional for a sole maintainer.
   Block force pushes and branch deletion. Apply [tag rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets)
-  to `v*` and `worker-sdk/go/v*` before creating the release tags. Use a
+  to `v*` and `sdk/go/v*` before creating the release tags. Use a
   creation ruleset with a maintainer bypass and a separate ruleset that
   restricts updates and deletions without that bypass. Review historical branch deletion
   candidates privately before enabling automatic deletion of subsequently
@@ -102,7 +102,7 @@ reviewed identities before creating the versioned index.
   `main`. If reviewers are available and the repository supports approval
   rules, configure a reviewer. A sole maintainer can use the separate
   candidate review and explicit publish dispatch described above.
-- Check `npm view workflow-engine-worker version maintainers --registry https://registry.npmjs.org`.
+- Check `npm view el-capitan-sdk version maintainers --registry https://registry.npmjs.org`.
   The readiness check returned HTTP 404 for this name. Confirm its status
   again, and confirm the publishing account's identity and permissions. If
   the package is new, the maintainer needs an authenticated npm account with
@@ -110,11 +110,13 @@ reviewed identities before creating the versioned index.
   `scripts/check-release-tags.sh VERSION REVIEWED_COMMIT` just before the
   authorized manual publish. The first manual publish has no Actions OIDC
   provenance. Configure
-  the trusted publisher afterward for `vsinghania/workflow-engine`,
-  `release-npm.yml`, environment `public-release`. The workflow uses a
-  GitHub-hosted runner, Node.js 22 and a compatible npm 11 CLI. Use the
-  trusted workflow for subsequent eligible publishes. npm provenance requires
-  a public source repository and package. Check the current
+  the trusted publisher afterward for `vsinghania/el-capitan`,
+  `release-npm.yml`, environment `public-release`, with direct publish
+  enabled. The workflow uses a GitHub-hosted runner, Node.js 22 and a
+  compatible npm 11 CLI. Configure trust close to the first OIDC publish so
+  the configuration can bind within npm's two-day window. npm generates
+  provenance automatically for eligible OIDC publishes from a public
+  repository to a public package. Check the current
   [npm setup and expiry rules](https://docs.npmjs.com/trusted-publishers/).
 - Check the [container registry permissions](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry).
   GHCR package visibility is managed separately from repository visibility.
@@ -122,11 +124,34 @@ reviewed identities before creating the versioned index.
   the approved version available to anonymous consumers. Publish versioned
   manifests and use their digests for immutable deployments.
 
-## Publication order
+## Rename and verify while private
 
 1. After explicit owner approval, merge the readiness PRs in phase order.
-   Confirm no open security or privacy blockers. Resolve any approved history
-   or credential remediation before the visibility change.
+2. Check target-name availability from the owner account and record the current
+   GitHub repository ID. Rename the existing repository to `el-capitan` in
+   GitHub Settings. Verify the ID, private visibility, history, branches,
+   PRs and issues after the rename.
+3. Update each checkout's `origin` to the canonical repository and fetch. Review
+   worktree and workspace links before moving any local directories.
+
+   ```sh
+   git remote set-url origin https://github.com/vsinghania/el-capitan.git
+   git remote -v
+   git fetch --all --prune
+   ```
+
+4. Run correctness and integration CI, security, the demo and the three release
+   rehearsals. Confirm the repository identity in the release guards, SDK
+   metadata, integrations, repository rules and registry configuration.
+   Live preparation and publication require public visibility.
+5. Review the private security audit, including historical personal
+   information and unavailable surfaces. Review any previously pinned SDK
+   consumers and the attribution and corresponding-source obligations.
+   Resolve open blockers before the visibility change.
+
+## Publication order
+
+1. Obtain explicit owner approval for public visibility and the first release.
 2. Make the repository public. Configure and verify security controls.
    Clone anonymously from a clean environment and confirm the expected
    revision, SDK names and image path.
@@ -146,7 +171,7 @@ reviewed identities before creating the versioned index.
 - In a fresh environment, run
   `scripts/check-go-sdk-release.sh v0.1.0` with the normal Go proxy.
   Confirm the module's license and public import path from a clean module cache.
-- Install `workflow-engine-worker@0.1.0` from npm in an external Node.js ESM
+- Install `el-capitan-sdk@0.1.0` from npm in an external Node.js ESM
   project. Compile the two consumer examples against its declarations. Verify
   client and worker creation and npm provenance when published through OIDC.
 - Pull the versioned GHCR image anonymously on each architecture. Check digest,

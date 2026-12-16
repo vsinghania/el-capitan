@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/vsinghania/workflow-engine/internal/orchestration"
-	"github.com/vsinghania/workflow-engine/internal/platform/telemetry"
-	"github.com/vsinghania/workflow-engine/internal/task"
-	"github.com/vsinghania/workflow-engine/internal/workflowdefinition"
-	"github.com/vsinghania/workflow-engine/internal/workflowrun"
+	"github.com/vsinghania/el-capitan/internal/orchestration"
+	"github.com/vsinghania/el-capitan/internal/platform/telemetry"
+	"github.com/vsinghania/el-capitan/internal/task"
+	"github.com/vsinghania/el-capitan/internal/workflowdefinition"
+	"github.com/vsinghania/el-capitan/internal/workflowrun"
 )
 
 func TestOrchestrationEventTimeoutAllowsUnrelatedRunToProgress(t *testing.T) {

@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/vsinghania/workflow-engine/internal/integrationtest"
+	"github.com/vsinghania/el-capitan/internal/integrationtest"
 )
 
 type reliabilityEngineProcess struct {

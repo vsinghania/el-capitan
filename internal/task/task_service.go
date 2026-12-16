@@ -8,11 +8,11 @@ import (
 	"errors"
 	"time"
 
-	"github.com/vsinghania/workflow-engine/internal/platform/identity"
-	"github.com/vsinghania/workflow-engine/internal/platform/jsondocument"
-	"github.com/vsinghania/workflow-engine/internal/task/taskpolicy"
-	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
-	"github.com/vsinghania/workflow-engine/internal/tenant"
+	"github.com/vsinghania/el-capitan/internal/platform/identity"
+	"github.com/vsinghania/el-capitan/internal/platform/jsondocument"
+	"github.com/vsinghania/el-capitan/internal/task/taskpolicy"
+	"github.com/vsinghania/el-capitan/internal/taskdefinition"
+	"github.com/vsinghania/el-capitan/internal/tenant"
 )
 
 type Dependencies struct {

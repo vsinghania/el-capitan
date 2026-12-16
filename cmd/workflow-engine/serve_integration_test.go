@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/vsinghania/workflow-engine/internal/config"
-	"github.com/vsinghania/workflow-engine/internal/integrationtest"
+	"github.com/vsinghania/el-capitan/internal/config"
+	"github.com/vsinghania/el-capitan/internal/integrationtest"
 )
 
 func TestHTTPShutdownDrainsActiveRequest(t *testing.T) {

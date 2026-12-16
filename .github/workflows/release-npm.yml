@@ -2,7 +2,7 @@ name: npm release
 
 on:
   pull_request:
-    paths: ['.github/workflows/release-npm.yml', 'scripts/check-*-release.sh', 'scripts/check-release-ref.sh', 'scripts/check-release-tags.sh', 'scripts/release-candidate.sh', 'worker-sdk/typescript/**', 'CHANGELOG.md']
+    paths: ['.github/workflows/release-npm.yml', 'scripts/check-*-release.sh', 'scripts/check-release-ref.sh', 'scripts/check-release-tags.sh', 'scripts/release-candidate.sh', 'sdk/typescript/**', 'CHANGELOG.md']
   workflow_dispatch:
     inputs:
       version:
@@ -46,11 +46,11 @@ jobs:
       - name: Test and validate the package and standalone consumer
         run: |
           scripts/check-release-ref.sh "$RELEASE_VERSION" "$RELEASE_MODE"
-          npm ci --prefix worker-sdk/typescript
-          npm test --prefix worker-sdk/typescript
+          npm ci --prefix sdk/typescript
+          npm test --prefix sdk/typescript
           mkdir "$RUNNER_TEMP/package"
           scripts/check-npm-release.sh "$RUNNER_TEMP/package"
-          npm audit --prefix worker-sdk/typescript --json > "$RUNNER_TEMP/package/npm-audit.json"
+          npm audit --prefix sdk/typescript --json > "$RUNNER_TEMP/package/npm-audit.json"
           scripts/release-candidate.sh seal "$RUNNER_TEMP/package"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
@@ -100,4 +100,4 @@ jobs:
         run: |
           npm install --global npm@11.21.3
           scripts/check-release-tags.sh "$RELEASE_VERSION" "$GITHUB_SHA"
-          npm publish "$RUNNER_TEMP/candidate/workflow-engine-worker-$RELEASE_VERSION.tgz" --access public --provenance
+          npm publish "$RUNNER_TEMP/candidate/el-capitan-sdk-$RELEASE_VERSION.tgz" --access public --provenance

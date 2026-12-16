@@ -8,9 +8,9 @@ import (
 	"regexp"
 	"slices"
 
-	"github.com/vsinghania/workflow-engine/internal/platform/identity"
-	"github.com/vsinghania/workflow-engine/internal/platform/jsondocument"
-	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
+	"github.com/vsinghania/el-capitan/internal/platform/identity"
+	"github.com/vsinghania/el-capitan/internal/platform/jsondocument"
+	"github.com/vsinghania/el-capitan/internal/taskdefinition"
 )
 
 var (

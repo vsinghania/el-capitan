@@ -12,8 +12,8 @@ import (
 	"time"
 
 	migrationdb "github.com/golang-migrate/migrate/v4/database"
-	"github.com/vsinghania/workflow-engine/internal/platform/postgres"
-	"github.com/vsinghania/workflow-engine/internal/platform/postgres/postgrestest"
+	"github.com/vsinghania/el-capitan/internal/platform/postgres"
+	"github.com/vsinghania/el-capitan/internal/platform/postgres/postgrestest"
 )
 
 func TestExplicitMigrationsAndSchemaCompatibility(t *testing.T) {

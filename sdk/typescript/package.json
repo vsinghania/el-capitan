@@ -1,0 +1,52 @@
+{
+  "name": "el-capitan-sdk",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "files": [
+    "dist",
+    "LICENSE"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc",
+    "test": "npm run build && node --test tests/*.test.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "typescript": "6.0.3"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "amqplib": "2.4.4"
+  },
+  "description": "El Capitan HTTP client and durable workflow worker for Node.js",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vsinghania/el-capitan.git",
+    "directory": "sdk/typescript"
+  },
+  "homepage": "https://github.com/vsinghania/el-capitan/tree/main/sdk/typescript#readme",
+  "bugs": {
+    "url": "https://github.com/vsinghania/el-capitan/issues"
+  },
+  "keywords": [
+    "workflow",
+    "durable-execution",
+    "rabbitmq",
+    "dag"
+  ],
+  "types": "./dist/index.d.ts",
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  }
+}

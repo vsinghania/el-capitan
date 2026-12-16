@@ -8,14 +8,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/vsinghania/workflow-engine/internal/authentication"
-	authenticationServiceFactory "github.com/vsinghania/workflow-engine/internal/authentication/factory"
-	"github.com/vsinghania/workflow-engine/internal/platform/postgres"
-	"github.com/vsinghania/workflow-engine/internal/task/taskpolicy"
-	"github.com/vsinghania/workflow-engine/internal/taskdefinition"
-	taskDefinitionServiceFactory "github.com/vsinghania/workflow-engine/internal/taskdefinition/factory"
-	"github.com/vsinghania/workflow-engine/internal/tenant"
-	tenantServiceFactory "github.com/vsinghania/workflow-engine/internal/tenant/factory"
+	"github.com/vsinghania/el-capitan/internal/authentication"
+	authenticationServiceFactory "github.com/vsinghania/el-capitan/internal/authentication/factory"
+	"github.com/vsinghania/el-capitan/internal/platform/postgres"
+	"github.com/vsinghania/el-capitan/internal/task/taskpolicy"
+	"github.com/vsinghania/el-capitan/internal/taskdefinition"
+	taskDefinitionServiceFactory "github.com/vsinghania/el-capitan/internal/taskdefinition/factory"
+	"github.com/vsinghania/el-capitan/internal/tenant"
+	tenantServiceFactory "github.com/vsinghania/el-capitan/internal/tenant/factory"
 )
 
 type Actor struct {

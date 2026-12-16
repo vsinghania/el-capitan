@@ -3,9 +3,9 @@ set -eu
 
 version=${1:?Supply the version without the v prefix}
 revision=${2:?Supply the reviewed Git commit}
-remote=${3:-https://github.com/vsinghania/workflow-engine.git}
+remote=${3:-https://github.com/vsinghania/el-capitan.git}
 engine_ref="refs/tags/v$version"
-sdk_ref="refs/tags/worker-sdk/go/v$version"
+sdk_ref="refs/tags/sdk/go/v$version"
 
 printf '%s\n' "$revision" | grep -Eq '^[a-f0-9]{40}$'
 git check-ref-format "$engine_ref"

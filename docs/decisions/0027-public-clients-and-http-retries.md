@@ -47,7 +47,7 @@ failure. Abort and deadlines apply to HTTP and backoff.
 An attempt deadline also bounds error responses, body reads and decoding.
 The client treats a late response as an attempt timeout and retries only
 when replay is allowed and the operation has time remaining. Caller
-cancellation takes precedence over the operation deadline. [Issue #16](https://github.com/vsinghania/workflow-engine/issues/16)
+cancellation takes precedence over the operation deadline. [Issue #16](https://github.com/vsinghania/el-capitan/issues/16)
 
 The public API client starts the operation clock before resolving caller
 options. It budgets preparation and attempts, classifies responses and

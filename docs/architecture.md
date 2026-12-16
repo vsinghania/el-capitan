@@ -33,7 +33,7 @@ flowchart LR
 ## SDK modules and protocol ownership
 
 The root Go module builds the server. The Go client and worker live in the
-independent `worker-sdk/go` module. The SDK uses private AMQP connectivity,
+independent `sdk/go` module. The SDK uses private AMQP connectivity,
 identity and JSON handling. The server keeps its own HTTP transport mappings,
 broker adapter and durable execution state.
 
@@ -52,7 +52,7 @@ shapes before decoding. The worker registers exact task versions at startup
 and opens a RabbitMQ subscription session. Reconnect replaces the session
 while the fixed execution slots continue to handle live assignments.
 Intake, execution and attempt contexts govern different lifetimes, so normal
-shutdown stops claims before draining assignments. The [Go SDK guide](../worker-sdk/go/README.md#worker-lifecycle)
+shutdown stops claims before draining assignments. The [Go SDK guide](../sdk/go/README.md#worker-lifecycle)
 describes how lease loss and authentication rejection affect the drain.
 
 The TypeScript composition root creates five capability clients. Each method

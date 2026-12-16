@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/vsinghania/workflow-engine/internal/orchestration"
+	"github.com/vsinghania/el-capitan/internal/orchestration"
 )
 
 func TestLoadOrchestrationOptions(t *testing.T) {

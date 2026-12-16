@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/vsinghania/workflow-engine/internal/task"
-	"github.com/vsinghania/workflow-engine/internal/workflowrun"
+	"github.com/vsinghania/el-capitan/internal/task"
+	"github.com/vsinghania/el-capitan/internal/workflowrun"
 )
 
 type runSummaryResponse struct {

@@ -13,6 +13,6 @@
 .DS_Store
 
 # TypeScript SDK development artifacts
-/worker-sdk/typescript/node_modules/
-/worker-sdk/typescript/dist/
-/worker-sdk/typescript/*.tgz
+/sdk/typescript/node_modules/
+/sdk/typescript/dist/
+/sdk/typescript/*.tgz

@@ -6,14 +6,14 @@ suspected vulnerabilities privately as described in [the security policy](SECURI
 ## Develop locally
 
 Install Go 1.27.5 or later, Node.js 22 or later, npm, Docker with Compose v2,
-make, and OpenSSL. Run `npm ci --prefix worker-sdk/typescript`, then
+make, and OpenSSL. Run `npm ci --prefix sdk/typescript`, then
 `make check`. Use `make demo` to exercise an end-to-end workflow.
 
 The server runs from `cmd/workflow-engine`. Business capabilities and their
 private persistence adapters live under `internal/`. The Go and TypeScript SDKs
-live under `worker-sdk/` and depend on the contracts in `api/`. See the
+live under `sdk/` and depend on the contracts in `api/`. See the
 [architecture guide](docs/architecture.md), the root [Go guidelines](AGENTS.md)
-and the [TypeScript guidelines](worker-sdk/typescript/AGENTS.md).
+and the [TypeScript guidelines](sdk/typescript/AGENTS.md).
 
 ## Verify changes
 

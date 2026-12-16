@@ -8,9 +8,9 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
-	httpauth "github.com/vsinghania/workflow-engine/internal/httpserver/internal/authentication"
-	"github.com/vsinghania/workflow-engine/internal/task/taskpolicy"
-	"github.com/vsinghania/workflow-engine/internal/workflowdefinition"
+	httpauth "github.com/vsinghania/el-capitan/internal/httpserver/internal/authentication"
+	"github.com/vsinghania/el-capitan/internal/task/taskpolicy"
+	"github.com/vsinghania/el-capitan/internal/workflowdefinition"
 )
 
 const definitionsPath = "/v1/workflow-definitions"

@@ -3,8 +3,8 @@ package postgres
 import (
 	"time"
 
-	"github.com/vsinghania/workflow-engine/internal/execution"
-	"github.com/vsinghania/workflow-engine/internal/tenant"
+	"github.com/vsinghania/el-capitan/internal/execution"
+	"github.com/vsinghania/el-capitan/internal/tenant"
 )
 
 type suspensionRecord struct {

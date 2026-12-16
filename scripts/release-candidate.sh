@@ -24,7 +24,7 @@ case "$1" in
         ;;
     check-run)
         validate_review_inputs
-        test "$GITHUB_REPOSITORY" = vsinghania/workflow-engine
+        test "$GITHUB_REPOSITORY" = vsinghania/el-capitan
         gh api "repos/$GITHUB_REPOSITORY/actions/runs/$REVIEWED_RUN_ID" |
             jq -e --arg path ".github/workflows/$2" --arg repo "$GITHUB_REPOSITORY" --arg commit "$GITHUB_SHA" '
                 .path == $path and .event == "workflow_dispatch" and .head_branch == "main"

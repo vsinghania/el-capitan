@@ -5,9 +5,9 @@ import (
 	"errors"
 	"time"
 
-	"github.com/vsinghania/workflow-engine/internal/task"
-	"github.com/vsinghania/workflow-engine/internal/tenant"
-	"github.com/vsinghania/workflow-engine/internal/workflowdefinition"
+	"github.com/vsinghania/el-capitan/internal/task"
+	"github.com/vsinghania/el-capitan/internal/tenant"
+	"github.com/vsinghania/el-capitan/internal/workflowdefinition"
 )
 
 const MaxInputBytes = 64 << 10

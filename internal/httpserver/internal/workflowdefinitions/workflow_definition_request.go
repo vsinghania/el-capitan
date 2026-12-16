@@ -8,9 +8,9 @@ import (
 	"net/url"
 	"strconv"
 
-	"github.com/vsinghania/workflow-engine/internal/httpserver/internal/workflowspec"
-	"github.com/vsinghania/workflow-engine/internal/platform/jsondocument"
-	"github.com/vsinghania/workflow-engine/internal/workflowdefinition"
+	"github.com/vsinghania/el-capitan/internal/httpserver/internal/workflowspec"
+	"github.com/vsinghania/el-capitan/internal/platform/jsondocument"
+	"github.com/vsinghania/el-capitan/internal/workflowdefinition"
 )
 
 var errMediaType = errors.New("unsupported content type")

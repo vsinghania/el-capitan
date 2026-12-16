@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/vsinghania/workflow-engine/internal/execution"
-	"github.com/vsinghania/workflow-engine/internal/orchestration"
+	"github.com/vsinghania/el-capitan/internal/execution"
+	"github.com/vsinghania/el-capitan/internal/orchestration"
 )
 
 type Server struct {

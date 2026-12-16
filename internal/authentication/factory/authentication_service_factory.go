@@ -5,10 +5,10 @@ import (
 	"crypto/rand"
 	"time"
 
-	"github.com/vsinghania/workflow-engine/internal/authentication"
-	"github.com/vsinghania/workflow-engine/internal/authentication/internal/postgres"
-	"github.com/vsinghania/workflow-engine/internal/platform/identity"
-	platformpostgres "github.com/vsinghania/workflow-engine/internal/platform/postgres"
+	"github.com/vsinghania/el-capitan/internal/authentication"
+	"github.com/vsinghania/el-capitan/internal/authentication/internal/postgres"
+	"github.com/vsinghania/el-capitan/internal/platform/identity"
+	platformpostgres "github.com/vsinghania/el-capitan/internal/platform/postgres"
 )
 
 func NewPostgresService(database *platformpostgres.Database) (*authentication.Service, error) {

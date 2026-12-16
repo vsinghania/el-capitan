@@ -10,9 +10,9 @@ import (
 	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
-	"github.com/vsinghania/workflow-engine/internal/dispatch"
-	platformRabbitMQ "github.com/vsinghania/workflow-engine/internal/platform/rabbitmq"
-	"github.com/vsinghania/workflow-engine/internal/workerwire"
+	"github.com/vsinghania/el-capitan/internal/dispatch"
+	platformRabbitMQ "github.com/vsinghania/el-capitan/internal/platform/rabbitmq"
+	"github.com/vsinghania/el-capitan/internal/workerwire"
 )
 
 // Transport opens RabbitMQ publishing sessions with engine-owned topology.

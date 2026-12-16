@@ -2,7 +2,7 @@
 
 An open-source, durable, multi-tenant workflow orchestration engine for distributed tasks and DAG-based workflows. Run the Go server and scale your Go and TypeScript workers independently.
 
-[![CI](https://github.com/vsinghania/workflow-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/vsinghania/workflow-engine/actions/workflows/ci.yml) [![Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+[![CI](https://github.com/vsinghania/el-capitan/actions/workflows/ci.yml/badge.svg)](https://github.com/vsinghania/el-capitan/actions/workflows/ci.yml) [![Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
 ## Why El Capitan?
 
@@ -55,11 +55,21 @@ For a separate development server without the sample workflow, run `make env` an
 
 | SDK | HTTP client and worker |
 | --- | --- |
-| Go | [Go SDK and runnable examples](worker-sdk/go/README.md) |
-| TypeScript | [Node.js ESM SDK and runnable examples](worker-sdk/typescript/README.md) |
+| Go | [Go SDK and runnable examples](sdk/go/README.md) |
+| TypeScript | [Node.js ESM SDK and runnable examples](sdk/typescript/README.md) |
 | HTTP | [OpenAPI](api/openapi.json) and [worker protocol v1](api/worker-v1.md) |
 
 Both SDKs implement the same public contracts. The guides cover local installation from a checkout.
+
+After the public v0.1.0 release, the canonical checkout and distribution
+commands will be:
+
+```sh
+git clone https://github.com/vsinghania/el-capitan.git
+go get github.com/vsinghania/el-capitan/sdk/go@v0.1.0
+npm install el-capitan-sdk
+docker pull ghcr.io/vsinghania/el-capitan:0.1.0
+```
 
 ## Execution guarantees
 

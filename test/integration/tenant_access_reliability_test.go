@@ -15,12 +15,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/vsinghania/workflow-engine/internal/authentication"
-	authenticationServiceFactory "github.com/vsinghania/workflow-engine/internal/authentication/factory"
-	"github.com/vsinghania/workflow-engine/internal/integrationtest"
-	"github.com/vsinghania/workflow-engine/internal/tenant"
-	"github.com/vsinghania/workflow-engine/internal/workerwire"
-	workflow "github.com/vsinghania/workflow-engine/worker-sdk/go"
+	"github.com/vsinghania/el-capitan/internal/authentication"
+	authenticationServiceFactory "github.com/vsinghania/el-capitan/internal/authentication/factory"
+	"github.com/vsinghania/el-capitan/internal/integrationtest"
+	"github.com/vsinghania/el-capitan/internal/tenant"
+	"github.com/vsinghania/el-capitan/internal/workerwire"
+	workflow "github.com/vsinghania/el-capitan/sdk/go"
 )
 
 func TestReliabilityRevokedCredentialsRejectLiveCheckpointAndSuspension(t *testing.T) {

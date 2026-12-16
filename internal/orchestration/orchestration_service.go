@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/vsinghania/workflow-engine/internal/platform/backoff"
-	"github.com/vsinghania/workflow-engine/internal/task"
-	"github.com/vsinghania/workflow-engine/internal/workflowdefinition"
-	"github.com/vsinghania/workflow-engine/internal/workflowrun"
+	"github.com/vsinghania/el-capitan/internal/platform/backoff"
+	"github.com/vsinghania/el-capitan/internal/task"
+	"github.com/vsinghania/el-capitan/internal/workflowdefinition"
+	"github.com/vsinghania/el-capitan/internal/workflowrun"
 )
 
 type Service struct {

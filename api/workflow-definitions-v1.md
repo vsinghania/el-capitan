@@ -62,7 +62,7 @@ mapping is limited to 64 KiB. Strict JSON rejects duplicate keys and limits
 nesting to 64 levels. The resolver applies a byte limit and the same nesting
 bound to expanded values.
 
-The [Go SDK example](../worker-sdk/go/examples/workflow-definitions/main.go) registers and
+The [Go SDK example](../sdk/go/examples/workflow-definitions/main.go) registers and
 retrieves a four-node fan-out/fan-in graph using the installed global SHA-256
 contract. Run it with `WORKFLOW_API_KEY` set to a tenant key and optionally set
 `WORKFLOW_SERVICE_URL` to the engine endpoint.

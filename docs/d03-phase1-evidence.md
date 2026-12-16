@@ -1,5 +1,8 @@
 # D0.3 Phase 1 verification
 
+This record uses the SDK paths and repository name at the time of verification.
+See the [current distribution identities](decisions/0031-el-capitan-repository-identity.md).
+
 Phase 1 incorporates the D0.2 Phase 6 merge
 `a295f7f1bf9f819213d5dfd067eb30cf6782b07f`. The shared integration harness
 uses the public SDK and verifies live responses against OpenAPI. Formatting

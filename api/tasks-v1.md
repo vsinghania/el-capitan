@@ -126,7 +126,7 @@ acknowledgement timestamp. Consumers can poll the inspection APIs and manage
 human authorization in their own application.
 
 The Go client exposes `ListTaskSuspensions`, `GetTaskSuspension`, `ResumeTask`
-and `TerminateTaskSuspension`. [Two-interaction example](../worker-sdk/go/examples/planning-worker/README.md)
+and `TerminateTaskSuspension`. [Two-interaction example](../sdk/go/examples/planning-worker/README.md)
 
 ## Workflow ownership
 
@@ -147,5 +147,5 @@ The API returns the retained resource when the same key and semantic request
 committed earlier. Keep the original application operation and key across
 process restarts. A transport failure can occur after the engine commits.
 Durable execution retry policy governs handler attempts independently.
-[Go client options](../worker-sdk/go/README.md#public-http-retries)
-[TypeScript client options](../worker-sdk/typescript/README.md#retries-and-errors)
+[Go client options](../sdk/go/README.md#public-http-retries)
+[TypeScript client options](../sdk/typescript/README.md#retries-and-errors)

@@ -1,5 +1,8 @@
 # D0.3 Phase 2 verification
 
+This record uses the SDK paths and repository name at the time of verification.
+See the [current distribution identities](decisions/0031-el-capitan-repository-identity.md).
+
 The implementation branch starts at `ee4d61d3a9f23f7c4e5a996291ac66022b09eb9a`,
 the D0.3 Phase 1 merge. The server and database contracts carry forward from
 Phase 1. The TypeScript package is private and builds to ESM JavaScript and
@@ -77,8 +80,8 @@ continue through `workerAPIClient`. A Go caller can inspect
 `*workflow.RequestError` for ambiguity and attempt count and continue to
 use `errors.As` for `*workflow.APIError`. TypeScript reports machine-readable
 API status and code, transport failures, timeout, cancellation and protocol
-violations through typed errors. [Go client options](../worker-sdk/go/README.md#public-http-retries)
-[TypeScript client options](../worker-sdk/typescript/README.md#retries-and-errors)
+violations through typed errors. [Go client options](../sdk/go/README.md#public-http-retries)
+[TypeScript client options](../sdk/typescript/README.md#retries-and-errors)
 
 ## Local verification
 

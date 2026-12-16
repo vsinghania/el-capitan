@@ -2,7 +2,7 @@ import { setTimeout } from 'node:timers/promises';
 import {
   CheckpointUncertainError, PermanentTaskError, Sha256Handler, WorkerAuthenticationError,
   WorkerOutcome, WorkflowClient, WorkflowWorker
-} from 'workflow-engine-worker';
+} from 'el-capitan-sdk';
 
 const options = {
   endpoint: process.env.SDK_ENDPOINT, api_key: process.env.SDK_API_KEY,

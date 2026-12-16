@@ -7,7 +7,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/vsinghania/workflow-engine/internal/workerwire"
+	"github.com/vsinghania/el-capitan/internal/workerwire"
 )
 
 func TestProtocolFixtures(t *testing.T) {

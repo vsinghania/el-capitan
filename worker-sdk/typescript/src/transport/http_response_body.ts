@@ -1,3 +1,4 @@
+import type { OperationBudget } from '../common/operation_budget.js';
 import { WireJson } from '../protocol/wire_json.js';
 import { HttpConnectionFailure } from './http_connection_failure.js';
 
@@ -8,7 +9,11 @@ export class HttpResponse {
   readonly status: number;
   readonly headers: Headers;
 
-  constructor(private readonly response: Response, readonly sent_at_ms: number) {
+  constructor(
+    private readonly response: Response,
+    readonly sent_at_ms: number,
+    private readonly attempt_budget: OperationBudget
+  ) {
     this.status = response.status;
     this.headers = response.headers;
   }
@@ -27,6 +32,7 @@ export class HttpResponse {
     let complete = false;
     try {
       for (;;) {
+        this.requireActiveAttempt();
         let item: ReadableStreamReadResult<Uint8Array>;
         try {
           item = await reader.read();
@@ -41,14 +47,18 @@ export class HttpResponse {
           complete = true;
           break;
         }
+        this.requireActiveAttempt();
         received_bytes += item.value.byteLength;
         if (received_bytes > max_bytes) {
           throw new InvalidResponse('Engine response exceeded its byte limit');
         }
         chunks.push(HttpResponse.decodeUtf8(decoder, item.value));
       }
+      this.requireActiveAttempt();
       chunks.push(HttpResponse.decodeUtf8(decoder));
-      return WireJson.parse(chunks.join(''), 72);
+      const json = WireJson.parse(chunks.join(''), 72);
+      this.requireActiveAttempt();
+      return json;
     } finally {
       if (!complete) {
         try {
@@ -58,6 +68,12 @@ export class HttpResponse {
         }
       }
       reader.releaseLock();
+    }
+  }
+
+  private requireActiveAttempt(): void {
+    if (!this.attempt_budget.active()) {
+      this.attempt_budget.signal.throwIfAborted();
     }
   }
 

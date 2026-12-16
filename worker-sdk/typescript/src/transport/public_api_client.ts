@@ -122,6 +122,7 @@ export class PublicApiClient {
         throw failure;
       }
       const delay_ms = this.calculateRetryDelayMs(attempt, attempts);
+      this.checkDeadline(caller_signal, operation_budget, diagnostics);
       if (delay_ms >= operation_budget.remaining()) {
         throw failure;
       }
@@ -145,67 +146,57 @@ export class PublicApiClient {
   ): Promise<Attempt<Result>> {
     const attempt_budget = new OperationBudget(this.clock, operation_budget, this.policy.attempt_timeout_ms);
     let response: HttpResponse | undefined;
-    let success = false;
     try {
       response = await this.transport.send(request, attempt_budget);
       if (response === undefined) {
-        return { kind: 'timeout', retryable: true, ambiguous: false };
+        return this.attemptTimeout(false);
       }
-      success = request.success_statuses.includes(response.status);
-      if (!success) {
-        return await this.readFailure(response);
-      }
-      const json = await response.readJson(request.max_response_bytes);
-      const result = this.decodeSuccess(request, response.status, json);
       if (!attempt_budget.active()) {
-        return { kind: 'timeout', retryable: true, ambiguous: true };
+        await response.discard();
+        return this.attemptTimeout(true);
       }
-      return { result };
+
+      const attempt = request.success_statuses.includes(response.status)
+        ? await this.readSuccess(request, response)
+        : await this.readFailure(response);
+      return attempt_budget.active() ? attempt : this.attemptTimeout(true);
     } catch (error) {
-      return this.classifyAttemptFailure(
-        error,
-        {
-          aborted: attempt_budget.signal.aborted,
-          operation_aborted: operation_budget.signal.aborted,
-          received_response: response !== undefined,
-          success
-        }
-      );
+      if (!attempt_budget.active()) {
+        return this.attemptTimeout(true);
+      }
+      return this.classifyAttemptFailure(error, response?.status, request.success_statuses);
     } finally {
       attempt_budget.close();
     }
   }
 
-  private decodeSuccess<Result>(
+  private async readSuccess<Result>(
     request: PublicRequest<Result>,
-    status: number,
-    json: JSONValue
-  ): Result {
+    response: HttpResponse
+  ): Promise<Attempt<Result>> {
+    const json = await response.readJson(request.max_response_bytes);
     try {
-      return request.decode(status, json);
+      return { result: request.decode(response.status, json) };
     } catch {
       throw new InvalidResponse('Response did not match the API contract');
     }
   }
 
+  private attemptTimeout(ambiguous: boolean): Failure {
+    return { kind: 'timeout', retryable: true, ambiguous };
+  }
+
   private classifyAttemptFailure(
     error: unknown,
-    state: {
-      aborted: boolean;
-      operation_aborted: boolean;
-      received_response: boolean;
-      success: boolean;
-    }
+    response_status: number | undefined,
+    success_statuses: readonly number[]
   ): Failure {
-    if (state.aborted) {
+    if (response_status !== undefined && this.isMalformedResponseError(error)) {
       return {
-        kind: 'timeout',
-        retryable: !state.operation_aborted,
-        ambiguous: true
+        kind: 'protocol',
+        retryable: false,
+        ambiguous: success_statuses.includes(response_status)
       };
-    }
-    if (state.received_response && this.isMalformedResponseError(error)) {
-      return { kind: 'protocol', retryable: false, ambiguous: state.success };
     }
     return {
       kind: 'transport',
@@ -239,7 +230,7 @@ export class PublicApiClient {
       );
       code = this.sanitizeErrorCode(envelope.error.code);
     } catch {
-      // Proxies can supply empty or non-JSON errors. The HTTP status remains authoritative.
+      // A timely HTTP status is usable even when a proxy supplies an unreadable error body.
     }
     const retry_after_ms = RetryPolicy.retryAfter(response.headers.get('retry-after'), this.clock.wallNow());
     const failure: Failure = {

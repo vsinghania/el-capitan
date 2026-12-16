@@ -103,3 +103,18 @@ test('closing a budget removes its timer without aborting its signal', t => {
   assert.equal(live.signal.aborted, true);
   live.close();
 });
+
+test('a continuation check cannot authorize work after consuming the remaining time', () => {
+  let now_ms = 0;
+  const clock = new Clock(() => now_ms);
+  const budget = new OperationBudget(clock, undefined, 10, () => {
+    now_ms = 10;
+    return true;
+  });
+  try {
+    assert.equal(budget.active(), false);
+    assert.equal(budget.signal.aborted, true);
+  } finally {
+    budget.close();
+  }
+});

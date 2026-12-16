@@ -35,10 +35,19 @@ export class OperationBudget {
     if (this.signal.aborted) {
       return false;
     }
-    if (this.remaining() === 0 || this.parent_budget?.active() === false || this.can_continue?.() === false) {
+    if (this.shouldAbort()) {
       this.#operation_controller.abort();
     }
     return !this.signal.aborted;
+  }
+
+  private shouldAbort(): boolean {
+    if (this.remaining() === 0) {
+      return true;
+    }
+    const may_continue = this.parent_budget?.active() !== false && this.can_continue?.() !== false;
+    // Continuation checks can consume the time left before the next send.
+    return !may_continue || this.remaining() === 0;
   }
 
   close(): void {

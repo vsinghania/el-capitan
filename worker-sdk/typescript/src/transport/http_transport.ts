@@ -37,7 +37,7 @@ export class HttpTransport {
     }
     const sent_at_ms = this.clock.now();
     const response = await this.send_http(url, init);
-    return new HttpResponse(response, sent_at_ms);
+    return new HttpResponse(response, sent_at_ms, attempt_budget);
   }
 
   private requestUrl(path: string): string {

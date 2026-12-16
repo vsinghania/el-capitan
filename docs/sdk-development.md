@@ -30,12 +30,12 @@ make benchmark-workflow
 ```
 
 The checked-in `scripts/generate-sdk.mjs` uses Node.js and the repository Go
-formatter. It follows SDK-facing OpenAPI references for Go and TypeScript.
-Go HTTP methods map handwritten public values to and from private generated
-request and response models. Public JSON tags remain available for callers
-that marshal SDK values directly. The client owns HTTP routing, headers and
-query serialization, while the worker owns its lifecycle. The TypeScript
-compiler version is pinned in `package-lock.json`.
+formatter. It generates Go public response validation from OpenAPI, along
+with private worker wire models and shared broker constants. The Go public
+client uses its handwritten, JSON-tagged types directly for requests and
+responses. The generated validation checks canonical field names, required
+fields and scalar constraints before decoding a successful response. The
+TypeScript compiler version is pinned in `package-lock.json`.
 
 Go preserves opaque documents as `json.RawMessage`, including explicit null.
 Pointers carry presence for optional nested values, times and policy

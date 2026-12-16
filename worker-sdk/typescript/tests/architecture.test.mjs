@@ -103,7 +103,8 @@ test('package exposes only the public entry point and pins the AMQP dependency',
   ].sort());
   const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   assert.deepEqual(Object.keys(manifest.exports), ['.']);
-  assert.equal(manifest.private, true);
+  assert.notEqual(manifest.private, true);
+  assert.equal(manifest.publishConfig.access, 'public');
   assert.deepEqual(Object.keys(manifest.dependencies), ['amqplib']);
   assert.match(manifest.dependencies.amqplib, /^\d+\.\d+\.\d+$/);
 });

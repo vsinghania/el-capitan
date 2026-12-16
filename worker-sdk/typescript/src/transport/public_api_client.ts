@@ -6,7 +6,7 @@ import {
 } from '../common/errors.js';
 import type { RequestDiagnostics } from '../common/errors.js';
 import type { RequestOptions } from '../common/types/request_options.types.js';
-import { ProtocolValidator } from '../protocol/protocol_validator.js';
+import { ProtocolFields as Fields } from '../protocol/protocol_fields.js';
 import type { JSONValue } from '../protocol/wire_json.js';
 import { HttpConnectionFailure } from './http_connection_failure.js';
 import { InvalidResponse, InterruptedBody } from './http_response_body.js';
@@ -71,6 +71,25 @@ export class PublicApiClient {
     );
   }
 
+  get<Result>(
+    path: () => string,
+    decode: (json: JSONValue) => Result,
+    options?: RequestOptions,
+    max_response_bytes = 1 << 20
+  ): Promise<Result> {
+    return this.execute(
+      () => ({
+        method: 'GET',
+        path: path(),
+        replay: 'read',
+        success_statuses: [200],
+        max_response_bytes,
+        decode: (_status, json) => decode(json)
+      }),
+      options
+    );
+  }
+
   async execute<Result>(prepare: () => PublicRequest<Result>, options: RequestOptions = {}): Promise<Result> {
     const started_at_ms = this.clock.now();
     const caller_signal = options?.signal;
@@ -84,10 +103,21 @@ export class PublicApiClient {
     );
     try {
       this.checkDeadline(caller_signal, operation_budget, { attempts: 0, outcome_unknown: false });
-      const request = prepare();
+      const request = this.prepareRequest(prepare);
       return await this.executePreparedRequest(request, operation_budget, caller_signal);
     } finally {
       operation_budget.close();
+    }
+  }
+
+  private prepareRequest<Result>(prepare: () => PublicRequest<Result>): PublicRequest<Result> {
+    try {
+      return prepare();
+    } catch (error) {
+      if (error instanceof RequestValidationError) {
+        throw error;
+      }
+      throw new RequestValidationError('Invalid engine request body or request payload limit exceeded');
     }
   }
 
@@ -231,11 +261,9 @@ export class PublicApiClient {
     let code: string | undefined;
     try {
       const json = await response.readJson(MAX_ERROR_RESPONSE_BYTES);
-      const envelope = ProtocolValidator.decode<{ error: { code: string } }>(
-        { $ref: '#/components/schemas/Error' },
-        json
-      );
-      code = this.sanitizeErrorCode(envelope.error.code);
+      const error = Fields.object(Fields.object(json).error);
+      Fields.string(error.message);
+      code = this.sanitizeErrorCode(Fields.string(error.code));
     } catch {
       // A timely HTTP status is usable even when a proxy supplies an unreadable error body.
     }

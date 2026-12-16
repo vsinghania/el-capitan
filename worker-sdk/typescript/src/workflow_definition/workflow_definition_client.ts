@@ -1,5 +1,8 @@
+import { WorkflowDefinitionRequest } from './workflow_definition_request.js';
 import type { RequestOptions } from '../common/types/request_options.types.js';
-import type { PublicOperations } from '../transport/public_operations.js';
+import type { PublicApiClient } from '../transport/public_api_client.js';
+import { PublicRequestFields as Request } from '../transport/public_request.js';
+import { WorkflowDefinitionResponse as Response } from './workflow_definition_response.js';
 import type { WorkflowDefinitionClientInterface } from './workflow_definition_client_interface.js';
 import type {
   ListWorkflowDefinitionVersionsQuery,
@@ -13,37 +16,40 @@ import type {
 } from './types/workflow_definition.types.js';
 
 const MAX_DEFINITION_BYTES = 1 << 20;
-const MAX_DEFINITION_DOCUMENT_BYTES = 64 << 10;
 const GET_DEFINITION_RESPONSE_BYTES = MAX_DEFINITION_BYTES + (256 << 10);
 
 export class WorkflowDefinitionClient implements WorkflowDefinitionClientInterface {
-  constructor(private readonly operations: PublicOperations) {}
+  constructor(private readonly api: PublicApiClient) {}
 
   register(
     input: RegisterWorkflowDefinitionRequest,
     options?: RequestOptions
   ): Promise<RegisterWorkflowDefinitionResult> {
-    return this.operations.mutate<WorkflowDefinitionVersionSummary, RegisterWorkflowDefinitionResult>(
-      'registerWorkflowDefinition',
-      {
-        input,
-        replay: 'durable_mutation',
-        limits: {
-          body_bytes: MAX_DEFINITION_BYTES,
-          json_fields: {
-            input_schema: MAX_DEFINITION_DOCUMENT_BYTES,
-            output_schema: MAX_DEFINITION_DOCUMENT_BYTES,
-            output: MAX_DEFINITION_DOCUMENT_BYTES
-          }
-        }
+    return this.api.execute(
+      () => {
+        const fields = Request.fields(input, 'idempotency_key', 'name', 'input_schema', 'output_schema', 'nodes', 'output');
+        WorkflowDefinitionRequest.encodeNodes(fields);
+        WorkflowDefinitionRequest.checkDocuments(fields);
+        return {
+          method: 'POST',
+          path: '/v1/workflow-definitions',
+          ...Request.mutation(fields, MAX_DEFINITION_BYTES),
+          replay: 'durable_mutation',
+          success_statuses: [200, 201],
+          max_response_bytes: 1 << 20,
+          decode: (status, json) => ({ version: Response.workflowDefinitionVersionSummary(json), created: status === 201 })
+        };
       },
-      (status, version) => ({ version, created: status === 201 }),
       options
     );
   }
 
   list(query: ListWorkflowDefinitionsQuery = {}, options?: RequestOptions): Promise<WorkflowDefinitionPage> {
-    return this.operations.read('listWorkflowDefinitions', { query }, options);
+    return this.api.get(
+      () => Request.query('/v1/workflow-definitions', query, 'limit', 'after_name'),
+      json => Response.workflowDefinitionPage(json),
+      options
+    );
   }
 
   listVersions(
@@ -51,17 +57,23 @@ export class WorkflowDefinitionClient implements WorkflowDefinitionClientInterfa
     query: ListWorkflowDefinitionVersionsQuery = {},
     options?: RequestOptions
   ): Promise<WorkflowDefinitionVersionPage> {
-    return this.operations.read('listWorkflowDefinitionVersions', { path: { name }, query }, options);
+    return this.api.get(
+      () => Request.query(this.versionsPath(name), query, 'limit', 'after_version'),
+      json => Response.workflowDefinitionVersionPage(json),
+      options
+    );
   }
 
   getVersion(name: string, version: bigint, options?: RequestOptions): Promise<WorkflowDefinitionVersion> {
-    return this.operations.read(
-      'getWorkflowDefinitionVersion',
-      {
-        path: { name, version },
-        max_response_bytes: GET_DEFINITION_RESPONSE_BYTES
-      },
-      options
+    return this.api.get(
+      () => this.versionsPath(name) + '/' + Request.versionSegment(version),
+      json => Response.workflowDefinitionVersion(json),
+      options,
+      GET_DEFINITION_RESPONSE_BYTES
     );
+  }
+
+  private versionsPath(name: string): string {
+    return '/v1/workflow-definitions/' + Request.nameSegment(name) + '/versions';
   }
 }

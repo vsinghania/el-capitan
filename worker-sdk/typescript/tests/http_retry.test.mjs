@@ -8,7 +8,6 @@ import {
 import { Clock } from '../dist/common/clock.js';
 import { TaskClient } from '../dist/task/task_client.js';
 import { PublicApiClient } from '../dist/transport/public_api_client.js';
-import { PublicOperations } from '../dist/transport/public_operations.js';
 import { RetryPolicy } from '../dist/transport/retry_policy.js';
 
 const endpoint = 'https://engine.invalid';
@@ -346,7 +345,7 @@ function deadlineClient(time, fetch, options = {}) {
   const api = PublicApiClient.create({
     endpoint, api_key, attempt_timeout_ms: 100, operation_timeout_ms: 1000, retry: { max_retries: 0 }, ...options
   }, clock, fetch, () => 0);
-  return { api, tasks: new TaskClient(new PublicOperations(api)) };
+  return { api, tasks: new TaskClient(api) };
 }
 
 function errorResponse(status, headers) {

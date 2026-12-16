@@ -1,5 +1,8 @@
+import { RequestValidationError } from '../common/errors.js';
 import type { RequestOptions } from '../common/types/request_options.types.js';
-import type { PublicOperations } from '../transport/public_operations.js';
+import type { PublicApiClient } from '../transport/public_api_client.js';
+import { PublicRequestFields as Request } from '../transport/public_request.js';
+import { SuspensionResponse as Response } from './suspension_response.js';
 import type { SuspensionClientInterface } from './suspension_client_interface.js';
 import type {
   ListTaskSuspensionsQuery,
@@ -19,24 +22,26 @@ const MAX_TERMINATION_REASON_BYTES = 4 << 10;
 const TERMINATE_BODY_BYTES = MAX_TERMINATION_REASON_BYTES * 6 + (4 << 10);
 
 export class SuspensionClient implements SuspensionClientInterface {
-  constructor(private readonly operations: PublicOperations) {}
+  constructor(private readonly api: PublicApiClient) {}
 
   list(
     task_id: string,
     query: ListTaskSuspensionsQuery = {},
     options?: RequestOptions
   ): Promise<TaskSuspensionPage> {
-    return this.operations.read('listTaskSuspensions', { path: { task_id }, query }, options);
+    return this.api.get(
+      () => Request.query(this.suspensionsPath(task_id), query, 'limit', 'after_number'),
+      json => Response.taskSuspensionPage(json),
+      options
+    );
   }
 
   get(task_id: string, suspension_id: string, options?: RequestOptions): Promise<TaskSuspension> {
-    return this.operations.read(
-      'getTaskSuspension',
-      {
-        path: { task_id, suspension_id },
-        max_response_bytes: GET_SUSPENSION_RESPONSE_BYTES
-      },
-      options
+    return this.api.get(
+      () => this.suspensionPath(task_id, suspension_id),
+      json => Response.taskSuspension(json),
+      options,
+      GET_SUSPENSION_RESPONSE_BYTES
     );
   }
 
@@ -46,19 +51,20 @@ export class SuspensionClient implements SuspensionClientInterface {
     input: ResumeTaskRequest,
     options?: RequestOptions
   ): Promise<TaskSuspensionTransition> {
-    return this.operations.mutate<TaskSuspensionTransition, TaskSuspensionTransition>(
-      'resumeTaskSuspension',
-      {
-        input,
-        replay: 'durable_mutation',
-        path: { task_id, suspension_id },
-        max_response_bytes: TRANSITION_RESPONSE_BYTES,
-        limits: {
-          body_bytes: RESUME_BODY_BYTES,
-          json_fields: { input: MAX_RESUME_INPUT_BYTES }
-        }
+    return this.api.execute(
+      () => {
+        const fields = Request.fields(input, 'input', 'idempotency_key');
+        Request.checkJsonSize(fields.input, MAX_RESUME_INPUT_BYTES);
+        return {
+          method: 'POST',
+          path: this.suspensionPath(task_id, suspension_id) + '/resume',
+          ...Request.mutation(fields, RESUME_BODY_BYTES),
+          replay: 'durable_mutation',
+          success_statuses: [200],
+          max_response_bytes: TRANSITION_RESPONSE_BYTES,
+          decode: (_status, json) => Response.taskSuspensionTransition(json)
+        };
       },
-      (_status, transition) => transition,
       options
     );
   }
@@ -69,20 +75,31 @@ export class SuspensionClient implements SuspensionClientInterface {
     input: TerminateTaskSuspensionRequest,
     options?: RequestOptions
   ): Promise<TaskSuspensionTransition> {
-    return this.operations.mutate<TaskSuspensionTransition, TaskSuspensionTransition>(
-      'terminateTaskSuspension',
-      {
-        input,
-        replay: 'durable_mutation',
-        path: { task_id, suspension_id },
-        max_response_bytes: TRANSITION_RESPONSE_BYTES,
-        limits: {
-          body_bytes: TERMINATE_BODY_BYTES,
-          text_field: { name: 'reason', max_bytes: MAX_TERMINATION_REASON_BYTES }
+    return this.api.execute(
+      () => {
+        const fields = Request.fields(input, 'reason', 'idempotency_key');
+        if (typeof fields.reason !== 'string' || new TextEncoder().encode(fields.reason).length > MAX_TERMINATION_REASON_BYTES) {
+          throw new RequestValidationError('Termination reason exceeds the request limit or is not a string');
         }
+        return {
+          method: 'POST',
+          path: this.suspensionPath(task_id, suspension_id) + '/terminate',
+          ...Request.mutation(fields, TERMINATE_BODY_BYTES),
+          replay: 'durable_mutation',
+          success_statuses: [200],
+          max_response_bytes: TRANSITION_RESPONSE_BYTES,
+          decode: (_status, json) => Response.taskSuspensionTransition(json)
+        };
       },
-      (_status, transition) => transition,
       options
     );
+  }
+
+  private suspensionsPath(task_id: string): string {
+    return '/v1/tasks/' + Request.idSegment(task_id) + '/suspensions';
+  }
+
+  private suspensionPath(task_id: string, suspension_id: string): string {
+    return this.suspensionsPath(task_id) + '/' + Request.idSegment(suspension_id);
   }
 }

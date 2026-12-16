@@ -57,10 +57,9 @@ type CheckpointRequest struct {
 }
 
 type checkpointManager struct {
-	attemptCtx                   context.Context
-	apiClient                    workerAPIClient
-	owner                        protocol.Heartbeat
-	stopForAuthenticationFailure func()
+	attemptCtx context.Context
+	apiClient  workerAPIClient
+	owner      protocol.Heartbeat
 
 	closed    atomic.Bool
 	gate      chan struct{} // Owns the revision and uncertainty state across a bounded write.
@@ -68,14 +67,13 @@ type checkpointManager struct {
 	uncertain bool
 }
 
-func newCheckpointManager(ctx context.Context, client workerAPIClient, owner protocol.Heartbeat, revision int64, stop func()) *checkpointManager {
+func newCheckpointManager(attemptCtx context.Context, client workerAPIClient, owner protocol.Heartbeat, revision int64) *checkpointManager {
 	return &checkpointManager{
-		attemptCtx:                   ctx,
-		apiClient:                    client,
-		owner:                        owner,
-		revision:                     revision,
-		gate:                         make(chan struct{}, 1),
-		stopForAuthenticationFailure: stop,
+		attemptCtx: attemptCtx,
+		apiClient:  client,
+		owner:      owner,
+		revision:   revision,
+		gate:       make(chan struct{}, 1),
 	}
 }
 
@@ -119,17 +117,17 @@ func (manager *checkpointManager) checkpoint(ctx context.Context, request Checkp
 }
 
 func (manager *checkpointManager) writeCheckpoint(ctx context.Context, operation protocol.Checkpoint) (int, int64, error) {
-	callCtx, cancel := context.WithTimeout(ctx, checkpointWindow)
-	stop := context.AfterFunc(manager.attemptCtx, cancel)
-	status, revision, err := manager.sendCheckpoint(callCtx, operation)
+	checkpointCtx, cancelCheckpoint := context.WithTimeout(ctx, checkpointWindow)
+	stop := context.AfterFunc(manager.attemptCtx, cancelCheckpoint)
+	status, revision, err := manager.sendCheckpoint(checkpointCtx, operation)
 	stop()
-	cancel()
+	cancelCheckpoint()
 	if err != nil && !errors.Is(err, ErrWorkerAuthentication) && manager.attemptCtx.Err() == nil {
 		// Ignore only caller cancellation for reconciliation. Loss of
 		// ownership and worker shutdown still bound the identical retry.
-		reconcileCtx, cancel := context.WithTimeout(manager.attemptCtx, checkpointWindow)
+		reconcileCtx, cancelReconcile := context.WithTimeout(manager.attemptCtx, checkpointWindow)
 		status, revision, err = manager.sendCheckpoint(reconcileCtx, operation)
-		cancel()
+		cancelReconcile()
 	}
 	return status, revision, err
 }
@@ -139,7 +137,6 @@ func (manager *checkpointManager) recordCheckpointResult(status int, revision in
 	switch {
 	case errors.Is(err, ErrWorkerAuthentication):
 		manager.uncertain = true
-		manager.stopForAuthenticationFailure()
 		return err
 	case err != nil || status == http.StatusConflict || status == 0:
 		manager.uncertain = true

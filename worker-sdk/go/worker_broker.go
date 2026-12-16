@@ -4,6 +4,7 @@ import (
 	"context"
 	json "encoding/json/v2"
 	"errors"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -12,6 +13,51 @@ import (
 	"github.com/vsinghania/workflow-engine/worker-sdk/go/internal/protocol"
 	"github.com/vsinghania/workflow-engine/worker-sdk/go/internal/rabbitmq"
 )
+
+func consumeWithReconnect(intakeCtx context.Context, options WorkerOptions, tenantID string, subscriptions []protocol.Subscription, pendingDeliveries chan<- workerDelivery) {
+	for intakeCtx.Err() == nil {
+		err := consumeSubscriptions(intakeCtx, options, tenantID, subscriptions, pendingDeliveries)
+		if err != nil && intakeCtx.Err() == nil {
+			slog.WarnContext(intakeCtx, "worker subscription interrupted", "worker_id", options.WorkerID,
+				"error", "AMQP subscription unavailable")
+			pause(intakeCtx, time.Second)
+		}
+	}
+}
+
+func consumeSubscriptions(intakeCtx context.Context, options WorkerOptions, tenantID string, definitions []protocol.Subscription, pendingDeliveries chan<- workerDelivery) error {
+	connection, err := rabbitmq.Open(intakeCtx, options.BrokerURL)
+	if err != nil {
+		return err
+	}
+	defer connection.Close()
+
+	subscriptions, err := openSubscriptions(intakeCtx, connection, tenantID, definitions, options.Concurrency)
+	if err != nil {
+		return err
+	}
+	sessionCtx, cancelSession := context.WithCancel(intakeCtx)
+	var subscriptionReaders sync.WaitGroup
+	for subscription, deliveries := range subscriptions.deliveries {
+		subscriptionReaders.Go(func() {
+			subscriptions.forwardDeliveries(sessionCtx, tenantID, subscription, deliveries, pendingDeliveries)
+			// Reconnect the whole set if any subscription ends.
+			cancelSession()
+		})
+	}
+	<-sessionCtx.Done()
+	cancelSession()
+	subscriptionReaders.Wait()
+	if errors.Is(context.Cause(intakeCtx), ErrWorkerAuthentication) {
+		releaseCtx, cancelRelease := context.WithTimeout(context.WithoutCancel(intakeCtx), options.ShutdownDrain)
+		defer cancelRelease()
+		if err := subscriptions.returnPending(releaseCtx, connection); err != nil {
+			slog.WarnContext(intakeCtx, "worker delivery return interrupted", "worker_id", options.WorkerID,
+				"error", "AMQP subscription shutdown interrupted")
+		}
+	}
+	return errors.New("broker subscriptions closed")
+}
 
 type workerDelivery struct {
 	tenantID       string
@@ -58,11 +104,16 @@ type workerSubscriptions struct {
 }
 
 func openSubscriptions(ctx context.Context, connection *rabbitmq.Connection, tenantID string, definitions []protocol.Subscription, prefetchPerConsumer int) (*workerSubscriptions, error) {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	stopTimeout := context.AfterFunc(ctx, connection.Close)
-	defer stopTimeout()
-	channel, err := rabbitmq.OpenChannel(ctx, connection)
+	subscriptionCtx, cancelSubscription := context.WithTimeout(ctx, 5*time.Second)
+	defer cancelSubscription()
+	// All of channel setup uses synchronous AMQP calls. Closing the socket
+	// interrupts a blocked call when the setup deadline or intake expires.
+	stopClosingConnection := context.AfterFunc(subscriptionCtx, connection.Close)
+	defer stopClosingConnection()
+	channel, err := connection.Channel()
+	if err := subscriptionCtx.Err(); err != nil {
+		return nil, err
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -80,34 +131,28 @@ func openSubscriptions(ctx context.Context, connection *rabbitmq.Connection, ten
 		if err := topology.Declare(tenantID, subscription.Queue); err != nil {
 			return nil, err
 		}
-		if err := subscriptions.consumeQueue(subscription); err != nil {
+		// Use the queue name as the consumer tag so shutdown can cancel it
+		// before returning all outstanding deliveries on the channel.
+		deliveries, err := channel.Consume(subscription.Queue, subscription.Queue, false, false, false, false, nil)
+		if err != nil {
 			return nil, err
 		}
+		subscriptions.deliveries[subscription] = deliveries
 	}
 	return subscriptions, nil
 }
 
-func (subscriptions *workerSubscriptions) consumeQueue(subscription protocol.Subscription) error {
-	// The queue name is also the tag used to cancel the consumer before returning outstanding deliveries.
-	deliveries, err := subscriptions.channel.Consume(subscription.Queue, subscription.Queue, false, false, false, false, nil)
-	if err != nil {
-		return err
-	}
-	subscriptions.deliveries[subscription] = deliveries
-	return nil
-}
-
-func (subscriptions *workerSubscriptions) forwardDeliveries(ctx context.Context, tenantID string, subscription protocol.Subscription, deliveries <-chan amqp.Delivery, pendingDeliveries chan<- workerDelivery) {
+func (subscriptions *workerSubscriptions) forwardDeliveries(sessionCtx context.Context, tenantID string, subscription protocol.Subscription, deliveries <-chan amqp.Delivery, pendingDeliveries chan<- workerDelivery) {
 	for {
 		select {
-		case <-ctx.Done():
+		case <-sessionCtx.Done():
 			return
 		case delivery, subscriptionOpen := <-deliveries:
 			if !subscriptionOpen {
 				return
 			}
 			select {
-			case <-ctx.Done():
+			case <-sessionCtx.Done():
 				return
 			case pendingDeliveries <- workerDelivery{
 				tenantID:       tenantID,

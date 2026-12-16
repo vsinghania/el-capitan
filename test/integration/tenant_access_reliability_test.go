@@ -27,12 +27,15 @@ func TestReliabilityRevokedCredentialsRejectLiveCheckpointAndSuspension(t *testi
 	binary := buildReliabilityEngine(t)
 	for _, path := range []string{workerwire.CheckpointPath, workerwire.SuspendPath} {
 		t.Run(path, func(t *testing.T) {
-			verifyRevokedInteraction(t, binary, path)
+			verifyRevokedInteraction(t, binary, path, false)
 		})
 	}
+	t.Run("checkpoint during shutdown drain", func(t *testing.T) {
+		verifyRevokedInteraction(t, binary, workerwire.CheckpointPath, true)
+	})
 }
 
-func verifyRevokedInteraction(t *testing.T, binary, path string) {
+func verifyRevokedInteraction(t *testing.T, binary, path string, draining bool) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 18*time.Second)
 	defer cancel()
@@ -125,6 +128,9 @@ func verifyRevokedInteraction(t *testing.T, binary, path string) {
 		}
 	case <-ctx.Done():
 		t.Fatal("worker did not receive an assignment")
+	}
+	if draining {
+		stopWorker()
 	}
 	if err := credentials.RevokeTenantKey(ctx, fixture.actor.Scope.TenantID, tenant.APIKeyID(issued.Metadata.ID)); err != nil {
 		t.Fatal(err)

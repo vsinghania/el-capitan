@@ -2,52 +2,31 @@ package workflow
 
 import (
 	"errors"
-
-	"github.com/vsinghania/workflow-engine/worker-sdk/go/internal/protocol"
 )
 
-type clientResponseDecoder interface {
-	decode([]byte) error
-}
-
-type mutationResponse[Wire any] struct {
-	destination *Wire
-	matches     func(Wire) bool
-}
-
-func expectMutationResponse[Wire any](destination *Wire, matches func(Wire) bool) mutationResponse[Wire] {
-	return mutationResponse[Wire]{destination: destination, matches: matches}
-}
-
-func (response mutationResponse[Wire]) decode(body []byte) error {
-	var decoded Wire
-	if err := protocol.DecodePublicResponse(body, &decoded); err != nil {
-		return err
+func expectMutationResponse[T any](destination *T, matches func(T) bool) func([]byte) error {
+	return func(body []byte) error {
+		var decoded T
+		if err := decodePublicResponse(body, &decoded); err != nil {
+			return err
+		}
+		if !matches(decoded) {
+			return errors.New("engine API success response does not match the mutation")
+		}
+		*destination = decoded
+		return nil
 	}
-	if !response.matches(decoded) {
-		return errors.New("engine API success response does not match the mutation")
-	}
-	*response.destination = decoded
-	return nil
 }
 
-func decodeClientSuccess(body []byte, target any) error {
-	if decoder, ok := target.(clientResponseDecoder); ok {
-		return decoder.decode(body)
-	}
-	return protocol.DecodePublicResponse(body, target)
-}
-
-func matchesSubmittedTask(task protocol.TaskExecution, definition DefinitionReference) bool {
-	scope := definition.Scope
-	if scope == "" {
-		scope = TenantScope
+func matchesSubmittedTask(task TaskExecution, definition DefinitionReference) bool {
+	if definition.Scope == "" {
+		definition.Scope = TenantScope
 	}
 	return task.WorkflowRunID == "" && len(task.Input) != 0 &&
-		task.Definition == definitionReferenceWire(DefinitionReference{Scope: scope, Name: definition.Name, Version: definition.Version})
+		task.Definition == definition
 }
 
-func matchesSubmittedWorkflow(run protocol.WorkflowRunSummary, definition *WorkflowDefinitionReference) bool {
+func matchesSubmittedWorkflow(run WorkflowRunSummary, definition *WorkflowDefinitionReference) bool {
 	if definition == nil {
 		return run.Definition == nil && run.DefinitionVersionID == ""
 	}
@@ -55,7 +34,7 @@ func matchesSubmittedWorkflow(run protocol.WorkflowRunSummary, definition *Workf
 		run.Definition.Name == definition.Name && run.Definition.Version == definition.Version
 }
 
-func matchesSuspensionTransition(transition protocol.SuspensionTransition, suspensionID, action string) bool {
+func matchesSuspensionTransition(transition TaskSuspensionTransition, suspensionID, action string) bool {
 	if transition.SuspensionID != suspensionID {
 		return false
 	}

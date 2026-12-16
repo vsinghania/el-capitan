@@ -164,6 +164,80 @@ func TestWorkerDrainsWithRenewalsAndJoinsBeforeIgnoringHandlerReturns(t *testing
 	}
 }
 
+func TestWorkerSharesExecutionSlotsAcrossQueues(t *testing.T) {
+	firstDefinition := integrationDefinition(integrationTaskType())
+	fixture := newLifecycleHTTPFixture(t, execution.DefaultLifecycleOptions(), firstDefinition, os.Getenv("TEST_BROKER_URL"))
+	secondDefinition := integrationDefinition(integrationTaskType())
+	registry := testDefinitionService(t, fixture.database)
+	secondVersion := registerIntegrationDefinition(t, registry, fixture.actor.scope, secondDefinition)
+	tenantID := string(fixture.actor.scope.TenantID)
+	t.Cleanup(func() { removeOwnedQueues(t, fixture.brokerURL, tenantID, secondVersion.ID) })
+
+	started := make(chan workflow.Task, 1)
+	release := make(chan struct{})
+	releaseFirst := sync.OnceFunc(func() { close(release) })
+	defer releaseFirst()
+	integrationtest.StartWorker(t, fixture.ctx, workflow.WorkerOptions{
+		ServiceURL:  fixture.endpoint,
+		APIKey:      fixture.actor.key,
+		BrokerURL:   fixture.brokerURL,
+		WorkerID:    "shared-execution-slot",
+		Concurrency: 1,
+		Handlers: map[workflow.DefinitionReference]workflow.HandlerRegistration{
+			{Name: firstDefinition.Name, Version: 1}: {Handler: func(ctx context.Context, task workflow.Task) (workflow.HandlerResult, error) {
+				started <- task
+				select {
+				case <-ctx.Done():
+					return workflow.HandlerResult{}, ctx.Err()
+				case <-release:
+					return workflow.Success(json.RawMessage(`{"sum":6}`)), nil
+				}
+			}},
+			{Name: secondDefinition.Name, Version: 1}: {Handler: func(context.Context, workflow.Task) (workflow.HandlerResult, error) {
+				select {
+				case <-release:
+				default:
+					t.Error("second queue started a handler while the only execution slot was occupied")
+				}
+				panic("simulated handler failure")
+			}},
+		},
+	})
+
+	first := submitIntegrationTask(t, fixture.ctx, fixture.endpoint, fixture.actor.key, firstDefinition.Name)
+	if assignment := receiveAssignment(t, fixture.ctx, started); assignment.TaskID != first.ID {
+		t.Fatalf("worker started unexpected assignment: %s", assignment.TaskID)
+	}
+	second := submitIntegrationTask(t, fixture.ctx, fixture.endpoint, fixture.actor.key, secondDefinition.Name)
+	channel := fixture.openBrokerChannel(t)
+	secondQueue := workerwire.ReadyQueue(tenantID, secondVersion.ID)
+	awaitWorkerCondition(t, fixture.ctx, "second queue has prefetched its dispatch", func() bool {
+		var published bool
+		err := fixture.database.ORM().WithContext(fixture.ctx).
+			Raw("SELECT published_at IS NOT NULL FROM outbox WHERE task_id = ?", second.ID).Scan(&published).Error
+		if err != nil {
+			t.Fatal(err)
+		}
+		queue, err := channel.QueueInspect(secondQueue)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return published && queue.Consumers == 1 && queue.Messages == 0
+	})
+	if history := fixture.readHistory(t, second.ID); len(history) != 0 {
+		t.Fatalf("worker claimed from another queue before freeing its slot: %+v", history)
+	}
+
+	releaseFirst()
+	fixture.awaitTaskStatus(t, first.ID, workflow.TaskStatusSucceeded)
+	failed := fixture.awaitTaskStatus(t, second.ID, workflow.TaskStatusFailed)
+	if failed.ErrorCode != workerwire.HandlerPanicked || failed.AttemptCount != 1 {
+		t.Fatalf("worker did not report the handler panic: %+v", failed)
+	}
+	followup := submitLifecycleTask(t, fixture, "after-handler-panic", http.StatusAccepted)
+	fixture.awaitTaskStatus(t, followup.ID, workflow.TaskStatusSucceeded)
+}
+
 func submitLifecycleTask(t *testing.T, fixture lifecycleHTTPFixture, key string, status int) integrationTask {
 	t.Helper()
 	body := []byte(fmt.Sprintf(`{"definition":{"name":%q,"version":1},"input":{"numbers":[1,2,3]}}`, fixture.taskName))

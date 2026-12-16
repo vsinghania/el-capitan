@@ -5,7 +5,7 @@ import type { ContractOperation } from '../protocol/contract.types.js';
 import { ProtocolValidator } from '../protocol/protocol_validator.js';
 import { WireJson } from '../protocol/wire_json.js';
 import type { JSONValue } from '../protocol/wire_json.js';
-import type { HttpRequest, HttpTransportInterface } from './http_transport_interface.js';
+import type { PublicApiClient, PublicRequest } from './public_api_client.js';
 
 type OperationName = keyof typeof clientOperations;
 
@@ -33,10 +33,10 @@ interface MutationOptions extends Parameters {
 }
 
 export class PublicOperations {
-  constructor(private readonly transport: HttpTransportInterface) {}
+  constructor(private readonly api: PublicApiClient) {}
 
   read<Result>(name: OperationName, parameters: ReadOptions, options?: RequestOptions): Promise<Result> {
-    return this.transport.execute(
+    return this.api.execute(
       () => this.prepare(name, parameters, 'read', (_status, result: Result) => result),
       options
     );
@@ -48,14 +48,14 @@ export class PublicOperations {
     map_result: (status: number, wire: Response) => Result,
     options?: RequestOptions
   ): Promise<Result> {
-    return this.transport.execute(() => this.prepareMutation(name, mutation, map_result), options);
+    return this.api.execute(() => this.prepareMutation(name, mutation, map_result), options);
   }
 
   private prepareMutation<Response, Result>(
     name: OperationName,
     mutation: MutationOptions,
     map_result: (status: number, wire: Response) => Result
-  ): HttpRequest<Result> {
+  ): PublicRequest<Result> {
     try {
       const fields = WireJson.ownFields(mutation.input);
       const idempotency_key = PublicOperations.operationKey(fields.idempotency_key);
@@ -105,9 +105,9 @@ export class PublicOperations {
   private prepare<Response, Result>(
     name: OperationName,
     parameters: ReadOptions,
-    replay: HttpRequest<Result>['replay'],
+    replay: PublicRequest<Result>['replay'],
     map_result: (status: number, data: Response) => Result
-  ): HttpRequest<Result> {
+  ): PublicRequest<Result> {
     const operation: ContractOperation = clientOperations[name];
     let path: string;
     try {

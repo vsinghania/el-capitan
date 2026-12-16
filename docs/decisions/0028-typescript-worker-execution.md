@@ -29,9 +29,11 @@ process signals and any handler isolation.
 
 ## Ownership and replay
 
-The worker API uses generated schemas and the shared bounded HTTP response
-reader. Its retry loop is distinct from the public HTTP policy. Claim and
-checkpoint retries replay the serialized owner and operation identity.
+The worker API uses generated schemas and shares the public client's
+single-attempt transport, monotonic clock and cancellation budgets. Its retry
+loop owns worker reconciliation and continues only within the operation's
+budget and applicable ownership window. Claim and checkpoint retries replay
+the serialized owner and operation identity.
 Lease durations are anchored to a monotonic request-send observation and
 checked before new durable work, including after an event-loop delay.
 Completion and suspension reconciliation can outlive the original lease

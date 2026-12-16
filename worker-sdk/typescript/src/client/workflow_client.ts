@@ -8,7 +8,7 @@ import { WorkflowDefinitionClient } from '../workflow_definition/workflow_defini
 import { TaskClient } from '../task/task_client.js';
 import { WorkflowRunClient } from '../workflow_run/workflow_run_client.js';
 import { SuspensionClient } from '../suspension/suspension_client.js';
-import { HttpTransport } from '../transport/http_transport.js';
+import { PublicApiClient } from '../transport/public_api_client.js';
 import { PublicOperations } from '../transport/public_operations.js';
 import type { ClientOptions } from '../common/types/client_options.types.js';
 import type { WorkflowClientInterface } from './workflow_client_interface.js';
@@ -31,7 +31,7 @@ export class WorkflowClient implements WorkflowClientInterface {
 
   /** Validate and copy configuration without opening a connection. */
   static create(options: ClientOptions): WorkflowClient {
-    const transport = HttpTransport.create(options);
-    return new WorkflowClient(new PublicOperations(transport));
+    const api = PublicApiClient.create(options);
+    return new WorkflowClient(new PublicOperations(api));
   }
 }

@@ -5,7 +5,8 @@ import { setImmediate } from 'node:timers';
 import {
   APIError, ConfigurationError, ProtocolError, RequestCancelledError, RequestTimeoutError, TransportError, WorkflowClient
 } from '../dist/index.js';
-import { HttpTransport } from '../dist/transport/http_transport.js';
+import { Clock } from '../dist/common/clock.js';
+import { PublicApiClient } from '../dist/transport/public_api_client.js';
 import { RetryPolicy } from '../dist/transport/retry_policy.js';
 
 const endpoint = 'https://engine.invalid';
@@ -171,13 +172,13 @@ test('overall deadline and caller abort stop in-flight requests, while attempt t
   assert.equal(fetch.mock.callCount(), 4);
 });
 
-test('transport rejects non-replayable retries even on transient server status', async () => {
+test('public API rejects non-replayable retries even on transient server status', async () => {
   let attempts = 0;
-  const transport = HttpTransport.create({ endpoint, api_key }, {
-    fetch: async () => { attempts++; return response(null, 503); },
-    random: () => 0, wall_now_ms: Date.now, monotonic_now_ms: () => performance.now()
+  const api = PublicApiClient.create({ endpoint, api_key }, new Clock(), async () => {
+    attempts++;
+    return response(null, 503);
   });
-  await assert.rejects(transport.execute(() => ({
+  await assert.rejects(api.execute(() => ({
     method: 'POST', path: '/v1/irreversible', success_statuses: [200], replay: 'never',
     max_response_bytes: 512, decode: (_status, json) => json
   })), error => error instanceof APIError && error.diagnostics.outcome_unknown);

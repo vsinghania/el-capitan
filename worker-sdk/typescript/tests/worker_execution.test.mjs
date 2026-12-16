@@ -136,7 +136,7 @@ test('worker HTTP preserves exact request bytes and reconciles malformed acknowl
   for (const { url, init } of calls) {
     assert.equal(url, endpoint + '/v1/workers/checkpoint');
     assert.equal(init.redirect, 'manual');
-    assert.equal(init.headers.Authorization, 'Bearer ' + key);
+    assert.equal(init.headers.get('authorization'), 'Bearer ' + key);
     assert.equal(init.body, calls[0].init.body);
     assert.match(init.body, /"fencing_token":9007199254740993/);
     assert.match(init.body, /"progress":true/);

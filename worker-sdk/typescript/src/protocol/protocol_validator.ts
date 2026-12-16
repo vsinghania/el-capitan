@@ -44,9 +44,15 @@ export class ProtocolValidator {
     const type = this.resolveValueType(schema, value);
     this.validateFixedValue(schema, value);
 
-    if (type === 'integer') return ProtocolValidator.mapInteger(field.name, schema, value, direction);
-    if (type === 'object' && schema.properties) return ProtocolValidator.mapObject(schema, value, direction);
-    if (type === 'array') return ProtocolValidator.mapArray(schema, value, direction);
+    if (type === 'integer') {
+      return ProtocolValidator.mapInteger(field.name, schema, value, direction);
+    }
+    if (type === 'object' && schema.properties) {
+      return ProtocolValidator.mapObject(schema, value, direction);
+    }
+    if (type === 'array') {
+      return ProtocolValidator.mapArray(schema, value, direction);
+    }
     if (type === 'string') {
       ProtocolValidator.validateString(schema, value);
     } else if (type === 'object') {
@@ -103,7 +109,9 @@ export class ProtocolValidator {
     if (schema.$ref) {
       const name = schema.$ref.split('/').at(-1) ?? '';
       const reference = Object.hasOwn(workerSchemas, name) ? workerSchemas[name] : clientSchemas[name];
-      if (!reference) throw new Error('Unknown generated protocol schema');
+      if (!reference) {
+        throw new Error('Unknown generated protocol schema');
+      }
       return ProtocolValidator.resolve(reference);
     }
     if (!schema.allOf) {
@@ -131,7 +139,9 @@ export class ProtocolValidator {
     const properties = schema.properties ?? {};
     for (const [name, field] of Object.entries(fields)) {
       if (!Object.hasOwn(properties, name)) {
-        if (direction !== 'decode' && schema.additionalProperties === false) throw new TypeError('Unexpected protocol field');
+        if (direction !== 'decode' && schema.additionalProperties === false) {
+          throw new TypeError('Unexpected protocol field');
+        }
         continue;
       }
       output.push([name, ProtocolValidator.mapField({ name, schema: properties[name]! }, field, direction)]);
@@ -223,14 +233,20 @@ export class ProtocolValidator {
 
   private static isTimestamp(value: string): boolean {
     const timestamp = /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)(?![\s\S])/.exec(value);
-    if (!timestamp?.[1] || !Number.isFinite(Date.parse(value))) return false;
+    if (!timestamp?.[1] || !Number.isFinite(Date.parse(value))) {
+      return false;
+    }
     const day = new Date(`${timestamp[1]}T00:00:00Z`);
     return day.toISOString().startsWith(timestamp[1]);
   }
 
   private static jsonType(value: unknown): string {
-    if (value === null) return 'null';
-    if (Array.isArray(value)) return 'array';
+    if (value === null) {
+      return 'null';
+    }
+    if (Array.isArray(value)) {
+      return 'array';
+    }
     return typeof value;
   }
 }

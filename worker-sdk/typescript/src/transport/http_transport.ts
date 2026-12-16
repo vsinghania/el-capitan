@@ -5,7 +5,6 @@ import {
 import type { RequestDiagnostics } from '../common/errors.js';
 import type { RequestOptions } from '../common/types/request_options.types.js';
 import { ProtocolValidator } from '../protocol/protocol_validator.js';
-import type { JSONValue } from '../protocol/wire_json.js';
 import { HttpResponseBody, InvalidResponse, InterruptedBody } from './http_response_body.js';
 import { EngineCredentials } from './engine_credentials.js';
 import type { EngineConnection } from './engine_credentials.js';
@@ -15,8 +14,8 @@ import type { ClientOptions, RetryLogger } from '../common/types/client_options.
 
 interface Runtime {
   readonly fetch: typeof fetch;
-  readonly monotonicNow: () => number;
-  readonly wallNow: () => number;
+  readonly monotonic_now_ms: () => number;
+  readonly wall_now_ms: () => number;
   readonly random: () => number;
 }
 
@@ -38,11 +37,11 @@ type Failure = {
 } & (
   | { readonly kind: 'timeout' | 'transport' | 'protocol'; readonly status?: number }
   | {
-    readonly kind: 'api';
-    readonly status: number;
-    readonly code?: string;
-    readonly retry_after_ms: number
-  }
+      readonly kind: 'api';
+      readonly status: number;
+      readonly code?: string;
+      readonly retry_after_ms: number;
+    }
 );
 
 const MAX_ERROR_RESPONSE_BYTES = 4096;
@@ -67,8 +66,8 @@ export class HttpTransport implements HttpTransportInterface {
     options: ClientOptions,
     runtime: Runtime = {
       fetch: globalThis.fetch,
-      monotonicNow: () => performance.now(),
-      wallNow: Date.now,
+      monotonic_now_ms: () => performance.now(),
+      wall_now_ms: Date.now,
       random: Math.random
     }
   ): HttpTransport {
@@ -91,11 +90,14 @@ export class HttpTransport implements HttpTransportInterface {
   }
 
   async execute<Result>(prepare: () => HttpRequest<Result>, options: RequestOptions = {}): Promise<Result> {
-    const start_ms = this.runtime.monotonicNow();
+    const start_ms = this.runtime.monotonic_now_ms();
     const caller = options?.signal;
     const deadline_ms = start_ms + this.resolveRequestTimeoutMs(options, caller);
     const budget = new AbortController();
-    const budget_timer = setTimeout(() => budget.abort(), Math.max(0, Math.ceil(deadline_ms - this.runtime.monotonicNow())));
+    const budget_timer = setTimeout(
+      () => budget.abort(),
+      Math.max(0, Math.ceil(deadline_ms - this.runtime.monotonic_now_ms()))
+    );
     const signal = caller === undefined ? budget.signal : AbortSignal.any([caller, budget.signal]);
     try {
       this.checkDeadline(caller, deadline_ms, { attempts: 0, outcome_unknown: false });
@@ -140,7 +142,7 @@ export class HttpTransport implements HttpTransportInterface {
         throw failure;
       }
       const delay_ms = this.calculateRetryDelayMs(attempt, attempts);
-      if (delay_ms >= budget.deadline_ms - this.runtime.monotonicNow()) {
+      if (delay_ms >= budget.deadline_ms - this.runtime.monotonic_now_ms()) {
         throw failure;
       }
       this.logRetry(attempts, delay_ms, attempt.status);
@@ -159,17 +161,28 @@ export class HttpTransport implements HttpTransportInterface {
 
   private snapshotRequest<Result>(request: HttpRequest<Result>): Snapshot<Result> {
     const headers = new Headers({ Accept: 'application/json', Authorization: 'Bearer ' + this.#api_key });
-    if (request.body !== undefined) headers.set('Content-Type', 'application/json');
-    if (request.idempotency_key !== undefined) headers.set('Idempotency-Key', request.idempotency_key);
-    if (request.correlation_id !== undefined) headers.set('X-Correlation-ID', request.correlation_id);
+    if (request.body !== undefined) {
+      headers.set('Content-Type', 'application/json');
+    }
+    if (request.idempotency_key !== undefined) {
+      headers.set('Idempotency-Key', request.idempotency_key);
+    }
+    if (request.correlation_id !== undefined) {
+      headers.set('X-Correlation-ID', request.correlation_id);
+    }
     const init: RequestInit = { method: request.method, headers, redirect: 'manual' };
-    if (request.body !== undefined) init.body = request.body;
+    if (request.body !== undefined) {
+      init.body = request.body;
+    }
     return { url: this.endpoint + request.path, request, init };
   }
 
-  private async sendHttpRequestAttempt<Result>(snapshot: Snapshot<Result>, budget: RequestBudget): Promise<Attempt<Result>> {
+  private async sendHttpRequestAttempt<Result>(
+    snapshot: Snapshot<Result>,
+    budget: RequestBudget
+  ): Promise<Attempt<Result>> {
     const controller = new AbortController();
-    const started_ms = this.runtime.monotonicNow();
+    const started_ms = this.runtime.monotonic_now_ms();
     const attempt_deadline_ms = Math.min(started_ms + this.policy.attempt_timeout_ms, budget.deadline_ms);
     const attempt_ms = attempt_deadline_ms - started_ms;
     const timer = setTimeout(() => controller.abort(), Math.max(0, Math.ceil(attempt_ms)));
@@ -182,17 +195,20 @@ export class HttpTransport implements HttpTransportInterface {
       const outcome = success
         ? await this.readSuccess(snapshot.request, response)
         : await this.readFailure(response);
-      if (attempt_signal.aborted || this.runtime.monotonicNow() >= attempt_deadline_ms) {
+      if (attempt_signal.aborted || this.runtime.monotonic_now_ms() >= attempt_deadline_ms) {
         return { kind: 'timeout', retryable: true, ambiguous: true };
       }
       return outcome;
     } catch (error) {
-      return this.classifyAttemptFailure(error, {
-        aborted: attempt_signal.aborted,
-        operation_aborted: budget.signal.aborted,
-        received_response: response !== undefined,
-        success
-      });
+      return this.classifyAttemptFailure(
+        error,
+        {
+          aborted: attempt_signal.aborted,
+          operation_aborted: budget.signal.aborted,
+          received_response: response !== undefined,
+          success
+        }
+      );
     } finally {
       clearTimeout(timer);
     }
@@ -203,16 +219,8 @@ export class HttpTransport implements HttpTransportInterface {
     response: Response
   ): Promise<{ readonly result: Result }> {
     const json = await HttpResponseBody.readJson(response, request.max_response_bytes);
-    return { result: this.decodeSuccess(request, response.status, json) };
-  }
-
-  private decodeSuccess<Result>(
-    request: HttpRequest<Result>,
-    status: number,
-    json: JSONValue
-  ): Result {
     try {
-      return request.decode(status, json);
+      return { result: request.decode(response.status, json) };
     } catch {
       throw new InvalidResponse('Response did not match the API contract');
     }
@@ -263,12 +271,15 @@ export class HttpTransport implements HttpTransportInterface {
     let code: string | undefined;
     try {
       const json = await HttpResponseBody.readJson(response, MAX_ERROR_RESPONSE_BYTES);
-      const envelope = ProtocolValidator.decode<{ error: { code: string } }>({ $ref: '#/components/schemas/Error' }, json);
+      const envelope = ProtocolValidator.decode<{ error: { code: string } }>(
+        { $ref: '#/components/schemas/Error' },
+        json
+      );
       code = this.sanitizeErrorCode(envelope.error.code);
     } catch {
       // Proxies can supply empty or non-JSON errors. The HTTP status remains authoritative.
     }
-    const retry_after_ms = RetryPolicy.retryAfter(response.headers.get('retry-after'), this.runtime.wallNow());
+    const retry_after_ms = RetryPolicy.retryAfter(response.headers.get('retry-after'), this.runtime.wall_now_ms());
     const failure: Failure = {
       kind: 'api',
       retryable,
@@ -289,18 +300,24 @@ export class HttpTransport implements HttpTransportInterface {
     deadline_ms: number,
     diagnostics: RequestDiagnostics
   ): void {
-    if (caller?.aborted) throw new RequestCancelledError('Engine request cancelled', diagnostics);
-    if (this.runtime.monotonicNow() >= deadline_ms) {
+    if (caller?.aborted) {
+      throw new RequestCancelledError('Engine request cancelled', diagnostics);
+    }
+    if (this.runtime.monotonic_now_ms() >= deadline_ms) {
       throw new RequestTimeoutError('Engine operation deadline exceeded', diagnostics);
     }
   }
 
   private createRequestError(failure: Failure, diagnostics: RequestDiagnostics): Error {
     switch (failure.kind) {
-      case 'api': return new APIError(failure.status, failure.code, diagnostics);
-      case 'timeout': return new RequestTimeoutError('Engine HTTP attempt timed out', diagnostics);
-      case 'transport': return new TransportError('Engine HTTP connection failed or the response was interrupted', diagnostics);
-      case 'protocol': return new ProtocolError('Unexpected engine API response', diagnostics);
+      case 'api':
+        return new APIError(failure.status, failure.code, diagnostics);
+      case 'timeout':
+        return new RequestTimeoutError('Engine HTTP attempt timed out', diagnostics);
+      case 'transport':
+        return new TransportError('Engine HTTP connection failed or the response was interrupted', diagnostics);
+      case 'protocol':
+        return new ProtocolError('Unexpected engine API response', diagnostics);
     }
   }
 
@@ -314,7 +331,9 @@ export class HttpTransport implements HttpTransportInterface {
   }
 
   private static delay(delay_ms: number, signal: AbortSignal): Promise<void> {
-    if (signal.aborted || delay_ms === 0) return Promise.resolve();
+    if (signal.aborted || delay_ms === 0) {
+      return Promise.resolve();
+    }
     return new Promise(resolve => {
       const complete = () => {
         clearTimeout(timer);

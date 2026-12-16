@@ -55,15 +55,18 @@ export interface WorkerHandlerRegistration {
 
 export interface WorkerLogger {
   info?(fields: Readonly<{ worker_id: string }>, event: string): void;
-  warn(fields: Readonly<{
-    worker_id: string;
-    task_id?: string;
-    attempt_id?: string;
-    dispatch_id?: string;
-    correlation_id?: string;
-    status?: number;
-    error: string;
-  }>, event: string): void;
+  warn(
+    fields: Readonly<{
+      worker_id: string;
+      task_id?: string;
+      attempt_id?: string;
+      dispatch_id?: string;
+      correlation_id?: string;
+      status?: number;
+      error: string;
+    }>,
+    event: string
+  ): void;
 }
 
 export interface WorkerOptions {

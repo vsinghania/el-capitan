@@ -41,6 +41,21 @@ Task definitions register in the authenticated tenant's scope. Use
 definitions. Workflow submission takes either an exact `definition` reference
 or an `inline_definition` and requires an `input` value.
 
+## Validation
+
+The SDK validates configuration, request options, safe paths and headers,
+serializable JSON, numeric precision and payload size and nesting. The engine
+validates task definition constraints, execution policy ranges, workflow
+topology and payloads against registered schemas. Safely serializable data
+that violates those business rules reaches the engine and can return
+`APIError` where earlier SDK versions returned `RequestValidationError`.
+
+Each capability method prepares its own request and decodes the corresponding
+response. The worker uses typed operations for registration and ownership
+changes, with strict acknowledgement checks and immutable request bytes for
+reconciliation. Tests check both clients and the broker adapter against the
+canonical API and notification specifications.
+
 ## Numeric values
 
 Versions, numeric version cursors, fencing tokens and checkpoint revisions

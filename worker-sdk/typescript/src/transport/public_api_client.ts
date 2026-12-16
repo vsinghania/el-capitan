@@ -6,7 +6,7 @@ import {
 } from '../common/errors.js';
 import type { RequestDiagnostics } from '../common/errors.js';
 import type { RequestOptions } from '../common/types/request_options.types.js';
-import { ProtocolValidator } from '../protocol/protocol_validator.js';
+import { ProtocolFields as Fields } from '../protocol/protocol_fields.js';
 import type { JSONValue } from '../protocol/wire_json.js';
 import { HttpConnectionFailure } from './http_connection_failure.js';
 import { InvalidResponse, InterruptedBody } from './http_response_body.js';
@@ -17,9 +17,9 @@ import { RetryPolicy } from './retry_policy.js';
 import type { ClientOptions, RetryLogger } from '../common/types/client_options.types.js';
 
 export interface PublicRequest<Result> extends HttpRequest {
-  readonly replay: 'read' | 'durable_mutation' | 'never';
+  readonly replayable: boolean;
   readonly success_statuses: readonly number[];
-  readonly max_response_bytes: number;
+  readonly max_response_bytes?: number;
   readonly decode: (status: number, json: JSONValue) => Result;
 }
 
@@ -36,6 +36,7 @@ type Failure = {
     }
 );
 
+const DEFAULT_RESPONSE_BYTES = 1 << 20;
 const MAX_ERROR_RESPONSE_BYTES = 4096;
 
 type Attempt<Result> = { readonly result: Result } | Failure;
@@ -71,16 +72,53 @@ export class PublicApiClient {
     );
   }
 
+  get<Result>(
+    path: () => string,
+    decode: (json: JSONValue) => Result,
+    options?: RequestOptions,
+    max_response_bytes = DEFAULT_RESPONSE_BYTES
+  ): Promise<Result> {
+    return this.execute(
+      () => ({
+        method: 'GET',
+        path: path(),
+        replayable: true,
+        success_statuses: [200],
+        max_response_bytes,
+        decode: (_status, json) => decode(json)
+      }),
+      options
+    );
+  }
+
   async execute<Result>(prepare: () => PublicRequest<Result>, options: RequestOptions = {}): Promise<Result> {
+    const started_at_ms = this.clock.now();
     const caller_signal = options?.signal;
     const timeout_ms = this.resolveRequestTimeoutMs(options, caller_signal);
-    const operation_budget = new OperationBudget(this.clock, caller_signal, timeout_ms);
+    const operation_budget = new OperationBudget(
+      this.clock,
+      caller_signal,
+      timeout_ms,
+      undefined,
+      started_at_ms
+    );
     try {
       this.checkDeadline(caller_signal, operation_budget, { attempts: 0, outcome_unknown: false });
-      const request = prepare();
+      const request = this.prepareRequest(prepare);
       return await this.executePreparedRequest(request, operation_budget, caller_signal);
     } finally {
       operation_budget.close();
+    }
+  }
+
+  private prepareRequest<Result>(prepare: () => PublicRequest<Result>): PublicRequest<Result> {
+    try {
+      return prepare();
+    } catch (error) {
+      if (error instanceof RequestValidationError) {
+        throw error;
+      }
+      throw new RequestValidationError('Invalid engine request body or request payload limit exceeded');
     }
   }
 
@@ -132,7 +170,7 @@ export class PublicApiClient {
   }
 
   private canRetry(request: PublicRequest<unknown>, failure: Failure, attempts: number): boolean {
-    return request.replay !== 'never' && failure.retryable && attempts <= this.policy.max_retries;
+    return request.replayable && failure.retryable && attempts <= this.policy.max_retries;
   }
 
   private calculateRetryDelayMs(failure: Failure, attempts: number): number {
@@ -174,7 +212,7 @@ export class PublicApiClient {
     request: PublicRequest<Result>,
     response: HttpResponse
   ): Promise<Attempt<Result>> {
-    const json = await response.readJson(request.max_response_bytes);
+    const json = await response.readJson(request.max_response_bytes ?? DEFAULT_RESPONSE_BYTES);
     try {
       return { result: request.decode(response.status, json) };
     } catch {
@@ -224,11 +262,9 @@ export class PublicApiClient {
     let code: string | undefined;
     try {
       const json = await response.readJson(MAX_ERROR_RESPONSE_BYTES);
-      const envelope = ProtocolValidator.decode<{ error: { code: string } }>(
-        { $ref: '#/components/schemas/Error' },
-        json
-      );
-      code = this.sanitizeErrorCode(envelope.error.code);
+      const error = Fields.object(Fields.object(json).error);
+      Fields.string(error.message);
+      code = this.sanitizeErrorCode(Fields.string(error.code));
     } catch {
       // A timely HTTP status is usable even when a proxy supplies an unreadable error body.
     }

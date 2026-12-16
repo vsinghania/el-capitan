@@ -1,11 +1,11 @@
 import { OperationId } from '../common/operation_id.js';
+import { ProtocolFields as Fields } from '../protocol/protocol_fields.js';
 import { WireJson } from '../protocol/wire_json.js';
 import type { AssignmentLease } from './assignment_lease.js';
 import type { CheckpointRequest } from './types/worker.types.js';
-import type { AttemptOwner, PreparedWorkerRequest, WorkerApiInterface, WorkerReply } from './worker_api_interface.js';
+import type { AttemptOwner, CheckpointResult, PreparedCheckpoint, WorkerApiInterface, WorkerReply } from './worker_api_interface.js';
 import type { Clock } from '../common/clock.js';
 import { OperationBudget } from '../common/operation_budget.js';
-import { WorkerDocuments } from './worker_documents.js';
 import {
   CheckpointClosedError,
   CheckpointRejectedError,
@@ -14,10 +14,6 @@ import {
 } from './worker_errors.js';
 
 const CHECKPOINT_WINDOW_MS = 5000;
-
-interface CheckpointReply {
-  readonly checkpoint_revision: bigint;
-}
 
 interface CheckpointWaiter {
   readonly wake: () => void;
@@ -124,12 +120,12 @@ export class CheckpointManager {
     }
     operation_signal.throwIfAborted();
 
-    let reply: WorkerReply<CheckpointReply>;
+    let reply: WorkerReply<CheckpointResult>;
     try {
-      reply = await this.sendCheckpoint(prepared, operation_signal, expected_revision);
+      reply = await this.sendCheckpoint(prepared, operation_signal);
       // Caller cancellation may interrupt the response after a durable write.
       if (reply.status === 0 && this.lease.hasValidOwnership()) {
-        reply = await this.sendCheckpoint(prepared, this.lease.signal, expected_revision);
+        reply = await this.sendCheckpoint(prepared, this.lease.signal);
       }
     } catch (error) {
       const authentication_failure = error instanceof WorkerAuthenticationError;
@@ -141,10 +137,10 @@ export class CheckpointManager {
       throw new CheckpointUncertainError('The checkpoint response could not be reconciled');
     }
 
-    this.applyCheckpointReply(reply);
+    this.applyCheckpointResult(reply);
   }
 
-  private prepareCheckpoint(request: CheckpointRequest, expected_revision: bigint): PreparedWorkerRequest {
+  private prepareCheckpoint(request: CheckpointRequest, expected_revision: bigint): PreparedCheckpoint {
     try {
       const fields = WireJson.ownFields(request);
       for (const name of Object.keys(fields)) {
@@ -152,26 +148,24 @@ export class CheckpointManager {
           throw new TypeError();
         }
       }
-      WorkerDocuments.validateCheckpointState(fields.state);
-      return this.api.prepare(
-        'saveWorkerCheckpoint',
-        {
-          ...fields,
-          ...this.owner,
-          operation_id: OperationId.generate(),
-          expected_checkpoint_revision: expected_revision
-        }
-      );
+      return this.api.prepareCheckpoint({
+        ...this.owner,
+        operation_id: OperationId.generate(),
+        expected_checkpoint_revision: expected_revision,
+        state: fields.state,
+        ...(Object.hasOwn(fields, 'consume_resume_input')
+          ? { consume_resume_input: Fields.boolean(fields.consume_resume_input) }
+          : {})
+      });
     } catch {
       throw new CheckpointRejectedError('Checkpoint state or options are invalid');
     }
   }
 
   private async sendCheckpoint(
-    prepared: PreparedWorkerRequest,
-    operation_signal: AbortSignal,
-    expected_revision: bigint
-  ): Promise<WorkerReply<CheckpointReply>> {
+    prepared: PreparedCheckpoint,
+    operation_signal: AbortSignal
+  ): Promise<WorkerReply<CheckpointResult>> {
     const budget = new OperationBudget(
       this.clock,
       operation_signal,
@@ -179,23 +173,13 @@ export class CheckpointManager {
       () => this.lease.hasValidOwnership()
     );
     try {
-      return await this.api.send<CheckpointReply>(
-        prepared,
-        budget,
-        reply => this.validateCheckpointRevision(reply, expected_revision)
-      );
+      return await this.api.saveCheckpoint(prepared, budget);
     } finally {
       budget.close();
     }
   }
 
-  private validateCheckpointRevision(reply: CheckpointReply, expected_revision: bigint): void {
-    if (reply.checkpoint_revision !== expected_revision + 1n) {
-      throw new TypeError('Inconsistent checkpoint revision');
-    }
-  }
-
-  private applyCheckpointReply(reply: WorkerReply<CheckpointReply>): void {
+  private applyCheckpointResult(reply: WorkerReply<CheckpointResult>): void {
     if (reply.status === 0 || reply.status === 409 || (reply.status === 200 && reply.value === undefined)) {
       this.markUncertain();
       throw new CheckpointUncertainError('The checkpoint response could not be reconciled');

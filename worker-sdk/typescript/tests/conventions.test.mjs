@@ -88,7 +88,7 @@ function findViolations(path, text) {
 
 test('handwritten SDK source follows structural formatting conventions', () => {
   const files = readdirSync(root, { recursive: true, withFileTypes: true })
-    .filter(entry => entry.isFile() && entry.name.endsWith('.ts') && !entry.name.endsWith('.gen.ts'))
+    .filter(entry => entry.isFile() && entry.name.endsWith('.ts'))
     .map(entry => join(entry.parentPath, entry.name))
     .sort();
   assert.ok(files.length > 0, 'Expected handwritten SDK sources');

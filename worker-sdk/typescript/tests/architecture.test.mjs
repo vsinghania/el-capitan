@@ -9,7 +9,7 @@ import * as sdk from '../dist/index.js';
 const root = fileURLToPath(new URL('../src/', import.meta.url));
 const capabilities = new Set(['task_definition', 'workflow_definition', 'task', 'workflow_run', 'suspension']);
 const private_modules = new Set(['transport', 'protocol']);
-const public_http_modules = new Set(['public_api_client.ts', 'public_operations.ts', 'retry_policy.ts']);
+const public_http_modules = new Set(['public_api_client.ts', 'public_request.ts', 'retry_policy.ts']);
 const files = readdirSync(root, { recursive: true, withFileTypes: true })
   .filter(entry => entry.isFile() && entry.name.endsWith('.ts'))
   .map(entry => join(entry.parentPath, entry.name));
@@ -34,7 +34,7 @@ test('TypeScript import graph preserves capability and package boundaries', () =
       if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument) && ts.isStringLiteral(node.argument.literal)) {
         dependency(node.argument.literal.text, node);
       }
-      if (ts.isVariableStatement(node) && node.parent === source && !path.endsWith('.gen.ts')) {
+      if (ts.isVariableStatement(node) && node.parent === source) {
         assert.ok(node.declarationList.flags & ts.NodeFlags.Const, `${path} has mutable module state`);
       }
       if (ts.isPropertyDeclaration(node) && node.modifiers?.some(value => value.kind === ts.SyntaxKind.StaticKeyword)) {
@@ -61,7 +61,16 @@ test('TypeScript import graph preserves capability and package boundaries', () =
       if (capabilities.has(owner)) {
         assert.ok(!['client', 'index.ts'].includes(target_module), `${path} imports the composition root`);
         if (target_module !== owner && capabilities.has(target_module)) {
-          assert.ok(specifier.endsWith('.types.js') && node.importClause?.isTypeOnly,
+          const shared_wire_formats = {
+            task: ['../task_definition/task_definition_response.js'],
+            workflow_definition: ['../task_definition/task_definition_response.js'],
+            workflow_run: [
+              '../task/task_response.js',
+              '../workflow_definition/workflow_definition_request.js'
+            ]
+          };
+          assert.ok((specifier.endsWith('.types.js') && node.importClause?.isTypeOnly) ||
+            shared_wire_formats[owner]?.includes(specifier),
             `${path} imports capability implementation ${specifier}`);
         }
       }

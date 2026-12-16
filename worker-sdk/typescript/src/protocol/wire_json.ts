@@ -57,6 +57,7 @@ const DEFAULT_MAX_BYTES = 1 << 20;
 interface ApplicationMapping {
   readonly allow_bigint: boolean;
   readonly ancestors: Set<object>;
+  readonly max_depth: number;
   remaining_bytes: number;
 }
 
@@ -89,12 +90,18 @@ export class WireJson {
     return writer.fragments.join('');
   }
 
-  static fromApplication(value: unknown, allow_bigint = false, max_bytes = DEFAULT_MAX_BYTES): JSONValue {
+  static fromApplication(
+    value: unknown,
+    allow_bigint = false,
+    max_bytes = DEFAULT_MAX_BYTES,
+    max_depth = DEFAULT_MAX_DEPTH
+  ): JSONValue {
     return WireJson.mapApplication(
       value,
       0,
       {
         allow_bigint,
+        max_depth,
         remaining_bytes: max_bytes,
         ancestors: new Set()
       }
@@ -154,7 +161,7 @@ export class WireJson {
   }
 
   private static mapApplication(value: unknown, depth: number, mapping: ApplicationMapping): JSONValue {
-    if (depth > DEFAULT_MAX_DEPTH) {
+    if (depth > mapping.max_depth) {
       throw new RangeError('JSON nesting limit exceeded');
     }
     // UTF-16 code units give a lower bound on the wire byte count. The writer

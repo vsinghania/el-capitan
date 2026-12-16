@@ -50,6 +50,19 @@ async function setup() {
   assert.equal((await other.task_definitions.list({ scope: 'global' }, options)).items[0].name, 'phase2.global');
   assert.equal((await other.task_definitions.getVersion('phase2.global', 1n, { scope: 'global' }, options)).scope, 'global');
   await assert.rejects(other.task_definitions.getVersion(task_name, 1n, {}, options), isNotFound);
+  const rejectedByEngine = error => error instanceof APIError && [400, 422].includes(error.status);
+  await assert.rejects(client.task_definitions.register({
+    idempotency_key: 'invalid-policy', name: 'phase2.invalid-policy', input_schema: true, output_schema: true,
+    default_execution_policy: { max_suspensions: 101 }
+  }, options), rejectedByEngine);
+  await assert.rejects(client.workflow_definitions.register({
+    idempotency_key: 'invalid-topology', name: 'phase2.invalid-topology',
+    nodes: [{ ...workflow_definition.nodes[0], depends_on: ['echo', 'echo'] }],
+    output: workflow_definition.output
+  }, options), rejectedByEngine);
+  await assert.rejects(client.tasks.submit({
+    idempotency_key: 'invalid-task-input', definition, input: 'expected an object'
+  }, options), rejectedByEngine);
   return { definition_id: version.id };
 }
 

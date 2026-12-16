@@ -71,7 +71,6 @@ export class AssignmentLease {
     stop_for_authentication: (error: WorkerAuthenticationError) => void
   ): Promise<void> {
     try {
-      const heartbeat = this.api.prepare('renewLease', owner);
       while (this.hasValidOwnership()) {
         const remaining_ms = this.window.lease_until_ms - this.clock.now();
         const budget = new OperationBudget(this.clock, this.signal, remaining_ms, () => this.hasValidOwnership());
@@ -80,11 +79,7 @@ export class AssignmentLease {
           if (!this.hasValidOwnership() || !budget.active()) {
             return;
           }
-          const reply = await this.api.send<LeaseTiming>(
-            heartbeat,
-            budget,
-            AssignmentLease.validateRenewalTiming
-          );
+          const reply = await this.api.renewLease(owner, budget);
           if (!this.applyRenewedOwnership(reply)) {
             return;
           }
@@ -105,7 +100,7 @@ export class AssignmentLease {
     return Math.max(1, Math.min(interval_ms, remaining_ms / 3));
   }
 
-  private static validateRenewalTiming(timing: LeaseTiming): void {
+  static validateRenewalTiming(timing: LeaseTiming): void {
     AssignmentLease.windowFromTiming(timing, 0);
   }
 

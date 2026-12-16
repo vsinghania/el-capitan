@@ -8,7 +8,6 @@ import {
 import { Clock } from '../dist/common/clock.js';
 import { TaskClient } from '../dist/task/task_client.js';
 import { PublicApiClient } from '../dist/transport/public_api_client.js';
-import { PublicOperations } from '../dist/transport/public_operations.js';
 import { RetryPolicy } from '../dist/transport/retry_policy.js';
 
 const endpoint = 'https://engine.invalid';
@@ -181,7 +180,7 @@ test('public API rejects non-replayable retries even on transient server status'
     return response(null, 503);
   });
   await assert.rejects(api.execute(() => ({
-    method: 'POST', path: '/v1/irreversible', success_statuses: [200], replay: 'never',
+    method: 'POST', path: '/v1/irreversible', success_statuses: [200], replayable: false,
     max_response_bytes: 512, decode: (_status, json) => json
   })), error => error instanceof APIError && error.diagnostics.outcome_unknown);
   assert.equal(attempts, 1);
@@ -291,6 +290,19 @@ test('overall expiry suppresses retry and caller cancellation takes precedence',
   }), error => error instanceof RequestTimeoutError && error.diagnostics.attempts === 0);
 });
 
+test('the operation deadline includes time spent resolving request options', async () => {
+  const time = { now_ms: 0 };
+  const { tasks } = deadlineClient(time, async () => assert.fail('expired options must never fetch'), {
+    operation_timeout_ms: 100
+  });
+  await assert.rejects(tasks.list({}, {
+    get timeout_ms() {
+      time.now_ms = 100;
+      return 100;
+    }
+  }), error => error instanceof RequestTimeoutError && error.diagnostics.attempts === 0);
+});
+
 test('an attempt timeout ignores late Retry-After and replays the original mutation request', async () => {
   const time = { now_ms: 0 };
   const attempts = [];
@@ -323,7 +335,7 @@ test('public HTTP deadline does not replay a non-replayable request', async () =
     return errorResponse(503);
   }, { retry: { max_retries: 2 } });
   await assert.rejects(api.execute(() => ({
-    ...readRequest((_status, json) => json), method: 'POST', replay: 'never'
+    ...readRequest((_status, json) => json), method: 'POST', replayable: false
   })), error => error instanceof RequestTimeoutError && error.diagnostics.outcome_unknown);
   assert.equal(attempts, 1);
 });
@@ -333,7 +345,7 @@ function deadlineClient(time, fetch, options = {}) {
   const api = PublicApiClient.create({
     endpoint, api_key, attempt_timeout_ms: 100, operation_timeout_ms: 1000, retry: { max_retries: 0 }, ...options
   }, clock, fetch, () => 0);
-  return { api, tasks: new TaskClient(new PublicOperations(api)) };
+  return { api, tasks: new TaskClient(api) };
 }
 
 function errorResponse(status, headers) {
@@ -341,7 +353,7 @@ function errorResponse(status, headers) {
 }
 
 function readRequest(decode) {
-  return { method: 'GET', path: '/v1/tasks', replay: 'read', success_statuses: [200], max_response_bytes: 512, decode };
+  return { method: 'GET', path: '/v1/tasks', replayable: true, success_statuses: [200], max_response_bytes: 512, decode };
 }
 
 function response(body, status = 200, headers = {}) {

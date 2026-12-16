@@ -12,7 +12,6 @@
     "LICENSE"
   ],
   "scripts": {
-    "generate": "node ../../scripts/generate-sdk.mjs",
     "typecheck": "tsc --noEmit",
     "build": "tsc",
     "test": "npm run build && node --test tests/*.test.mjs"

@@ -1,13 +1,12 @@
 import { OperationId } from '../common/operation_id.js';
 import { ConfigurationError, WorkflowSdkError } from '../common/errors.js';
 import { AssignmentExecutor } from './assignment_executor.js';
-import { AssignmentLease } from './assignment_lease.js';
 import type { BrokerInterface, BrokerSession, WorkerDelivery, WorkerSubscription } from './broker/broker_interface.js';
 import { RabbitBroker } from './broker/rabbit_broker.js';
 import { ExecutionPool } from './execution_pool.js';
 import type { WorkerOptions } from './types/worker.types.js';
 import { WorkerApiClient } from './worker_api_client.js';
-import type { Assignment, WorkerApiInterface, WorkerReply } from './worker_api_interface.js';
+import type { Assignment, ClaimRequest, WorkerApiInterface, WorkerReply } from './worker_api_interface.js';
 import { Clock } from '../common/clock.js';
 import { OperationBudget } from '../common/operation_budget.js';
 import { WorkerConfig } from './worker_config.js';
@@ -17,7 +16,6 @@ import { WorkerAuthenticationError, WorkerProtocolError } from './worker_errors.
 import { WorkerNotification } from './worker_notification.js';
 import { WorkerRegistry } from './worker_registry.js';
 import type { TaskDispatch } from './worker_notification.js';
-import type { RegistrationResult } from './worker_registry.js';
 
 const BROKER_RECONNECT_DELAY_MS = 1000;
 const CLAIM_TIMEOUT_MS = 15_000;
@@ -156,15 +154,14 @@ export class WorkflowWorker {
   }
 
   private async registerWorkerCapabilities(shutdown_signal: AbortSignal): Promise<RegisteredWorker | undefined> {
-    const request = this.api.prepare(
-      'registerWorker',
+    const budget = new OperationBudget(this.clock, shutdown_signal);
+    const reply = await this.api.registerWorker(
       {
         worker_id: this.settings.worker_id,
         capabilities: this.registry.capabilities()
-      }
+      },
+      budget
     );
-    const budget = new OperationBudget(this.clock, shutdown_signal);
-    const reply = await this.api.send<RegistrationResult>(request, budget);
     if (shutdown_signal.aborted) {
       return undefined;
     }
@@ -231,7 +228,7 @@ export class WorkflowWorker {
     const budget = new OperationBudget(this.clock, context.intake_signal, CLAIM_TIMEOUT_MS);
     let reply: WorkerReply<Assignment>;
     try {
-      reply = await this.sendDeliveryClaim(claim, notification, budget);
+      reply = await this.api.claimAssignment(claim, budget);
     } finally {
       budget.close();
     }
@@ -252,33 +249,14 @@ export class WorkflowWorker {
     return !intake_signal.aborted && !delivery.session_signal.aborted;
   }
 
-  private prepareDeliveryClaim(notification: TaskDispatch) {
-    return this.api.prepare(
-      'claimDispatch',
-      {
-        worker_id: this.settings.worker_id,
-        request_id: OperationId.generate(),
-        task_id: notification.task_id,
-        definition_version_id: notification.definition_version_id,
-        dispatch_id: notification.dispatch_id
-      }
-    );
-  }
-
-  private sendDeliveryClaim(
-    claim: ReturnType<WorkerApiInterface['prepare']>,
-    notification: TaskDispatch,
-    budget: OperationBudget
-  ): Promise<WorkerReply<Assignment>> {
-    return this.api.send<Assignment>(
-      claim,
-      budget,
-      assignment => AssignmentLease.validateAssignment(
-        assignment,
-        notification.task_id,
-        notification.definition_version_id
-      )
-    );
+  private prepareDeliveryClaim(notification: TaskDispatch): ClaimRequest {
+    return {
+      worker_id: this.settings.worker_id,
+      request_id: OperationId.generate(),
+      task_id: notification.task_id,
+      definition_version_id: notification.definition_version_id,
+      dispatch_id: notification.dispatch_id
+    };
   }
 
   private async handleClaimOutcome(

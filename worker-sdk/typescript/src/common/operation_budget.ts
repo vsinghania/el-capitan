@@ -11,11 +11,12 @@ export class OperationBudget {
     private readonly clock: Clock,
     parent: AbortSignal | OperationBudget | undefined,
     duration_ms = Infinity,
-    private readonly can_continue?: () => boolean
+    private readonly can_continue?: () => boolean,
+    started_at_ms = clock.now()
   ) {
     this.parent_budget = parent instanceof OperationBudget ? parent : undefined;
     const parent_signal = parent instanceof OperationBudget ? parent.signal : parent;
-    const deadline_ms = clock.now() + duration_ms;
+    const deadline_ms = started_at_ms + duration_ms;
     // Use the parent's absolute deadline even if the clock advances during setup.
     this.#deadline_ms = this.parent_budget === undefined
       ? deadline_ms

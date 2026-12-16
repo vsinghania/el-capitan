@@ -1,6 +1,6 @@
 import type { Clock } from '../common/clock.js';
 import { OperationBudget } from '../common/operation_budget.js';
-import { ProtocolFields as Fields } from '../protocol/protocol_fields.js';
+import { MAX_PROTOCOL_DURATION_MS, ProtocolFields as Fields } from '../protocol/protocol_fields.js';
 import { WireJson } from '../protocol/wire_json.js';
 import type { JSONValue } from '../protocol/wire_json.js';
 import { HttpTransport } from '../transport/http_transport.js';
@@ -195,7 +195,7 @@ export class WorkerApiClient implements WorkerApiInterface {
       worker_id: Fields.id(owner.worker_id),
       task_id: Fields.id(owner.task_id),
       attempt_id: Fields.id(owner.attempt_id),
-      fencing_token: WorkerDocuments.encodeInteger(owner.fencing_token, 1n)
+      fencing_token: Fields.encodeInt64(owner.fencing_token, 1n)
     };
   }
 
@@ -203,7 +203,7 @@ export class WorkerApiClient implements WorkerApiInterface {
     return {
       ...this.encodeOwner(request),
       operation_id: Fields.id(request.operation_id),
-      expected_checkpoint_revision: WorkerDocuments.encodeInteger(request.expected_checkpoint_revision, 0n),
+      expected_checkpoint_revision: Fields.encodeInt64(request.expected_checkpoint_revision, 0n),
       ...(Object.hasOwn(request, 'consume_resume_input')
         ? { consume_resume_input: Fields.boolean(request.consume_resume_input) }
         : {})
@@ -222,7 +222,7 @@ export class WorkerApiClient implements WorkerApiInterface {
     }
     if (Object.hasOwn(request, 'timeout_ms')) {
       const timeout = request.timeout_ms;
-      if (typeof timeout !== 'number' || !Number.isSafeInteger(timeout) || timeout < 1 || timeout > 9_223_372_036_854) {
+      if (typeof timeout !== 'number' || !Number.isSafeInteger(timeout) || timeout < 1 || timeout > MAX_PROTOCOL_DURATION_MS) {
         throw new RangeError('Invalid suspension timeout');
       }
       options.timeout_ms = timeout;

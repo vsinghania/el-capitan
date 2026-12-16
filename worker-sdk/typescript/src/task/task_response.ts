@@ -82,7 +82,7 @@ export class TaskResponse {
   static taskPage(value: JSONValue | undefined): TaskPage {
     const fields = Fields.object(value);
     const result: TaskPage = {
-      items: Fields.array(fields.items, item => this.taskExecution(item)),
+      items: Fields.array(fields.items, item => this.taskExecution(item), 100),
     };
     if (fields.next_after_id !== undefined) {
       result.next_after_id = Fields.id(fields.next_after_id);
@@ -93,7 +93,7 @@ export class TaskResponse {
   static taskAttemptPage(value: JSONValue | undefined): TaskAttemptPage {
     const fields = Fields.object(value);
     const result: TaskAttemptPage = {
-      items: Fields.array(fields.items, item => this.taskAttempt(item)),
+      items: Fields.array(fields.items, item => this.taskAttempt(item), 100),
     };
     if (fields.next_after_number !== undefined) {
       result.next_after_number = Fields.integer(fields.next_after_number, 1);

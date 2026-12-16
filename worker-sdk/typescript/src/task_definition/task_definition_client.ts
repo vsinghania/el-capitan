@@ -43,9 +43,8 @@ export class TaskDefinitionClient implements TaskDefinitionClientInterface {
           method: 'POST',
           path: '/v1/task-definitions',
           ...Request.mutation(fields, REGISTRATION_BODY_BYTES),
-          replay: 'durable_mutation',
+          replayable: true,
           success_statuses: [200, 201],
-          max_response_bytes: 1 << 20,
           decode: (status, json) => ({ version: Response.taskDefinitionVersionSummary(json), created: status === 201 })
         };
       },

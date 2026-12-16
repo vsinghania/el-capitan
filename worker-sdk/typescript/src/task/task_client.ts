@@ -1,3 +1,4 @@
+import { RequestValidationError } from '../common/errors.js';
 import type { RequestOptions } from '../common/types/request_options.types.js';
 import type { PublicApiClient } from '../transport/public_api_client.js';
 import { PublicRequestFields as Request } from '../transport/public_request.js';
@@ -29,9 +30,8 @@ export class TaskClient implements TaskClientInterface {
           method: 'POST',
           path: '/v1/tasks',
           ...Request.mutation(fields, TASK_SUBMISSION_BODY_BYTES, true),
-          replay: 'durable_mutation',
+          replayable: true,
           success_statuses: [200, 202],
-          max_response_bytes: 1 << 20,
           decode: (status, json) => ({ task: Response.taskExecution(json), created: status === 202 })
         };
       },
@@ -45,7 +45,7 @@ export class TaskClient implements TaskClientInterface {
 
   list(query: ListTasksQuery = {}, options?: RequestOptions): Promise<TaskPage> {
     return this.api.get(
-      () => Request.query('/v1/tasks', query, 'limit', 'after_id', 'status'),
+      () => this.listPath(query),
       json => Response.taskPage(json),
       options
     );
@@ -61,6 +61,18 @@ export class TaskClient implements TaskClientInterface {
       json => Response.taskAttemptPage(json),
       options
     );
+  }
+
+  private listPath(query: ListTasksQuery): string {
+    const fields = Request.fields(query, 'limit', 'after_id', 'status');
+    if (Object.hasOwn(fields, 'status')) {
+      try {
+        Response.status(fields.status);
+      } catch {
+        throw new RequestValidationError('Invalid task status filter');
+      }
+    }
+    return Request.query('/v1/tasks', fields, 'limit', 'after_id', 'status');
   }
 
   private taskPath(task_id: string): string {

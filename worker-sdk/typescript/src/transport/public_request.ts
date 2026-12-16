@@ -1,5 +1,4 @@
 import { RequestValidationError } from '../common/errors.js';
-import { LosslessNumber } from '../common/lossless_number.js';
 import { ProtocolFields as Fields } from '../protocol/protocol_fields.js';
 import { WireJson } from '../protocol/wire_json.js';
 
@@ -28,22 +27,15 @@ export class PublicRequestFields {
 
   static versionSegment(value: unknown): string {
     try {
-      return this.version(value, 1n).source;
+      return Fields.encodeInt64(value, 1n).source;
     } catch {
       throw new RequestValidationError('Invalid engine definition version');
     }
   }
 
-  static version(value: unknown, minimum = -(1n << 63n)): LosslessNumber {
-    if (typeof value !== 'bigint' || value < minimum || value >= 1n << 63n) {
-      throw new RangeError('Expected a signed 64-bit bigint');
-    }
-    return LosslessNumber.create(value.toString());
-  }
-
   static definitionReference(value: unknown): object {
     const fields = this.fields(value, 'name', 'version', 'scope');
-    fields.version = this.version(fields.version);
+    fields.version = Fields.encodeInt64(fields.version);
     return fields;
   }
 
@@ -79,7 +71,7 @@ export class PublicRequestFields {
       case 'after_number':
         return this.queryInteger(value, Number.MAX_SAFE_INTEGER);
       case 'after_version':
-        return this.version(value, 1n).source;
+        return Fields.encodeInt64(value, 1n).source;
       case 'after_name':
         return Fields.name(value);
       case 'after_id':

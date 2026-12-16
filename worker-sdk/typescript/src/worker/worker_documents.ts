@@ -1,4 +1,3 @@
-import { LosslessNumber } from '../common/lossless_number.js';
 import { ProtocolFields as Fields } from '../protocol/protocol_fields.js';
 import type { WorkerRegistration } from './worker_api_interface.js';
 import { WireJson } from '../protocol/wire_json.js';
@@ -17,29 +16,22 @@ const WORKER_REQUEST_MAX_DEPTH = 65;
 export class WorkerDocuments {
   static registrationFields(request: WorkerRegistration): object {
     const worker_id = Fields.id(request.worker_id);
-    const entries = WireJson.arrayValues(request.capabilities);
-    if (entries.length === 0 || entries.length > MAX_WORKER_SUBSCRIPTIONS) {
+    if (!Array.isArray(request.capabilities) ||
+        request.capabilities.length === 0 || request.capabilities.length > MAX_WORKER_SUBSCRIPTIONS) {
       throw new RangeError('Invalid number of worker capabilities');
     }
     const capabilities = [];
-    for (const capability of entries) {
+    for (const capability of WireJson.arrayValues(request.capabilities)) {
       const fields = WireJson.ownFields(capability);
       this.requireFields(fields, 'name', 'version', 'scope');
       capabilities.push({
         ...fields,
         name: Fields.name(fields.name),
-        version: this.encodeInteger(fields.version, 1n),
+        version: Fields.encodeInt64(fields.version, 1n),
         ...(Object.hasOwn(fields, 'scope') ? { scope: Fields.oneOf(fields.scope, 'tenant', 'global') } : {})
       });
     }
     return { worker_id, capabilities };
-  }
-
-  static encodeInteger(value: unknown, minimum: bigint): LosslessNumber {
-    if (typeof value !== 'bigint' || value < minimum || value >= 1n << 63n) {
-      throw new RangeError('Expected a signed 64-bit bigint');
-    }
-    return LosslessNumber.create(value.toString());
   }
 
   private static requireFields(fields: Record<string, unknown>, ...allowed: string[]): void {

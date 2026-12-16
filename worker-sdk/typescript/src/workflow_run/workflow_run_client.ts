@@ -1,4 +1,5 @@
 import { WorkflowDefinitionRequest } from '../workflow_definition/workflow_definition_request.js';
+import { ProtocolFields as Fields } from '../protocol/protocol_fields.js';
 import type { RequestOptions } from '../common/types/request_options.types.js';
 import type { PublicApiClient } from '../transport/public_api_client.js';
 import { PublicRequestFields as Request } from '../transport/public_request.js';
@@ -31,9 +32,8 @@ export class WorkflowRunClient implements WorkflowRunClientInterface {
           method: 'POST',
           path: '/v1/workflow-runs',
           ...Request.mutation(fields, WORKFLOW_SUBMISSION_BODY_BYTES, true, 65),
-          replay: 'durable_mutation',
+          replayable: true,
           success_statuses: [200, 202],
-          max_response_bytes: 1 << 20,
           decode: (status, json) => ({ run: Response.workflowRunSummary(json), created: status === 202 })
         };
       },
@@ -86,7 +86,7 @@ export class WorkflowRunClient implements WorkflowRunClientInterface {
     Request.checkJsonSize(fields.input, MAX_WORKFLOW_INPUT_BYTES);
     if (stored) {
       const definition = Request.fields(fields.definition, 'name', 'version');
-      definition.version = Request.version(definition.version);
+      definition.version = Fields.encodeInt64(definition.version);
       fields.definition = definition;
     } else {
       const definition = Request.fields(fields.inline_definition, 'input_schema', 'output_schema', 'nodes', 'output');

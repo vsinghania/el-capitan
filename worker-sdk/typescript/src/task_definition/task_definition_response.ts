@@ -84,7 +84,7 @@ export class TaskDefinitionResponse {
   static taskDefinitionPage(value: JSONValue | undefined): TaskDefinitionPage {
     const fields = Fields.object(value);
     const result: TaskDefinitionPage = {
-      items: Fields.array(fields.items, item => this.taskDefinition(item)),
+      items: Fields.array(fields.items, item => this.taskDefinition(item), 100),
     };
     if (fields.next_after_name !== undefined) {
       result.next_after_name = Fields.name(fields.next_after_name);
@@ -109,7 +109,7 @@ export class TaskDefinitionResponse {
   static taskDefinitionVersionPage(value: JSONValue | undefined): TaskDefinitionVersionPage {
     const fields = Fields.object(value);
     const result: TaskDefinitionVersionPage = {
-      items: Fields.array(fields.items, item => this.taskDefinitionVersionSummary(item)),
+      items: Fields.array(fields.items, item => this.taskDefinitionVersionSummary(item), 100),
     };
     if (fields.next_after_version !== undefined) {
       result.next_after_version = Fields.int64(fields.next_after_version, 1n);

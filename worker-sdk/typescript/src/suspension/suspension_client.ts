@@ -59,7 +59,7 @@ export class SuspensionClient implements SuspensionClientInterface {
           method: 'POST',
           path: this.suspensionPath(task_id, suspension_id) + '/resume',
           ...Request.mutation(fields, RESUME_BODY_BYTES),
-          replay: 'durable_mutation',
+          replayable: true,
           success_statuses: [200],
           max_response_bytes: TRANSITION_RESPONSE_BYTES,
           decode: (_status, json) => Response.taskSuspensionTransition(json)
@@ -85,7 +85,7 @@ export class SuspensionClient implements SuspensionClientInterface {
           method: 'POST',
           path: this.suspensionPath(task_id, suspension_id) + '/terminate',
           ...Request.mutation(fields, TERMINATE_BODY_BYTES),
-          replay: 'durable_mutation',
+          replayable: true,
           success_statuses: [200],
           max_response_bytes: TRANSITION_RESPONSE_BYTES,
           decode: (_status, json) => Response.taskSuspensionTransition(json)

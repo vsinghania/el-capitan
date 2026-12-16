@@ -62,7 +62,7 @@ export class WorkflowRunResponse {
   static workflowRunPage(value: JSONValue | undefined): WorkflowRunPage {
     const fields = Fields.object(value);
     const result: WorkflowRunPage = {
-      items: Fields.array(fields.items, item => this.workflowRunSummary(item)),
+      items: Fields.array(fields.items, item => this.workflowRunSummary(item), 100),
     };
     if (fields.next_after_id !== undefined) {
       result.next_after_id = Fields.id(fields.next_after_id);
@@ -89,7 +89,7 @@ export class WorkflowRunResponse {
   static workflowRunNodePage(value: JSONValue | undefined): WorkflowRunNodePage {
     const fields = Fields.object(value);
     const result: WorkflowRunNodePage = {
-      items: Fields.array(fields.items, item => this.workflowRunNode(item)),
+      items: Fields.array(fields.items, item => this.workflowRunNode(item), 100),
     };
     if (fields.next_after_key !== undefined) {
       result.next_after_key = Fields.id(fields.next_after_key);

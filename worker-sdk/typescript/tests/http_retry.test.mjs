@@ -180,7 +180,7 @@ test('public API rejects non-replayable retries even on transient server status'
     return response(null, 503);
   });
   await assert.rejects(api.execute(() => ({
-    method: 'POST', path: '/v1/irreversible', success_statuses: [200], replay: 'never',
+    method: 'POST', path: '/v1/irreversible', success_statuses: [200], replayable: false,
     max_response_bytes: 512, decode: (_status, json) => json
   })), error => error instanceof APIError && error.diagnostics.outcome_unknown);
   assert.equal(attempts, 1);
@@ -335,7 +335,7 @@ test('public HTTP deadline does not replay a non-replayable request', async () =
     return errorResponse(503);
   }, { retry: { max_retries: 2 } });
   await assert.rejects(api.execute(() => ({
-    ...readRequest((_status, json) => json), method: 'POST', replay: 'never'
+    ...readRequest((_status, json) => json), method: 'POST', replayable: false
   })), error => error instanceof RequestTimeoutError && error.diagnostics.outcome_unknown);
   assert.equal(attempts, 1);
 });
@@ -353,7 +353,7 @@ function errorResponse(status, headers) {
 }
 
 function readRequest(decode) {
-  return { method: 'GET', path: '/v1/tasks', replay: 'read', success_statuses: [200], max_response_bytes: 512, decode };
+  return { method: 'GET', path: '/v1/tasks', replayable: true, success_statuses: [200], max_response_bytes: 512, decode };
 }
 
 function response(body, status = 200, headers = {}) {

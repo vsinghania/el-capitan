@@ -34,9 +34,8 @@ export class WorkflowDefinitionClient implements WorkflowDefinitionClientInterfa
           method: 'POST',
           path: '/v1/workflow-definitions',
           ...Request.mutation(fields, MAX_DEFINITION_BYTES),
-          replay: 'durable_mutation',
+          replayable: true,
           success_statuses: [200, 201],
-          max_response_bytes: 1 << 20,
           decode: (status, json) => ({ version: Response.workflowDefinitionVersionSummary(json), created: status === 201 })
         };
       },

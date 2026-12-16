@@ -1,9 +1,10 @@
+import { LosslessNumber } from '../common/lossless_number.js';
 import { WireJson, WireNumber } from './wire_json.js';
 import type { JSONValue } from './wire_json.js';
 import type { JsonSchema, JsonValue } from '../common/types/json.types.js';
 
 type JsonObject = { [key: string]: JSONValue };
-const MAX_DURATION_MS = 9_223_372_036_854;
+export const MAX_PROTOCOL_DURATION_MS = 9_223_372_036_854;
 
 export class ProtocolFields {
   static object(value: JSONValue | undefined): JsonObject {
@@ -66,6 +67,13 @@ export class ProtocolFields {
     return value;
   }
 
+  static encodeInt64(value: unknown, minimum = -(1n << 63n)): LosslessNumber {
+    if (typeof value !== 'bigint' || value < minimum || value >= 1n << 63n) {
+      throw new RangeError('Expected a signed 64-bit bigint');
+    }
+    return LosslessNumber.create(value.toString());
+  }
+
   static int64(value: unknown, minimum = 0n): bigint {
     if (!(value instanceof WireNumber)) {
       throw new TypeError('Expected a protocol integer');
@@ -86,7 +94,7 @@ export class ProtocolFields {
   }
 
   static duration(value: unknown, minimum = 1): number {
-    return this.integer(value, minimum, MAX_DURATION_MS);
+    return this.integer(value, minimum, MAX_PROTOCOL_DURATION_MS);
   }
 
   static timestamp(value: unknown): string {
@@ -119,8 +127,8 @@ export class ProtocolFields {
     );
   }
 
-  static array<T>(value: JSONValue | undefined, decode: (item: JSONValue) => T): T[] {
-    if (!Array.isArray(value) || value.length > 1 << 19) {
+  static array<T>(value: JSONValue | undefined, decode: (item: JSONValue) => T, max_items = 1 << 19): T[] {
+    if (!Array.isArray(value) || value.length > max_items) {
       throw new TypeError('Invalid protocol array');
     }
     return value.map(decode);

@@ -345,22 +345,19 @@ export class AssignmentExecutor {
         throw new TypeError();
       }
     }
+    const timeout_ms = fields.timeout_ms;
+    if (Object.hasOwn(fields, 'timeout_ms') && typeof timeout_ms !== 'number') {
+      throw new TypeError('Expected a suspension timeout in milliseconds');
+    }
     return {
-      ...fields,
       checkpoint: fields.checkpoint,
       request: fields.request,
+      ...(Object.hasOwn(fields, 'resume_input_schema') ? { resume_input_schema: fields.resume_input_schema } : {}),
       ...(Object.hasOwn(fields, 'consume_resume_input')
         ? { consume_resume_input: Fields.boolean(fields.consume_resume_input) }
         : {}),
-      ...(Object.hasOwn(fields, 'timeout_ms') ? { timeout_ms: this.suspensionTimeout(fields.timeout_ms) } : {})
+      ...(typeof timeout_ms === 'number' ? { timeout_ms } : {})
     };
-  }
-
-  private suspensionTimeout(value: unknown): number {
-    if (typeof value !== 'number') {
-      throw new TypeError('Expected a suspension timeout in milliseconds');
-    }
-    return value;
   }
 
   private reportUnresolvedOutcome(operation: string, owner: AttemptOwner, status: number): void {

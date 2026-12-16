@@ -17,9 +17,9 @@ import { RetryPolicy } from './retry_policy.js';
 import type { ClientOptions, RetryLogger } from '../common/types/client_options.types.js';
 
 export interface PublicRequest<Result> extends HttpRequest {
-  readonly replay: 'read' | 'durable_mutation' | 'never';
+  readonly replayable: boolean;
   readonly success_statuses: readonly number[];
-  readonly max_response_bytes: number;
+  readonly max_response_bytes?: number;
   readonly decode: (status: number, json: JSONValue) => Result;
 }
 
@@ -36,6 +36,7 @@ type Failure = {
     }
 );
 
+const DEFAULT_RESPONSE_BYTES = 1 << 20;
 const MAX_ERROR_RESPONSE_BYTES = 4096;
 
 type Attempt<Result> = { readonly result: Result } | Failure;
@@ -75,13 +76,13 @@ export class PublicApiClient {
     path: () => string,
     decode: (json: JSONValue) => Result,
     options?: RequestOptions,
-    max_response_bytes = 1 << 20
+    max_response_bytes = DEFAULT_RESPONSE_BYTES
   ): Promise<Result> {
     return this.execute(
       () => ({
         method: 'GET',
         path: path(),
-        replay: 'read',
+        replayable: true,
         success_statuses: [200],
         max_response_bytes,
         decode: (_status, json) => decode(json)
@@ -169,7 +170,7 @@ export class PublicApiClient {
   }
 
   private canRetry(request: PublicRequest<unknown>, failure: Failure, attempts: number): boolean {
-    return request.replay !== 'never' && failure.retryable && attempts <= this.policy.max_retries;
+    return request.replayable && failure.retryable && attempts <= this.policy.max_retries;
   }
 
   private calculateRetryDelayMs(failure: Failure, attempts: number): number {
@@ -211,7 +212,7 @@ export class PublicApiClient {
     request: PublicRequest<Result>,
     response: HttpResponse
   ): Promise<Attempt<Result>> {
-    const json = await response.readJson(request.max_response_bytes);
+    const json = await response.readJson(request.max_response_bytes ?? DEFAULT_RESPONSE_BYTES);
     try {
       return { result: request.decode(response.status, json) };
     } catch {

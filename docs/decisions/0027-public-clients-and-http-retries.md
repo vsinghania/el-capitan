@@ -8,10 +8,10 @@ Status accepted for D0.3 Phase 2. Decisions 68–71 extend
 Expose task definitions, workflow definitions, standalone tasks, workflow runs
 and suspensions as readonly capabilities on `WorkflowClient`. Capability
 contracts and models follow Cortex's interface-first, capability-local style.
-The synchronous factory composes the clients over one injected HTTP adapter
-for each endpoint and credential pair. This lets one consumer process use
-multiple tenants and policies. The Go public API preserves its existing
-method organization.
+The synchronous factory composes the capability clients over one public API
+client and one Fetch transport for each endpoint and credential pair. This
+lets one consumer process use multiple tenants and policies. The Go public
+API preserves its existing method organization.
 
 The package owns validation and mapping against generated OpenAPI metadata,
 using private generated wire models and handwritten public types. The Node.js
@@ -39,6 +39,19 @@ attempt bound and a 15-second overall operation budget. Honor applicable
 response interruptions, attempt timeouts and HTTP 408, 429, 500, 502, 503
 and 504 are retryable. A complete invalid success response is a protocol
 failure. Abort and deadlines apply to HTTP and backoff.
+
+An attempt deadline also bounds error responses, body reads and decoding.
+The client treats a late response as an attempt timeout and retries only
+when replay is allowed and the operation has time remaining. Caller
+cancellation takes precedence over the operation deadline. [Issue #16](https://github.com/vsinghania/workflow-engine/issues/16)
+
+`PublicOperations` prepares requests from the generated contracts. The public
+API client budgets preparation and attempts, classifies responses and decides
+when to retry. The transport sends one attempt with
+instance-owned credentials, manual redirects and bounded response reads.
+The worker uses the same transport implementation, monotonic clock and budget
+mechanics. Public `Retry-After` dates use wall time. Worker reconciliation
+has its own continuation checks, retry window and jitter policy.
 
 Server-side registration and admission retain the original identity and
 fingerprint for a given key. Suspension resume and termination replay the

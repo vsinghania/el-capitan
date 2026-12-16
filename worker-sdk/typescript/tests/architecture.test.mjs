@@ -9,6 +9,7 @@ import * as sdk from '../dist/index.js';
 const root = fileURLToPath(new URL('../src/', import.meta.url));
 const capabilities = new Set(['task_definition', 'workflow_definition', 'task', 'workflow_run', 'suspension']);
 const private_modules = new Set(['transport', 'protocol']);
+const public_http_modules = new Set(['public_api_client.ts', 'public_operations.ts', 'retry_policy.ts']);
 const files = readdirSync(root, { recursive: true, withFileTypes: true })
   .filter(entry => entry.isFile() && entry.name.endsWith('.ts'))
   .map(entry => join(entry.parentPath, entry.name));
@@ -47,7 +48,7 @@ test('TypeScript import graph preserves capability and package boundaries', () =
         const allowed = {
           amqplib: ['worker/broker/rabbit_broker.ts'],
           'node:crypto': ['common/operation_id.ts', 'stdlib/sha256_handler.ts'],
-          'node:timers/promises': ['worker/worker_clock.ts']
+          'node:timers/promises': ['common/clock.ts']
         };
         assert.ok(allowed[specifier]?.includes(relative(root, path).split(sep).join('/')), `${path} imports ${specifier}`);
         return;
@@ -71,6 +72,15 @@ test('TypeScript import graph preserves capability and package boundaries', () =
       if (owner !== 'index.ts' && owner !== 'stdlib' && owner !== 'worker') assert.notEqual(target_module, 'worker');
       if (owner === 'worker') assert.notEqual(target_module, 'client');
       if (owner === 'protocol') assert.notEqual(target_module, 'transport');
+      const filename = relative(root, path).split(sep).at(-1);
+      if (owner === 'common' && ['clock.ts', 'operation_budget.ts'].includes(filename)) {
+        assert.equal(target_module, 'common', `${path} imports beyond shared infrastructure: ${specifier}`);
+      }
+      const shared_http = owner === 'transport' && !public_http_modules.has(filename);
+      if ((owner === 'worker' || shared_http) && target_module === 'transport') {
+        assert.ok(!public_http_modules.has(relative(root, target).split(sep).at(-1)),
+          `${path} imports public HTTP execution: ${specifier}`);
+      }
       if (owner === 'index.ts') {
         assert.ok(!private_modules.has(target_module), `package exports ${specifier}`);
         if (target_module === 'worker') {

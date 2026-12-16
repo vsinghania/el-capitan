@@ -18,7 +18,7 @@ test('partial setup failure preserves active slots and reconnects with the same 
   const first = new BrokerConnection(beta.queue);
   const replacement = new BrokerConnection();
   const connections = [first, replacement];
-  const broker = RabbitBroker.create(broker_url, async (_url, { signal }) => connections.shift().connect(signal));
+  const broker = RabbitBroker.create(broker_url, async (_url, { signal: socket_signal }) => connections.shift().connect(socket_signal));
   t.mock.method(RabbitBroker, 'create', () => broker);
 
   const claim_response = Promise.withResolvers();
@@ -31,7 +31,7 @@ test('partial setup failure preserves active slots and reconnects with the same 
   }]));
   const claims = [];
   const completions = [];
-  t.mock.method(globalThis, 'fetch', async (url, { body, signal }) => {
+  t.mock.method(globalThis, 'fetch', async (url, { body, signal: attempt_signal }) => {
     const { task_id, definition_version_id } = JSON.parse(body);
     switch (new URL(url).pathname) {
       case '/v1/workers/register':
@@ -39,7 +39,7 @@ test('partial setup failure preserves active slots and reconnects with the same 
       case '/v1/workers/claim':
         claims.push({ task_id, body });
         if (task_id === 'reconciling' && claims.filter(claim => claim.task_id === task_id).length === 1) {
-          claim_sent.resolve(signal);
+          claim_sent.resolve(attempt_signal);
           return claim_response.promise;
         }
         return tasks[task_id] === undefined
@@ -57,7 +57,7 @@ test('partial setup failure preserves active slots and reconnects with the same 
     }
   });
 
-  const shutdown = new AbortController();
+  const shutdown_controller = new AbortController();
   const worker = WorkflowWorker.create({
     endpoint: 'https://engine.invalid',
     api_key: 'intake-test-key',
@@ -66,15 +66,15 @@ test('partial setup failure preserves active slots and reconnects with the same 
     concurrency: 2,
     handlers: subscriptions.map(({ definition }) => ({
       definition: { ...definition, version: 1n },
-      handler: async (task, signal) => {
+      handler: async (task, lease_signal) => {
         const { started, finish } = tasks[task.task_id];
-        started.resolve(signal);
+        started.resolve(lease_signal);
         await finish.promise;
         return WorkerOutcome.success(null);
       }
     }))
   });
-  const run = worker.run(AbortSignal.any([shutdown.signal, t.signal]));
+  const run = worker.run(AbortSignal.any([shutdown_controller.signal, t.signal]));
   try {
     await first.setup_blocked.promise;
     const claimed = first.deliver(alpha, 'claimed');
@@ -119,7 +119,7 @@ test('partial setup failure preserves active slots and reconnects with the same 
     assert.deepEqual(first.rejects, []);
 
     replacement.deliver(alpha, 'shutdown-pending');
-    shutdown.abort();
+    shutdown_controller.abort();
     await replacement.closed.promise;
     assert.deepEqual(replacement.cancelled, [alpha.queue, beta.queue]);
     assert.deepEqual(replacement.returned, [true]);
@@ -132,7 +132,7 @@ test('partial setup failure preserves active slots and reconnects with the same 
     assert.deepEqual(claims.map(claim => claim.task_id), ['claimed', 'reconciling', 'reconciling', 'replacement']);
     assert.deepEqual(completions.toSorted(), ['claimed', 'reconciling', 'replacement']);
   } finally {
-    shutdown.abort();
+    shutdown_controller.abort();
     claim_response.resolve(new Response(null, { status: 204 }));
     completion_response.resolve(new Response(null, { status: 204 }));
     for (const { finish } of Object.values(tasks)) finish.resolve();
@@ -142,13 +142,13 @@ test('partial setup failure preserves active slots and reconnects with the same 
 
 test('consumer cancellation interrupts a later setup RPC and invalidates original deliveries', { timeout: 1500 }, async () => {
   const connection = new BrokerConnection(beta.queue);
-  const broker = RabbitBroker.create(broker_url, async (_url, { signal }) => connection.connect(signal));
+  const broker = RabbitBroker.create(broker_url, async (_url, { signal: socket_signal }) => connection.connect(socket_signal));
   const deliveries = [];
   const opening = broker.open({
     tenant_id,
     subscriptions,
     prefetch: 1,
-    signal: new AbortController().signal,
+    intake_signal: new AbortController().signal,
     on_delivery: delivery => deliveries.push(delivery)
   });
   const failed = assert.rejects(opening, /AMQP subscription setup failed/);
@@ -156,7 +156,7 @@ test('consumer cancellation interrupts a later setup RPC and invalidates origina
   const message = connection.deliver(alpha, 'before-cancel');
   try {
     assert.equal(deliveries.length, 1);
-    assert.equal(deliveries[0].session.aborted, false);
+    assert.equal(deliveries[0].session_signal.aborted, false);
     deliveries[0].reject(true);
     assert.deepEqual(connection.rejects, [[message, true]]);
   } finally {
@@ -166,7 +166,7 @@ test('consumer cancellation interrupts a later setup RPC and invalidates origina
 
   assert.equal(connection.socket_signal.aborted, true);
   await connection.closed.promise;
-  assert.equal(deliveries[0].session.aborted, true);
+  assert.equal(deliveries[0].session_signal.aborted, true);
   assert.throws(() => deliveries[0].acknowledge(), /session closed/);
   connection.deliver(alpha, 'after-cancel');
   assert.equal(deliveries.length, 1);
@@ -190,8 +190,8 @@ class BrokerConnection extends EventEmitter {
     this.blocked_queue = blocked_queue;
   }
 
-  connect(signal) {
-    this.socket_signal = signal;
+  connect(socket_signal) {
+    this.socket_signal = socket_signal;
     return this;
   }
 
@@ -218,14 +218,14 @@ class BrokerConnection extends EventEmitter {
   }
 
   async waitForSetupReply() {
-    const signal = this.socket_signal;
-    const interrupt = () => this.setup_reply.reject(signal.reason);
-    signal.addEventListener('abort', interrupt, { once: true });
+    const socket_signal = this.socket_signal;
+    const interrupt = () => this.setup_reply.reject(socket_signal.reason);
+    socket_signal.addEventListener('abort', interrupt, { once: true });
     try {
       this.setup_blocked.resolve();
       await this.setup_reply.promise;
     } finally {
-      signal.removeEventListener('abort', interrupt);
+      socket_signal.removeEventListener('abort', interrupt);
     }
   }
 

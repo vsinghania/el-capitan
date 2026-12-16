@@ -3,7 +3,8 @@ import { WireJson } from '../protocol/wire_json.js';
 import type { AssignmentLease } from './assignment_lease.js';
 import type { CheckpointRequest } from './types/worker.types.js';
 import type { AttemptOwner, PreparedWorkerRequest, WorkerApiInterface, WorkerReply } from './worker_api_interface.js';
-import { WorkerBudget, WorkerClock } from './worker_clock.js';
+import type { Clock } from '../common/clock.js';
+import { OperationBudget } from '../common/operation_budget.js';
 import { WorkerDocuments } from './worker_documents.js';
 import {
   CheckpointClosedError,
@@ -44,7 +45,7 @@ export class CheckpointManager {
 
   constructor(
     private readonly api: WorkerApiInterface,
-    private readonly clock: WorkerClock,
+    private readonly clock: Clock,
     assignment: CheckpointAssignment,
     private readonly callbacks: CheckpointCallbacks
   ) {
@@ -53,8 +54,8 @@ export class CheckpointManager {
     this.revision = assignment.initial_revision;
   }
 
-  checkpoint(request: CheckpointRequest, caller?: AbortSignal): Promise<void> {
-    const operation = this.enqueueCheckpoint(request, caller);
+  checkpoint(request: CheckpointRequest, caller_signal?: AbortSignal): Promise<void> {
+    const operation = this.enqueueCheckpoint(request, caller_signal);
     // Observe rejections even when the handler returns without awaiting the write.
     void operation.catch(() => {});
     return operation;
@@ -71,10 +72,11 @@ export class CheckpointManager {
     return this.known ? this.revision : undefined;
   }
 
-  private async enqueueCheckpoint(request: CheckpointRequest, caller?: AbortSignal): Promise<void> {
-    const signal = caller === undefined ? this.lease.signal : AbortSignal.any([caller, this.lease.signal]);
-    while (this.active !== undefined && !this.closed && !signal.aborted) {
-      await this.waitForSlot(signal);
+  private async enqueueCheckpoint(request: CheckpointRequest, caller_signal?: AbortSignal): Promise<void> {
+    const lease_signal = this.lease.signal;
+    const operation_signal = caller_signal === undefined ? lease_signal : AbortSignal.any([caller_signal, lease_signal]);
+    while (this.active !== undefined && !this.closed && !operation_signal.aborted) {
+      await this.waitForSlot(operation_signal);
     }
     if (this.closed || !this.lease.hasValidOwnership()) {
       throw new CheckpointClosedError('Checkpoint operations are closed');
@@ -82,8 +84,8 @@ export class CheckpointManager {
     if (!this.known) {
       throw new CheckpointUncertainError('The committed checkpoint revision is uncertain');
     }
-    signal.throwIfAborted();
-    const operation = this.persistCheckpoint(request, signal);
+    operation_signal.throwIfAborted();
+    const operation = this.persistCheckpoint(request, operation_signal);
     this.active = operation;
     try {
       await operation;
@@ -101,30 +103,30 @@ export class CheckpointManager {
     }
   }
 
-  private waitForSlot(signal: AbortSignal): Promise<void> {
+  private waitForSlot(operation_signal: AbortSignal): Promise<void> {
     return new Promise(resolve => {
       const wake = () => {
         this.waiting.delete(waiter);
-        signal.removeEventListener('abort', wake);
+        operation_signal.removeEventListener('abort', wake);
         resolve();
       };
       const waiter = { wake };
       this.waiting.add(waiter);
-      signal.addEventListener('abort', wake, { once: true });
+      operation_signal.addEventListener('abort', wake, { once: true });
     });
   }
 
-  private async persistCheckpoint(request: CheckpointRequest, signal: AbortSignal): Promise<void> {
+  private async persistCheckpoint(request: CheckpointRequest, operation_signal: AbortSignal): Promise<void> {
     const expected_revision = this.revision;
     const prepared = this.prepareCheckpoint(request, expected_revision);
     if (!this.lease.hasValidOwnership()) {
       throw new CheckpointClosedError('Checkpoint operations are closed');
     }
-    signal.throwIfAborted();
+    operation_signal.throwIfAborted();
 
     let reply: WorkerReply<CheckpointReply>;
     try {
-      reply = await this.sendCheckpoint(prepared, signal, expected_revision);
+      reply = await this.sendCheckpoint(prepared, operation_signal, expected_revision);
       // Caller cancellation may interrupt the response after a durable write.
       if (reply.status === 0 && this.lease.hasValidOwnership()) {
         reply = await this.sendCheckpoint(prepared, this.lease.signal, expected_revision);
@@ -167,12 +169,12 @@ export class CheckpointManager {
 
   private async sendCheckpoint(
     prepared: PreparedWorkerRequest,
-    signal: AbortSignal,
+    operation_signal: AbortSignal,
     expected_revision: bigint
   ): Promise<WorkerReply<CheckpointReply>> {
-    const budget = new WorkerBudget(
+    const budget = new OperationBudget(
       this.clock,
-      signal,
+      operation_signal,
       CHECKPOINT_WINDOW_MS,
       () => this.lease.hasValidOwnership()
     );

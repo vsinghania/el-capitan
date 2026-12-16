@@ -5,7 +5,10 @@ import { setImmediate } from 'node:timers';
 import {
   APIError, ConfigurationError, ProtocolError, RequestCancelledError, RequestTimeoutError, TransportError, WorkflowClient
 } from '../dist/index.js';
-import { HttpTransport } from '../dist/transport/http_transport.js';
+import { Clock } from '../dist/common/clock.js';
+import { TaskClient } from '../dist/task/task_client.js';
+import { PublicApiClient } from '../dist/transport/public_api_client.js';
+import { PublicOperations } from '../dist/transport/public_operations.js';
 import { RetryPolicy } from '../dist/transport/retry_policy.js';
 
 const endpoint = 'https://engine.invalid';
@@ -136,15 +139,15 @@ test('Retry-After prevents a premature retry and caller cancellation interrupts 
   const client = WorkflowClient.create({ endpoint, api_key });
   await assert.rejects(client.tasks.list({}, { timeout_ms: 100 }),
     error => error instanceof APIError && error.status === 429 && error.diagnostics.attempts === 1);
-  const controller = new AbortController();
+  const caller_controller = new AbortController();
   const delays = [];
   const cancellable = WorkflowClient.create({
     endpoint, api_key, logger: { debug(fields) {
       delays.push(fields.next_delay_ms);
-      setImmediate(() => controller.abort(new Error(api_key)));
+      setImmediate(() => caller_controller.abort(new Error(api_key)));
     } }
   });
-  await assert.rejects(cancellable.tasks.list({}, { signal: controller.signal }),
+  await assert.rejects(cancellable.tasks.list({}, { signal: caller_controller.signal }),
     error => error instanceof RequestCancelledError && error.diagnostics.attempts === 1 &&
       !String(error).includes(api_key));
   assert.deepEqual(delays, [1000]);
@@ -152,37 +155,194 @@ test('Retry-After prevents a premature retry and caller cancellation interrupts 
 });
 
 test('overall deadline and caller abort stop in-flight requests, while attempt timeout may retry', async t => {
-  const fetch = t.mock.method(globalThis, 'fetch', async (_url, { signal }) => untilCancelled(signal));
+  const fetch = t.mock.method(globalThis, 'fetch', async (_url, { signal: attempt_signal }) => untilCancelled(attempt_signal));
   const client = WorkflowClient.create({ endpoint, api_key, attempt_timeout_ms: 100, operation_timeout_ms: 15 });
   await assert.rejects(client.tasks.list(), error => error instanceof RequestTimeoutError && error.diagnostics.attempts === 1);
-  const caller = new AbortController();
-  fetch.mock.mockImplementation(async (_url, { signal }) => {
-    setImmediate(() => caller.abort());
-    return untilCancelled(signal);
+  const caller_controller = new AbortController();
+  fetch.mock.mockImplementation(async (_url, { signal: attempt_signal }) => {
+    setImmediate(() => caller_controller.abort());
+    return untilCancelled(attempt_signal);
   });
-  await assert.rejects(client.tasks.list({}, { signal: caller.signal }), error => error instanceof RequestCancelledError &&
+  await assert.rejects(client.tasks.list({}, { signal: caller_controller.signal }), error => error instanceof RequestCancelledError &&
     error.diagnostics.attempts === 1);
   const retry = WorkflowClient.create({
     endpoint, api_key, attempt_timeout_ms: 15, retry: { initial_backoff_ms: 1, max_backoff_ms: 1 }
   });
   fetch.mock.mockImplementation(async () => response({ items: [] }));
-  fetch.mock.mockImplementationOnce(async (_url, { signal }) => untilCancelled(signal));
+  fetch.mock.mockImplementationOnce(async (_url, { signal: attempt_signal }) => untilCancelled(attempt_signal));
   assert.deepEqual(await retry.tasks.list(), { items: [] });
   assert.equal(fetch.mock.callCount(), 4);
 });
 
-test('transport rejects non-replayable retries even on transient server status', async () => {
+test('public API rejects non-replayable retries even on transient server status', async () => {
   let attempts = 0;
-  const transport = HttpTransport.create({ endpoint, api_key }, {
-    fetch: async () => { attempts++; return response(null, 503); },
-    random: () => 0, wall_now_ms: Date.now, monotonic_now_ms: () => performance.now()
+  const api = PublicApiClient.create({ endpoint, api_key }, new Clock(), async () => {
+    attempts++;
+    return response(null, 503);
   });
-  await assert.rejects(transport.execute(() => ({
+  await assert.rejects(api.execute(() => ({
     method: 'POST', path: '/v1/irreversible', success_statuses: [200], replay: 'never',
     max_response_bytes: 512, decode: (_status, json) => json
   })), error => error instanceof APIError && error.diagnostics.outcome_unknown);
   assert.equal(attempts, 1);
 });
+
+test('public HTTP results use a strict monotonic attempt deadline across statuses', async t => {
+  for (const { status, at_ms } of [
+    { status: 200, at_ms: 99 },
+    { status: 200, at_ms: 100 },
+    { status: 404, at_ms: 100 },
+    { status: 404, at_ms: 101 },
+    { status: 503, at_ms: 101 }
+  ]) {
+    await t.test(`HTTP ${status} arrives at ${at_ms} ms`, async () => {
+      const time = { now_ms: 0 };
+      const { tasks } = deadlineClient(time, async (_url, { signal: attempt_signal }) => {
+        time.now_ms = at_ms;
+        assert.equal(attempt_signal.aborted, false, 'the abort timer has not fired');
+        return status === 200 ? response({ items: [] }) : errorResponse(status);
+      });
+      if (at_ms < 100) {
+        assert.deepEqual(await tasks.list(), { items: [] });
+      } else {
+        await assert.rejects(tasks.list(), { name: 'RequestTimeoutError', message: 'Engine HTTP attempt timed out' });
+      }
+    });
+  }
+});
+
+test('expired public responses cancel unread bodies and release readers', async t => {
+  for (const stage of ['headers', 'error body']) {
+    await t.test(stage, async () => {
+      const time = { now_ms: 0 };
+      let cancelled = false;
+      let pulls = 0;
+      const body = new ReadableStream({
+        pull(controller) {
+          if (++pulls === 1) {
+            time.now_ms = 100;
+            controller.enqueue(new TextEncoder().encode('{"error":{"code":"missing","message":"absent"}}'));
+          } else {
+            controller.close();
+          }
+        },
+        cancel() { cancelled = true; }
+      }, { highWaterMark: 0 });
+      const { tasks } = deadlineClient(time, async () => {
+        if (stage === 'headers') time.now_ms = 100;
+        return new Response(body, { status: 404, headers: { 'content-type': 'application/json' } });
+      });
+      await assert.rejects(tasks.list(), RequestTimeoutError);
+      assert.equal(pulls, stage === 'headers' ? 0 : 1);
+      assert.equal(cancelled, true);
+      assert.equal(body.locked, false);
+    });
+  }
+});
+
+test('attempt deadlines include success decoding and error classification', async t => {
+  for (const decoder_throws of [false, true]) {
+    await t.test(`success decoder ${decoder_throws ? 'throws' : 'returns'} at deadline`, async () => {
+      const time = { now_ms: 0 };
+      const { api } = deadlineClient(time, async () => response({ items: [] }));
+      await assert.rejects(api.execute(() => readRequest(() => {
+        time.now_ms = 100;
+        if (decoder_throws) throw new Error('decoder error');
+        return { items: [] };
+      })), RequestTimeoutError);
+    });
+  }
+  await t.test('error classification reaches deadline', async () => {
+    const time = { now_ms: 0, wallNow() { this.now_ms = 100; return 0; } };
+    const { tasks } = deadlineClient(time, async () => errorResponse(503));
+    await assert.rejects(tasks.list(), RequestTimeoutError);
+  });
+});
+
+test('overall expiry suppresses retry and caller cancellation takes precedence', async t => {
+  for (const caller_cancels of [false, true]) {
+    await t.test(caller_cancels ? 'caller cancellation' : 'overall timeout', async () => {
+      const time = { now_ms: 0 };
+      const caller_controller = new AbortController();
+      let attempts = 0;
+      const { tasks } = deadlineClient(time, async () => {
+        attempts++;
+        time.now_ms = 200;
+        if (caller_cancels) caller_controller.abort(new Error('caller-only detail'));
+        return errorResponse(503);
+      }, { operation_timeout_ms: 200, retry: { max_retries: 2 } });
+      await assert.rejects(tasks.list({}, { signal: caller_controller.signal }), error => {
+        assert.ok(error instanceof (caller_cancels ? RequestCancelledError : RequestTimeoutError));
+        assert.equal(error.message, caller_cancels ? 'Engine request cancelled' : 'Engine operation deadline exceeded');
+        assert.deepEqual(error.diagnostics, { attempts: 1, outcome_unknown: false });
+        return true;
+      });
+      assert.equal(attempts, 1);
+    });
+  }
+
+  const time = { now_ms: 0 };
+  const { api } = deadlineClient(time, async () => assert.fail('expired preparation must never fetch'), {
+    operation_timeout_ms: 100
+  });
+  await assert.rejects(api.execute(() => {
+    time.now_ms = 100;
+    return readRequest((_status, json) => json);
+  }), error => error instanceof RequestTimeoutError && error.diagnostics.attempts === 0);
+});
+
+test('an attempt timeout ignores late Retry-After and replays the original mutation request', async () => {
+  const time = { now_ms: 0 };
+  const attempts = [];
+  const input = { idempotency_key: 'stable', correlation_id: 'trace', definition, input: { count: 1 } };
+  const { tasks } = deadlineClient(time, async (url, init) => {
+    attempts.push({ url, method: init.method, headers: [...init.headers], body: init.body });
+    if (attempts.length === 1) {
+      time.now_ms = 101;
+      input.idempotency_key = 'changed';
+      input.correlation_id = 'changed';
+      input.input.count = 2;
+      return errorResponse(503, { 'retry-after': '120' });
+    }
+    return response(task);
+  }, { retry: { max_retries: 1 } });
+  assert.equal((await tasks.submit(input)).task.id, 'retained');
+  assert.equal(attempts.length, 2);
+  assert.deepEqual(attempts[0], attempts[1]);
+  assert.deepEqual(attempts[1].headers.filter(([name]) => ['idempotency-key', 'x-correlation-id'].includes(name)),
+    [['idempotency-key', 'stable'], ['x-correlation-id', 'trace']]);
+  assert.deepEqual(JSON.parse(attempts[1].body).input, { count: 1 });
+});
+
+test('public HTTP deadline does not replay a non-replayable request', async () => {
+  const time = { now_ms: 0 };
+  let attempts = 0;
+  const { api } = deadlineClient(time, async () => {
+    attempts++;
+    time.now_ms = 100;
+    return errorResponse(503);
+  }, { retry: { max_retries: 2 } });
+  await assert.rejects(api.execute(() => ({
+    ...readRequest((_status, json) => json), method: 'POST', replay: 'never'
+  })), error => error instanceof RequestTimeoutError && error.diagnostics.outcome_unknown);
+  assert.equal(attempts, 1);
+});
+
+function deadlineClient(time, fetch, options = {}) {
+  const clock = new Clock(() => time.now_ms, () => time.wallNow?.() ?? 0);
+  const api = PublicApiClient.create({
+    endpoint, api_key, attempt_timeout_ms: 100, operation_timeout_ms: 1000, retry: { max_retries: 0 }, ...options
+  }, clock, fetch, () => 0);
+  return { api, tasks: new TaskClient(new PublicOperations(api)) };
+}
+
+function errorResponse(status, headers) {
+  return response({ error: { code: 'unavailable', message: 'placeholder' } }, status, headers);
+}
+
+function readRequest(decode) {
+  return { method: 'GET', path: '/v1/tasks', replay: 'read', success_statuses: [200], max_response_bytes: 512, decode };
+}
 
 function response(body, status = 200, headers = {}) {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
@@ -192,9 +352,9 @@ function connection(code) {
   return new TypeError('fetch failed', { cause: Object.assign(new Error('internal connection failure'), { code }) });
 }
 
-function untilCancelled(signal) {
+function untilCancelled(attempt_signal) {
   return new Promise((_resolve, reject) => {
-    if (signal.aborted) reject(signal.reason);
-    else signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    if (attempt_signal.aborted) reject(attempt_signal.reason);
+    else attempt_signal.addEventListener('abort', () => reject(attempt_signal.reason), { once: true });
   });
 }

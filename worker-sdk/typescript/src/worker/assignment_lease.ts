@@ -1,5 +1,6 @@
 import type { Assignment, AttemptOwner, LeaseTiming, WorkerApiInterface, WorkerReply } from './worker_api_interface.js';
-import { WorkerBudget, WorkerClock } from './worker_clock.js';
+import type { Clock } from '../common/clock.js';
+import { OperationBudget } from '../common/operation_budget.js';
 import { WorkerAuthenticationError } from './worker_errors.js';
 
 const MAX_HEARTBEAT_INTERVAL_MS = 3_600_000;
@@ -17,18 +18,18 @@ interface LeaseStart {
 }
 
 export class AssignmentLease {
-  readonly #ownership = new AbortController();
+  readonly #lease_controller = new AbortController();
   readonly signal: AbortSignal;
   private window: OwnershipWindow;
 
   constructor(
-    private readonly clock: WorkerClock,
+    private readonly clock: Clock,
     private readonly api: WorkerApiInterface,
     start: LeaseStart,
-    lifecycle: AbortSignal
+    execution_signal: AbortSignal
   ) {
     this.window = AssignmentLease.windowFromTiming(start.timing, start.sent_at_ms);
-    this.signal = AbortSignal.any([this.#ownership.signal, lifecycle]);
+    this.signal = AbortSignal.any([this.#lease_controller.signal, execution_signal]);
   }
 
   static validateAssignment(assignment: Assignment, task_id: string, definition_version_id: string): void {
@@ -61,7 +62,7 @@ export class AssignmentLease {
   }
 
   close(): void {
-    this.#ownership.abort();
+    this.#lease_controller.abort();
   }
 
   async renewAssignmentLease(
@@ -73,7 +74,7 @@ export class AssignmentLease {
       const heartbeat = this.api.prepare('renewLease', owner);
       while (this.hasValidOwnership()) {
         const remaining_ms = this.window.lease_until_ms - this.clock.now();
-        const budget = new WorkerBudget(this.clock, this.signal, remaining_ms, () => this.hasValidOwnership());
+        const budget = new OperationBudget(this.clock, this.signal, remaining_ms, () => this.hasValidOwnership());
         try {
           await this.clock.pause(this.calculateHeartbeatDelayMs(interval_ms, remaining_ms), budget.signal);
           if (!this.hasValidOwnership() || !budget.active()) {

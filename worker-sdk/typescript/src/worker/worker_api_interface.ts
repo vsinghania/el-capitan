@@ -1,6 +1,6 @@
 import type { WorkerCompletion } from '../protocol/http-models.gen.js';
 import type { workerOperations } from '../protocol/worker-contracts.gen.js';
-import type { WorkerBudget } from './worker_clock.js';
+import type { OperationBudget } from '../common/operation_budget.js';
 import type { PendingResumeInput, WorkerTask } from './types/worker.types.js';
 
 export type WorkerOperationName = keyof typeof workerOperations;
@@ -42,7 +42,7 @@ export interface WorkerApiInterface {
   prepare(operation: WorkerOperationName, data: object): PreparedWorkerRequest;
   send<Result>(
     request: PreparedWorkerRequest,
-    budget: WorkerBudget,
+    budget: OperationBudget,
     validate?: (result: Result) => void
   ): Promise<WorkerReply<Result>>;
 }

@@ -75,6 +75,15 @@ request can leave a committed mutation, and `diagnostics.outcome_unknown`
 reports that possibility. Engine task retry policy governs durable execution
 attempts separately.
 
+The client and worker share an HTTP transport that sends one attempt at a time.
+Public calls retry within the caller's operation budget. Worker calls reconcile
+within the operation's own replay and ownership limits. Both use monotonic
+deadlines. Public `Retry-After` dates use wall time.
+
+The attempt deadline covers response reads and decoding for both success and
+error responses. Late responses take the timeout path. Replay eligibility
+and the operation budget still govern whether another attempt can run.
+
 `APIError` exposes the HTTP status and a validated engine code when
 available. `TransportError` includes connection failures plus the
 `RequestTimeoutError` and `RequestCancelledError` subclasses. The package also

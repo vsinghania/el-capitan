@@ -11,7 +11,7 @@ x-engine-container: &engine-container
 
 services:
   postgres:
-    image: postgres:18.7
+    image: public.ecr.aws/docker/library/postgres:18.7
     environment:
       POSTGRES_USER: workflow
       POSTGRES_DB: workflow
@@ -27,7 +27,7 @@ services:
       retries: 30
 
   rabbitmq:
-    image: rabbitmq:4.4.1
+    image: public.ecr.aws/docker/library/rabbitmq:4.4.1
     environment:
       RABBITMQ_DEFAULT_USER: workflow
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?Run make env first}

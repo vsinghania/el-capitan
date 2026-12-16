@@ -27,7 +27,7 @@ services:
       retries: 30
 
   rabbitmq:
-    image: public.ecr.aws/docker/library/rabbitmq:4.4.1
+    image: public.ecr.aws/docker/library/rabbitmq:4.4.2
     environment:
       RABBITMQ_DEFAULT_USER: workflow
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?Run make env first}

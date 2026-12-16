@@ -13,6 +13,13 @@ One fixed execution pool spans all subscriptions and reconnects. Per-consumer
 prefetch bounds delivery backlog, and a slot spans the claim and its
 assignment until the SDK finishes the lifecycle. [AMQP adapter reference](https://amqp-node.github.io/amqplib/channel_api.html#channel_prefetch)
 
+Each consumer forwards deliveries as soon as it is active. The execution pool
+holds all pending SDK deliveries. A failure while opening a later subscription
+closes the incomplete session so RabbitMQ can handle its unacknowledged
+deliveries. The pool drops pending deliveries from that session. A claim already
+sent can still reconcile, and an assignment with valid ownership continues to
+execute. Reconnection keeps the same pool and concurrency limit.
+
 Intake, broker session, worker execution and assignment ownership use
 distinct cancellation signals. A broker reconnect leaves valid HTTP
 ownership in effect. The SDK cancels consumers and returns outstanding

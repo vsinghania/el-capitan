@@ -171,6 +171,9 @@ in async control flow.
   execution slot ownership, and serialized checkpoints with confirmed
   revisions. A broker session can end while an HTTP claim or assignment still
   needs reconciliation.
+- Forward deliveries from each active subscription to the worker-wide
+  execution pool, including during broker setup. The pool owns pending
+  deliveries across subscriptions and discards those from closed sessions.
 - Cancellation, graceful shutdown and resource cleanup. Preserve error
   classification and authentication handling.
 - Public API and wire compatibility, including exact JSON and numeric

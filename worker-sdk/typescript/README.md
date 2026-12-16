@@ -149,8 +149,11 @@ unique among that tenant's live workers. Concurrency defaults to one and
 supports up to 64 active claims and assignments across at most 32 handlers.
 AMQP prefetch is per subscription, so at most `concurrency × handler count`
 deliveries can be outstanding before settlement, in addition to at most
-`concurrency` acknowledged assignments. Session reconnect preserves the pool
-and valid HTTP ownership.
+`concurrency` acknowledged assignments. A ready consumer can start processing
+while other subscriptions are opening. If setup fails, RabbitMQ handles
+unacknowledged deliveries from the closed session and the pool drops its pending
+deliveries from that session. Reconnect preserves the pool, in-flight claim
+reconciliation and valid HTTP ownership.
 
 Return `WorkerOutcome.success(value)` or `WorkerOutcome.suspend(options)`.
 Ordinary exceptions map to retryable handler failure. Throw

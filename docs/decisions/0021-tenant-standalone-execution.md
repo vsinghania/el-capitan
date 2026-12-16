@@ -51,7 +51,7 @@ an in-place upgrade and an automatic downgrade. Compatible registry and
 credential rows can be carried over under operator control, and the prior
 execution state remains in its original database. The boundary allows a
 clean development schema while protecting retained data.
-[Initialization and carryover](../configuration.md#initialize-alongside-a-retained-development-database)
+[Initialization and carryover](../configuration.md#initialize-alongside-a-retained-legacy-development-database)
 
 This supersedes the legacy admission and startup decisions in ADRs 0003, 0004
 and 0020 and the task-type queue and registration portions of ADR 0013.

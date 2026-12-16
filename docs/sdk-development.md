@@ -1,4 +1,4 @@
-# SDK development
+# El Capitan SDK development
 
 ```text
 api/openapi.json                 HTTP operations and schemas

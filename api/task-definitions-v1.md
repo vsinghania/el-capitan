@@ -156,4 +156,4 @@ checkpoints.
 
 The contract hash and registration fingerprint include the new schemas and
 the suspension budget fields. The server and worker SDK use the updated
-contract together. [Upgrade guide](../docs/configuration.md#upgrade-to-workflow-run-admission)
+contract together. [Upgrade guide](../docs/configuration.md#upgrade-to-durable-workflow-orchestration)

@@ -2,7 +2,7 @@
 
 ## Configuration
 
-The engine reads environment variables. `make env` generates a private,
+El Capitan reads environment variables. `make env` generates a private,
 ignored `.env`. See [the template](../.env.example) for defaults and units.
 
 | Setting | Use |
@@ -27,7 +27,12 @@ ignored `.env`. See [the template](../.env.example) for defaults and units.
 Each worker uses the tenant's API key and restricted AMQP credentials.
 The examples read `WORKFLOW_API_KEY`, `BROKER_URL`, `WORKFLOW_SERVICE_URL`
 and `WORKER_ID`. Set worker credentials separately from the engine's
-`.env`. Use HTTPS and AMQPS for remote deployments.
+`.env`. Use HTTPS for remote clients and workers, AMQPS with certificate verification
+for broker connections, and PostgreSQL TLS with server identity verification
+(`sslmode=verify-full`) over untrusted networks. Keep separate database,
+broker publisher, tenant worker and operator credentials. Inject secrets from
+the deployment environment. The loopback Compose stack and `make demo` use
+development-only local credentials and plaintext listeners.
 
 Orchestration settings with the `_MS` suffix accept whole milliseconds from
 1 to 86,400,000. The processor runs with `serve` and uses the same connection

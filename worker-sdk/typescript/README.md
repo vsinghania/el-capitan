@@ -1,9 +1,24 @@
-# Workflow Engine TypeScript SDK
+# El Capitan TypeScript SDK
 
-`workflow-engine-worker` is a private ESM package for Node.js 22 and later.
+`workflow-engine-worker` is an ESM package for Node.js 22 and later.
 It exposes the engine's authenticated HTTP client and RabbitMQ worker. A
 consumer can use each independently, alongside workers using the
 [Go worker SDK](../go/README.md).
+
+## Install from a checkout
+
+From this package directory, run `npm ci`, `npm run build`, and `npm pack`.
+In a separate ESM consumer project, run
+`npm install /absolute/path/to/workflow-engine-worker-0.1.0.tgz`. Registry
+installation will be available after publication.
+
+## HTTP client
+
+Use a tenant API key, the engine's HTTPS endpoint for remote use, and
+consumer-owned idempotency keys. The [complete client example](examples/client.mjs)
+registers task versions and a workflow version, submits tasks and registered
+or inline runs, and reads terminal results. The smallest task submission looks
+like this:
 
 ```typescript
 import { ExactJson, LosslessNumber, WorkflowClient } from 'workflow-engine-worker';

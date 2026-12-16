@@ -1,12 +1,12 @@
 # Architecture boundaries
 
-The engine is an independently deployed Go service. Its public surfaces are
-authenticated HTTP, the versioned worker protocol, and the Go client and worker
-SDK. Consumers own task handlers and the idempotency of their external effects.
+El Capitan is an independently deployed Go service. Its public surfaces are
+authenticated HTTP, the versioned worker protocol, and the Go and TypeScript
+client and worker SDKs. Consumers own task handlers and the idempotency of their external effects.
 
 ```mermaid
 flowchart LR
-    Client[Go client or HTTP client] --> API[Authenticated HTTP]
+    Client[Go or TypeScript SDK client] --> API[Authenticated HTTP]
     API --> Task[Task admission and inspection]
     API --> Registry[Task definition registry]
     API --> Workflow[Workflow definition registry]

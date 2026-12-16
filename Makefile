@@ -79,6 +79,13 @@ serve:
 	@if [ -f .env ]; then set -a; . ./.env; set +a; fi; \
 		go run ./cmd/workflow-engine serve
 
+.PHONY: demo demo-stop
+demo:
+	sh scripts/demo.sh run
+
+demo-stop:
+	sh scripts/demo.sh stop
+
 # Subprocess scenarios exercise real lease expiry, restart and independent
 # consumer builds. Give them their own package test deadline.
 integration_subprocess_tests = ^Test(WorkerProcessKilledAfterACKRecoversAndRenewsLease|PausedWorkerCannotResumeSupersededOwnership|ActiveHeartbeatsStopAtAbsoluteDeadline|QuarantinedValidDispatchIsReconciled|CheckpointAndAcknowledgementSurviveWorkerProcessDeath|OrchestrationRollsBackUncommittedTransaction|WorkflowRunReferenceConsumer)$$

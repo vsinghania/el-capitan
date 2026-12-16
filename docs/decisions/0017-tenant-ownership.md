@@ -24,4 +24,4 @@ authenticated credential.
 PostgreSQL grants the engine access to the shared schema. Application queries
 enforce read isolation and PostgreSQL constraints enforce write consistency.
 RLS and resource governance are deferred. Phase 2 adds ownership to execution
-records and workers. [Project plan](../plan.md#d02-phases)
+records and workers. [Project plan](../d01-d02-plan-history.md#d02-phases)

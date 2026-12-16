@@ -1,5 +1,9 @@
 # D0.2 local performance baseline
 
+This historical El Capitan baseline measures the stated Go workload on a
+single host. Cross-language worker interoperability is verified separately
+in the [TypeScript worker evidence](d03-phase3-evidence.md).
+
 Run `make benchmark-workflow` with disposable PostgreSQL and RabbitMQ.
 The target compiles the engine from the current checkout, runs real engine
 and SDK worker processes, and reports measurements without latency thresholds.

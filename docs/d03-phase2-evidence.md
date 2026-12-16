@@ -143,7 +143,7 @@ redirects, certificate errors and authentication retry exclusion.
 The runtime validates the SDK-facing subset of the generated contract.
 Compatibility of arbitrary schemas, execution policy and workflow graphs
 remains the engine's responsibility. The comprehensive Phase 6 fault suite is
-a local milestone check and a [D0.4 release requirement](plan.md#d03-sdk-phases).
+a local milestone check and a [D0.4 release requirement](d01-d02-plan-history.md#d03-sdk-phases).
 
 Review the mapping between documented and emitted numeric fields, the explicit
 replay eligibility attached to mutations, and the HTTP-versus-worker deadline

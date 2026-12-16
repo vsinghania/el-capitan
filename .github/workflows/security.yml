@@ -67,6 +67,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Build and archive the engine without pushing
+        id: archive
         run: |
           docker build --pull -t workflow-engine:security .
           docker save -o "$RUNNER_TEMP/workflow-engine.tar" workflow-engine:security
@@ -75,3 +76,23 @@ jobs:
           docker run --rm -v "$RUNNER_TEMP/workflow-engine.tar:/scan/image.tar:ro" "$TRIVY_IMAGE" \
             image --input /scan/image.tar --scanners vuln --exit-code 1 \
             --severity HIGH,CRITICAL --ignore-unfixed
+      - name: Summarize unfixed high and critical vulnerabilities
+        if: ${{ !cancelled() && steps.archive.outcome == 'success' }}
+        continue-on-error: true
+        shell: bash
+        run: |
+          report="$RUNNER_TEMP/unfixed-image-vulnerabilities.json"
+          docker run --rm -v "$RUNNER_TEMP/workflow-engine.tar:/scan/image.tar:ro" "$TRIVY_IMAGE" \
+            image --input /scan/image.tar --scanners vuln --exit-code 0 \
+            --severity HIGH,CRITICAL --format json > "$report"
+          printf '### Unfixed high and critical vulnerabilities\n\n' >> "$GITHUB_STEP_SUMMARY"
+          jq -r '
+            [.Results[]?.Vulnerabilities[]? | select((.FixedVersion // "") == "")
+              | [.VulnerabilityID, .Severity, .PkgName, .InstalledVersion]
+              | map(gsub("[^A-Za-z0-9._:+@/-]"; "_"))] | unique |
+            if length == 0 then "No unfixed high or critical vulnerabilities detected."
+            else "| Advisory | Severity | Package | Installed |",
+                 "| --- | --- | --- | --- |",
+                 (.[] | "| " + join(" | ") + " |")
+            end
+          ' "$report" >> "$GITHUB_STEP_SUMMARY"

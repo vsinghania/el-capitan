@@ -1,4 +1,10 @@
-# D0.1 implementation phases
+# Implementation history
+
+El Capitan currently supports tenant-scoped task and workflow execution over the
+v1 API and worker protocol with independent Go and TypeScript SDKs. See the
+[architecture](architecture.md) for current capabilities and the
+[roadmap](plan.md) for open work. The phase records below describe what was
+built and verified at the time, including the retired D0.1 job model.
 
 These are reviewable increments within D0.1, not separate services or releases.
 Finish and verify each phase before starting the next. The project plan
@@ -530,12 +536,12 @@ and suspension endpoints. An integration test withholds checkpoint responses
 after PostgreSQL commits and verifies that success, retryable failure and
 permanent failure finish on their original attempts. Only the retryable
 failure consumes the failure budget. Exact engine termination at commit and a RabbitMQ
-restart during resume are tracked in [Phase 6](plan.md#d02-phase-6-fault-injection-follow-up).
+restart during resume are tracked in [Phase 6](d01-d02-plan-history.md#d02-phase-6-fault-injection-follow-up).
 The new Bruno requests were syntax-checked and the corresponding
 API paths were exercised through the Go SDK and HTTP tests.
 
 Review [the migration](../internal/platform/postgres/migrations/000009_task_suspensions.up.sql)
-and the [upgrade guide](configuration.md#upgrade-to-workflow-run-admission) with any retained
+and the [upgrade guide](configuration.md#upgrade-to-durable-workflow-orchestration) with any retained
 registry before deploying. Verify the lock and replay paths together when
 changing task transitions. Human authorization and external effect idempotency
 remain consumer responsibilities.
@@ -708,7 +714,7 @@ commit deterministic outcomes while stored-schema and persistence failures
 roll back. The selection order can rediscover events from a busy run.
 This milestone measures that contention without adding a scheduler. See
 the Phase 6 fault-injection follow-ups for separate suspension and resume
-commit-boundary tests. [Project plan](plan.md#d02-phase-6-fault-injection-follow-up)
+commit-boundary tests. [Project plan](d01-d02-plan-history.md#d02-phase-6-fault-injection-follow-up)
 
 ### Acceptance evidence
 

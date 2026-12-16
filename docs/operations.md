@@ -1,4 +1,4 @@
-# Workflow engine operations
+# El Capitan operations
 
 PostgreSQL is the source of truth for accepted tasks, pending dispatches and
 workflow events. Use readiness, metrics and authenticated inspection together.
@@ -21,8 +21,8 @@ payload. A waiting suspension normally has no active lease or consumer slot.
 If a resumed task remains queued, inspect the publisher first, then the
 registered definition version and RabbitMQ queue authorization.
 
-API key revocation applies at the next authenticated HTTP request. The Go SDK
-stops on a definitive credential rejection. Claimed work may recover after
+API key revocation applies at the next authenticated HTTP request. The Go and TypeScript SDK workers
+stop on a definitive credential rejection. Claimed work may recover after
 its existing lease expires and consume one lost-attempt failure. Broker
 credentials remain separately managed in RabbitMQ. Coordinate broker
 permission changes or connection termination there when immediate broker
@@ -33,5 +33,10 @@ worker and workflow identifiers in correlated logs. Task details and
 suspension history can contain sensitive application data. Keep those API
 responses within the authenticated consumer boundary.
 
-[Configuration](configuration.md) describes intervals and limits.
+Track database storage, backup and restore times, and the volume of tasks,
+attempts, events, outbox records and interactions. El Capitan retains durable
+history and replay records. Size storage for continued growth and review
+retention requirements before introducing a separate archival policy.
+
+[Configuration](configuration.md) describes TLS, intervals and limits.
 [Reliability evidence](reliability.md) lists the tested failure boundaries.

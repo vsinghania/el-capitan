@@ -1,9 +1,24 @@
-# Workflow Engine TypeScript SDK
+# El Capitan TypeScript SDK
 
-`workflow-engine-worker` is a private ESM package for Node.js 22 and later.
+`workflow-engine-worker` is an ESM package for Node.js 22 and later.
 It exposes the engine's authenticated HTTP client and RabbitMQ worker. A
 consumer can use each independently, alongside workers using the
 [Go worker SDK](../go/README.md).
+
+## Install from a checkout
+
+From this package directory, run `npm ci`, `npm run build`, and `npm pack`.
+In a separate ESM consumer project, run
+`npm install /absolute/path/to/workflow-engine-worker-0.1.0.tgz`. Registry
+installation will be available after publication.
+
+## HTTP client
+
+Use a tenant API key, the engine's HTTPS endpoint for remote use, and
+consumer-owned idempotency keys. The [complete client example](examples/client.mjs)
+registers task versions and a workflow version, submits tasks and registered
+or inline runs, and reads terminal results. The smallest task submission looks
+like this:
 
 ```typescript
 import { ExactJson, LosslessNumber, WorkflowClient } from 'workflow-engine-worker';
@@ -44,7 +59,9 @@ or an `inline_definition` and requires an `input` value.
 ## Validation
 
 The SDK validates configuration, request options, safe paths and headers,
-serializable JSON, numeric precision and payload size and nesting. The engine
+serializable JSON, numeric precision and payload size and nesting. Local
+encoding failures surface as `RequestValidationError` before an HTTP request.
+The engine
 validates task definition constraints, execution policy ranges, workflow
 topology and payloads against registered schemas. Safely serializable data
 that violates those business rules reaches the engine and can return
@@ -90,10 +107,11 @@ request can leave a committed mutation, and `diagnostics.outcome_unknown`
 reports that possibility. Engine task retry policy governs durable execution
 attempts separately.
 
-The client and worker share an HTTP transport that sends one attempt at a time.
-Public calls retry within the caller's operation budget. Worker calls reconcile
-within the operation's own replay and ownership limits. Both use monotonic
-deadlines. Public `Retry-After` dates use wall time.
+The internal `PublicApiClient` and `WorkerApiClient` share a single-attempt
+Fetch transport. Public calls use an `OperationBudget` for request preparation,
+response handling and eligible retries. Worker calls reconcile within each
+operation's replay and ownership limits. The shared `Clock` supplies monotonic
+time for deadlines and wall time for public `Retry-After` dates.
 
 The attempt deadline covers response reads and decoding for both success and
 error responses. Late responses take the timeout path. Replay eligibility
@@ -173,7 +191,8 @@ unique among that tenant's live workers. Concurrency defaults to one and
 supports up to 64 active claims and assignments across at most 32 handlers.
 AMQP prefetch is per subscription, so at most `concurrency × handler count`
 deliveries can be outstanding before settlement, in addition to at most
-`concurrency` acknowledged assignments. A ready consumer can start processing
+`concurrency` acknowledged assignments. Broker callbacks feed one execution
+pool shared across all subscriptions. A ready consumer can start processing
 while other subscriptions are opening. If setup fails, RabbitMQ handles
 unacknowledged deliveries from the closed session and the pool drops its pending
 deliveries from that session. Reconnect preserves the pool, in-flight claim

@@ -1,4 +1,9 @@
-# D0.2 Phase 6 reliability verification
+# El Capitan reliability verification
+
+The D0.2 evidence below is historical. The later
+[TypeScript client evidence](d03-phase2-evidence.md) and
+[TypeScript worker evidence](d03-phase3-evidence.md) cover cross-SDK replay,
+restricted broker access and fault recovery in the same local test envelope.
 
 The verification started at PR #8's merge commit, `a9aaa673fb37f03f27e81e64f96116ce597c611f`.
 All existing ADRs, migrations and engine contracts remain in place. Phase 6

@@ -1,21 +1,83 @@
-# Workflow Engine Go SDK
+# El Capitan Go SDK
 
-The Go SDK supplies the HTTP client and RabbitMQ worker for the workflow engine.
-Use Go 1.27.0 or newer with this import path.
+The Go SDK supplies an HTTP client and a RabbitMQ worker for El Capitan.
+Use a current Go 1.27 patch release and an authenticated tenant. Workers also
+need tenant-restricted broker credentials.
 
-```go
-import workflow "github.com/vsinghania/workflow-engine/worker-sdk/go"
+## Install from a checkout
+
+Run the examples from the repository root using its Go workspace. For a
+separate temporary consumer module, add the SDK from your local checkout:
+
+```sh
+go mod edit -require=github.com/vsinghania/workflow-engine/worker-sdk/go@v0.0.0
+go mod edit -replace=github.com/vsinghania/workflow-engine/worker-sdk/go=/absolute/path/to/workflow-engine/worker-sdk/go
+GOWORK=off go mod tidy
 ```
 
-This path replaces the former root Go SDK import. Use `NewClient` with the
-engine endpoint and a tenant API key. For execution, provision a tenant broker
-credential and pass it in `WorkerOptions.BrokerURL`. Pin handlers to the exact
-definition name, scope and version. The worker handles claims, lease renewal,
-checkpointing, suspensions and attempt reporting.
+Use the replacement only in the local consumer. Release installation will
+resolve the tagged nested module through the normal Go tooling.
+
+## HTTP client
+
+Import `github.com/vsinghania/workflow-engine/worker-sdk/go` as `workflow`.
+Initialize with `workflow.NewClient(workflow.ClientOptions{Endpoint: endpoint,
+APIKey: apiKey})`. Use a context with a deadline for calls.
+
+| Operation | Public API and example |
+| --- | --- |
+| Register a task version and submit a task | `RegisterTaskDefinition` and `SubmitTask`. See [sum client and worker](examples/sum-worker/). |
+| Register a versioned DAG | `RegisterWorkflowDefinition`. Specify each node's exact task definition, dependencies, input mapping, and the workflow output mapping. See [workflow definitions](examples/workflow-definitions/). |
+| Start and inspect a workflow | `SubmitWorkflow` accepts a registered version or inline definition. Poll `GetWorkflowRun` for a terminal status. See [workflow execution](examples/workflow-runs/). |
+| Inspect and resume suspended work | `ListTaskSuspensions`, `GetTaskSuspension`, and `ResumeTask`. See the [planning worker example](examples/planning-worker/). |
+
+## Worker
+
+Provide the service URL, tenant API key, restricted tenant broker URL and a
+unique worker ID to `workflow.NewWorker`. Map each exact
+`workflow.DefinitionReference` to a `workflow.HandlerRegistration`. Run
+`worker.Run(ctx)` with a context canceled on SIGINT or SIGTERM and wait for
+it to return. The worker stops claiming and drains active handlers according
+to its shutdown configuration.
+
+Handlers return `workflow.Success(result)`, `workflow.Suspend(options)`, or
+an error. Use `workflow.Permanent(err)` for a terminal error. Call
+`task.Checkpoint(ctx, request)` to store progress and use the task's checkpoint
+and pending resume input on resumed execution. See the
+[planning worker](examples/planning-worker/) for the resume acknowledgement.
+
+The engine fences expired attempts and can execute a handler again after
+failure or lease loss. Keep external effects idempotent. The
+[worker protocol](../../api/worker-v1.md) describes ownership and replay.
+
+### Worker lifecycle
+
+`NewWorker` validates configuration and copies the handler registry. `Run`
+authenticates and registers the pinned definitions, then starts a fixed pool
+of claim and execution slots. Each AMQP session opens a subscription per
+registered definition. If a subscription ends, the worker reconnects the set
+while keeping the execution pool. A claimed assignment can continue over
+HTTP. Its delivery is acknowledged on the original channel after the durable
+claim. An interrupted acknowledgement may cause redelivery.
+
+The intake context owns subscription setup, reconnect and new claims. Each
+assignment has an execution context with its own attempt deadline and a
+heartbeat that can cancel the handler when ownership is lost. Completion
+and suspension can reconcile an uncertain response by replaying the same
+request under a bounded context. On normal shutdown, `Run` stops intake and
+drains its slots. It signals cancellation after the configured drain period
+and waits for their shutdown. Handlers must honor cancellation. An
+authentication rejection cancels intake and execution immediately and
+returns `ErrWorkerAuthentication`.
 
 ## Public HTTP retries
 
-`NewClient` now retries transient failures of reads and durably replayable
+`NewClient` and `NewWorker` use the same HTTP infrastructure. The public
+client encodes its typed requests directly and checks successful responses
+against generated shape validation before decoding the typed result. The
+worker client retains its operation-specific wire format and replay limits.
+
+`NewClient` retries transient failures of reads and durably replayable
 mutations, including a response lost after the server commits. It defaults
 to two retries, full-jitter backoff from 200 ms capped at 2 seconds, a
 5-second HTTP attempt timeout and a 15-second operation timeout. A valid

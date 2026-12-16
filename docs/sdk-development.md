@@ -1,4 +1,4 @@
-# SDK development
+# El Capitan SDK development
 
 ```text
 api/openapi.json                 HTTP operations and schemas
@@ -80,13 +80,14 @@ before mapping a TypeScript HTTP response. Handwritten TypeScript methods
 encode each operation and decode its response with focused checks for field
 types, presence, enums, timestamps and integer bounds. Tests compare captured
 requests, expected success statuses and AMQP topology with the canonical
-specifications. SDK generation only writes Go artifacts. Public amounts can use native numbers or `LosslessNumber`.
+specifications. SDK generation only writes Go artifacts. Public amounts can
+use native numbers or `LosslessNumber`.
 Versions, cursors, fencing tokens and checkpoint revisions use `bigint`.
 Milliseconds and counts use safely bounded numbers. Application schemas and
 durable business decisions remain server-owned. [TypeScript numeric policy](../worker-sdk/typescript/README.md#numeric-values)
 
 The TypeScript suite inspects the import graph with the TypeScript AST and
-checks the public export list. The live target builds and packs the private
+checks the public export list. The live target builds and packs the local
 package, installs it into a temporary independent ESM project, checks
 declaration resolution there, then exercises the real Go engine and Go
 workers. Its HTTP proxy drops committed responses for both SDKs and the test

@@ -1,12 +1,13 @@
 # Architecture boundaries
 
-The engine is an independently deployed Go service. Its public surfaces are
-authenticated HTTP, the versioned worker protocol, and the Go client and worker
-SDK. Consumers own task handlers and the idempotency of their external effects.
+El Capitan is an independently deployed Go service. Its public surfaces are
+authenticated HTTP, the versioned worker protocol, and the Go and TypeScript
+client and worker SDKs. Consumers own task handlers and the idempotency of
+their external effects.
 
 ```mermaid
 flowchart LR
-    Client[Go client or HTTP client] --> API[Authenticated HTTP]
+    Client[Go or TypeScript SDK client] --> API[Authenticated HTTP]
     API --> Task[Task admission and inspection]
     API --> Registry[Task definition registry]
     API --> Workflow[Workflow definition registry]
@@ -44,6 +45,16 @@ checks. TypeScript uses handwritten protocol code verified against the same
 canonical specifications. Server integration tests resolve the public SDK through `go.work`.
 [ADR 0026](decisions/0026-sdk-modules-and-protocol.md)
 
+In Go, the public client and worker client use the same HTTP infrastructure
+for connection setup, authentication and bounded response reads. The public
+client encodes its own request values and validates successful response
+shapes before decoding. The worker registers exact task versions at startup
+and opens a RabbitMQ subscription session. Reconnect replaces the session
+while the fixed execution slots continue to handle live assignments.
+Intake, execution and attempt contexts govern different lifetimes, so normal
+shutdown stops claims before draining assignments. The [Go SDK guide](../worker-sdk/go/README.md#worker-lifecycle)
+describes how lease loss and authentication rejection affect the drain.
+
 The TypeScript composition root creates five capability clients. Each method
 defines its route and prepares the request within the public operation budget.
 `PublicApiClient` sends and retries through the shared single-attempt Fetch
@@ -56,8 +67,7 @@ for each instance and assignment-owned HTTP services. A valid delivery flows
 through the pool to a durable claim, original-channel acknowledgement, handler
 execution and outcome persistence. `WorkerApiClient` exposes explicit typed
 methods and owns ownership-aware retries over the same Fetch transport.
-Broker disconnects end
-subscription sessions. Valid assignments continue over HTTP with independent
+Broker disconnects end subscription sessions. Valid assignments continue over HTTP with independent
 ownership signals. Checkpoints serialize at the attempt boundary. Completion
 and suspension retain their exact request when a concurrent heartbeat
 reports that their original commit ended the attempt.

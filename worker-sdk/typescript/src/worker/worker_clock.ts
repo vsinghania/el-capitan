@@ -3,11 +3,11 @@ import { setTimeout as delay } from 'node:timers/promises';
 export class WorkerClock {
   constructor(readonly now: () => number = () => performance.now()) {}
 
-  async pause(delay_ms: number, signal: AbortSignal): Promise<void> {
+  async pause(delay_ms: number, operation_signal: AbortSignal): Promise<void> {
     try {
-      await delay(Math.max(0, Math.ceil(delay_ms)), undefined, { signal });
+      await delay(Math.max(0, Math.ceil(delay_ms)), undefined, { signal: operation_signal });
     } catch (error) {
-      if (!signal.aborted) {
+      if (!operation_signal.aborted) {
         throw error;
       }
     }
@@ -15,22 +15,22 @@ export class WorkerClock {
 }
 
 export class WorkerBudget {
-  readonly #controller = new AbortController();
+  readonly #operation_controller = new AbortController();
   readonly #timer: ReturnType<typeof setTimeout> | undefined;
   readonly #deadline_ms: number;
   readonly signal: AbortSignal;
 
   constructor(
     private readonly clock: WorkerClock,
-    parent: AbortSignal,
+    parent_signal: AbortSignal,
     duration_ms = Infinity,
     private readonly can_continue?: () => boolean
   ) {
     this.#deadline_ms = clock.now() + duration_ms;
     if (Number.isFinite(duration_ms)) {
-      this.#timer = setTimeout(() => this.#controller.abort(), Math.max(0, Math.ceil(duration_ms)));
+      this.#timer = setTimeout(() => this.#operation_controller.abort(), Math.max(0, Math.ceil(duration_ms)));
     }
-    this.signal = AbortSignal.any([parent, this.#controller.signal]);
+    this.signal = AbortSignal.any([parent_signal, this.#operation_controller.signal]);
   }
 
   remaining(): number {
@@ -42,7 +42,7 @@ export class WorkerBudget {
       return false;
     }
     if (this.shouldAbortOperation()) {
-      this.#controller.abort();
+      this.#operation_controller.abort();
     }
     return !this.signal.aborted;
   }

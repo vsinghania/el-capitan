@@ -27,7 +27,7 @@ interface Snapshot<Result> {
 }
 
 interface RequestBudget {
-  readonly caller: AbortSignal | undefined;
+  readonly caller_signal: AbortSignal | undefined;
   readonly signal: AbortSignal;
   readonly deadline_ms: number;
 }
@@ -92,26 +92,26 @@ export class HttpTransport implements HttpTransportInterface {
 
   async execute<Result>(prepare: () => HttpRequest<Result>, options: RequestOptions = {}): Promise<Result> {
     const start_ms = this.runtime.monotonic_now_ms();
-    const caller = options?.signal;
-    const deadline_ms = start_ms + this.resolveRequestTimeoutMs(options, caller);
-    const budget = new AbortController();
+    const caller_signal = options?.signal;
+    const deadline_ms = start_ms + this.resolveRequestTimeoutMs(options, caller_signal);
+    const operation_controller = new AbortController();
     const budget_timer = setTimeout(
-      () => budget.abort(),
+      () => operation_controller.abort(),
       Math.max(0, Math.ceil(deadline_ms - this.runtime.monotonic_now_ms()))
     );
-    const signal = caller === undefined ? budget.signal : AbortSignal.any([caller, budget.signal]);
+    const signal = caller_signal === undefined ? operation_controller.signal : AbortSignal.any([caller_signal, operation_controller.signal]);
     try {
-      this.checkDeadline(caller, deadline_ms, { attempts: 0, outcome_unknown: false });
+      this.checkDeadline(caller_signal, deadline_ms, { attempts: 0, outcome_unknown: false });
       const snapshot = this.snapshotRequest(prepare());
-      return await this.executePreparedRequest(snapshot, { caller, signal, deadline_ms });
+      return await this.executePreparedRequest(snapshot, { caller_signal, signal, deadline_ms });
     } finally {
       clearTimeout(budget_timer);
     }
   }
 
-  private resolveRequestTimeoutMs(options: RequestOptions, caller: AbortSignal | undefined): number {
+  private resolveRequestTimeoutMs(options: RequestOptions, caller_signal: AbortSignal | undefined): number {
     try {
-      if (options === null || typeof options !== 'object' || (caller !== undefined && !(caller instanceof AbortSignal))) {
+      if (options === null || typeof options !== 'object' || (caller_signal !== undefined && !(caller_signal instanceof AbortSignal))) {
         throw new TypeError('Invalid request options');
       }
       const timeout_ms = RetryPolicy.timeout(options.timeout_ms, this.policy.operation_timeout_ms);
@@ -126,14 +126,14 @@ export class HttpTransport implements HttpTransportInterface {
     let outcome_unknown = false;
     const mutation = snapshot.request.method !== 'GET';
     for (;;) {
-      this.checkDeadline(budget.caller, budget.deadline_ms, { attempts, outcome_unknown });
+      this.checkDeadline(budget.caller_signal, budget.deadline_ms, { attempts, outcome_unknown });
       attempts++;
       const attempt = await this.sendHttpRequestAttempt(snapshot, budget);
       if (mutation && ('result' in attempt || attempt.ambiguous)) {
         outcome_unknown = true;
       }
       const diagnostics = { attempts, outcome_unknown };
-      this.checkDeadline(budget.caller, budget.deadline_ms, diagnostics);
+      this.checkDeadline(budget.caller_signal, budget.deadline_ms, diagnostics);
       if ('result' in attempt) {
         return attempt.result;
       }
@@ -182,11 +182,11 @@ export class HttpTransport implements HttpTransportInterface {
     snapshot: Snapshot<Result>,
     budget: RequestBudget
   ): Promise<Attempt<Result>> {
-    const controller = new AbortController();
+    const attempt_controller = new AbortController();
     const attempt_ms = Math.min(this.policy.attempt_timeout_ms, budget.deadline_ms - this.runtime.monotonic_now_ms());
     const attempt_deadline_ms = this.runtime.monotonic_now_ms() + attempt_ms;
-    const timer = setTimeout(() => controller.abort(), Math.max(0, Math.ceil(attempt_ms)));
-    const attempt_signal = AbortSignal.any([budget.signal, controller.signal]);
+    const timer = setTimeout(() => attempt_controller.abort(), Math.max(0, Math.ceil(attempt_ms)));
+    const attempt_signal = AbortSignal.any([budget.signal, attempt_controller.signal]);
     let response: Response | undefined;
     let success = false;
     try {
@@ -298,11 +298,11 @@ export class HttpTransport implements HttpTransportInterface {
   }
 
   private checkDeadline(
-    caller: AbortSignal | undefined,
+    caller_signal: AbortSignal | undefined,
     deadline_ms: number,
     diagnostics: RequestDiagnostics
   ): void {
-    if (caller?.aborted) {
+    if (caller_signal?.aborted) {
       throw new RequestCancelledError('Engine request cancelled', diagnostics);
     }
     if (this.runtime.monotonic_now_ms() >= deadline_ms) {

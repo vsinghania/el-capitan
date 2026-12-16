@@ -46,7 +46,7 @@ interface PreparedCompletion {
 }
 
 interface AssignmentLifecycle {
-  readonly signal: AbortSignal;
+  readonly execution_signal: AbortSignal;
   readonly on_authentication: (error: WorkerAuthenticationError) => void;
 }
 
@@ -68,7 +68,7 @@ export class AssignmentExecutor {
       this.clock,
       this.api,
       { timing: assignment, sent_at_ms },
-      this.lifecycle.signal
+      this.lifecycle.execution_signal
     );
     if (!lease.hasValidOwnership()) {
       return;
@@ -173,14 +173,14 @@ export class AssignmentExecutor {
   ): Promise<HandlerResult> {
     return new Promise(resolve => {
       const done = (result: HandlerResult) => {
-        this.lifecycle.signal.removeEventListener('abort', detach);
+        this.lifecycle.execution_signal.removeEventListener('abort', detach);
         resolve(result);
       };
       const detach = () => done({ kind: 'detached' });
-      if (this.lifecycle.signal.aborted) {
+      if (this.lifecycle.execution_signal.aborted) {
         return detach();
       }
-      this.lifecycle.signal.addEventListener('abort', detach, { once: true });
+      this.lifecycle.execution_signal.addEventListener('abort', detach, { once: true });
       // Only final worker cancellation can detach a consumer promise. The
       // promise is still observed and the SDK separately closes its resources.
       void this.invokeHandler(subscription, task, lease).then(
@@ -267,7 +267,7 @@ export class AssignmentExecutor {
       return;
     }
     // A sent completion may reconcile after the original ownership window.
-    const budget = new WorkerBudget(this.clock, this.lifecycle.signal, OUTCOME_TIMEOUT_MS);
+    const budget = new WorkerBudget(this.clock, this.lifecycle.execution_signal, OUTCOME_TIMEOUT_MS);
     try {
       let reply = await this.api.send(completion.request, budget);
       if (this.canReportInvalidResult(reply, completion, lease)) {
@@ -300,7 +300,7 @@ export class AssignmentExecutor {
     if (!lease.hasValidOwnership()) {
       return;
     }
-    const budget = new WorkerBudget(this.clock, this.lifecycle.signal, OUTCOME_TIMEOUT_MS);
+    const budget = new WorkerBudget(this.clock, this.lifecycle.execution_signal, OUTCOME_TIMEOUT_MS);
     try {
       const reply = await this.api.send(prepared, budget);
       if (reply.status !== 200) {

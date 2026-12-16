@@ -102,6 +102,10 @@ private async processTaskDelivery(delivery: WorkerDelivery): Promise<void> {
 
 ## Naming, units and formatting
 
+- Name AbortSignal and AbortController variables for their cancellation scope
+  using `_signal` and `_controller` suffixes. Use `signal` when the scope is
+  unambiguous or an external API requires that property name.
+
 - Use PascalCase for classes, interfaces and types, camelCase for methods,
   snake_case for variables, parameters, properties and filenames, and
   UPPER_SNAKE_CASE for constants. Keep domain types in the owning capability’s

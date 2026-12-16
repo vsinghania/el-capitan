@@ -90,9 +90,9 @@ test('registry sorts normalized scopes, snapshots metadata and verifies exact su
 });
 
 test('worker notifications reject malformed envelopes and misrouted deliveries', () => {
-  const signal = new AbortController().signal;
+  const session_signal = new AbortController().signal;
   const payload = { version: 1, tenant_id, dispatch_id: 'dispatch-1', task_id: owner.task_id, definition_version_id: version_id };
-  const delivery = { subscription, session: signal, content_type: 'application/json', routing_key: queue,
+  const delivery = { subscription, session_signal, content_type: 'application/json', routing_key: queue,
     message_id: payload.dispatch_id, body: Buffer.from(JSON.stringify(payload)) };
   assert.deepEqual(WorkerNotification.decode(delivery, tenant_id), payload);
   const bad = [
@@ -176,25 +176,25 @@ test('worker client validates the same canonical claim and interaction fixtures 
 });
 
 test('fixed execution slots are shared across subscriptions and reconnects', async () => {
-  const intake = new AbortController();
-  const session1 = new AbortController();
-  const session2 = new AbortController();
+  const intake_controller = new AbortController();
+  const first_session_controller = new AbortController();
+  const second_session_controller = new AbortController();
   const releases = [];
   const started = [];
-  const pool = new ExecutionPool(2, intake.signal, async delivery => {
+  const pool = new ExecutionPool(2, intake_controller.signal, async delivery => {
     started.push(delivery.id);
     await new Promise(resolve => releases.push(resolve));
   }, assert.fail);
-  for (const id of ['alpha', 'beta', 'stale']) pool.offer({ id, session: session1.signal });
+  for (const id of ['alpha', 'beta', 'stale']) pool.offer({ id, session_signal: first_session_controller.signal });
   assert.deepEqual(started, ['alpha', 'beta']);
-  session1.abort();
+  first_session_controller.abort();
   pool.discardClosed();
-  pool.offer({ id: 'gamma', session: session2.signal });
+  pool.offer({ id: 'gamma', session_signal: second_session_controller.signal });
   assert.equal(started.length, 2);
   releases[0]();
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(started, ['alpha', 'beta', 'gamma']);
-  intake.abort();
+  intake_controller.abort();
   for (const release of releases) release();
   await pool.drain();
 });
@@ -268,7 +268,7 @@ test('locally expired ownership suppresses a late handler outcome before timers 
     send: async request => { calls.push(request); return { status: 204 }; }
   };
   const executor = new AssignmentExecutor(api, clock, new WorkerDiagnostics(owner.worker_id),
-    { signal: new AbortController().signal, on_authentication: assert.fail });
+    { execution_signal: new AbortController().signal, on_authentication: assert.fail });
   await executor.execute(owner.worker_id, {
     ...subscription, handler() {
       now_ms = 2001;
@@ -303,7 +303,7 @@ test('only a definitive invalid result with current ownership triggers a failure
         }
       };
       const executor = new AssignmentExecutor(api, clock, new WorkerDiagnostics(owner.worker_id),
-        { signal: new AbortController().signal, on_authentication: assert.fail });
+        { execution_signal: new AbortController().signal, on_authentication: assert.fail });
       await executor.execute(owner.worker_id, subscription, assignment, now_ms);
 
       const expected = [{ ...owner, result: null }];
@@ -327,7 +327,7 @@ test('unknown checkpoint revision allows completion but prevents suspension', as
     };
     const clock = new WorkerClock();
     const executor = new AssignmentExecutor(api, clock, new WorkerDiagnostics(owner.worker_id),
-      { signal: new AbortController().signal, on_authentication: assert.fail });
+      { execution_signal: new AbortController().signal, on_authentication: assert.fail });
     await executor.execute(owner.worker_id, {
       ...subscription, async handler(task) {
         await assert.rejects(task.checkpoint({ state: false }), CheckpointUncertainError);
@@ -346,7 +346,7 @@ test('recognized invalid suspension reports invalid_payload and SHA-256 uses the
   };
   const clock = new WorkerClock();
   const executor = new AssignmentExecutor(api, clock, new WorkerDiagnostics(owner.worker_id), {
-    signal: new AbortController().signal,
+    execution_signal: new AbortController().signal,
     on_authentication: assert.fail
   });
   await executor.execute(owner.worker_id, {
@@ -618,9 +618,9 @@ test('an arbitrary handler rejection cannot strand an execution slot or bypass c
   const reports = [];
   let complete;
   const completed = new Promise(resolve => { complete = resolve; });
-  const lifecycle = new AbortController();
-  const intake = new AbortController();
-  const session = new AbortController();
+  const execution_controller = new AbortController();
+  const intake_controller = new AbortController();
+  const session_controller = new AbortController();
   const clock = new WorkerClock();
   const api = {
     prepare: (operation, data) => ({ operation, data }),
@@ -632,20 +632,20 @@ test('an arbitrary handler rejection cannot strand an execution slot or bypass c
     }
   };
   const executor = new AssignmentExecutor(api, clock, new WorkerDiagnostics(owner.worker_id), {
-    signal: lifecycle.signal,
+    execution_signal: execution_controller.signal,
     on_authentication: assert.fail
   });
-  const pool = new ExecutionPool(1, intake.signal, ({ index }) =>
+  const pool = new ExecutionPool(1, intake_controller.signal, ({ index }) =>
     executor.execute(owner.worker_id, { ...subscription, handler: handlers[index] },
       { ...assignment, attempt_id: 'attempt-' + index }, clock.now()), assert.fail);
-  for (const index of handlers.keys()) pool.offer({ index, session: session.signal });
+  for (const index of handlers.keys()) pool.offer({ index, session_signal: session_controller.signal });
   try {
     await withinTestDeadline(completed);
     assert.deepEqual(reports.map(report => report.error_code ?? report.result),
       ['retryable_failure', 'retryable_failure', null]);
   } finally {
-    intake.abort();
-    lifecycle.abort();
+    intake_controller.abort();
+    execution_controller.abort();
     await pool.drain();
   }
 });

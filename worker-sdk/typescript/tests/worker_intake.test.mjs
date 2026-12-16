@@ -57,7 +57,7 @@ test('partial setup failure preserves active slots and reconnects with the same 
     }
   });
 
-  const shutdown = new AbortController();
+  const shutdown_controller = new AbortController();
   const worker = WorkflowWorker.create({
     endpoint: 'https://engine.invalid',
     api_key: 'intake-test-key',
@@ -74,7 +74,7 @@ test('partial setup failure preserves active slots and reconnects with the same 
       }
     }))
   });
-  const run = worker.run(AbortSignal.any([shutdown.signal, t.signal]));
+  const run = worker.run(AbortSignal.any([shutdown_controller.signal, t.signal]));
   try {
     await first.setup_blocked.promise;
     const claimed = first.deliver(alpha, 'claimed');
@@ -119,7 +119,7 @@ test('partial setup failure preserves active slots and reconnects with the same 
     assert.deepEqual(first.rejects, []);
 
     replacement.deliver(alpha, 'shutdown-pending');
-    shutdown.abort();
+    shutdown_controller.abort();
     await replacement.closed.promise;
     assert.deepEqual(replacement.cancelled, [alpha.queue, beta.queue]);
     assert.deepEqual(replacement.returned, [true]);
@@ -132,7 +132,7 @@ test('partial setup failure preserves active slots and reconnects with the same 
     assert.deepEqual(claims.map(claim => claim.task_id), ['claimed', 'reconciling', 'reconciling', 'replacement']);
     assert.deepEqual(completions.toSorted(), ['claimed', 'reconciling', 'replacement']);
   } finally {
-    shutdown.abort();
+    shutdown_controller.abort();
     claim_response.resolve(new Response(null, { status: 204 }));
     completion_response.resolve(new Response(null, { status: 204 }));
     for (const { finish } of Object.values(tasks)) finish.resolve();
@@ -148,7 +148,7 @@ test('consumer cancellation interrupts a later setup RPC and invalidates origina
     tenant_id,
     subscriptions,
     prefetch: 1,
-    signal: new AbortController().signal,
+    intake_signal: new AbortController().signal,
     on_delivery: delivery => deliveries.push(delivery)
   });
   const failed = assert.rejects(opening, /AMQP subscription setup failed/);
@@ -156,7 +156,7 @@ test('consumer cancellation interrupts a later setup RPC and invalidates origina
   const message = connection.deliver(alpha, 'before-cancel');
   try {
     assert.equal(deliveries.length, 1);
-    assert.equal(deliveries[0].session.aborted, false);
+    assert.equal(deliveries[0].session_signal.aborted, false);
     deliveries[0].reject(true);
     assert.deepEqual(connection.rejects, [[message, true]]);
   } finally {
@@ -166,7 +166,7 @@ test('consumer cancellation interrupts a later setup RPC and invalidates origina
 
   assert.equal(connection.socket_signal.aborted, true);
   await connection.closed.promise;
-  assert.equal(deliveries[0].session.aborted, true);
+  assert.equal(deliveries[0].session_signal.aborted, true);
   assert.throws(() => deliveries[0].acknowledge(), /session closed/);
   connection.deliver(alpha, 'after-cancel');
   assert.equal(deliveries.length, 1);

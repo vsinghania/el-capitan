@@ -54,56 +54,60 @@ export class RabbitBroker implements BrokerInterface {
   }
 
   async open(request: BrokerSubscriptionRequest): Promise<BrokerSession> {
-    const socket = new AbortController();
-    const interrupt = () => socket.abort();
+    const socket_controller = new AbortController();
+    const socket_signal = socket_controller.signal;
+    const interrupt = () => socket_controller.abort();
     const timer = setTimeout(interrupt, CONNECTION_TIMEOUT_MS);
-    request.signal.addEventListener('abort', interrupt, { once: true });
+    request.intake_signal.addEventListener('abort', interrupt, { once: true });
     let session: RabbitSession | undefined;
     try {
-      request.signal.throwIfAborted();
+      request.intake_signal.throwIfAborted();
       // Keep the socket signal after setup so stalled AMQP RPCs can be
       // interrupted even when the broker never answers a close handshake.
       const socket_options = {
         timeout: CONNECTION_TIMEOUT_MS,
-        signal: socket.signal,
+        signal: socket_signal,
         rejectUnauthorized: true
       };
       const connection = await this.connect_to_broker(this.#broker_url, socket_options);
-      session = new RabbitSession(connection, socket);
+      session = new RabbitSession(connection, socket_controller);
       // A consumer can be cancelled while a later subscription RPC is pending.
-      session.signal.addEventListener('abort', interrupt, { once: true });
-      socket.signal.throwIfAborted();
+      session.session_signal.addEventListener('abort', interrupt, { once: true });
+      socket_signal.throwIfAborted();
       await session.subscribe(request);
-      socket.signal.throwIfAborted();
+      socket_signal.throwIfAborted();
       return session;
     } catch {
       if (session !== undefined) {
         await session.close(false, 1);
       } else {
-        socket.abort();
+        socket_controller.abort();
       }
       throw new Error('AMQP subscription setup failed');
     } finally {
       clearTimeout(timer);
-      request.signal.removeEventListener('abort', interrupt);
-      session?.signal.removeEventListener('abort', interrupt);
+      request.intake_signal.removeEventListener('abort', interrupt);
+      session?.session_signal.removeEventListener('abort', interrupt);
     }
   }
 }
 
 class RabbitSession implements BrokerSession {
-  readonly #closed = new AbortController();
+  readonly #session_controller = new AbortController();
   private channel: Channel | undefined;
   private closing: Promise<void> | undefined;
   private readonly consumer_tags: string[] = [];
 
-  constructor(private readonly connection: ChannelModel, private readonly socket: AbortController) {
+  constructor(
+    private readonly connection: ChannelModel,
+    private readonly socket_controller: AbortController
+  ) {
     connection.on('error', this.interrupt);
     connection.on('close', this.interrupt);
   }
 
-  get signal(): AbortSignal {
-    return this.#closed.signal;
+  get session_signal(): AbortSignal {
+    return this.#session_controller.signal;
   }
 
   async subscribe(request: BrokerSubscriptionRequest): Promise<void> {
@@ -171,7 +175,7 @@ class RabbitSession implements BrokerSession {
       this.interrupt();
       return;
     }
-    if (this.signal.aborted || request.signal.aborted) {
+    if (this.session_signal.aborted || request.intake_signal.aborted) {
       return;
     }
 
@@ -185,7 +189,7 @@ class RabbitSession implements BrokerSession {
 
   private async closeSession(return_outstanding: boolean, timeout_ms: number): Promise<void> {
     this.interrupt();
-    const timer = setTimeout(() => this.socket.abort(), timeout_ms);
+    const timer = setTimeout(() => this.socket_controller.abort(), timeout_ms);
     try {
       if (return_outstanding && this.channel !== undefined) {
         for (const tag of this.consumer_tags) {
@@ -198,12 +202,12 @@ class RabbitSession implements BrokerSession {
       // Closing the socket also returns any deliveries left unacknowledged.
     } finally {
       clearTimeout(timer);
-      this.socket.abort();
+      this.socket_controller.abort();
     }
   }
 
   private readonly interrupt = (): void => {
-    this.#closed.abort();
+    this.#session_controller.abort();
   };
 
   private createDelivery(
@@ -213,7 +217,7 @@ class RabbitSession implements BrokerSession {
   ): WorkerDelivery {
     return {
       subscription,
-      session: this.signal,
+      session_signal: this.session_signal,
       body: message.content,
       content_type: message.properties.contentType,
       message_id: message.properties.messageId,
@@ -224,7 +228,7 @@ class RabbitSession implements BrokerSession {
   }
 
   private settleDelivery(operation: () => void): void {
-    if (this.signal.aborted) {
+    if (this.session_signal.aborted) {
       throw new Error('AMQP delivery session closed');
     }
     try {

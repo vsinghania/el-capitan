@@ -17,7 +17,7 @@ interface LeaseStart {
 }
 
 export class AssignmentLease {
-  readonly #ownership = new AbortController();
+  readonly #lease_controller = new AbortController();
   readonly signal: AbortSignal;
   private window: OwnershipWindow;
 
@@ -25,10 +25,10 @@ export class AssignmentLease {
     private readonly clock: WorkerClock,
     private readonly api: WorkerApiInterface,
     start: LeaseStart,
-    lifecycle: AbortSignal
+    execution_signal: AbortSignal
   ) {
     this.window = AssignmentLease.windowFromTiming(start.timing, start.sent_at_ms);
-    this.signal = AbortSignal.any([this.#ownership.signal, lifecycle]);
+    this.signal = AbortSignal.any([this.#lease_controller.signal, execution_signal]);
   }
 
   static validateAssignment(assignment: Assignment, task_id: string, definition_version_id: string): void {
@@ -61,7 +61,7 @@ export class AssignmentLease {
   }
 
   close(): void {
-    this.#ownership.abort();
+    this.#lease_controller.abort();
   }
 
   async renewAssignmentLease(

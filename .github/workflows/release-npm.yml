@@ -33,11 +33,11 @@ jobs:
       RELEASE_MODE: ${{ inputs.mode || 'rehearse' }}
       RELEASE_REPOSITORY_VISIBILITY: ${{ github.event.repository.visibility }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22.x'
           package-manager-cache: false
@@ -50,7 +50,7 @@ jobs:
           scripts/check-npm-release.sh "$RUNNER_TEMP/package"
           npm audit --prefix sdk/typescript --json > "$RUNNER_TEMP/package/npm-audit.json"
           scripts/release-candidate.sh seal "$RUNNER_TEMP/package"
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-npm-candidate
           path: ${{ runner.temp }}/package/
@@ -72,10 +72,10 @@ jobs:
       REVIEWED_RUN_ID: ${{ inputs.reviewed_run_id }}
       REVIEWED_SHA256: ${{ inputs.reviewed_sha256 }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22.x'
           package-manager-cache: false
@@ -86,7 +86,7 @@ jobs:
         run: |
           scripts/check-release-ref.sh "$RELEASE_VERSION" publish
           scripts/release-candidate.sh check-run release-npm.yml
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-npm-candidate
           github-token: ${{ github.token }}

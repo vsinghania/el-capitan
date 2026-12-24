@@ -5,6 +5,15 @@ and [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.0]
+
+### TypeScript SDK prerelease
+
+- Support optional `task_timeout_ms` in task definition defaults, task
+  submissions, workflow node overrides and effective policies.
+- Decode `task_timeout` failures. Workers receive the capped deadline through
+  the existing v1 protocol. The timeout feature requires engine schema 12.
+
 ## [0.1.0]
 
 ### Added

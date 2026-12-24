@@ -325,7 +325,7 @@ func TestOrchestrationWorkflowOutputFailuresPreserveSuccessfulTasks(t *testing.T
 
 func TestOrchestrationProcessesRetainedSchemaTenEventsAfterUpgrade(t *testing.T) {
 	database, options := postgrestest.New(t, false)
-	for _, name := range []string{"000007_tenant_execution", "000008_workflow_definitions", "000009_task_suspensions", "000010_workflow_runs"} {
+	for _, name := range []string{"000007_tenant_execution", "000008_workflow_definitions", "000009_task_suspensions", "000010_workflow_runs", "000012_task_timeout"} {
 		migration, err := os.ReadFile(filepath.Join("../../internal/platform/postgres/migrations", name+".up.sql"))
 		if err != nil {
 			t.Fatal(err)
@@ -379,6 +379,13 @@ func TestOrchestrationProcessesRetainedSchemaTenEventsAfterUpgrade(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The current adapters need the nullable columns to seed the fixture.
+	// Restore schema 10 before exercising the actual upgrade.
+	rollback, err := os.ReadFile("../../internal/platform/postgres/migrations/000012_task_timeout.down.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.exec(t, string(rollback))
 	if err := postgres.Migrate(t.Context(), options, 5*time.Second); err != nil {
 		t.Fatal(err)
 	}

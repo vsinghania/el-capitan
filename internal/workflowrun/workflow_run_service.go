@@ -155,8 +155,8 @@ func (service *runService) prepareNode(ctx context.Context, scope tenant.TenantC
 		definition.ContentHash != node.DefinitionContentHash {
 		return NodeAdmission{}, workflowdefinition.ErrNotFound
 	}
-	policy := node.Policy.Apply(definition.Policy)
-	if err := policy.Validate(service.limits); err != nil {
+	policy, err := node.Policy.Resolve(definition.Policy, service.limits)
+	if err != nil {
 		return NodeAdmission{}, err
 	}
 	prepared := NodeAdmission{

@@ -42,6 +42,7 @@ type policyRequest struct {
 	MaxSuspensions   *int   `json:"max_suspensions,omitempty"`
 	MaxAttempts      *int   `json:"max_attempts"`
 	AttemptTimeoutMS *int64 `json:"attempt_timeout_ms"`
+	TaskTimeoutMS    *int64 `json:"task_timeout_ms,omitempty"`
 	RetryBaseMS      *int64 `json:"retry_base_ms"`
 	RetryCapMS       *int64 `json:"retry_cap_ms"`
 }
@@ -53,6 +54,7 @@ func (policy policyRequest) overrides() (taskdefinition.PolicyOverrides, error) 
 		target **time.Duration
 	}{
 		{policy.AttemptTimeoutMS, &overrides.AttemptTimeout},
+		{policy.TaskTimeoutMS, &overrides.TaskTimeout},
 		{policy.RetryBaseMS, &overrides.RetryBase},
 		{policy.RetryCapMS, &overrides.RetryCap},
 	} {
@@ -125,7 +127,7 @@ func decodePolicy(document map[string]any, raw json.RawMessage) (taskdefinition.
 		return taskdefinition.PolicyOverrides{}, nil
 	}
 	fields, object := document["default_execution_policy"].(map[string]any)
-	if !object || !onlyFields(fields, "max_attempts", "max_suspensions", "attempt_timeout_ms", "retry_base_ms", "retry_cap_ms") {
+	if !object || !onlyFields(fields, "max_attempts", "max_suspensions", "attempt_timeout_ms", "task_timeout_ms", "retry_base_ms", "retry_cap_ms") {
 		return taskdefinition.PolicyOverrides{}, taskpolicy.ErrInvalidPolicy
 	}
 	var policy policyRequest

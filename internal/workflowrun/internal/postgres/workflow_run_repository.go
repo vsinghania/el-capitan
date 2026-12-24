@@ -110,13 +110,13 @@ func insertTask(tx *gorm.DB, owner tenant.TenantID, node workflowrun.NodeAdmissi
 	// JSON document and remains distinguishable from unresolved input.
 	err := tx.Exec(`
 		INSERT INTO tasks (id, tenant_id, workflow_run_id, definition_owner_id, definition_version_id,
-		    correlation_id, input, status, max_attempts, max_suspensions, attempt_timeout_ms, retry_base_ms,
+		    correlation_id, input, status, max_attempts, max_suspensions, attempt_timeout_ms, task_timeout_ms, retry_base_ms,
 		    retry_cap_ms, current_dispatch_id, error_code, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, CAST(NULLIF(?, '') AS json), ?, ?, ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''),
+		VALUES (?, ?, ?, ?, ?, ?, CAST(NULLIF(?, '') AS json), ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''),
 		    statement_timestamp(), statement_timestamp())
 	`, item.ID, owner, item.WorkflowRunID, node.DefinitionOwner, item.DefinitionVersionID,
 		item.CorrelationID, string(item.Input), item.Status, item.Policy.MaxAttempts, item.Policy.MaxSuspensions,
-		item.Policy.AttemptTimeout.Milliseconds(), item.Policy.RetryBase.Milliseconds(), item.Policy.RetryCap.Milliseconds(),
+		item.Policy.AttemptTimeout.Milliseconds(), item.Policy.TaskTimeoutMilliseconds(), item.Policy.RetryBase.Milliseconds(), item.Policy.RetryCap.Milliseconds(),
 		node.DispatchID, item.ErrorCode).Error
 	if err != nil || node.DispatchID == "" {
 		return err

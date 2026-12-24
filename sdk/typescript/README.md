@@ -32,11 +32,18 @@ const client = WorkflowClient.create({
 const { task, created } = await client.tasks.submit({
   idempotency_key: 'sum:order-123',
   definition: { name: 'demo.sum', version: 1n },
+  execution_policy: { task_timeout_ms: 90000 },
   input: { numbers: [LosslessNumber.create('9007199254740993'), 2] }
 }, { signal: AbortSignal.timeout(3000) });
 
 console.log(ExactJson.stringify({ task, created }));
 ```
+
+The optional [task timeout](../../api/tasks-v1.md#overall-task-timeout) covers
+the entire task from first eligibility. Use it with an engine on schema 12
+and an SDK with timeout support. Omit it for older engines. The v0.1.0 client
+can read legacy tasks but rejects the new `task_timeout` failure code. The
+worker uses the existing assignment deadline.
 
 Each client owns its endpoint and tenant credentials. Creation is synchronous.
 Use HTTPS unless the endpoint is loopback. List operations return a bounded

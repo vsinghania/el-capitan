@@ -34,6 +34,7 @@ type taskRecord struct {
 	MaxSuspensions            int
 	MaxAttempts               int
 	AttemptTimeoutMS          int64
+	TaskTimeoutMS             int64
 	RetryBaseMS               int64
 	RetryCapMS                int64
 	NextEligibleAt            *time.Time
@@ -61,7 +62,8 @@ func (record taskRecord) toDomain() task.Task {
 		CheckpointUpdatedAt: record.CheckpointUpdatedAt, ActiveSuspension: active, HasPendingResume: record.PendingResumeSuspensionID != "",
 		Policy: taskpolicy.Policy{
 			MaxAttempts: record.MaxAttempts, MaxSuspensions: record.MaxSuspensions, AttemptTimeout: time.Duration(record.AttemptTimeoutMS) * time.Millisecond,
-			RetryBase: time.Duration(record.RetryBaseMS) * time.Millisecond, RetryCap: time.Duration(record.RetryCapMS) * time.Millisecond,
+			TaskTimeout: time.Duration(record.TaskTimeoutMS) * time.Millisecond,
+			RetryBase:   time.Duration(record.RetryBaseMS) * time.Millisecond, RetryCap: time.Duration(record.RetryCapMS) * time.Millisecond,
 		},
 		NextEligibleAt: record.NextEligibleAt, Result: record.Result, ErrorCode: record.ErrorCode,
 		CreatedAt: record.CreatedAt, UpdatedAt: record.UpdatedAt,

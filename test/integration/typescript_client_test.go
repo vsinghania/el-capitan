@@ -86,6 +86,7 @@ func TestTypeScriptClientIndependentConsumerAndReplay(t *testing.T) {
 	defer func() { stopWorker(); <-workerDone }()
 
 	node := integrationtest.WorkflowNode("echo", ref, `{"$ref":{"source":"workflow_input","pointer":""}}`)
+	node.ExecutionPolicy = &workflow.TaskDefinitionPolicyOverrides{TaskTimeoutMS: new(int64(45000))}
 	output := json.RawMessage(`{"$ref":{"source":"node_output","node":"echo","pointer":""}}`)
 	definition, created, err := client.RegisterWorkflowDefinition(ctx, workflow.RegisterWorkflowDefinitionRequest{
 		IdempotencyKey: "go-definition", Name: typeScriptWorkflow, Nodes: []workflow.WorkflowNode{node}, Output: output,
@@ -104,6 +105,7 @@ func TestTypeScriptClientIndependentConsumerAndReplay(t *testing.T) {
 	scenario := runTypeScriptConsumer(t, ctx, script, proxy.URL, actor.Key, other.Key, "execute", definition.ID, goRun.ID)
 	task, created, err := client.SubmitTask(ctx, workflow.SubmitTaskRequest{
 		IdempotencyKey: "ts-task", CorrelationID: "ts-task-trace", Definition: ref, Input: json.RawMessage(typeScriptWorkflowInput),
+		ExecutionPolicy: &workflow.TaskDefinitionPolicyOverrides{TaskTimeoutMS: new(int64(60000))},
 	})
 	if err != nil || created || task.ID != scenario.TaskID {
 		t.Fatalf("Go replay of TypeScript task changed identity: id=%s created=%t err=%v", task.ID, created, err)

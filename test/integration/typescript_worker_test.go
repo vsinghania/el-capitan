@@ -75,6 +75,23 @@ func TestTypeScriptWorkerIndependentConsumer(t *testing.T) {
 	if failed.AttemptCount != 1 || failed.ErrorCode != "permanent_failure" {
 		t.Fatalf("permanent Node handler failure: attempts=%d code=%s", failed.AttemptCount, failed.ErrorCode)
 	}
+	timed, created, err := client.SubmitTask(ctx, workflow.SubmitTaskRequest{
+		IdempotencyKey:  "node-timeout",
+		Definition:      ref,
+		Input:           json.RawMessage(`{"action":"task_timeout"}`),
+		ExecutionPolicy: &workflow.TaskDefinitionPolicyOverrides{TaskTimeoutMS: new(int64(800))},
+	})
+	if err != nil || !created {
+		t.Fatalf("submit timed task: %t %v", created, err)
+	}
+	timeout := awaitReliabilityTask(t, ctx, client, timed.ID, workflow.TaskStatusFailed)
+	if timeout.ErrorCode != "task_timeout" || timeout.AttemptCount != 1 {
+		t.Fatalf("Node timeout: %+v", timeout)
+	}
+	integrationtest.Await(t, ctx, "Node handler received cancellation", func() bool {
+		log, err := os.ReadFile(node.logPath)
+		return err == nil && strings.Contains(string(log), "task timeout signal received")
+	})
 	// Split the broker connection while a committed assignment still owns its HTTP lease.
 	taskID = submitTypeScriptWorkerTask(t, ctx, client, ref, "node-broker-partition", `{"action":"delay","delay_ms":1700}`)
 	awaitReliabilityTask(t, ctx, client, taskID, workflow.TaskStatusRunning)

@@ -45,6 +45,10 @@ async function execute(task, signal) {
     case 'retry':
       if (task.failure_count === 0) throw new Error('private retryable exception');
       return WorkerOutcome.success({ retried: true });
+    case 'task_timeout':
+      signal.addEventListener('abort', () => process.stdout.write('task timeout signal received\n'), { once: true });
+      await setTimeout(30000, undefined, { signal });
+      return WorkerOutcome.success({ late: true });
     case 'delay':
       await setTimeout(input.delay_ms, undefined, { signal });
       return WorkerOutcome.success({ delayed: true });

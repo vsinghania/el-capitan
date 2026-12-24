@@ -97,6 +97,8 @@ func decodePolicy(raw jsontext.Value) (taskpolicy.Overrides, error) {
 		}
 		duration := new(time.Duration(value) * time.Millisecond)
 		switch name {
+		case "task_timeout_ms":
+			policy.TaskTimeout = duration
 		case "attempt_timeout_ms":
 			policy.AttemptTimeout = duration
 		case "retry_base_ms":

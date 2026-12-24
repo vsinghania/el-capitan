@@ -116,7 +116,7 @@ func (repository *repository) ListVersions(ctx context.Context, owner tenant.Ten
 
 	var records []versionRecord
 	result = repository.database.WithContext(ctx).
-		Select("id", "tenant_id", "task_definition_id", "version", "max_attempts", "max_suspensions", "attempt_timeout_ms",
+		Select("id", "tenant_id", "task_definition_id", "version", "max_attempts", "max_suspensions", "attempt_timeout_ms", "task_timeout_ms",
 			"retry_base_ms", "retry_cap_ms", "content_hash", "created_at").
 		Where("tenant_id = ? AND task_definition_id = ? AND version > ?", owner.TenantID, definition.ID, query.AfterVersion).
 		Order("version").Limit(query.Limit).Find(&records)

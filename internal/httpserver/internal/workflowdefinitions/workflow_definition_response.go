@@ -67,7 +67,8 @@ func toVersionResponse(version workflowdefinition.Version) versionResponse {
 			DependsOn: node.DependsOn, Input: json.RawMessage(node.Input),
 			Policy: workflowspec.PolicyFields{
 				MaxAttempts: node.Policy.MaxAttempts, MaxSuspensions: node.Policy.MaxSuspensions, AttemptTimeoutMS: optionalMilliseconds(node.Policy.AttemptTimeout),
-				RetryBaseMS: optionalMilliseconds(node.Policy.RetryBase), RetryCapMS: optionalMilliseconds(node.Policy.RetryCap),
+				TaskTimeoutMS: optionalMilliseconds(node.Policy.TaskTimeout),
+				RetryBaseMS:   optionalMilliseconds(node.Policy.RetryBase), RetryCapMS: optionalMilliseconds(node.Policy.RetryCap),
 			},
 		})
 	}

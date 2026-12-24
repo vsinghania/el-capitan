@@ -59,8 +59,8 @@ func (service *taskService) Submit(ctx context.Context, scope tenant.TenantConte
 	if err := service.dependencies.ValidateInput(ctx, version.InputSchema, request.Input); err != nil {
 		return Task{}, false, err
 	}
-	policy := request.Policy.Apply(version.Policy)
-	if err := policy.Validate(service.limits); err != nil {
+	policy, err := request.Policy.Resolve(version.Policy, service.limits)
+	if err != nil {
 		return Task{}, false, err
 	}
 	correlationID := request.CorrelationID
@@ -163,13 +163,20 @@ func canonicalSubmission(scope tenant.TenantContext, request SubmitRequest) (Sub
 		RetryBase      *time.Duration
 		RetryCap       *time.Duration
 	}
-	policy := policyFields{request.Policy.MaxAttempts, request.Policy.AttemptTimeout, request.Policy.RetryBase, request.Policy.RetryCap}
+	policy := policyFields{
+		MaxAttempts:    request.Policy.MaxAttempts,
+		AttemptTimeout: request.Policy.AttemptTimeout,
+		RetryBase:      request.Policy.RetryBase,
+		RetryCap:       request.Policy.RetryCap,
+	}
 	contract := struct {
 		Definition taskdefinition.VersionReference
 		Input      json.RawMessage
 		Policy     any
 	}{reference, canonical, policy}
-	if request.Policy.MaxSuspensions != nil {
+	if request.Policy.TaskTimeout != nil {
+		contract.Policy = request.Policy.Contract()
+	} else if request.Policy.MaxSuspensions != nil {
 		contract.Policy = struct {
 			policyFields
 			MaxSuspensions int

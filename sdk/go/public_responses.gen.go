@@ -33,6 +33,7 @@ var publicResponseShapes = map[string]responseShape{
 	"Policy": {types: []string{"object"}, required: []string{"max_attempts", "attempt_timeout_ms", "retry_base_ms", "retry_cap_ms", "max_suspensions"}, fields: map[string]responseShape{
 		"max_attempts":       {types: []string{"integer"}, minInteger: new(int64(1)), maxInteger: new(int64(100))},
 		"attempt_timeout_ms": {types: []string{"integer"}, minInteger: new(int64(1))},
+		"task_timeout_ms":    {types: []string{"integer"}, minInteger: new(int64(1)), maxInteger: new(int64(86400000))},
 		"retry_base_ms":      {types: []string{"integer"}, minInteger: new(int64(1))},
 		"retry_cap_ms":       {types: []string{"integer"}, minInteger: new(int64(1))},
 		"max_suspensions":    {types: []string{"integer"}, minInteger: new(int64(0)), maxInteger: new(int64(100))},
@@ -64,6 +65,7 @@ var publicResponseShapes = map[string]responseShape{
 	"TaskDefinitionPolicyOverrides": {types: []string{"object"}, fields: map[string]responseShape{
 		"max_attempts":       {types: []string{"integer"}, minInteger: new(int64(1))},
 		"attempt_timeout_ms": {types: []string{"integer"}, minInteger: new(int64(1))},
+		"task_timeout_ms":    {types: []string{"integer"}, minInteger: new(int64(1)), maxInteger: new(int64(86400000))},
 		"retry_base_ms":      {types: []string{"integer"}, minInteger: new(int64(1))},
 		"retry_cap_ms":       {types: []string{"integer"}, minInteger: new(int64(1))},
 		"max_suspensions":    {types: []string{"integer"}, minInteger: new(int64(0)), maxInteger: new(int64(100))},
@@ -97,7 +99,7 @@ var publicResponseShapes = map[string]responseShape{
 		"status":                {types: []string{"string"}, values: []string{"blocked", "queued", "running", "retry_wait", "succeeded", "failed", "suspended", "skipped"}},
 		"attempt_count":         {types: []string{"integer"}, minInteger: new(int64(0))},
 		"result":                {},
-		"error_code":            {values: []string{"handler_failed", "permanent_failure", "invalid_result", "handler_panicked", "attempts_exhausted", "invalid_suspension", "suspension_budget_exhausted", "suspension_timeout", "suspension_terminated", "input_mapping_failed", "invalid_task_input", "dependency_failed"}},
+		"error_code":            {values: []string{"handler_failed", "permanent_failure", "invalid_result", "handler_panicked", "attempts_exhausted", "invalid_suspension", "suspension_budget_exhausted", "task_timeout", "suspension_timeout", "suspension_terminated", "input_mapping_failed", "invalid_task_input", "dependency_failed"}},
 		"next_eligible_at":      {types: []string{"string"}},
 		"correlation_id":        {types: []string{"string"}, minLength: 1, maxLength: 128},
 		"created_at":            {types: []string{"string"}},

@@ -51,7 +51,7 @@ func (service *definitionService) register(ctx context.Context, owner tenant.Ten
 	if err != nil {
 		return Version{}, false, err
 	}
-	explicitPolicy, err := json.Marshal(request.Policy)
+	explicitPolicy, err := json.Marshal(request.Policy.Contract())
 	if err != nil {
 		return Version{}, false, fmt.Errorf("encode registration policy: %w", err)
 	}
@@ -104,11 +104,12 @@ func (service *definitionService) resolveContract(ctx context.Context, version V
 	if err := service.validateContractSchemas(ctx, version); err != nil {
 		return Version{}, err
 	}
-	version.Policy = overrides.Apply(service.options.Defaults)
-	if err := version.Policy.Validate(service.options.Limits); err != nil {
+	policy, err := overrides.Resolve(service.options.Defaults, service.options.Limits)
+	if err != nil {
 		return Version{}, err
 	}
-	resolvedPolicy, err := json.Marshal(version.Policy)
+	version.Policy = policy
+	resolvedPolicy, err := json.Marshal(version.Policy.Contract())
 	if err != nil {
 		return Version{}, fmt.Errorf("encode resolved policy: %w", err)
 	}
@@ -229,8 +230,12 @@ func (service *definitionService) InstallGlobal(ctx context.Context, request Reg
 		request.Policy.AttemptTimeout == nil || request.Policy.RetryBase == nil || request.Policy.RetryCap == nil || request.Policy.MaxSuspensions == nil {
 		return Version{}, false, ErrInvalidRequest
 	}
+	// A matching installed manifest remains valid after operator limits change.
+	if request.Policy.TaskTimeout != nil && *request.Policy.TaskTimeout <= 0 {
+		return Version{}, false, taskpolicy.ErrInvalidPolicy
+	}
 	policy := request.Policy.Apply(taskpolicy.Policy{})
-	encoded, err := json.Marshal(policy)
+	encoded, err := json.Marshal(policy.Contract())
 	if err != nil {
 		return Version{}, false, fmt.Errorf("encode expected policy: %w", err)
 	}

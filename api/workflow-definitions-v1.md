@@ -29,7 +29,9 @@ required `output` mapping. `depends_on` defaults to an empty list.
 `input_schema` and `output_schema` default to the Draft 2020-12 schema `true`.
 Explicit execution policy overrides are validated against each pinned task's
 defaults and preserved for run admission. Admission revalidates them against
-the current engine limits.
+the current engine limits. Each node can override `execution_policy.task_timeout_ms`.
+The [task clock](tasks-v1.md#overall-task-timeout) starts when that node becomes
+runnable, so dependency waits consume none of its budget.
 
 Use ordinary JSON values to build objects, arrays and literals. A reference has
 exactly one outer key, `$ref`, and a `source` and `pointer` inside it. The
@@ -51,7 +53,8 @@ Registration fingerprints and content hashes use SHA-256 on canonical UTF-8 JSON
 tuples. The outer tuple contains name, input schema, output schema, nodes
 sorted by key, and output mapping. A node tuple contains key, kind, reference,
 sorted dependency keys, input mapping, and explicit policy values in the order
-maximum attempts, attempt timeout, retry base, retry cap, and maximum suspensions. Durations use the Go
+maximum attempts, attempt timeout, retry base, retry cap, and maximum suspensions. An explicit task timeout appends a sixth element.
+Its absence preserves the original five-element tuple. Durations use the Go
 duration value in nanoseconds in this internal representation. Omitted overrides
 are null tuple elements. The reference tuple has scope, name and version.
 Content hashing adds the pinned task content hash to each reference tuple.

@@ -11,7 +11,7 @@ const definition = { name: task_name, version: 1n };
 const payload = { value: LosslessNumber.create('9223372036854775807'), zero: 0, flag: false, nil: null };
 const ref = (source, node) => ({ $ref: { source, ...(node === undefined ? {} : { node }), pointer: '' } });
 const workflow_definition = {
-  nodes: [{ key: 'echo', kind: 'task', definition, input: ref('workflow_input') }],
+  nodes: [{ key: 'echo', kind: 'task', definition, execution_policy: { task_timeout_ms: 45000 }, input: ref('workflow_input') }],
   output: ref('node_output', 'echo')
 };
 const options = { signal: AbortSignal.timeout(18_000) };
@@ -36,11 +36,12 @@ async function setup() {
     output_schema: { type: 'object' },
     checkpoint_schema: true,
     suspension: { request_schema: true, resume_input_schema: true },
-    default_execution_policy: { max_suspensions: 2 }
+    default_execution_policy: { max_suspensions: 2, task_timeout_ms: 90000 }
   }, options);
   assert.equal(created, false);
   assert.equal(version.version, 1n);
   assert.equal(version.default_execution_policy.max_suspensions, 2);
+  assert.equal(version.default_execution_policy.task_timeout_ms, 90000);
   const detail = await client.task_definitions.getVersion(task_name, 1n, {}, options);
   assert.equal(detail.checkpoint_schema, true);
   assert.deepEqual(detail.suspension, { request_schema: true, resume_input_schema: true });
@@ -78,14 +79,17 @@ async function execute(definition_id, go_run_id) {
   assert.equal(version.id, definition_id);
   const workflow_detail = await client.workflow_definitions.getVersion(workflow_name, 1n, options);
   assert.equal(workflow_detail.nodes[0].definition.version, 1n);
+  assert.equal(workflow_detail.nodes[0].execution_policy.task_timeout_ms, 45000);
   assert.equal((await client.workflow_definitions.list({}, options)).items[0].latest_version, 1n);
   assert.equal((await client.workflow_definitions.listVersions(workflow_name, {}, options)).items.length, 1);
   await assert.rejects(other.workflow_definitions.getVersion(workflow_name, 1n, options), isNotFound);
 
   const submission = await client.tasks.submit({
-    idempotency_key: 'ts-task', correlation_id: 'ts-task-trace', definition, input: payload
+    idempotency_key: 'ts-task', correlation_id: 'ts-task-trace', definition, input: payload,
+    execution_policy: { task_timeout_ms: 60000 }
   }, options);
   assert.equal(submission.created, false);
+  assert.equal(submission.task.execution_policy.task_timeout_ms, 60000);
   const task = await until(() => client.tasks.get(submission.task.id, options), 'succeeded');
   assert.equal(ExactJson.stringify(task.result), ExactJson.stringify(task.input));
   assert.equal(task.result.value.source, payload.value.source);

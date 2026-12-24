@@ -14,7 +14,7 @@ ignored `.env`. See [the template](../.env.example) for defaults and units.
 | `HTTP_ALLOW_INSECURE` | Explicit opt-in for plain HTTP on a non-loopback address. Defaults to false. The development Compose service enables it and publishes the port on host loopback. |
 | `HTTP_REQUEST_TIMEOUT`, `HTTP_SHUTDOWN_TIMEOUT` | HTTP request and server drain bounds. |
 | `DEFAULT_MAX_ATTEMPTS`, `DEFAULT_MAX_SUSPENSIONS`, `DEFAULT_ATTEMPT_TIMEOUT`, `DEFAULT_RETRY_BASE`, `DEFAULT_RETRY_CAP` | Defaults for new definition registrations. Persisted definitions supply admission defaults. |
-| `MAX_ATTEMPTS`, `MAX_SUSPENSIONS`, `MAX_ATTEMPT_TIMEOUT`, `MAX_RETRY_CAP` | Hard limits for new version registrations and task admissions. Existing submission replays use their original snapshot. |
+| `MAX_ATTEMPTS`, `MAX_SUSPENSIONS`, `MAX_ATTEMPT_TIMEOUT`, `MAX_TASK_TIMEOUT`, `MAX_RETRY_CAP` | Hard limits for new version registrations and task admissions. Existing submission replays use their original snapshot. |
 | `EXECUTION_LEASE`, `EXECUTION_HEARTBEAT_INTERVAL` | Ownership lease and suggested worker heartbeat. Heartbeats cannot exceed one third of the lease interval. |
 | `ORCHESTRATION_POLL_INTERVAL_MS` | Delay after each event discovery pass, including an unsuccessful pass. Default 250 ms. |
 | `ORCHESTRATION_BATCH_SIZE` | Maximum candidates discovered per pass. Default 100, range 1–1,000. |
@@ -60,7 +60,12 @@ need percent-encoding. `WORKFLOW_HTTP_PORT` changes the host port from 8080.
 See [ADR 0029](decisions/0029-development-compose-server.md) for the listener
 and migration setup.
 
-## Upgrade to durable workflow orchestration
+The optional `task_timeout_ms` policy has no default. `MAX_TASK_TIMEOUT` bounds
+new definitions and admissions in whole milliseconds from 1ms through 24h.
+The default ceiling is 24h. Lowering it preserves accepted tasks and matching
+replays. See [overall task timeout](../api/tasks-v1.md#overall-task-timeout).
+
+## Upgrade to schema 12
 
 Stop the engine and workers before applying migrations. For a host server, run
 `make migrate startup-check` before restarting. For a Compose server, run
@@ -68,8 +73,11 @@ Stop the engine and workers before applying migrations. For a host server, run
 `docker compose up -d --build --wait`. Migration 11 extends schema 10 in place.
 It retains admitted runs, snapshots, task histories, dispatches and pending
 events. The processor can act on pending Phase 4 events as soon as the new
-engine starts. Schema 9 can apply migrations 10 and 11 in order. Contract hashes and the worker
-protocol are preserved. Downgrade requires restoring a pre-upgrade backup to a
+engine starts. Migration 12 adds nullable task timeout and deadline columns,
+a partial expiry index and a dispatch cancellation marker. Existing tasks
+and definitions retain unlimited overall duration. Schema 9 can apply
+migrations 10 through 12 in order. Contract hashes and the worker protocol
+are preserved. Downgrade requires restoring a pre-upgrade backup to a
 database suitable for the older binary.
 
 Earlier development databases still follow the Phase 3B compatibility rule.

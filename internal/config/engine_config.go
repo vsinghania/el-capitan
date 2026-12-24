@@ -79,6 +79,7 @@ func (configuration *Config) loadDurationOverrides() error {
 	}{
 		{"DATABASE_TIMEOUT", &configuration.DatabaseTimeout},
 		{"MIGRATION_TIMEOUT", &configuration.MigrationTimeout},
+		{"MAX_TASK_TIMEOUT", &configuration.PolicyLimits.MaxTaskTimeout},
 		{"MAX_ATTEMPT_TIMEOUT", &configuration.PolicyLimits.MaxAttemptTimeout},
 		{"MAX_RETRY_CAP", &configuration.PolicyLimits.MaxRetryCap},
 		{"DEFAULT_ATTEMPT_TIMEOUT", &configuration.DefinitionPolicyDefaults.AttemptTimeout},

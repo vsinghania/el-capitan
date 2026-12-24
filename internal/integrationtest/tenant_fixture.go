@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vsinghania/el-capitan/internal/authentication"
 	authenticationServiceFactory "github.com/vsinghania/el-capitan/internal/authentication/factory"
@@ -66,11 +67,16 @@ func DefinitionService(t *testing.T, database *postgres.Database) taskdefinition
 func RegisterDefinition(t *testing.T, service taskdefinition.IService, scope tenant.TenantContext, contract Contract) taskdefinition.Version {
 	t.Helper()
 	policy := contract.Policy
+	var taskTimeout *time.Duration
+	if policy.TaskTimeout != 0 {
+		taskTimeout = &policy.TaskTimeout
+	}
 	version, _, err := service.Register(t.Context(), scope, taskdefinition.RegisterRequest{
 		Key: contract.Name, Name: contract.Name, InputSchema: contract.InputSchema, OutputSchema: contract.OutputSchema,
 		Policy: taskpolicy.Overrides{
 			MaxAttempts: &policy.MaxAttempts, AttemptTimeout: &policy.AttemptTimeout,
 			RetryBase: &policy.RetryBase, RetryCap: &policy.RetryCap,
+			TaskTimeout: taskTimeout,
 		},
 	})
 	if err != nil {

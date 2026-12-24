@@ -12,6 +12,7 @@ export interface TaskDefinitionPolicy {
   max_attempts: number;
   max_suspensions: number;
   attempt_timeout_ms: number;
+  task_timeout_ms?: number;
   retry_base_ms: number;
   retry_cap_ms: number;
 }

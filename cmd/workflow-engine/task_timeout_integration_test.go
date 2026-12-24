@@ -157,12 +157,20 @@ func TestTaskTimeoutAcrossRetriesAndOwnership(t *testing.T) {
 		t.Fatal("first attempt should have its own shorter deadline")
 	}
 	fixture.exec(t, `
-		UPDATE attempts SET started_at = clock_timestamp() - interval '2 minutes',
-			lease_expires_at = clock_timestamp() - interval '1 second', deadline_at = clock_timestamp() - interval '1 second'
+		UPDATE attempts
+		SET started_at = statement_timestamp() - interval '2 minutes 1 second',
+			lease_expires_at = statement_timestamp() - interval '1 second',
+			deadline_at = statement_timestamp() - interval '1 second',
+			last_heartbeat_at = NULL
 		WHERE id = ?`, first.AttemptID)
 	fixture.sweepTogether(t)
-	fixture.readTask(t, item.ID, task.RetryWait)
-	fixture.exec(t, "UPDATE tasks SET next_eligible_at = clock_timestamp() WHERE id = ?", item.ID)
+	// Full jitter permits zero delay. A concurrent activation scan can
+	// already have queued the retry by the time recovery returns.
+	recovered, err := fixture.tasks.GetTask(t.Context(), fixture.scope, item.ID)
+	if err != nil || recovered.FailureCount != 1 || (recovered.Status != task.RetryWait && recovered.Status != task.Queued) {
+		t.Fatalf("first attempt recovery: %+v %v", recovered, err)
+	}
+	fixture.exec(t, "UPDATE tasks SET next_eligible_at = statement_timestamp() WHERE id = ? AND status = 'retry_wait'", item.ID)
 	reopened, err := postgres.Open(t.Context(), fixture.dbOptions)
 	if err != nil {
 		t.Fatal(err)
@@ -190,10 +198,20 @@ func TestTaskTimeoutAcrossRetriesAndOwnership(t *testing.T) {
 	if _, err := fixture.execution.RenewLease(t.Context(), fixture.scope, ownerFor(firstClaim, first)); !errors.Is(err, execution.ErrStaleOwner) {
 		t.Fatalf("superseded owner: %v", err)
 	}
-	fixture.exec(t, "UPDATE tasks SET task_deadline_at = clock_timestamp() WHERE id = ?", item.ID)
-	fixture.exec(t, `UPDATE attempts SET started_at = clock_timestamp() - interval '1 second',
-		deadline_at = t.task_deadline_at, lease_expires_at = t.task_deadline_at FROM tasks t
-		WHERE attempts.task_id = t.id AND attempts.id = ?`, assignment.AttemptID)
+	// Move the renewed attempt and task together. The heartbeat must remain
+	// inside the half-open lease interval even when the deadline has passed.
+	fixture.exec(t, `
+		WITH expired AS (
+			UPDATE tasks SET task_deadline_at = statement_timestamp()
+			WHERE id = ? RETURNING id, task_deadline_at
+		)
+		UPDATE attempts
+		SET started_at = expired.task_deadline_at - interval '1 second',
+			last_heartbeat_at = expired.task_deadline_at - interval '500 milliseconds',
+			deadline_at = expired.task_deadline_at,
+			lease_expires_at = expired.task_deadline_at
+		FROM expired
+		WHERE attempts.task_id = expired.id AND attempts.id = ?`, item.ID, assignment.AttemptID)
 	ctx := t.Context()
 	checkpoint := execution.CheckpointOperation{Ownership: owner, OperationID: "late-checkpoint", State: []byte("null")}
 	if _, err := fixture.execution.Checkpoint(ctx, fixture.scope, checkpoint); !errors.Is(err, execution.ErrStaleOwner) {
@@ -241,8 +259,8 @@ func TestTaskTimeoutDuringBackoffAndSuspension(t *testing.T) {
 	if err := fixture.execution.CompleteAttempt(ctx, fixture.scope, failure); err != nil {
 		t.Fatal(err)
 	}
-	fixture.exec(t, `UPDATE tasks SET task_deadline_at = clock_timestamp(),
-		next_eligible_at = clock_timestamp() + interval '1 hour' WHERE id = ?`, waiting.ID)
+	fixture.exec(t, `UPDATE tasks SET task_deadline_at = statement_timestamp(),
+		next_eligible_at = statement_timestamp() + interval '1 hour' WHERE id = ?`, waiting.ID)
 
 	suspended := fixture.submit(t, "suspended")
 	claim, assignment = fixture.claim(t, suspended, "suspended-worker")

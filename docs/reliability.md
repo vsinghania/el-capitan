@@ -160,7 +160,7 @@ use working persistent volumes and temporary interruptions. See
 
 ## Reproduce
 
-Use `make test-workflow-reliability` for the CI-facing race-enabled suite,
+Use `make test-workflow-reliability` for the race-enabled Extended verification suite,
 `make test-workflow-fault-injection` for the dedicated commit-boundary faults,
 and `make benchmark-workflow` for the local measurements. The integration
 targets accept `TEST_DATABASE_URL` and `TEST_BROKER_URL`. The protocol

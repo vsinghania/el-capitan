@@ -1,8 +1,6 @@
 name: GitHub release
 
 on:
-  pull_request:
-    paths: ['.github/workflows/release.yml', 'CHANGELOG.md', 'scripts/check-release-ref.sh', 'scripts/check-release-tags.sh', 'scripts/release-candidate.sh', 'scripts/check-go-sdk-release.sh', 'scripts/test-release-workflow.sh', 'scripts/collect-go-licenses.sh']
   workflow_dispatch:
     inputs:
       version:

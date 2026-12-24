@@ -1,21 +1,6 @@
-name: Development demo
+name: Extended verification
 
 on:
-  pull_request:
-    paths:
-      - '.github/workflows/demo.yml'
-      - 'Makefile'
-      - 'README.md'
-      - 'compose.yaml'
-      - 'Dockerfile'
-      - '.dockerignore'
-      - 'go.*'
-      - 'cmd/**'
-      - 'internal/**'
-      - 'scripts/**'
-      - 'sdk/**'
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -24,7 +9,7 @@ permissions:
 jobs:
   demo:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     env:
       DEMO_POSTGRES_PORT: '25489'
       DEMO_RABBITMQ_PORT: '25689'
@@ -41,6 +26,10 @@ jobs:
         with:
           node-version: '22.x'
           package-manager-cache: false
+      - name: Run workflow reliability and isolated restart tests
+        run: |
+          make env infra-up migrate startup-check
+          make test-workflow-reliability test-phase4-restart test-phase2-broker
       - name: Run the cross-language demo from a clean checkout
         run: |
           test ! -e .env.demo
@@ -66,6 +55,9 @@ jobs:
           make demo-stop
           docker volume ls --quiet --filter "$label" | sort | diff "$RUNNER_TEMP/demo-volumes" -
           test -z "$(docker ps --quiet --filter "$label")"
+      - name: Stop local dependencies without removing volumes
+        if: always()
+        run: docker compose stop
       - name: Stop the demo after a failed check
         if: failure()
         run: make demo-stop

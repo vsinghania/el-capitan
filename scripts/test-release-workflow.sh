@@ -10,7 +10,9 @@ mkdir "$scratch/bin" "$scratch/candidate"
 # Exercise both tag representations and change the simulated remote after review.
 GITHUB_SHA=$(git rev-parse HEAD)
 export GITHUB_SHA
-export GITHUB_RUN_ID=456 REVIEWED_RUN_ID=456 RELEASE_VERSION=0.1.0 RELEASE_MODE=prepare
+export GITHUB_RUN_ID=456 REVIEWED_RUN_ID=456 RELEASE_MODE=prepare
+RELEASE_VERSION=$(node -p 'require("./sdk/typescript/package.json").version')
+export RELEASE_VERSION
 export GITHUB_REPOSITORY=vsinghania/el-capitan
 export GITHUB_REF=refs/heads/main GITHUB_REF_PROTECTED=true RELEASE_REPOSITORY_VISIBILITY=public
 export GITHUB_STEP_SUMMARY="$scratch/summary" REMOTE_REFS="$scratch/refs" RUN_RESPONSE="$scratch/run"
@@ -42,10 +44,10 @@ expect_failure() {
     fi
 }
 
-printf '%s\trefs/tags/v0.1.0\n' "$GITHUB_SHA" > "$REMOTE_REFS"
+printf '%s\trefs/tags/v%s\n' "$GITHUB_SHA" "$RELEASE_VERSION" > "$REMOTE_REFS"
 engine_only=$(cat "$REMOTE_REFS")
-printf '%s\trefs/tags/sdk/go/v0.1.0\n%s\trefs/tags/sdk/go/v0.1.0^{}\n' \
-    1111111111111111111111111111111111111111 "$GITHUB_SHA" >> "$REMOTE_REFS"
+printf '%s\trefs/tags/sdk/go/v%s\n%s\trefs/tags/sdk/go/v%s^{}\n' \
+    1111111111111111111111111111111111111111 "$RELEASE_VERSION" "$GITHUB_SHA" "$RELEASE_VERSION" >> "$REMOTE_REFS"
 "$root/scripts/check-release-tags.sh" "$RELEASE_VERSION" "$GITHUB_SHA"
 "$root/scripts/check-release-ref.sh" "$RELEASE_VERSION" prepare
 "$root/scripts/check-release-ref.sh" "$RELEASE_VERSION" publish
@@ -58,10 +60,10 @@ GITHUB_REPOSITORY=vsinghania/workflow-engine RELEASE_REPOSITORY_VISIBILITY=priva
     "$root/scripts/check-release-ref.sh" "$RELEASE_VERSION" rehearse
 printf '%s\n' "$engine_only" > "$REMOTE_REFS"
 expect_failure "$root/scripts/check-release-tags.sh" "$RELEASE_VERSION" "$GITHUB_SHA"
-printf '%s\trefs/tags/worker-sdk/go/v0.1.0\n' "$GITHUB_SHA" >> "$REMOTE_REFS"
+printf '%s\trefs/tags/worker-sdk/go/v%s\n' "$GITHUB_SHA" "$RELEASE_VERSION" >> "$REMOTE_REFS"
 expect_failure "$root/scripts/check-release-tags.sh" "$RELEASE_VERSION" "$GITHUB_SHA"
 printf '%s\n' "$engine_only" > "$REMOTE_REFS"
-printf '%s\trefs/tags/sdk/go/v0.1.0\n' 2222222222222222222222222222222222222222 >> "$REMOTE_REFS"
+printf '%s\trefs/tags/sdk/go/v%s\n' 2222222222222222222222222222222222222222 "$RELEASE_VERSION" >> "$REMOTE_REFS"
 expect_failure "$root/scripts/check-release-tags.sh" "$RELEASE_VERSION" "$GITHUB_SHA"
 
 printf 'reviewed content\n' > "$scratch/candidate/image.tar"

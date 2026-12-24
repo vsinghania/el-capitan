@@ -5,12 +5,15 @@ It exposes the engine's authenticated HTTP client and RabbitMQ worker. A
 consumer can use each independently, alongside workers using the
 [Go worker SDK](../go/README.md).
 
-## Install from a checkout
+## Install the GitHub prerelease
 
-From this package directory, run `npm ci`, `npm run build`, and `npm pack`.
-In a separate ESM consumer project, run
-`npm install /absolute/path/to/el-capitan-sdk-0.1.0.tgz`. After publication,
-install from the registry with `npm install el-capitan-sdk`.
+```sh
+npm install https://github.com/vsinghania/el-capitan/releases/download/typescript-sdk-v0.2.0/el-capitan-sdk-0.2.0.tgz
+```
+
+Commit the lockfile and use `npm ci` to verify package integrity on subsequent
+installs. To build from a checkout, run `npm ci`, `npm run build` and `npm pack`
+in this package directory.
 
 ## HTTP client
 

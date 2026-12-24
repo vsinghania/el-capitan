@@ -35,6 +35,12 @@ APIKey: apiKey})`. Use a context with a deadline for calls.
 | Start and inspect a workflow | `SubmitWorkflow` accepts a registered version or inline definition. Poll `GetWorkflowRun` for a terminal status. See [workflow execution](examples/workflow-runs/). |
 | Inspect and resume suspended work | `ListTaskSuspensions`, `GetTaskSuspension`, and `ResumeTask`. See the [planning worker example](examples/planning-worker/). |
 
+Set `TaskTimeoutMS` on `TaskDefinitionPolicyOverrides` for an overall
+[task timeout](../../api/tasks-v1.md#overall-task-timeout). A nil field inherits
+the definition's policy. Inspect the effective value on `TaskExecution.ExecutionPolicy`.
+This feature requires an engine with schema 12 and an SDK with timeout support.
+The v0.1.0 worker can use the existing capped assignment deadline.
+
 ## Worker
 
 Provide the service URL, tenant API key, restricted tenant broker URL and a

@@ -97,7 +97,7 @@ func graphRecords(owner tenant.TenantID, version workflowdefinition.Version) ([]
 	ids := make(map[string]string, len(version.Nodes))
 	nodes := make([]nodeRecord, 0, len(version.Nodes))
 	for _, node := range version.Nodes {
-		policy, err := json.Marshal(node.Policy)
+		policy, err := json.Marshal(node.Policy.Contract())
 		if err != nil {
 			return nil, nil, err
 		}

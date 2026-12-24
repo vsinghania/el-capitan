@@ -87,8 +87,10 @@ RFC 3339 timestamps and `lease_remaining_ms` and `deadline_remaining_ms` as
 nonnegative integers. Anchor relative timings to the monotonic request start
 to account for the round trip. PostgreSQL time is sampled after acquiring the
 task lock. Renewal preserves an existing longer lease and cannot extend the
-absolute deadline. Recovery records the deadline reason when both clocks have
-expired.
+absolute deadline. The assignment deadline is the earlier of the attempt
+timeout and any [overall task deadline](tasks-v1.md#overall-task-timeout).
+Recovery records `timed_out` on a deadline-expired attempt and `task_timeout`
+on the task when its overall budget is exhausted.
 
 The SDK renews leases while running the handler and delivering a completion.
 Loss of ownership cancels the handler context. Once completion delivery

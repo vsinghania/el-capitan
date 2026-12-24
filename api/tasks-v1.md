@@ -26,14 +26,14 @@ include the task URI in `Location` and return its original correlation ID.
 {
   "definition": {"scope":"global","name":"data.sha256","version":1},
   "input": {"value":"hello"},
-  "execution_policy": {"max_attempts":2,"attempt_timeout_ms":10000}
+  "execution_policy": {"max_attempts":2,"attempt_timeout_ms":10000,"task_timeout_ms":15000}
 }
 ```
 
 Scope defaults to `tenant`. The reference supplies a name and positive exact
 version. Global references resolve only in the system registry. The registry
 version supplies input validation and the base policy. Overrides may set
-`max_attempts`, `attempt_timeout_ms`, `retry_base_ms`, `retry_cap_ms` and `max_suspensions`.
+`max_attempts`, `attempt_timeout_ms`, `task_timeout_ms`, `retry_base_ms`, `retry_cap_ms` and `max_suspensions`.
 The engine validates the complete policy against operator limits and stores it
 on the task. Input may be any JSON value admitted by the schema. The body is
 limited to 68 KiB and input to 64 KiB before and after canonicalization. Unknown
@@ -50,6 +50,33 @@ queued and can be accepted while RabbitMQ is offline or while compatible
 workers are absent. Workers may claim the task before the client reads the
 acceptance response. The task's `definition_version_id`, input, and effective
 policy stay fixed across retries.
+
+## Overall task timeout
+
+Set `task_timeout_ms` to a positive whole number of milliseconds up to the
+operator's `MAX_TASK_TIMEOUT` (default 24 hours, or 86,400,000 ms). A submission
+or workflow node may shorten or extend the definition's default. With both
+fields omitted the task has no overall deadline. Task inspection returns the
+effective value in `execution_policy` when configured.
+
+PostgreSQL starts the clock once when a task first becomes eligible. For
+standalone tasks and runnable workflow roots this happens at admission.
+Dependents start when their inputs resolve and they enter the queue. The
+budget includes queueing, execution, recovery, retry backoff and suspension.
+Replaying a submission, retrying or resuming preserves the original deadline.
+
+Each attempt gets the earlier of its own deadline and the task deadline.
+For example, three 60-second attempts under a 90-second task budget share
+those 90 seconds, including any wait between attempts. An earlier attempt
+timeout can still trigger a retry. When the overall deadline passes, the engine
+rejects new claims, renewals, checkpoints, suspensions, resumes and completions.
+It records `failed` with `task_timeout`, even with retries left. Recovery can
+finalize the task after the deadline. A previously committed outcome stays
+replayable.
+
+A suspension with an earlier expiry still fails with `suspension_timeout`.
+The worker receives the capped deadline and signals cancellation locally.
+Handlers must cooperate with cancellation and make external effects idempotent.
 
 ## Outcomes
 
@@ -82,6 +109,7 @@ accepted, created, err := client.SubmitTask(ctx, workflow.SubmitTaskRequest{
         Scope: workflow.GlobalScope, Name: "data.sha256", Version: 1,
     },
     Input: json.RawMessage(`{"value":"hello"}`),
+    ExecutionPolicy: &workflow.TaskDefinitionPolicyOverrides{TaskTimeoutMS: new(int64(15000))},
 })
 ```
 

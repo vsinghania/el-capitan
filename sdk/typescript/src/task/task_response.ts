@@ -57,6 +57,7 @@ export class TaskResponse {
       'attempts_exhausted',
       'invalid_suspension',
       'suspension_budget_exhausted',
+      'task_timeout',
       'suspension_timeout',
       'suspension_terminated',
       'input_mapping_failed',

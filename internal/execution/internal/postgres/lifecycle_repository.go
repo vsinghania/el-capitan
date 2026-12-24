@@ -65,7 +65,7 @@ func (repository *lifecycleRepository) Sweep(ctx context.Context, kind execution
 		// A capped depth measurement keeps an outage from turning telemetry into
 		// a full scan of the unpublished backlog.
 		err := database.Raw(`
-			SELECT count(*) FROM (SELECT id FROM outbox WHERE published_at IS NULL LIMIT 1000) AS pending
+			SELECT count(*) FROM (SELECT id FROM outbox WHERE published_at IS NULL AND cancelled_at IS NULL LIMIT 1000) AS pending
 		`).Scan(&result.PendingPublications).Error
 		sweepErr = errors.Join(sweepErr, err)
 	}
@@ -78,10 +78,18 @@ func findCandidates(database *gorm.DB, kind execution.SweepKind, limit int, stal
 	switch kind {
 	case execution.RecoverExpired:
 		result = database.Raw(`
-			SELECT tenant_id, task_id, dispatch_id, lease_expires_at AS due_at, statement_timestamp() AS scanned_at
-			FROM attempts
-			WHERE status = 'running' AND lease_expires_at <= statement_timestamp()
-			ORDER BY lease_expires_at, task_id LIMIT ?
+			SELECT due.*, statement_timestamp() AS scanned_at
+			FROM (
+				SELECT tenant_id, task_id, dispatch_id, lease_expires_at AS due_at
+				FROM attempts
+				WHERE status = 'running' AND lease_expires_at <= statement_timestamp()
+				UNION ALL
+				SELECT tenant_id, id, current_dispatch_id, task_deadline_at
+				FROM tasks
+				WHERE status IN ('queued', 'retry_wait', 'suspended')
+				  AND task_deadline_at <= statement_timestamp()
+			) AS due
+			ORDER BY due_at, task_id LIMIT ?
 		`, limit).Scan(&candidates)
 	case execution.ActivateRetries:
 		result = database.Raw(`
@@ -102,7 +110,7 @@ func findCandidates(database *gorm.DB, kind execution.SweepKind, limit int, stal
 			SELECT tenant_id, task_id, id AS dispatch_id, GREATEST(published_at, reconciliation_anchor) + (? * interval '1 millisecond') AS due_at,
 			       statement_timestamp() AS scanned_at
 			FROM outbox
-			WHERE published_at IS NOT NULL AND claimed_at IS NULL
+			WHERE published_at IS NOT NULL AND claimed_at IS NULL AND cancelled_at IS NULL
 			  AND GREATEST(published_at, reconciliation_anchor) <= statement_timestamp() - (? * interval '1 millisecond')
 			ORDER BY GREATEST(published_at, reconciliation_anchor), id LIMIT ?
 		`, staleAge.Milliseconds(), staleAge.Milliseconds(), limit).Scan(&candidates)
@@ -125,7 +133,15 @@ func (repository *lifecycleRepository) processCandidate(database *gorm.DB, scope
 		outcome.task = lockedTask
 		switch kind {
 		case execution.RecoverExpired:
-			outcome.transition, outcome.attempt, err = recoverAttempt(transaction, lockedTask)
+			if lockedTask.Status == "running" {
+				outcome.transition, outcome.attempt, err = recoverAttempt(transaction, lockedTask)
+			} else {
+				now, clockErr := databaseTime(transaction)
+				if clockErr != nil {
+					return clockErr
+				}
+				outcome.transition, err = expireTask(transaction, lockedTask, now)
+			}
 		case execution.ActivateRetries:
 			outcome.transition, err = activateRetry(transaction, lockedTask, repository.newDispatchID)
 		case execution.ExpireSuspensions:
@@ -140,9 +156,6 @@ func (repository *lifecycleRepository) processCandidate(database *gorm.DB, scope
 
 func recoverAttempt(transaction *gorm.DB, lockedTask taskSnapshot) (execution.Transition, attemptRecord, error) {
 	var attempt attemptRecord
-	if lockedTask.Status != "running" {
-		return execution.Transition{}, attempt, nil
-	}
 	err := transaction.Where("tenant_id = ? AND task_id = ? AND dispatch_id = ?", lockedTask.TenantID, lockedTask.ID, lockedTask.CurrentDispatchID).Take(&attempt).Error
 	if err != nil {
 		return execution.Transition{}, attempt, err
@@ -151,17 +164,50 @@ func recoverAttempt(transaction *gorm.DB, lockedTask taskSnapshot) (execution.Tr
 	if err != nil {
 		return execution.Transition{}, attempt, err
 	}
+	transition, err := recoverExpiredAttempt(transaction, lockedTask, attempt, now)
+	attempt.ErrorCode = transition.AttemptReason
+	return transition, attempt, err
+}
+
+func recoverExpiredAttempt(tx *gorm.DB, lockedTask taskSnapshot, attempt attemptRecord, now time.Time) (execution.Transition, error) {
 	reason := attempt.expiredReason(now)
 	if !attempt.isCurrent(lockedTask) || reason == "" {
-		return execution.Transition{}, attempt, nil
+		return execution.Transition{}, nil
 	}
-	transition, err := persistAttemptOutcome(transaction, lockedTask, attempt, attemptOutcome{
+	return persistAttemptOutcome(tx, lockedTask, attempt, attemptOutcome{
 		status:    reason,
 		reason:    reason,
 		retryable: true,
 	}, now)
-	attempt.ErrorCode = reason
-	return transition, attempt, err
+}
+
+// expireTask runs under the task lock. A waiting suspension may have
+// an earlier deadline of its own, even when both are due at scan time.
+func expireTask(tx *gorm.DB, lockedTask taskSnapshot, now time.Time) (execution.Transition, error) {
+	if !lockedTask.deadlineElapsed(now) {
+		return execution.Transition{}, nil
+	}
+	switch lockedTask.Status {
+	case "suspended":
+		return expireSuspension(tx, lockedTask, lockedTask.ActiveSuspensionID)
+	case "queued":
+		// A claim may have staged its marker before reading the clock.
+		// No attempt exists for this queued dispatch.
+		if err := tx.Exec(`
+			UPDATE outbox SET cancelled_at = ?, claimed_at = NULL, reservation_id = NULL, reserved_until = NULL
+			WHERE tenant_id = ? AND task_id = ? AND id = ?
+		`, now, lockedTask.TenantID, lockedTask.ID, lockedTask.CurrentDispatchID).Error; err != nil {
+			return execution.Transition{}, err
+		}
+	case "retry_wait":
+	default:
+		return execution.Transition{}, nil
+	}
+	err := updateTaskStatus(tx, lockedTask, "failed", now, map[string]any{
+		"error_code":       execution.TaskTimeout,
+		"next_eligible_at": nil,
+	})
+	return execution.Transition{Status: "failed", Reason: execution.TaskTimeout}, err
 }
 
 func activateRetry(transaction *gorm.DB, lockedTask taskSnapshot, newDispatchID func() string) (execution.Transition, error) {
@@ -171,6 +217,9 @@ func activateRetry(transaction *gorm.DB, lockedTask taskSnapshot, newDispatchID 
 	now, err := databaseTime(transaction)
 	if err != nil || lockedTask.NextEligibleAt.After(now) {
 		return execution.Transition{}, err
+	}
+	if lockedTask.deadlineElapsed(now) {
+		return expireTask(transaction, lockedTask, now)
 	}
 	dispatchID := newDispatchID()
 	if err := insertDispatch(transaction, lockedTask, dispatchID, now); err != nil {
@@ -215,7 +264,7 @@ func reconcileDispatch(transaction *gorm.DB, lockedTask taskSnapshot, staleAge t
 	row := transaction.Raw(`
 		SELECT published_at, reconciliation_anchor, replay_count, created_at
 		FROM outbox
-		WHERE tenant_id = ? AND id = ? AND task_id = ? AND claimed_at IS NULL AND reserved_until IS NULL AND published_at IS NOT NULL
+		WHERE tenant_id = ? AND id = ? AND task_id = ? AND claimed_at IS NULL AND cancelled_at IS NULL AND reserved_until IS NULL AND published_at IS NOT NULL
 		  AND NOT EXISTS (SELECT 1 FROM attempts WHERE attempts.dispatch_id = outbox.id)
 		FOR UPDATE SKIP LOCKED
 	`, lockedTask.TenantID, lockedTask.CurrentDispatchID, lockedTask.ID).Scan(&dispatch)
@@ -226,7 +275,7 @@ func reconcileDispatch(transaction *gorm.DB, lockedTask taskSnapshot, staleAge t
 	if err != nil {
 		return execution.Transition{}, 0, err
 	}
-	if !dispatch.replayEligible(now, staleAge) {
+	if lockedTask.deadlineElapsed(now) || !dispatch.replayEligible(now, staleAge) {
 		return execution.Transition{}, 0, nil
 	}
 
@@ -240,7 +289,7 @@ func reconcileDispatch(transaction *gorm.DB, lockedTask taskSnapshot, staleAge t
 }
 
 func logSweepOutcome(ctx context.Context, kind execution.SweepKind, outcome sweepOutcome) {
-	if kind == execution.RecoverExpired {
+	if outcome.attempt.ID != "" {
 		slog.InfoContext(ctx, "task attempt recovered", "tenant_id", outcome.task.TenantID, "task_id", outcome.task.ID,
 			"attempt_id", outcome.attempt.ID, "worker_id", outcome.attempt.WorkerID,
 			"fencing_token", outcome.attempt.FencingToken, "correlation_id", outcome.task.CorrelationID,
@@ -249,7 +298,7 @@ func logSweepOutcome(ctx context.Context, kind execution.SweepKind, outcome swee
 		return
 	}
 	slog.InfoContext(ctx, "task dispatch transitioned", "tenant_id", outcome.task.TenantID, "task_id", outcome.task.ID,
-		"correlation_id", outcome.task.CorrelationID, "operation", kind, "status", outcome.transition.Status)
+		"correlation_id", outcome.task.CorrelationID, "operation", kind, "status", outcome.transition.Status, "error_code", outcome.transition.Reason)
 }
 
 func expireSuspension(tx *gorm.DB, lockedTask taskSnapshot, suspensionID string) (execution.Transition, error) {
@@ -261,9 +310,15 @@ func expireSuspension(tx *gorm.DB, lockedTask taskSnapshot, suspensionID string)
 		return execution.Transition{}, err
 	}
 	now, err := databaseTime(tx)
-	if err != nil || suspension.Status != "waiting" || suspension.ExpiresAt == nil || now.Before(*suspension.ExpiresAt) {
+	if err != nil || suspension.Status != "waiting" {
 		return execution.Transition{}, err
 	}
-	err = endSuspension(tx, lockedTask, suspension, "expired", execution.SuspensionTimeout, now, map[string]any{"expired_at": now})
-	return execution.Transition{Status: "failed", Reason: execution.SuspensionTimeout}, err
+	reason := execution.SuspensionTimeout
+	if lockedTask.deadlineElapsed(now) && (suspension.ExpiresAt == nil || !suspension.ExpiresAt.Before(*lockedTask.TaskDeadlineAt)) {
+		reason = execution.TaskTimeout
+	} else if suspension.ExpiresAt == nil || now.Before(*suspension.ExpiresAt) {
+		return execution.Transition{}, nil
+	}
+	err = endSuspension(tx, lockedTask, suspension, "expired", reason, now, map[string]any{"expired_at": now})
+	return execution.Transition{Status: "failed", Reason: reason}, err
 }

@@ -27,13 +27,17 @@ export class TaskDefinitionResponse {
 
   static taskDefinitionPolicy(value: JSONValue | undefined): TaskDefinitionPolicy {
     const fields = Fields.object(value);
-    return {
+    const result: TaskDefinitionPolicy = {
       max_attempts: Fields.integer(fields.max_attempts, 1, 100),
       attempt_timeout_ms: Fields.duration(fields.attempt_timeout_ms),
       retry_base_ms: Fields.duration(fields.retry_base_ms),
       retry_cap_ms: Fields.duration(fields.retry_cap_ms),
       max_suspensions: Fields.integer(fields.max_suspensions, 0, 100),
     };
+    if (fields.task_timeout_ms !== undefined) {
+      result.task_timeout_ms = Fields.integer(fields.task_timeout_ms, 1, 86_400_000);
+    }
+    return result;
   }
 
   static taskDefinitionPolicyOverrides(value: JSONValue | undefined): TaskDefinitionPolicyOverrides {
@@ -45,6 +49,9 @@ export class TaskDefinitionResponse {
     }
     if (fields.attempt_timeout_ms !== undefined) {
       result.attempt_timeout_ms = Fields.duration(fields.attempt_timeout_ms);
+    }
+    if (fields.task_timeout_ms !== undefined) {
+      result.task_timeout_ms = Fields.integer(fields.task_timeout_ms, 1, 86_400_000);
     }
     if (fields.retry_base_ms !== undefined) {
       result.retry_base_ms = Fields.duration(fields.retry_base_ms);

@@ -53,5 +53,5 @@ func (record suspensionRecord) history() execution.SuspensionHistory {
 
 func (record suspensionRecord) canTransition(lockedTask taskSnapshot, now time.Time) bool {
 	return lockedTask.Status == "suspended" && lockedTask.ActiveSuspensionID == record.ID && record.Status == "waiting" &&
-		(record.ExpiresAt == nil || now.Before(*record.ExpiresAt))
+		!lockedTask.deadlineElapsed(now) && (record.ExpiresAt == nil || now.Before(*record.ExpiresAt))
 }

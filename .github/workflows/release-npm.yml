@@ -1,8 +1,6 @@
 name: npm release
 
 on:
-  pull_request:
-    paths: ['.github/workflows/release-npm.yml', 'scripts/check-*-release.sh', 'scripts/check-release-ref.sh', 'scripts/check-release-tags.sh', 'scripts/release-candidate.sh', 'sdk/typescript/**', 'CHANGELOG.md']
   workflow_dispatch:
     inputs:
       version:

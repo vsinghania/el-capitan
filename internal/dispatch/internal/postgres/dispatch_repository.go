@@ -24,7 +24,11 @@ func (repository *repository) ReserveNextPublication(ctx context.Context, reserv
 		WITH next_dispatch AS (
 			SELECT id
 			FROM outbox
-			WHERE published_at IS NULL
+			WHERE published_at IS NULL AND cancelled_at IS NULL
+			  AND NOT EXISTS (
+			      SELECT 1 FROM tasks WHERE tasks.id = outbox.task_id AND tasks.tenant_id = outbox.tenant_id
+			        AND task_deadline_at <= clock_timestamp()
+			  )
 			  AND (reserved_until IS NULL OR reserved_until <= statement_timestamp())
 			ORDER BY created_at, id
 			LIMIT 1

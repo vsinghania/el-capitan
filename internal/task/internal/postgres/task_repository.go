@@ -25,13 +25,13 @@ func (repository *repository) Create(ctx context.Context, scope tenant.TenantCon
 	err := repository.database.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
 		result := transaction.Exec(`
 			INSERT INTO tasks (id, tenant_id, definition_owner_id, definition_version_id, submission_key,
-				submission_fingerprint, correlation_id, input, status, max_attempts, max_suspensions, attempt_timeout_ms,
+				submission_fingerprint, correlation_id, input, status, max_attempts, max_suspensions, attempt_timeout_ms, task_timeout_ms,
 				retry_base_ms, retry_cap_ms, current_dispatch_id, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, CAST(? AS json), 'queued', ?, ?, ?, ?, ?, ?, statement_timestamp(), statement_timestamp())
+			VALUES (?, ?, ?, ?, ?, ?, ?, CAST(? AS json), 'queued', ?, ?, ?, ?, ?, ?, ?, statement_timestamp(), statement_timestamp())
 			ON CONFLICT (tenant_id, submission_key) DO NOTHING
 		`, accepted.ID, scope.TenantID, submission.DefinitionOwnerID, accepted.DefinitionVersionID, submission.Key,
 			submission.Fingerprint, accepted.CorrelationID, string(accepted.Input), accepted.Policy.MaxAttempts, accepted.Policy.MaxSuspensions,
-			accepted.Policy.AttemptTimeout.Milliseconds(), accepted.Policy.RetryBase.Milliseconds(),
+			accepted.Policy.AttemptTimeout.Milliseconds(), accepted.Policy.TaskTimeoutMilliseconds(), accepted.Policy.RetryBase.Milliseconds(),
 			accepted.Policy.RetryCap.Milliseconds(), submission.DispatchID)
 		if result.Error != nil || result.RowsAffected == 0 {
 			return result.Error
@@ -78,7 +78,7 @@ func (repository *repository) ListTasks(ctx context.Context, scope tenant.Tenant
 	var records []taskRecord
 	selection := repository.query(ctx, scope).Select(`
 		tasks.id, tasks.tenant_id, tasks.workflow_run_id, tasks.definition_owner_id, tasks.definition_version_id,
-		tasks.correlation_id, tasks.status, tasks.attempt_count, tasks.max_attempts, tasks.max_suspensions, tasks.attempt_timeout_ms,
+		tasks.correlation_id, tasks.status, tasks.attempt_count, tasks.max_attempts, tasks.max_suspensions, tasks.attempt_timeout_ms, tasks.task_timeout_ms,
 		tasks.retry_base_ms, tasks.retry_cap_ms, tasks.next_eligible_at, tasks.error_code, tasks.created_at, tasks.updated_at,
 		tasks.failure_count, tasks.suspension_count, tasks.checkpoint_revision, tasks.checkpoint_updated_at,
 		tasks.pending_resume_suspension_id, tasks.active_suspension_id, s.suspended_at, s.expires_at AS suspension_expires_at,
@@ -101,7 +101,7 @@ func (repository *repository) ListTasks(ctx context.Context, scope tenant.Tenant
 const exactTaskColumns = `
 	tasks.id, tasks.tenant_id, tasks.workflow_run_id, tasks.definition_owner_id, tasks.definition_version_id, tasks.submission_fingerprint,
 	tasks.correlation_id, tasks.input, tasks.status, tasks.attempt_count, tasks.max_attempts, tasks.max_suspensions,
-	tasks.attempt_timeout_ms, tasks.retry_base_ms, tasks.retry_cap_ms, tasks.next_eligible_at, tasks.result, tasks.error_code,
+	tasks.attempt_timeout_ms, tasks.task_timeout_ms, tasks.retry_base_ms, tasks.retry_cap_ms, tasks.next_eligible_at, tasks.result, tasks.error_code,
 	tasks.created_at, tasks.updated_at, tasks.failure_count, tasks.suspension_count, tasks.checkpoint_revision, tasks.checkpoint_updated_at,
 	tasks.pending_resume_suspension_id, tasks.active_suspension_id, d.name AS definition_name, v.version AS definition_version,
 	s.request AS suspension_request, s.suspended_at, s.expires_at AS suspension_expires_at

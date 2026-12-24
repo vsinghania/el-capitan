@@ -70,6 +70,10 @@ func claimDispatch(transaction *gorm.DB, scope tenant.TenantContext, claimReques
 	if err != nil {
 		return nil, false, err
 	}
+	if lockedTask.deadlineElapsed(now) {
+		_, err := expireTask(transaction, lockedTask, now)
+		return nil, false, err
+	}
 	newAttempt := newClaimedAttempt(lockedTask, claimRequest, attemptID, lease.Duration, now)
 	if err := insertClaimedAttempt(transaction, &newAttempt); err != nil {
 		return nil, false, err
@@ -91,7 +95,7 @@ func markDispatchClaimed(transaction *gorm.DB, lockedTask taskSnapshot, dispatch
 	// takes the task lock. A committed claim can predate the publication marker.
 	marked := transaction.Exec(`
 		UPDATE outbox SET claimed_at = clock_timestamp()
-		WHERE tenant_id = ? AND task_id = ? AND id = ? AND definition_version_id = ? AND claimed_at IS NULL
+		WHERE tenant_id = ? AND task_id = ? AND id = ? AND definition_version_id = ? AND claimed_at IS NULL AND cancelled_at IS NULL
 	`, lockedTask.TenantID, lockedTask.ID, dispatchID, lockedTask.DefinitionVersionID)
 	return marked.RowsAffected != 0, marked.Error
 }
@@ -113,6 +117,10 @@ func replayClaim(transaction *gorm.DB, lockedTask taskSnapshot, claimRequest exe
 	if err != nil {
 		return nil, err
 	}
+	if lockedTask.deadlineElapsed(now) {
+		_, err := recoverExpiredAttempt(transaction, lockedTask, attempt, now)
+		return nil, err
+	}
 	if attempt.WorkerID != claimRequest.WorkerID || attempt.RequestID != claimRequest.RequestID ||
 		!attempt.hasValidOwnership(lockedTask, now) {
 		return nil, nil
@@ -125,7 +133,7 @@ func replayClaim(transaction *gorm.DB, lockedTask taskSnapshot, claimRequest exe
 func lockTask(transaction *gorm.DB, scope tenant.TenantContext, taskID string, skipLocked bool) (taskSnapshot, error) {
 	query := `
 		SELECT tasks.id, tasks.tenant_id, tasks.definition_version_id, tasks.input, tasks.status,
-		       tasks.attempt_count, tasks.max_attempts, tasks.attempt_timeout_ms,
+		       tasks.attempt_count, tasks.max_attempts, tasks.attempt_timeout_ms, tasks.task_deadline_at,
 		       tasks.current_dispatch_id, tasks.next_eligible_at, tasks.retry_base_ms,
 		       tasks.retry_cap_ms, tasks.correlation_id, tasks.failure_count, tasks.suspension_count,
 		       tasks.max_suspensions, tasks.checkpoint_revision,
@@ -335,6 +343,10 @@ func applyFailure(lockedTask taskSnapshot, outcome attemptOutcome, now time.Time
 	if outcome.retryable {
 		failureCount := lockedTask.FailureCount + 1
 		changes["failure_count"] = failureCount
+		if lockedTask.deadlineElapsed(now) {
+			changes["error_code"] = execution.TaskTimeout
+			return execution.Transition{Status: "failed", Reason: execution.TaskTimeout, AttemptReason: outcome.reason}
+		}
 		if failureCount < lockedTask.MaxAttempts {
 			delay := execution.RetryDelay(lockedTask.RetryBaseMS, lockedTask.RetryCapMS, failureCount, rand.Int64N)
 			changes["next_eligible_at"] = now.Add(delay)

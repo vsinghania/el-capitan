@@ -92,6 +92,12 @@ choices in ADRs; distinguish decisions from proposals. Keep plans out of this fi
 - Include a standalone consumer example using public contracts without internals, table access or a consuming product. Verify independent consumption before release.
 - Report actual checks and milestone evidence as passed, failed or unverified. Source inspection and in-memory substitutes do not establish runtime correctness or production readiness.
 
+## CI budget
+
+- Verify locally before pushing. Aim for one lean PR job on a standard runner with minimal permissions and only useful native caches. Avoid duplicate push and PR runs.
+- Keep required checks substantive until an owner-approved migration succeeds. Preserve correctness, dependency and secret checks. Report actual results and blockers.
+- Run extended reliability, demo, deep security and release gates deliberately. Get approval before introducing schedules, paid runners or complex pipelines.
+
 ## Changes and documentation
 
 - Keep work within the requested milestone. Add packages and abstractions for current needs; revisit future scope with evidence from completed increments.

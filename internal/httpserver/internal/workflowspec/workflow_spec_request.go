@@ -38,6 +38,7 @@ type PolicyFields struct {
 	MaxSuspensions   *int   `json:"max_suspensions,omitempty"`
 	MaxAttempts      *int   `json:"max_attempts,omitempty"`
 	AttemptTimeoutMS *int64 `json:"attempt_timeout_ms,omitempty"`
+	TaskTimeoutMS    *int64 `json:"task_timeout_ms,omitempty"`
 	RetryBaseMS      *int64 `json:"retry_base_ms,omitempty"`
 	RetryCapMS       *int64 `json:"retry_cap_ms,omitempty"`
 }
@@ -49,6 +50,7 @@ func (fields PolicyFields) overrides() (taskpolicy.Overrides, error) {
 		target **time.Duration
 	}{
 		{fields.AttemptTimeoutMS, &policy.AttemptTimeout},
+		{fields.TaskTimeoutMS, &policy.TaskTimeout},
 		{fields.RetryBaseMS, &policy.RetryBase},
 		{fields.RetryCapMS, &policy.RetryCap},
 	} {
@@ -122,7 +124,7 @@ func validateNodes(document map[string]any) error {
 			}
 		}
 		if policy, present := node["execution_policy"]; present {
-			fields, ok := objectWithFields(policy, "max_attempts", "max_suspensions", "attempt_timeout_ms", "retry_base_ms", "retry_cap_ms")
+			fields, ok := objectWithFields(policy, "max_attempts", "max_suspensions", "attempt_timeout_ms", "task_timeout_ms", "retry_base_ms", "retry_cap_ms")
 			if !ok || hasNullField(fields) {
 				return taskpolicy.ErrInvalidPolicy
 			}

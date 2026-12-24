@@ -31,15 +31,17 @@ and review results before deciding to publish.
 | Security and licensing | Check each image's vulnerability results, CycloneDX SBOM and APK version/license metadata. Review the exact release image's required notices and corresponding-source materials before publication. See [distribution licenses](distribution-licenses.md). |
 | Documentation | Check local links, compare public API examples with the current SDKs and check installation links after publication. |
 
-The three release workflows build on relevant PRs and support manual
-`rehearse`, `prepare`, and `publish` runs. Rehearsal is the default. It is
-available while the repository is private. Use `prepare` on protected, public `main` at
-the tagged release commit to create a candidate eligible for publication.
+Run **Extended verification**, **Security** and **CodeQL** deliberately on
+the candidate revision. Review the results alongside the [PR checks](../CONTRIBUTING.md#github-actions).
+The three release workflows support manual `rehearse`, `prepare`, and
+`publish` runs. Rehearsal is the default and works in a private repository.
+Use `prepare` on protected, public `main` at the tagged release commit to
+create a candidate eligible for publication.
 
 Container builds and tests pull Docker Official Images from Docker's verified
 Amazon ECR Public namespace. Security and release scans pull the same
 digest-pinned Trivy image from Aqua Security's public GHCR package. These
-pulls work without registry credentials in fork pull requests.
+pulls work without registry credentials.
 
 ## Review and approve the candidate
 
@@ -94,7 +96,7 @@ reviewed identities before creating the versioned index.
 - Keep repository Actions permissions read-only by default. Enable Dependabot
   alerts, secret scanning and push protection, and private vulnerability
   reporting. Keep CodeQL advanced workflow permissions scoped to analysis.
-  Public visibility activates `codeql.yml` automatically. A supported private
+  Dispatch `codeql.yml` manually on a public repository. A supported private
   repository can set `ENABLE_PRIVATE_CODEQL=true` after enabling Code Security.
   Public and private feature availability varies by GitHub plan. Confirm each
   setting in the repository after publication.

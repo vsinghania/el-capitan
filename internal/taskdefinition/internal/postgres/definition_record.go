@@ -29,6 +29,7 @@ type versionRecord struct {
 	MaxSuspensions          int
 	MaxAttempts             int
 	AttemptTimeoutMS        int64
+	TaskTimeoutMS           *int64
 	RetryBaseMS             int64
 	RetryCapMS              int64
 	ContentHash             string
@@ -40,6 +41,10 @@ type versionRecord struct {
 func (versionRecord) TableName() string { return "task_definition_versions" }
 
 func (record versionRecord) summary(name string) taskdefinition.VersionSummary {
+	var timeout time.Duration
+	if record.TaskTimeoutMS != nil {
+		timeout = time.Duration(*record.TaskTimeoutMS) * time.Millisecond
+	}
 	return taskdefinition.VersionSummary{
 		Owner:            tenant.TenantID(record.TenantID),
 		ID:               record.ID,
@@ -50,6 +55,7 @@ func (record versionRecord) summary(name string) taskdefinition.VersionSummary {
 		Policy: taskpolicy.Policy{
 			MaxAttempts:    record.MaxAttempts,
 			MaxSuspensions: record.MaxSuspensions,
+			TaskTimeout:    timeout,
 			AttemptTimeout: time.Duration(record.AttemptTimeoutMS) * time.Millisecond,
 			RetryBase:      time.Duration(record.RetryBaseMS) * time.Millisecond,
 			RetryCap:       time.Duration(record.RetryCapMS) * time.Millisecond,
@@ -81,6 +87,7 @@ func newVersionRecord(owner tenant.TenantID, registration taskdefinition.Registr
 		ResumeInputSchema:       version.ResumeInputSchema,
 		MaxAttempts:             version.Policy.MaxAttempts,
 		MaxSuspensions:          version.Policy.MaxSuspensions,
+		TaskTimeoutMS:           version.Policy.TaskTimeoutMilliseconds(),
 		AttemptTimeoutMS:        version.Policy.AttemptTimeout.Milliseconds(),
 		RetryBaseMS:             version.Policy.RetryBase.Milliseconds(),
 		RetryCapMS:              version.Policy.RetryCap.Milliseconds(),

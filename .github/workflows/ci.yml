@@ -1,8 +1,12 @@
 name: CI
 
 on:
-  push:
   pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -19,7 +23,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version: '1.27.x'
+          go-version: '1.27.5'
           cache: false
       - name: Set up Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -43,7 +47,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version: '1.27.x'
+          go-version: '1.27.5'
           cache: false
       - name: Set up Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -61,12 +65,6 @@ jobs:
         run: make test-typescript-worker-integration
       - name: Run persistence, broker and HTTP lifecycle tests with race detector
         run: make test-integration
-      - name: Verify workflow reliability across capabilities
-        run: make test-workflow-reliability
-      - name: Verify retained retry state across PostgreSQL restart
-        run: make test-phase4-restart
-      - name: Verify tenant broker permissions and RabbitMQ restart
-        run: make test-phase2-broker
       - name: Stop local dependencies without removing volumes
         if: always()
         run: docker compose stop

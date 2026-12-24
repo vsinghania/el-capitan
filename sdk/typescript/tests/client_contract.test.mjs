@@ -13,13 +13,13 @@ const api_key = 'tenant-private-key';
 const date = '2026-12-12T01:00:00.123456789Z';
 const max_int64 = 9223372036854775807n;
 const definition = { name: 'test.echo', version: max_int64, scope: 'global' };
-const policy = { max_attempts: 1, max_suspensions: 0, attempt_timeout_ms: 1000, retry_base_ms: 10, retry_cap_ms: 10 };
+const policy = { task_timeout_ms: 90000, max_attempts: 1, max_suspensions: 0, attempt_timeout_ms: 1000, retry_base_ms: 10, retry_cap_ms: 10 };
 const version = {
   id: 'task-version', name: definition.name, scope: 'tenant', task_definition_id: 'task-definition',
   version: max_int64, content_hash: 'a'.repeat(64), created_at: date, default_execution_policy: policy
 };
 const workflow_definition = {
-  nodes: [{ kind: 'task', key: 'echo', definition, input: { false_value: false } }],
+  nodes: [{ kind: 'task', key: 'echo', definition, execution_policy: { task_timeout_ms: 30000 }, input: { false_value: false } }],
   output: null
 };
 const workflow_version = {
@@ -75,6 +75,25 @@ test('public client rejects the shared malformed success responses without retry
   }
 });
 
+test('task timeout decoding preserves absence and checks exact bounded integers', async t => {
+  const legacy = { ...policy };
+  delete legacy.task_timeout_ms;
+  const replies = [
+    { ...task, execution_policy: { ...legacy, future_field: 1 } },
+    { ...task, status: 'failed', error_code: 'task_timeout' },
+    ...[0, -1, 1.5, 86400001, null].map(task_timeout_ms => ({
+      ...task, execution_policy: { ...legacy, task_timeout_ms }
+    }))
+  ];
+  t.mock.method(globalThis, 'fetch', async () => json(replies.shift(), 200));
+  const client = WorkflowClient.create({ endpoint, api_key });
+  assert.deepEqual((await client.tasks.get(task.id)).execution_policy, legacy);
+  assert.equal((await client.tasks.get(task.id)).error_code, 'task_timeout');
+  for (const reply of [...replies]) {
+    await assert.rejects(client.tasks.get(reply.id), ProtocolError);
+  }
+});
+
 test('construction validates endpoint, key and retry settings without I/O', t => {
   const fetch = t.mock.method(globalThis, 'fetch', () => assert.fail('construction initiated I/O'));
   for (const valid of [endpoint, 'https://other.invalid/', 'http://localhost:8080', 'http://127.0.0.2', 'http://[::1]']) {
@@ -102,7 +121,7 @@ test('every public operation uses its canonical route, payload and response cont
   };
   const workflow_registration = { name: workflow_version.name, ...workflow_definition };
   const run_reference = { name: workflow_version.name, version: max_int64 };
-  const task_submission = { definition, input: [0, false, null], execution_policy: { max_suspensions: 0 } };
+  const task_submission = { definition, input: [0, false, null], execution_policy: { max_suspensions: 0, task_timeout_ms: 90000 } };
   const key = 'logical-operation';
   const call = (path, response, invoke, expected, details = {}) => ({ path, response, invoke, expected, ...details });
   const cases = [

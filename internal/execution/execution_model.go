@@ -17,6 +17,7 @@ const (
 	HandlerPanicked    = "handler_panicked"
 	LeaseExpired       = "lease_expired"
 	TimedOut           = "timed_out"
+	TaskTimeout        = "task_timeout"
 	AttemptsExhausted  = "attempts_exhausted"
 )
 

@@ -1,6 +1,7 @@
 package taskpolicy_test
 
 import (
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -85,5 +86,36 @@ func TestPolicyAcceptsLimitBoundaries(t *testing.T) {
 	limits.MaxAttempts = 0
 	if err := policy.Validate(limits); !errors.Is(err, taskpolicy.ErrInvalidPolicy) {
 		t.Fatalf("invalid operator limit was accepted: %v", err)
+	}
+}
+
+func TestTaskTimeoutBoundsAndLegacyContracts(t *testing.T) {
+	defaults := taskpolicy.DefaultPolicy()
+	limits := taskpolicy.DefaultPolicyLimits()
+	for _, test := range []struct {
+		value any
+		want  string
+	}{
+		{defaults.Contract(), `{"MaxSuspensions":10,"MaxAttempts":3,"AttemptTimeout":120000000000,"RetryBase":1000000000,"RetryCap":30000000000}`},
+		{taskpolicy.Overrides{}.Contract(), `{"MaxSuspensions":null,"MaxAttempts":null,"AttemptTimeout":null,"RetryBase":null,"RetryCap":null}`},
+	} {
+		encoded, err := json.Marshal(test.value)
+		if err != nil || string(encoded) != test.want {
+			t.Fatalf("legacy policy encoding: %s, %v", encoded, err)
+		}
+	}
+	limits.MaxTaskTimeout = 90 * time.Second
+	for _, timeout := range []time.Duration{0, -time.Millisecond, time.Microsecond, 90*time.Second + time.Millisecond} {
+		overrides := taskpolicy.Overrides{TaskTimeout: &timeout}
+		if _, err := overrides.Resolve(defaults, limits); !errors.Is(err, taskpolicy.ErrInvalidPolicy) {
+			t.Fatalf("accepted timeout %v: %v", timeout, err)
+		}
+	}
+	for _, timeout := range []time.Duration{time.Millisecond, limits.MaxTaskTimeout} {
+		overrides := taskpolicy.Overrides{TaskTimeout: &timeout}
+		policy, err := overrides.Resolve(defaults, limits)
+		if err != nil || policy.TaskTimeout != timeout || policy.AttemptTimeout != defaults.AttemptTimeout {
+			t.Fatalf("resolved timeout %v: %+v, %v", timeout, policy, err)
+		}
 	}
 }

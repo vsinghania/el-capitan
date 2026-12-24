@@ -32,7 +32,7 @@ curl -i http://127.0.0.1:8080/v1/task-definitions \
       "required": ["symbols_artifact"],
       "additionalProperties": false
     },
-    "default_execution_policy": {"max_attempts": 2}
+    "default_execution_policy": {"max_attempts": 2, "task_timeout_ms": 90000}
   }'
 ```
 
@@ -51,7 +51,9 @@ references work. External resources are disabled. Schema object key order and
 whitespace do not affect identity. Array order and numeric tokens do, so
 `1`, `1.0` and `1e0` produce different registration fingerprints.
 
-Each omitted policy field uses its operator default. The built-in defaults
+An optional `default_execution_policy.task_timeout_ms` sets the overall
+[task timeout](tasks-v1.md#overall-task-timeout). Its default is absent.
+Other omitted policy fields use their operator defaults. The built-in defaults
 are a budget of three retry-consuming failures, a 120,000 ms attempt timeout, a 1,000 ms retry base and a
 30,000 ms retry cap. Explicit values must be positive integers. The retry cap
 must be at least the retry base. The operator configures defaults with

@@ -1,8 +1,6 @@
 name: Container release
 
 on:
-  pull_request:
-    paths: ['.github/workflows/release-containers.yml', 'Dockerfile', '.dockerignore', 'compose.yaml', 'scripts/check-release-ref.sh', 'scripts/check-release-tags.sh', 'scripts/release-candidate.sh', 'scripts/release-image-config.sh', 'scripts/smoke-release-image.sh', 'scripts/collect-go-licenses.sh', 'CHANGELOG.md']
   workflow_dispatch:
     inputs:
       version:

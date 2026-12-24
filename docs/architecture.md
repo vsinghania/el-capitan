@@ -127,6 +127,9 @@ eligibility. Activating a retry atomically creates a new dispatch. A terminal
 task retains its final outcome. A previously committed completion can be
 replayed with the same outcome, including after heartbeat rejection.
 
+An optional task deadline starts on first eligibility and caps every attempt.
+Recovery also scans due queued, retrying and suspended tasks. [ADR 0032](decisions/0032-task-timeout.md)
+
 Shared sweepers discover bounded sets of candidate rows across tenants and run
 each transition using persisted tenant identity. Reconciliation reissues the
 same current dispatch after its cooldown if PostgreSQL still shows it as

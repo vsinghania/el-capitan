@@ -169,13 +169,22 @@ func (metrics *Metrics) ObserveExecutionSweep(kind execution.SweepKind, result e
 	for _, transition := range result.Transitions {
 		switch kind {
 		case execution.ActivateRetries:
-			metrics.ObserveExecution("retry_activated")
+			if transition.Reason == execution.TaskTimeout {
+				metrics.ObserveExecution(execution.TaskTimeout)
+			} else {
+				metrics.ObserveExecution("retry_activated")
+			}
 		case execution.ReconcileDispatches:
 			metrics.ObserveExecution("dispatch_reconciled")
 		case execution.ExpireSuspensions:
-			metrics.ObserveExecution(execution.SuspensionTimeout)
+			metrics.ObserveExecution(transition.Reason)
 		case execution.RecoverExpired:
-			metrics.ObserveExecution(transition.AttemptReason)
+			if transition.AttemptReason != "" {
+				metrics.ObserveExecution(transition.AttemptReason)
+			}
+			if transition.Reason == execution.TaskTimeout {
+				metrics.ObserveExecution(execution.TaskTimeout)
+			}
 			if transition.Status == "retry_wait" {
 				metrics.ObserveExecution("retry_scheduled")
 			} else if transition.Reason == execution.AttemptsExhausted {

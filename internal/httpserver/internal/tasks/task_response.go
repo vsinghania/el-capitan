@@ -32,11 +32,12 @@ type taskResponse struct {
 }
 
 type policyResponse struct {
-	MaxSuspensions   int   `json:"max_suspensions"`
-	MaxAttempts      int   `json:"max_attempts"`
-	AttemptTimeoutMS int64 `json:"attempt_timeout_ms"`
-	RetryBaseMS      int64 `json:"retry_base_ms"`
-	RetryCapMS       int64 `json:"retry_cap_ms"`
+	MaxSuspensions   int    `json:"max_suspensions"`
+	MaxAttempts      int    `json:"max_attempts"`
+	AttemptTimeoutMS int64  `json:"attempt_timeout_ms"`
+	TaskTimeoutMS    *int64 `json:"task_timeout_ms,omitempty"`
+	RetryBaseMS      int64  `json:"retry_base_ms"`
+	RetryCapMS       int64  `json:"retry_cap_ms"`
 }
 
 type taskPageResponse struct {
@@ -77,7 +78,8 @@ func toTaskResponse(item task.Task) taskResponse {
 		CheckpointUpdatedAt: item.CheckpointUpdatedAt, ActiveSuspension: suspension, HasPendingResume: item.HasPendingResume,
 		Policy: policyResponse{
 			MaxAttempts: item.Policy.MaxAttempts, MaxSuspensions: item.Policy.MaxSuspensions, AttemptTimeoutMS: item.Policy.AttemptTimeout.Milliseconds(),
-			RetryBaseMS: item.Policy.RetryBase.Milliseconds(), RetryCapMS: item.Policy.RetryCap.Milliseconds(),
+			TaskTimeoutMS: item.Policy.TaskTimeoutMilliseconds(),
+			RetryBaseMS:   item.Policy.RetryBase.Milliseconds(), RetryCapMS: item.Policy.RetryCap.Milliseconds(),
 		},
 		NextEligibleAt: item.NextEligibleAt, Result: item.Result, ErrorCode: item.ErrorCode,
 		CreatedAt: item.CreatedAt, UpdatedAt: item.UpdatedAt,

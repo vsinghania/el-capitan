@@ -129,7 +129,7 @@ func (service *definitionService) resolveSpec(ctx context.Context, owner tenant.
 		if !referenceOwnerMatches(owner.TenantID, node.Definition.Scope, definition.Owner) {
 			return ValidatedSpec{}, ErrNotFound
 		}
-		if err := node.Policy.Apply(definition.Policy).Validate(service.limits); err != nil {
+		if _, err := node.Policy.Resolve(definition.Policy, service.limits); err != nil {
 			return ValidatedSpec{}, fmt.Errorf("node %q: %w", node.Key, err)
 		}
 		nodes = append(nodes, Node{
@@ -169,6 +169,9 @@ func encodeContract(name string, spec Spec, resolved []Node) ([]byte, error) {
 			reference = append(reference, resolved[index].DefinitionContentHash)
 		}
 		policy := []any{node.Policy.MaxAttempts, node.Policy.AttemptTimeout, node.Policy.RetryBase, node.Policy.RetryCap, node.Policy.MaxSuspensions}
+		if node.Policy.TaskTimeout != nil {
+			policy = append(policy, node.Policy.TaskTimeout)
+		}
 		nodes = append(nodes, []any{node.Key, node.Kind, reference, node.DependsOn, json.RawMessage(node.Input), policy})
 	}
 	return json.Marshal([]any{name, json.RawMessage(spec.InputSchema), json.RawMessage(spec.OutputSchema), nodes, json.RawMessage(spec.Output)})

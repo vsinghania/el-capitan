@@ -34,6 +34,9 @@ func newClaimedAttempt(
 	leaseDuration time.Duration, now time.Time,
 ) attemptRecord {
 	deadline := now.Add(time.Duration(lockedTask.AttemptTimeoutMS) * time.Millisecond)
+	if lockedTask.TaskDeadlineAt != nil {
+		deadline = minTime(deadline, *lockedTask.TaskDeadlineAt)
+	}
 	return attemptRecord{
 		ID:             attemptID,
 		TenantID:       lockedTask.TenantID,
@@ -88,11 +91,16 @@ type taskSnapshot struct {
 	PendingResumeSuspensionID      string
 	MaxAttempts                    int
 	AttemptTimeoutMS               int64
+	TaskDeadlineAt                 *time.Time
 	RetryBaseMS                    int64
 	RetryCapMS                     int64
 	CurrentDispatchID              string
 	NextEligibleAt                 *time.Time
 	CorrelationID                  string
+}
+
+func (lockedTask taskSnapshot) deadlineElapsed(now time.Time) bool {
+	return lockedTask.TaskDeadlineAt != nil && !now.Before(*lockedTask.TaskDeadlineAt)
 }
 
 func (lockedTask taskSnapshot) toAssignment(attempt attemptRecord, now time.Time, heartbeat time.Duration) *execution.Assignment {
@@ -128,7 +136,7 @@ func (attempt attemptRecord) isCurrent(lockedTask taskSnapshot) bool {
 }
 
 func (attempt attemptRecord) hasValidOwnership(lockedTask taskSnapshot, now time.Time) bool {
-	return attempt.isCurrent(lockedTask) && attempt.expiredReason(now) == ""
+	return attempt.isCurrent(lockedTask) && !lockedTask.deadlineElapsed(now) && attempt.expiredReason(now) == ""
 }
 
 func (attempt attemptRecord) expiredReason(now time.Time) string {

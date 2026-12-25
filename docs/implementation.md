@@ -233,7 +233,7 @@ uses generated schemas and task-type queues. OpenAPI JSON also parsed.
 | P4-07 Retry eligibility and new dispatch | Passed | Full-jitter bounds, durable eligibility, a new dispatch and monotonically higher attempt number/token were verified. A successful retry retained only its result at job level. |
 | P4-08 Permanent failure and exhaustion | Passed | Permanent and legacy failures terminated immediately. Repeated lease expiries used the attempt budget and retained separate exhaustion and attempt reasons. |
 | P4-09 Retained-data restart | Passed | After stopping the service runtime and worker, the isolated PostgreSQL container restarted. A new service runtime and worker used the persisted eligibility, and the prior successful job remained terminal. |
-| P4-10 Concurrent sweepers and retry schedulers | Passed | Two maintenance instances shared PostgreSQL. They produced one recovery transition and one dispatch generation. |
+| P4-10 Concurrent sweepers and retry schedulers | Passed | Two lifecycle services shared PostgreSQL. They produced one recovery transition and one dispatch generation. |
 | P4-11 Obsolete and duplicate dispatches | Passed | A previous generation became obsolete when retry was queued. Eight concurrent claims for a current delivery yielded one owner. |
 | P4-12 Real quarantine repair | Passed | RabbitMQ dead-lettered a valid notification. The publisher confirmed a replay with the same ID, then a worker claimed its first attempt. |
 | P4-13 Backlog and overlapping reconciliation | Passed | With 5,009 queued dispatches, overlapping scans remained bounded. Replay preserved confirmation history, respected cooldown and raced safely with claim. |

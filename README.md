@@ -81,6 +81,11 @@ remaining attempts, and the availability of PostgreSQL, RabbitMQ, and workers.
 Make external effects idempotent using a stable operation identity that survives
 retries and worker restarts.
 
+The server polls for expired suspensions every second by default. Set
+`EXECUTION_SUSPENSION_EXPIRY_INTERVAL` independently of `EXECUTION_RECOVERY_INTERVAL`.
+If you customized recovery polling before upgrading, set both values to keep
+the same cadence for suspension expiry.
+
 ## Documentation
 
 - [Architecture](docs/architecture.md), [implementation status](docs/implementation.md), and [decision records](docs/decisions/)

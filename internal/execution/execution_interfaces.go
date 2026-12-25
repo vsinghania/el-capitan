@@ -2,9 +2,10 @@ package execution
 
 import (
 	"context"
+	"time"
+
 	"github.com/vsinghania/el-capitan/internal/taskdefinition"
 	"github.com/vsinghania/el-capitan/internal/tenant"
-	"time"
 )
 
 type IService interface {
@@ -50,7 +51,10 @@ type IDefinitionResolver interface {
 // ILifecycleRepository runs bounded sweeps, committing related state and outbox
 // changes atomically per task. It reports committed transitions even on partial failure.
 type ILifecycleRepository interface {
-	Sweep(ctx context.Context, kind SweepKind, limit int, staleAge time.Duration) (SweepResult, error)
+	RecoverExpired(ctx context.Context, limit int) (SweepResult, error)
+	ActivateRetries(ctx context.Context, limit int) (SweepResult, error)
+	ReconcileDispatches(ctx context.Context, limit int, staleAge time.Duration) (SweepResult, error)
+	ExpireSuspensions(ctx context.Context, limit int) (SweepResult, error)
 }
 
 // ILifecycleObserver receives bounded execution labels and aggregate scan observations.

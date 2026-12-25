@@ -19,6 +19,7 @@ func loadLifecycleOptions() (execution.LifecycleOptions, error) {
 		{"EXECUTION_LEASE", &options.Lease.Duration},
 		{"EXECUTION_HEARTBEAT_INTERVAL", &options.Lease.Heartbeat},
 		{"EXECUTION_RECOVERY_INTERVAL", &options.RecoveryInterval},
+		{"EXECUTION_SUSPENSION_EXPIRY_INTERVAL", &options.SuspensionExpiryInterval},
 		{"EXECUTION_RETRY_INTERVAL", &options.RetryInterval},
 		{"EXECUTION_RECONCILE_INTERVAL", &options.ReconcileInterval},
 		{"EXECUTION_RECONCILE_STALE_AGE", &options.ReconcileStaleAge},

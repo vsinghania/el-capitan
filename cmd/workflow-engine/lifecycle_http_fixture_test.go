@@ -62,7 +62,7 @@ func startLifecycleHTTPFixture(t *testing.T, database *postgres.Database, actor 
 	}
 	metrics := telemetry.New()
 	metrics.ObservePublisherReadiness(publisher.Ready)
-	maintenance, err := executionServiceFactory.NewPostgresMaintenance(database, options, metrics)
+	lifecycleService, err := executionServiceFactory.NewPostgresLifecycleService(database, options, metrics)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func startLifecycleHTTPFixture(t *testing.T, database *postgres.Database, actor 
 	server := httptest.NewServer(handler)
 	var background sync.WaitGroup
 	background.Go(func() { publisher.Run(ctx) })
-	background.Go(func() { maintenance.Run(ctx) })
+	background.Go(func() { lifecycleService.Run(ctx) })
 	stop := sync.OnceFunc(func() {
 		cancel()
 		background.Wait()

@@ -75,7 +75,7 @@ func capabilityBoundaries() map[string]packageBoundary {
 		"platform/postgres/postgrestest":          {dependencies: []string{"platform/postgres"}},
 		"platform/rabbitmq":                       {dependencies: []string{"workerwire"}},
 		"workerwire":                              {},
-		"execution":                               {dependencies: []string{"platform/identity", "platform/jsondocument", "platform/backoff", "taskdefinition", "tenant"}, core: true, serviceTypes: []string{"Service", "Maintenance"}},
+		"execution":                               {dependencies: []string{"platform/identity", "platform/jsondocument", "platform/backoff", "taskdefinition", "tenant"}, core: true, serviceTypes: []string{"Service", "LifecycleService"}},
 		"execution/internal/postgres":             {dependencies: []string{"execution", "task", "taskdefinition", "tenant", "platform/postgres"}},
 		"execution/factory":                       {dependencies: []string{"execution", "execution/internal/postgres", "platform/identity", "platform/postgres", "platform/jsonschema"}},
 		"dispatch":                                {core: true, dependencies: []string{"tenant"}, serviceTypes: []string{"Service", "Publisher"}},

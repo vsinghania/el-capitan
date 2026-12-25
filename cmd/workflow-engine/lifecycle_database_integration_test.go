@@ -333,6 +333,7 @@ func newLifecycleDatabaseFixture(t *testing.T) lifecycleDatabaseFixture {
 	options := execution.DefaultLifecycleOptions()
 	options.BatchSize = 2
 	options.RecoveryInterval = time.Hour
+	options.SuspensionExpiryInterval = time.Hour
 	options.RetryInterval = time.Hour
 	options.ReconcileInterval = time.Hour
 	options.ReconcileStaleAge = time.Hour
@@ -435,16 +436,17 @@ func (fixture lifecycleDatabaseFixture) sweepTogether(t *testing.T) {
 	var swept sync.WaitGroup
 	first := &oneLifecycleSweep{done: make(chan struct{}, 4)}
 	second := &oneLifecycleSweep{done: make(chan struct{}, 4)}
-	firstMaintenance, err := executionServiceFactory.NewPostgresMaintenance(fixture.database, fixture.options, first)
+	firstLifecycle, err := executionServiceFactory.NewPostgresLifecycleService(fixture.database, fixture.options, first)
 	if err != nil {
 		t.Fatal(err)
 	}
-	secondMaintenance, err := executionServiceFactory.NewPostgresMaintenance(fixture.database, fixture.options, second)
+	secondLifecycle, err := executionServiceFactory.NewPostgresLifecycleService(fixture.database, fixture.options, second)
 	if err != nil {
 		t.Fatal(err)
 	}
-	swept.Go(func() { firstMaintenance.Run(ctx) })
-	swept.Go(func() { secondMaintenance.Run(ctx) })
+	for _, service := range []*execution.LifecycleService{firstLifecycle, secondLifecycle} {
+		swept.Go(func() { service.Run(ctx) })
+	}
 	for range 4 {
 		<-first.done
 		<-second.done

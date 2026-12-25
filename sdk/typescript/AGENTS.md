@@ -4,7 +4,7 @@
 
 - Organize production modules by capability. Keep public interfaces and
   capability-local domain types separate from private request encoding and
-  response decoding. The root client composes five capability clients over
+  response decoding. The root client composes six capability clients over
   one instance-owned public API client. Keep dependencies directional and acyclic.
 - Use interfaces for service and adapter contracts with a distinct boundary.
   Inject dependencies through constructors and keep HTTP, RabbitMQ and other

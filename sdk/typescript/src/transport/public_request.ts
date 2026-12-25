@@ -104,8 +104,12 @@ export class PublicRequestFields {
       correlation_id = this.operationKey(fields.correlation_id);
       delete fields.correlation_id;
     }
-    const body = WireJson.stringify(WireJson.fromApplication(fields, false, max_bytes, max_depth), max_bytes, max_depth);
+    const body = this.body(fields, max_bytes, max_depth);
     return correlation_id === undefined ? { body, idempotency_key } : { body, idempotency_key, correlation_id };
+  }
+
+  static body(fields: Record<string, unknown>, max_bytes: number, max_depth: number): string {
+    return WireJson.stringify(WireJson.fromApplication(fields, false, max_bytes, max_depth), max_bytes, max_depth);
   }
 
   static checkJsonSize(value: unknown, max_bytes: number): void {

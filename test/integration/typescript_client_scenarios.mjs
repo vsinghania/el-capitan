@@ -205,6 +205,61 @@ async function terminate(run_id, task_id, suspension_id) {
   return {};
 }
 
+async function schedules() {
+  const creation = {
+    idempotency_key: 'ts-schedule', name: 'yearly', definition: { name: workflow_name }, type: 'cron',
+    cron_expression: '0 0 1 1 *', input: { value: payload.value }, ends_at: '2126-01-01T00:00:00Z'
+  };
+  const { schedule: cron, created } = await client.schedules.create(creation, options);
+  assert.equal(created, true);
+  assert.equal(cron.status, 'active');
+  assert.equal(cron.timezone, 'UTC');
+  assert.equal(cron.definition.version, undefined);
+  assert.equal(cron.input.value.source, payload.value.source);
+  assert.ok(cron.next_run_at);
+  assert.deepEqual(await client.schedules.create(creation, options), { schedule: cron, created: false });
+  await assert.rejects(client.schedules.create({ ...creation, name: 'other' }, options), isRejection(409, 'idempotency_conflict'));
+
+  const { schedule: interval } = await client.schedules.create({
+    idempotency_key: 'ts-interval', name: 'sync', definition: { name: workflow_name, version: 1n }, type: 'interval',
+    interval: '90m', initial_delay: '5m', starts_at: '2126-01-01T00:00:00Z', input: {}
+  }, options);
+  assert.equal(interval.interval, '1h30m');
+  assert.equal(interval.definition.version, 1n);
+
+  const pinned = await client.schedules.update(cron.id, { definition: { name: workflow_name, version: 1n } }, options);
+  assert.equal(pinned.definition.version, 1n);
+  assert.equal(pinned.ends_at, cron.ends_at);
+  const unbounded = await client.schedules.update(cron.id, { definition: { name: workflow_name }, ends_at: null }, options);
+  assert.equal(unbounded.definition.version, undefined);
+  assert.equal(unbounded.ends_at, undefined);
+  assert.equal(unbounded.input.value.source, payload.value.source);
+  // The workflow has no input schema, so null is stored and not treated as omitted.
+  assert.equal((await client.schedules.update(cron.id, { input: null }, options)).input, null);
+  await assert.rejects(client.schedules.update(cron.id, { interval: '1m' }, options), isRejection(400, 'invalid_input'));
+
+  for (const action of ['pause', 'pause', 'resume', 'resume']) {
+    const changed = await client.schedules[action](cron.id, options);
+    assert.equal(changed.status, action === 'pause' ? 'paused' : 'active');
+  }
+  assert.equal((await client.schedules.get(cron.id, options)).name, 'yearly');
+  const first = await client.schedules.list({ limit: 1 }, options);
+  const second = await client.schedules.list({ limit: 1, after_id: first.next_after_id }, options);
+  assert.deepEqual([first.items[0].id, second.items[0].id].sort(), [cron.id, interval.id].sort());
+  assert.equal(Object.hasOwn(first.items[0], 'input'), false);
+
+  await assert.rejects(other.schedules.get(cron.id, options), isNotFound);
+  for (const { id } of [cron, interval]) {
+    assert.equal(await client.schedules.delete(id, options), undefined);
+    await assert.rejects(client.schedules.delete(id, options), isNotFound);
+  }
+  return {};
+}
+
+function isRejection(status, code) {
+  return error => error instanceof APIError && error.status === status && error.code === code;
+}
+
 const [phase, ...args] = process.argv.slice(2);
-const steps = { setup, execute, resume, resumed, terminated: terminate };
+const steps = { setup, execute, resume, resumed, terminated: terminate, schedules };
 process.stdout.write(JSON.stringify(await steps[phase](...args)));

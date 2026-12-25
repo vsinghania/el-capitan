@@ -1,6 +1,6 @@
 import {
   ExactJson, LosslessNumber, WorkflowClient,
-  type ClientOptions, type SubmitWorkflowRequest, type WorkflowClientInterface
+  type ClientOptions, type CreateScheduleRequest, type SubmitWorkflowRequest, type UpdateScheduleRequest, type WorkflowClientInterface
 } from 'el-capitan-sdk';
 
 const options: ClientOptions = { endpoint: 'http://localhost:8080', api_key: 'consumer-test-key' };
@@ -12,5 +12,26 @@ const request: SubmitWorkflowRequest = {
 };
 const typecheck = async (): Promise<bigint | undefined> =>
   (await client.workflow_runs.submit(request)).run.definition?.version;
+const schedule: CreateScheduleRequest = {
+  idempotency_key: 'outside-repository',
+  name: 'nightly',
+  definition: { name: 'workflow.test' },
+  type: 'cron',
+  cron_expression: '0 0 * * *',
+  input: null
+};
+// @ts-expect-error An interval schedule cannot carry cron timing.
+const mixed: CreateScheduleRequest = { ...schedule, type: 'interval', interval: '1m' };
+const cleared: UpdateScheduleRequest = { starts_at: null, ends_at: null, input: null };
+// @ts-expect-error Only the boundaries and the input accept null.
+const invalid: UpdateScheduleRequest = { timezone: null };
+const manage = async (): Promise<void> => {
+  const { schedule: { id } } = await client.schedules.create(schedule);
+  await client.schedules.update(id, cleared);
+  await client.schedules.delete(id);
+};
+void manage;
+void mixed;
+void invalid;
 void typecheck;
 void ExactJson.stringify(request);

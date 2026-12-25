@@ -34,6 +34,19 @@ func matchesSubmittedWorkflow(run WorkflowRunSummary, definition *WorkflowDefini
 		run.Definition.Name == definition.Name && run.Definition.Version == definition.Version
 }
 
+// matchesCreatedSchedule checks immutable fields only. A replay returns the
+// current state, which can have a different name, version and timing.
+func matchesCreatedSchedule(schedule Schedule, creation CreateScheduleRequest) bool {
+	return schedule.Type == creation.Type && schedule.Definition.Name == creation.Definition.Name
+}
+
+func expectNoContent(body []byte) error {
+	if len(body) != 0 {
+		return errors.New("engine API returned an unexpected response body")
+	}
+	return nil
+}
+
 func matchesSuspensionTransition(transition TaskSuspensionTransition, suspensionID, action string) bool {
 	if transition.SuspensionID != suspensionID {
 		return false

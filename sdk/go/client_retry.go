@@ -33,7 +33,11 @@ type replayClass uint8
 const (
 	replayNever replayClass = iota
 	replayRead
+	// replayMutation requires an Idempotency-Key that the engine retains.
 	replayMutation
+	// replayDelete has no key. IDs are not reused, so a repeat cannot remove
+	// another resource.
+	replayDelete
 )
 
 // RequestError describes a failed public HTTP operation. Unwrap preserves

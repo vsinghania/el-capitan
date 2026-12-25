@@ -38,6 +38,37 @@ var publicResponseShapes = map[string]responseShape{
 		"retry_cap_ms":       {types: []string{"integer"}, minInteger: new(int64(1))},
 		"max_suspensions":    {types: []string{"integer"}, minInteger: new(int64(0)), maxInteger: new(int64(100))},
 	}},
+	"Schedule": {allOf: []responseShape{{reference: "ScheduleSummary"}, {types: []string{"object"}, required: []string{"input"}, fields: map[string]responseShape{
+		"input": {},
+	}}}},
+	"ScheduleDefinitionReference": {types: []string{"object"}, required: []string{"name"}, fields: map[string]responseShape{
+		"name":    {reference: "TaskDefinitionName"},
+		"version": {reference: "TaskDefinitionVersionNumber"},
+	}},
+	"SchedulePage": {types: []string{"object"}, required: []string{"items"}, fields: map[string]responseShape{
+		"items":         {types: []string{"array"}, maxItems: 100, items: &responseShape{reference: "ScheduleSummary"}},
+		"next_after_id": {reference: "ID"},
+	}},
+	"ScheduleSummary": {types: []string{"object"}, required: []string{"id", "name", "definition", "type", "status", "created_at", "updated_at"}, fields: map[string]responseShape{
+		"id":              {reference: "ID"},
+		"name":            {types: []string{"string"}, minLength: 1, maxLength: 128},
+		"definition":      {reference: "ScheduleDefinitionReference"},
+		"type":            {values: []string{"cron", "interval"}},
+		"cron_expression": {types: []string{"string"}},
+		"timezone":        {types: []string{"string"}},
+		"overlap_policy":  {values: []string{"skip", "allow"}},
+		"misfire_policy":  {values: []string{"skip", "fire_once"}},
+		"interval":        {types: []string{"string"}},
+		"initial_delay":   {types: []string{"string"}},
+		"status":          {values: []string{"active", "paused", "expired"}},
+		"starts_at":       {types: []string{"string"}},
+		"ends_at":         {types: []string{"string"}},
+		"next_run_at":     {types: []string{"string"}},
+		"last_run_id":     {reference: "ID"},
+		"last_error":      {values: []string{"invalid_workflow_input", "workflow_not_found", "invalid_policy", "invalid_cron"}},
+		"created_at":      {types: []string{"string"}},
+		"updated_at":      {types: []string{"string"}},
+	}},
 	"SuspensionSchemaOptions": {types: []string{"object"}, required: []string{}, fields: map[string]responseShape{
 		"request_schema":      {reference: "TaskDefinitionSchema"},
 		"resume_input_schema": {reference: "TaskDefinitionSchema"},
@@ -238,6 +269,10 @@ var publicResponseShapes = map[string]responseShape{
 
 func publicResponseName(destination any) string {
 	switch destination.(type) {
+	case *Schedule:
+		return "Schedule"
+	case *SchedulePage:
+		return "SchedulePage"
 	case *TaskSuspensionTransition:
 		return "SuspensionTransition"
 	case *TaskAttemptPage:

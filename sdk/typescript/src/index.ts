@@ -29,6 +29,8 @@ export type { WorkflowRunClientInterface } from './workflow_run/workflow_run_cli
 export type * from './workflow_run/types/workflow_run.types.js';
 export type { SuspensionClientInterface } from './suspension/suspension_client_interface.js';
 export type * from './suspension/types/suspension.types.js';
+export type { ScheduleClientInterface } from './schedule/schedule_client_interface.js';
+export type * from './schedule/types/schedule.types.js';
 
 export { WorkflowWorker } from './worker/workflow_worker.js';
 export { WorkerOutcome } from './worker/worker_outcome.js';

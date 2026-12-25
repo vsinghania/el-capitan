@@ -49,7 +49,7 @@ func TestPublicClientRejectsSharedMalformedResponses(t *testing.T) {
 			err := publicResponseOperation(t, t.Context(), client, fixture.Operation)
 			var failure *RequestError
 			if !errors.As(err, &failure) || failure.Attempts != 1 ||
-				failure.OutcomeUnknown != (fixture.Operation != "listTasks") || calls != 1 {
+				failure.OutcomeUnknown != publicMutation(fixture.Operation) || calls != 1 {
 				t.Fatalf("expected one malformed response failure; calls=%d, error=%v, diagnostic=%+v", calls, err, failure)
 			}
 		})
@@ -73,6 +73,14 @@ func TestPublicClientRejectsMismatchedMutationResponses(t *testing.T) {
 		{"missing registered version identity", "submitWorkflow", strings.Replace(run, `,"definition_version_id":"version-1"`, "", 1)},
 		{"unrelated suspension", "resumeTaskSuspension", `{"suspension_id":"different","status":"resumed","dispatch_id":"dispatch-1"}`},
 		{"resume without dispatch", "resumeTaskSuspension", `{"suspension_id":"suspension-1","status":"resumed"}`},
+		{"schedule of another workflow", "createSchedule", scheduleReply("schedule-1", ScheduleActive, `"definition":{"name":"other"},"type":"cron"`)},
+		{"schedule of another type", "createSchedule", scheduleReply("schedule-1", ScheduleActive, `"definition":{"name":"sum"},"type":"interval"`)},
+		{"unrelated updated schedule", "updateSchedule", scheduleReply("different", ScheduleActive, cronReplyMembers)},
+		{"unrelated paused schedule", "pauseSchedule", scheduleReply("different", SchedulePaused, cronReplyMembers)},
+		{"unrelated resumed schedule", "resumeSchedule", scheduleReply("different", ScheduleActive, cronReplyMembers)},
+		{"active schedule after pause", "pauseSchedule", scheduleReply("schedule-1", ScheduleActive, cronReplyMembers)},
+		{"paused schedule after resume", "resumeSchedule", scheduleReply("schedule-1", SchedulePaused, cronReplyMembers)},
+		{"expired schedule after resume", "resumeSchedule", scheduleReply("schedule-1", ScheduleExpired, cronReplyMembers)},
 		{"wrong suspension status", "terminateTaskSuspension", `{"suspension_id":"suspension-1","status":"resumed","dispatch_id":"dispatch-1"}`},
 	} {
 		t.Run(example.name, func(t *testing.T) {
@@ -103,6 +111,10 @@ func TestPublicClientAcceptsAdditiveFieldsAndNullPayload(t *testing.T) {
 		string(task.Input) != "null" || task.CheckpointRevision != 9223372036854775807 {
 		t.Fatalf("expected original replay identity and exact values, got %+v, created=%t, err=%v", task, created, err)
 	}
+}
+
+func publicMutation(operation string) bool {
+	return !strings.HasPrefix(operation, "list") && !strings.HasPrefix(operation, "get")
 }
 
 func publicResponseOperation(t *testing.T, ctx context.Context, client *Client, operation string) error {
@@ -138,6 +150,27 @@ func publicResponseOperation(t *testing.T, ctx context.Context, client *Client, 
 		return err
 	case "listTasks":
 		_, err := client.ListTasks(ctx, ListTasksOptions{})
+		return err
+	case "createSchedule":
+		_, _, err := client.CreateSchedule(ctx, CreateScheduleRequest{
+			IdempotencyKey: key, Name: "daily", Type: CronSchedule, CronExpression: "0 9 * * *",
+			Definition: ScheduleDefinitionReference{Name: "sum"}, Input: null,
+		})
+		return err
+	case "updateSchedule":
+		_, err := client.UpdateSchedule(ctx, "schedule-1", UpdateScheduleRequest{Name: "daily"})
+		return err
+	case "pauseSchedule":
+		_, err := client.PauseSchedule(ctx, "schedule-1")
+		return err
+	case "resumeSchedule":
+		_, err := client.ResumeSchedule(ctx, "schedule-1")
+		return err
+	case "getSchedule":
+		_, err := client.GetSchedule(ctx, "schedule-1")
+		return err
+	case "listSchedules":
+		_, err := client.ListSchedules(ctx, ListSchedulesOptions{})
 		return err
 	default:
 		t.Fatalf("unknown fixture operation %q", operation)

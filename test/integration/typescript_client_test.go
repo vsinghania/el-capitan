@@ -136,6 +136,8 @@ func TestTypeScriptClientIndependentConsumerAndReplay(t *testing.T) {
 	runTypeScriptConsumer(t, ctx, script, proxy.URL, actor.Key, other.Key, "terminated",
 		scenario.TerminateRunID, scenario.TerminatedTaskID, terminated.SuspensionID)
 
+	runTypeScriptConsumer(t, ctx, script, proxy.URL, actor.Key, other.Key, "schedules")
+
 	var counts struct {
 		TaskDefinitionVersions     int
 		WorkflowDefinitionVersions int

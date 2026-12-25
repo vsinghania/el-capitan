@@ -7,7 +7,7 @@ import ts from 'typescript';
 import * as sdk from '../dist/index.js';
 
 const root = fileURLToPath(new URL('../src/', import.meta.url));
-const capabilities = new Set(['task_definition', 'workflow_definition', 'task', 'workflow_run', 'suspension']);
+const capabilities = new Set(['task_definition', 'workflow_definition', 'task', 'workflow_run', 'suspension', 'schedule']);
 const private_modules = new Set(['transport', 'protocol']);
 const public_http_modules = new Set(['public_api_client.ts', 'public_request.ts', 'retry_policy.ts']);
 const files = readdirSync(root, { recursive: true, withFileTypes: true })

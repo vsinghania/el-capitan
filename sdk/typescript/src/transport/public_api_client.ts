@@ -20,6 +20,7 @@ export interface PublicRequest<Result> extends HttpRequest {
   readonly replayable: boolean;
   readonly success_statuses: readonly number[];
   readonly max_response_bytes?: number;
+  /** A 204 response has no body and decodes as null. */
   readonly decode: (status: number, json: JSONValue) => Result;
 }
 
@@ -38,6 +39,7 @@ type Failure = {
 
 const DEFAULT_RESPONSE_BYTES = 1 << 20;
 const MAX_ERROR_RESPONSE_BYTES = 4096;
+const NO_CONTENT_STATUS = 204;
 
 type Attempt<Result> = { readonly result: Result } | Failure;
 
@@ -212,12 +214,20 @@ export class PublicApiClient {
     request: PublicRequest<Result>,
     response: HttpResponse
   ): Promise<Attempt<Result>> {
-    const json = await response.readJson(request.max_response_bytes ?? DEFAULT_RESPONSE_BYTES);
+    const json = await this.readSuccessBody(request, response);
     try {
       return { result: request.decode(response.status, json) };
     } catch {
       throw new InvalidResponse('Response did not match the API contract');
     }
+  }
+
+  private async readSuccessBody(request: PublicRequest<unknown>, response: HttpResponse): Promise<JSONValue> {
+    if (response.status === NO_CONTENT_STATUS) {
+      await response.discard();
+      return null;
+    }
+    return response.readJson(request.max_response_bytes ?? DEFAULT_RESPONSE_BYTES);
   }
 
   private attemptTimeout(ambiguous: boolean): Failure {

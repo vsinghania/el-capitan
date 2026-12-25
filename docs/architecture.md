@@ -59,7 +59,7 @@ Intake, execution and attempt contexts govern different lifetimes, so normal
 shutdown stops claims before draining assignments. The [Go SDK guide](../sdk/go/README.md#worker-lifecycle)
 describes how lease loss and authentication rejection affect the drain.
 
-The TypeScript composition root creates five capability clients. Each method
+The TypeScript composition root creates six capability clients. Each method
 defines its route and prepares the request within the public operation budget.
 `PublicApiClient` sends and retries through the shared single-attempt Fetch
 transport, then uses capability-specific response decoding. The SDK owns safe

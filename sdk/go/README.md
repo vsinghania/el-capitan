@@ -34,6 +34,7 @@ APIKey: apiKey})`. Use a context with a deadline for calls.
 | Register a versioned DAG | `RegisterWorkflowDefinition`. Specify each node's exact task definition, dependencies, input mapping, and the workflow output mapping. See [workflow definitions](examples/workflow-definitions/). |
 | Start and inspect a workflow | `SubmitWorkflow` accepts a registered version or inline definition. Poll `GetWorkflowRun` for a terminal status. See [workflow execution](examples/workflow-runs/). |
 | Inspect and resume suspended work | `ListTaskSuspensions`, `GetTaskSuspension`, and `ResumeTask`. See the [planning worker example](examples/planning-worker/). |
+| Run a workflow on a schedule | `CreateSchedule`, `GetSchedule`, `ListSchedules`, `UpdateSchedule`, `PauseSchedule`, `ResumeSchedule` and `DeleteSchedule`. See [schedules](#schedules). |
 
 Set `TaskTimeoutMS` on `TaskDefinitionPolicyOverrides` for an overall
 [task timeout](../../api/tasks-v1.md#overall-task-timeout). A nil field inherits
@@ -42,6 +43,44 @@ This feature requires an engine with schema 12 or later and an SDK with timeout 
 Starting with schema 13, durable suspension pauses the overall budget. Queueing
 after resume and retry backoff count toward it.
 The v0.1.0 worker can use the existing capped assignment deadline.
+
+## Schedules
+
+A [schedule](../../api/schedules-v1.md) starts a registered workflow on a cron
+expression or a fixed delay. It requires an engine with schema 14 or later.
+
+```go
+schedule, created, err := client.CreateSchedule(ctx, workflow.CreateScheduleRequest{
+    IdempotencyKey: "daily-report-schedule",
+    Name:           "daily-report",
+    Definition:     workflow.ScheduleDefinitionReference{Name: "reports.daily"},
+    Type:           workflow.CronSchedule,
+    CronExpression: "0 9 * * *",
+    Timezone:       "Asia/Kolkata",
+    Input:          json.RawMessage(`{}`),
+})
+```
+
+A zero `Version` selects the latest workflow version for each run. `Interval`
+and `InitialDelay` are duration strings in whole milliseconds, such as `"30m"`
+or the result of `time.Duration.String`. A replayed key returns `created=false`
+with the schedule's current state.
+
+`UpdateSchedule` sends only the fields you set. Pass
+`json.RawMessage("null")` as `Input` to store a JSON null.
+`SetScheduleBoundary` moves `StartsAt` or `EndsAt`, and
+`ClearScheduleBoundary` removes it.
+
+```go
+schedule, err = client.UpdateSchedule(ctx, schedule.ID, workflow.UpdateScheduleRequest{
+    CronExpression: "0 10 * * *",
+    EndsAt:         workflow.ClearScheduleBoundary(),
+})
+```
+
+`ListSchedules` returns summaries without the input. List a schedule's runs with
+`ListWorkflowRunsOptions.ScheduleID`. Rejections are `*workflow.APIError` values
+with a `Code` such as `schedule_expired` or `invalid_workflow_input`.
 
 ## Worker
 
@@ -95,6 +134,12 @@ to two retries, full-jitter backoff from 200 ms capped at 2 seconds, a
 5-second HTTP attempt timeout and a 15-second operation timeout. A valid
 `Retry-After` is honored within the operation budget. A caller context with an
 earlier deadline takes precedence.
+
+Pausing, resuming and deleting a schedule are also retried, because a repeat
+changes nothing. If the first deletion committed, the retry returns HTTP 404
+with `OutcomeUnknown` set, and the schedule no longer exists. `UpdateSchedule`
+is never retried. A repeat can restart an interval or overwrite a concurrent
+change, so read the schedule after an uncertain outcome.
 
 ```go
 client, err := workflow.NewClient(workflow.ClientOptions{

@@ -64,6 +64,15 @@ same retained transition for the same target, action, key and fingerprint.
 Existing worker lease and reconciliation behavior stays on the dedicated
 worker request path.
 
+Schedule management extends this decision to mutations without a key.
+
+| Operation | Retried | Reason |
+| --- | --- | --- |
+| Create | Yes | The engine retains the `Idempotency-Key`. |
+| Pause and resume | Yes | A schedule already in the target state is unchanged. A retry after a lost response can reapply the action over a concurrent opposite change. |
+| Delete | Yes | IDs are not reused, so a repeat cannot remove another schedule. It returns HTTP 404 if the first attempt committed. The SDKs report that response with an unknown outcome because they cannot tell which attempt removed the schedule. |
+| Update | No | A repeat can restart an interval, recompute the next occurrence or overwrite a concurrent change. The consumer reads the schedule and decides. |
+
 ## 71. Consumer-owned operation identity
 
 Require explicit keys on durably replayable mutations. Serialize once per

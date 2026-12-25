@@ -62,11 +62,45 @@ available. Pass the cursor and the original filters to advance.
 | `tasks` | `submit`, `get`, `list`, `listAttempts` |
 | `workflow_runs` | `submit`, `get`, `list`, `listNodes`, `getNode` |
 | `suspensions` | `list`, `get`, `resume`, `terminate` |
+| `schedules` | `create`, `get`, `list`, `update`, `pause`, `resume`, `delete` |
 
 Task definitions register in the authenticated tenant's scope. Use
 `scope: 'global'` for discovery and exact references to operator-installed
 definitions. Workflow submission takes either an exact `definition` reference
 or an `inline_definition` and requires an `input` value.
+
+## Schedules
+
+A [schedule](../../api/schedules-v1.md) starts a registered workflow on a cron
+expression or a fixed delay. It requires an engine with schema 14 or later.
+
+```typescript
+const { schedule, created } = await client.schedules.create({
+  idempotency_key: 'daily-report-schedule',
+  name: 'daily-report',
+  definition: { name: 'reports.daily' },
+  type: 'cron',
+  cron_expression: '0 9 * * *',
+  timezone: 'Asia/Kolkata',
+  input: {}
+});
+
+await client.schedules.update(schedule.id, {
+  cron_expression: '0 10 * * *',
+  ends_at: null
+});
+```
+
+Omit `definition.version` to select the latest workflow version for each run.
+`interval` and `initial_delay` are Go-style duration strings in whole
+milliseconds, such as `30m`. A replayed key returns `created: false` with the
+schedule's current state.
+
+`update` sends only the properties you supply. `null` removes `starts_at` or
+`ends_at`, and stores a JSON null for `input`. `list` returns summaries without
+the input. List a schedule's runs with `workflow_runs.list({ schedule_id })`.
+Rejections are `APIError` values with a `code` such as `schedule_expired` or
+`invalid_workflow_input`.
 
 ## Validation
 
@@ -112,12 +146,18 @@ backoff starts at 200 ms and is capped at 2 seconds. Each attempt has a
 timeouts, pass an earlier `timeout_ms` per operation, or pass an `AbortSignal`
 that also cancels retry delays.
 
-Reads and durably replayable mutations retry transient failures. Mutations
+Reads and durably replayable mutations retry transient failures. Keyed mutations
 require the consumer's original idempotency key. Retain the request and key if
 the logical operation must survive a process restart. An exhausted HTTP
 request can leave a committed mutation, and `diagnostics.outcome_unknown`
 reports that possibility. Engine task retry policy governs durable execution
 attempts separately.
+
+Pausing, resuming and deleting a schedule are also retried, because a repeat
+changes nothing. If the first deletion committed, the retry fails with HTTP 404
+and `outcome_unknown` set, and the schedule no longer exists. `schedules.update`
+is never retried. A repeat can restart an interval or overwrite a concurrent
+change, so read the schedule after an uncertain outcome.
 
 The internal `PublicApiClient` and `WorkerApiClient` share a single-attempt
 Fetch transport. Public calls use an `OperationBudget` for request preparation,

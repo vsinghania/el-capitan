@@ -13,6 +13,7 @@ and [Semantic Versioning](https://semver.org/).
   [schema 14 upgrade](docs/configuration.md#upgrade-to-schema-14).
 - Workflow runs report `schedule_id` and `scheduled_at`, and run lists accept a
   `schedule_id` filter. Both SDKs expose the fields and the filter.
+- Both SDKs create, get, list, update, pause, resume and delete schedules.
 
 ### Changed
 

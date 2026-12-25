@@ -40,6 +40,7 @@ type scheduleBody struct {
 	NextRunAt     *time.Time `json:"next_run_at"`
 	LastRunID     string     `json:"last_run_id"`
 	LastError     string     `json:"last_error"`
+	UpdatedAt     time.Time  `json:"updated_at"`
 	Input         json.RawMessage
 }
 
@@ -159,7 +160,9 @@ func TestScheduleAPIContract(t *testing.T) {
 	}
 	send(http.MethodPatch, path, "", `{"input":null}`, http.StatusUnprocessableEntity, "invalid_workflow_input")
 	updated := send(http.MethodPatch, path, "", `{"name":"sync now","definition":{"name":"api.flow"},"starts_at":null}`, http.StatusOK, "")
-	if updated.Name != "sync now" || updated.Definition.Version != 0 || updated.StartsAt != nil || time.Until(*updated.NextRunAt) > 5*time.Minute {
+	// Both times come from PostgreSQL's clock, which can differ from the host's.
+	if updated.Name != "sync now" || updated.Definition.Version != 0 || updated.StartsAt != nil ||
+		!updated.NextRunAt.Equal(updated.UpdatedAt.Add(5*time.Minute)) {
 		t.Fatalf("updated schedule: %+v", updated)
 	}
 	if string(updated.Input) != `{"a":1}` {

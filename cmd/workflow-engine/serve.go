@@ -16,6 +16,7 @@ import (
 	orchestrationServiceFactory "github.com/vsinghania/el-capitan/internal/orchestration/factory"
 	"github.com/vsinghania/el-capitan/internal/platform/postgres"
 	"github.com/vsinghania/el-capitan/internal/platform/telemetry"
+	scheduleServiceFactory "github.com/vsinghania/el-capitan/internal/schedule/factory"
 )
 
 func serve(ctx context.Context, database *postgres.Database, options serverOptions) error {
@@ -62,11 +63,20 @@ func assembleBackgroundProcesses(database *postgres.Database, options serverOpti
 	if err != nil {
 		return nil, err
 	}
+	workflows, err := buildWorkflowServices(database, options)
+	if err != nil {
+		return nil, err
+	}
+	scheduler, err := scheduleServiceFactory.NewPostgresScheduler(database, workflows.runs, metrics, options.Runtime.Scheduler)
+	if err != nil {
+		return nil, err
+	}
 	metrics.ObservePublisherReadiness(dispatchPublisher.Ready)
 	return []func(context.Context){
 		dispatchPublisher.Run,
 		lifecycleService.Run,
 		orchestrationService.Run,
+		scheduler.Run,
 	}, nil
 }
 

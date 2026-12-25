@@ -19,6 +19,7 @@ import (
 	"github.com/vsinghania/el-capitan/internal/platform/postgres"
 	"github.com/vsinghania/el-capitan/internal/platform/postgres/postgrestest"
 	"github.com/vsinghania/el-capitan/internal/platform/telemetry"
+	"github.com/vsinghania/el-capitan/internal/schedule"
 	"github.com/vsinghania/el-capitan/internal/task/taskpolicy"
 	workflow "github.com/vsinghania/el-capitan/sdk/go"
 )
@@ -387,7 +388,7 @@ func newWorkflowRunTestServer(t *testing.T, db *postgres.Database, limits taskpo
 	defaults := taskpolicy.DefaultPolicy()
 	defaults.MaxAttempts = min(defaults.MaxAttempts, limits.MaxAttempts)
 	handler, err := buildHandler(db, serverOptions{
-		Runtime:      config.Server{RequestTimeout: 5 * time.Second, Lifecycle: execution.DefaultLifecycleOptions()},
+		Runtime:      config.Server{RequestTimeout: 5 * time.Second, Lifecycle: execution.DefaultLifecycleOptions(), Scheduler: schedule.DefaultOptions()},
 		PolicyLimits: limits, DefinitionPolicyDefaults: defaults,
 	}, telemetry.New())
 	if err != nil {

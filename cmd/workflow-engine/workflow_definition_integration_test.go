@@ -16,6 +16,7 @@ import (
 	"github.com/vsinghania/el-capitan/internal/execution"
 	"github.com/vsinghania/el-capitan/internal/platform/postgres/postgrestest"
 	"github.com/vsinghania/el-capitan/internal/platform/telemetry"
+	"github.com/vsinghania/el-capitan/internal/schedule"
 	"github.com/vsinghania/el-capitan/internal/task/taskpolicy"
 	"github.com/vsinghania/el-capitan/internal/taskdefinition"
 	"github.com/vsinghania/el-capitan/internal/tenant"
@@ -34,7 +35,7 @@ func TestWorkflowDefinitionRegistryConcurrentVersionsAndIsolation(t *testing.T) 
 		Name: "repo.digest", Policy: taskpolicy.DefaultPolicy(), InputSchema: []byte("true"), OutputSchema: []byte("true"),
 	})
 	options := serverOptions{
-		Runtime:      config.Server{RequestTimeout: 5 * time.Second, Lifecycle: execution.DefaultLifecycleOptions()},
+		Runtime:      config.Server{RequestTimeout: 5 * time.Second, Lifecycle: execution.DefaultLifecycleOptions(), Scheduler: schedule.DefaultOptions()},
 		PolicyLimits: taskpolicy.DefaultPolicyLimits(), DefinitionPolicyDefaults: taskpolicy.DefaultPolicy(),
 	}
 	handler, err := buildHandler(database, options, telemetry.New())

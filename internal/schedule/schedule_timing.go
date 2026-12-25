@@ -1,0 +1,204 @@
+package schedule
+
+import (
+	"fmt"
+	"time"
+)
+
+type action int
+
+const (
+	actionNone action = iota
+	actionFire
+	actionSkipMisfire
+)
+
+// decision is the outcome of evaluating one due time. Next is nil when an
+// interval schedule must wait for the run it creates.
+type decision struct {
+	action      action
+	scheduledAt time.Time
+	next        *time.Time
+	misfired    bool
+}
+
+// timetable computes schedule state from an authoritative current time. It
+// performs no I/O, so every transition can run under the schedule's row lock.
+type timetable struct {
+	parseCron    ParseCron
+	misfireGrace time.Duration
+}
+
+// activate starts a new schedule, resumes a cron schedule, or gives an
+// interval schedule the first activation it never reached.
+func (table timetable) activate(schedule Schedule, now time.Time) (Schedule, error) {
+	schedule.Status = StatusActive
+	schedule.LastError = ""
+	if schedule.Type == TypeCron {
+		return table.scheduleUpcoming(schedule, now)
+	}
+	schedule.ActivatedAt = new(notBefore(now, schedule.StartsAt))
+	schedule.NextRunAt = new(schedule.ActivatedAt.Add(schedule.Interval.InitialDelay))
+	return schedule, nil
+}
+
+// resume restarts an activated interval from now, or keeps waiting for a run
+// that is still in flight. Time spent paused is never treated as a misfire.
+func (table timetable) resume(schedule Schedule, now time.Time, lastRunActive bool) (Schedule, error) {
+	if schedule.Type == TypeCron || schedule.ActivatedAt == nil {
+		return table.activate(schedule, now)
+	}
+	schedule.Status = StatusActive
+	schedule.LastError = ""
+	schedule.NextRunAt = nil
+	if !lastRunActive {
+		schedule.NextRunAt = new(notBefore(now.Add(schedule.Interval.Every), schedule.StartsAt))
+	}
+	return schedule, nil
+}
+
+func (table timetable) pause(schedule Schedule, now time.Time, failure FailureCode) Schedule {
+	schedule.Status = StatusPaused
+	schedule.LastError = failure
+	schedule.NextRunAt = nil
+	if !schedule.activated(now) {
+		schedule.ActivatedAt = nil
+	}
+	return schedule
+}
+
+// revise recomputes the due time that a configuration change invalidates.
+func (table timetable) revise(before, after Schedule, now time.Time) (Schedule, error) {
+	if after.EndsAt != nil && !after.EndsAt.After(now) {
+		return Schedule{}, ErrInvalidRequest
+	}
+	if before.activated(now) && before.Interval.InitialDelay != after.Interval.InitialDelay {
+		return Schedule{}, ErrActivated
+	}
+	if after.Status != StatusActive {
+		return after, nil
+	}
+	if after.Type == TypeInterval {
+		return table.reviseInterval(before, after, now)
+	}
+	if before.Cron.Expression != after.Cron.Expression || before.Cron.Timezone != after.Cron.Timezone ||
+		!sameTime(before.StartsAt, after.StartsAt) {
+		return table.scheduleUpcoming(after, now)
+	}
+	return after, nil
+}
+
+func (table timetable) reviseInterval(before, after Schedule, now time.Time) (Schedule, error) {
+	if !before.activated(now) {
+		return table.activate(after, now)
+	}
+	if after.waitingForRun() {
+		return after, nil
+	}
+	next := *after.NextRunAt
+	restarted := now.Add(after.Interval.Every)
+	initialDue := before.ActivatedAt.Add(before.Interval.InitialDelay)
+	if before.LastRunID != "" || !next.Equal(initialDue) {
+		// The initial run is no longer pending, so the interval governs.
+		if before.Interval.Every != after.Interval.Every {
+			next = restarted
+		} else if !sameTime(before.StartsAt, after.StartsAt) && restarted.Before(next) {
+			// Moving the start earlier releases a due time it had held back.
+			next = restarted
+		}
+	}
+	after.NextRunAt = new(notBefore(next, after.StartsAt))
+	return after, nil
+}
+
+// complete measures the fixed delay from the run's persisted terminal time,
+// however late the completion is observed.
+func (table timetable) complete(schedule Schedule, finishedAt time.Time) Schedule {
+	schedule.NextRunAt = new(notBefore(finishedAt.Add(schedule.Interval.Every), schedule.StartsAt))
+	return schedule
+}
+
+// decide evaluates the due time once. An occurrence is timely while its lag is
+// at most the grace period. Later occurrences that are already due coalesce
+// into the most recent one, so an outage never produces a backlog.
+func (table timetable) decide(schedule Schedule, now time.Time) (decision, error) {
+	if schedule.Status != StatusActive || schedule.NextRunAt == nil || schedule.NextRunAt.After(now) ||
+		schedule.expired(now) || schedule.StartsAt != nil && schedule.StartsAt.After(now) {
+		return decision{}, nil
+	}
+	due := *schedule.NextRunAt
+	if schedule.Type == TypeInterval {
+		return decision{action: actionFire, scheduledAt: due}, nil
+	}
+	expression, err := table.expression(schedule)
+	if err != nil {
+		return decision{}, err
+	}
+	next := expression.Next(now)
+	if next.IsZero() {
+		return decision{}, ErrInvalidCron
+	}
+	misfired := now.Sub(due) > table.misfireGrace
+	if misfired && schedule.Cron.Misfire == MisfireSkip {
+		return decision{action: actionSkipMisfire, scheduledAt: due, next: &next, misfired: true}, nil
+	}
+	return decision{
+		action: actionFire, scheduledAt: latestOccurrence(expression, due, now), next: &next, misfired: misfired,
+	}, nil
+}
+
+func (table timetable) scheduleUpcoming(schedule Schedule, now time.Time) (Schedule, error) {
+	expression, err := table.expression(schedule)
+	if err != nil {
+		return Schedule{}, err
+	}
+	after := now
+	if schedule.StartsAt != nil && schedule.StartsAt.After(now) {
+		// Occurrences are strictly later than their argument and the start is inclusive.
+		after = schedule.StartsAt.Add(-time.Nanosecond)
+	}
+	next := expression.Next(after)
+	if next.IsZero() {
+		return Schedule{}, ErrInvalidCron
+	}
+	schedule.NextRunAt = &next
+	return schedule, nil
+}
+
+func (table timetable) expression(schedule Schedule) (ICronExpression, error) {
+	expression, err := table.parseCron(schedule.Cron.Expression, schedule.Cron.Timezone)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidCron, err)
+	}
+	return expression, nil
+}
+
+// latestOccurrence finds the last occurrence in [due, now]. Doubling the
+// lookback avoids walking every occurrence missed during a long outage.
+func latestOccurrence(expression ICronExpression, due, now time.Time) time.Time {
+	latest := due
+	for lookback := time.Minute; now.Add(-lookback).After(due); lookback *= 2 {
+		if first := expression.Next(now.Add(-lookback)); !first.IsZero() && !first.After(now) {
+			latest = first
+			break
+		}
+	}
+	for next := expression.Next(latest); !next.IsZero() && !next.After(now); next = expression.Next(latest) {
+		latest = next
+	}
+	return latest
+}
+
+func notBefore(value time.Time, boundary *time.Time) time.Time {
+	if boundary != nil && boundary.After(value) {
+		return *boundary
+	}
+	return value
+}
+
+func sameTime(first, second *time.Time) bool {
+	if first == nil || second == nil {
+		return first == second
+	}
+	return first.Equal(*second)
+}

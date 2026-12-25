@@ -17,6 +17,8 @@ import (
 )
 
 type Metrics struct {
+	scheduleMetrics
+
 	registry                    *prometheus.Registry
 	authentication              *prometheus.CounterVec
 	administration              *prometheus.CounterVec
@@ -101,6 +103,7 @@ func New() *Metrics {
 	registry.MustRegister(orchestrationEvents, orchestrationDuration, orchestrationPending, orchestrationOldest)
 	registry.MustRegister(submissions, registrations, authentication, administration, requests, durations, events, scanErrors, scanLag, queuedAge, pending)
 	return &Metrics{
+		scheduleMetrics:             newScheduleMetrics(registry),
 		registry:                    registry,
 		authentication:              authentication,
 		administration:              administration,

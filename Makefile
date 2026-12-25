@@ -86,9 +86,9 @@ demo:
 demo-stop:
 	sh scripts/demo.sh stop
 
-# Subprocess scenarios exercise real lease expiry, restart and independent
+# These scenarios exercise real lease expiry, restart, schedules and independent
 # consumer builds. Give them their own package test deadline.
-integration_subprocess_tests = ^Test(WorkerProcessKilledAfterACKRecoversAndRenewsLease|PausedWorkerCannotResumeSupersededOwnership|ActiveHeartbeatsStopAtAbsoluteDeadline|QuarantinedValidDispatchIsReconciled|CheckpointAndAcknowledgementSurviveWorkerProcessDeath|OrchestrationRollsBackUncommittedTransaction|WorkflowRunReferenceConsumer)$$
+integration_subprocess_tests = ^Test(WorkerProcessKilledAfterACKRecoversAndRenewsLease|PausedWorkerCannotResumeSupersededOwnership|ActiveHeartbeatsStopAtAbsoluteDeadline|QuarantinedValidDispatchIsReconciled|CheckpointAndAcknowledgementSurviveWorkerProcessDeath|OrchestrationRollsBackUncommittedTransaction|WorkflowRunReferenceConsumer|FixedDelayScheduleThroughWorkers)$$
 
 test-integration:
 	@if [ -f .env ]; then set -a; . ./.env; set +a; fi; \
@@ -96,7 +96,7 @@ test-integration:
 			TEST_BROKER_URL="$${TEST_BROKER_URL:-$$BROKER_URL}"; \
 		go test -race -tags=integration -count=1 -timeout=60s \
 			-skip '$(integration_subprocess_tests)' \
-			./internal/taskdefinition/internal/postgres \
+			./internal/taskdefinition/internal/postgres ./internal/schedule/internal/postgres \
 			./internal/platform/postgres ./internal/execution/internal/postgres \
 			./internal/dispatch/internal/rabbitmq ./internal/integrationtest ./cmd/workflow-engine && \
 		go test -race -tags=integration -count=1 -timeout=60s \

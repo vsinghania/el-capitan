@@ -21,6 +21,7 @@ import (
 	"github.com/vsinghania/el-capitan/internal/integrationtest"
 	"github.com/vsinghania/el-capitan/internal/platform/postgres"
 	"github.com/vsinghania/el-capitan/internal/platform/telemetry"
+	"github.com/vsinghania/el-capitan/internal/schedule"
 	"github.com/vsinghania/el-capitan/internal/task"
 	"github.com/vsinghania/el-capitan/internal/task/taskpolicy"
 	"github.com/vsinghania/el-capitan/internal/taskdefinition"
@@ -404,7 +405,7 @@ func TestSuspensionSDKAcrossWorkersAndBrokerOutage(t *testing.T) {
 	}
 	handler, err := buildHandler(fixture.database, serverOptions{
 		DefinitionPolicyDefaults: taskpolicy.DefaultPolicy(), PolicyLimits: taskpolicy.DefaultPolicyLimits(),
-		Runtime: config.Server{RequestTimeout: 3 * time.Second, Lifecycle: options},
+		Runtime: config.Server{RequestTimeout: 3 * time.Second, Lifecycle: options, Scheduler: schedule.DefaultOptions()},
 	}, telemetry.New())
 	if err != nil {
 		t.Fatal(err)
@@ -814,7 +815,7 @@ func TestHandlerCompletionSurvivesUnreconciledCheckpoint(t *testing.T) {
 
 	handler, err := buildHandler(fixture.database, serverOptions{
 		DefinitionPolicyDefaults: taskpolicy.DefaultPolicy(), PolicyLimits: taskpolicy.DefaultPolicyLimits(),
-		Runtime: config.Server{RequestTimeout: 3 * time.Second, Lifecycle: options},
+		Runtime: config.Server{RequestTimeout: 3 * time.Second, Lifecycle: options, Scheduler: schedule.DefaultOptions()},
 	}, telemetry.New())
 	if err != nil {
 		t.Fatal(err)

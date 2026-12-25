@@ -325,7 +325,7 @@ func TestOrchestrationWorkflowOutputFailuresPreserveSuccessfulTasks(t *testing.T
 
 func TestOrchestrationProcessesRetainedSchemaTenEventsAfterUpgrade(t *testing.T) {
 	database, options := postgrestest.New(t, false)
-	for _, name := range []string{"000007_tenant_execution", "000008_workflow_definitions", "000009_task_suspensions", "000010_workflow_runs", "000012_task_timeout"} {
+	for _, name := range []string{"000007_tenant_execution", "000008_workflow_definitions", "000009_task_suspensions", "000010_workflow_runs", "000012_task_timeout", "000014_workflow_schedules"} {
 		migration, err := os.ReadFile(filepath.Join("../../internal/platform/postgres/migrations", name+".up.sql"))
 		if err != nil {
 			t.Fatal(err)
@@ -386,6 +386,7 @@ func TestOrchestrationProcessesRetainedSchemaTenEventsAfterUpgrade(t *testing.T)
 		t.Fatal(err)
 	}
 	fixture.exec(t, string(rollback))
+	removeScheduleSchema(t, database)
 	if err := postgres.Migrate(t.Context(), options, 5*time.Second); err != nil {
 		t.Fatal(err)
 	}

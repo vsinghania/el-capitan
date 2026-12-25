@@ -3,7 +3,7 @@
   "info": {
     "title": "Workflow Engine v1 API",
     "version": "0.1.0-dev",
-    "description": "Manage task and workflow definitions, admit workflow runs, and inspect durable task execution."
+    "description": "Manage task and workflow definitions, admit and schedule workflow runs, and inspect durable task execution."
   },
   "externalDocs": {"description": "Worker protocol v1", "url": "worker-v1.md"},
   "servers": [{"url": "http://127.0.0.1:8080"}],
@@ -263,7 +263,13 @@
         "security": [{"TenantBearer": []}],
         "parameters": [
           {"$ref": "#/components/parameters/TaskDefinitionPageLimit"},
-          {"name": "after_id", "in": "query", "schema": {"$ref": "#/components/schemas/ID"}}
+          {"name": "after_id", "in": "query", "schema": {"$ref": "#/components/schemas/ID"}},
+          {
+            "name": "schedule_id",
+            "in": "query",
+            "description": "Select runs created by one schedule, including a deleted schedule.",
+            "schema": {"$ref": "#/components/schemas/ID"}
+          }
         ],
         "responses": {
           "200": {
@@ -333,6 +339,153 @@
           "400": {"$ref": "#/components/responses/Invalid"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
           "404": {"$ref": "#/components/responses/WorkflowRunNotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/v1/schedules": {
+      "post": {
+        "operationId": "createSchedule",
+        "description": "Create an active schedule for a registered workflow. The tenant limit counts paused and expired schedules. Body at most 128 KiB. Workflow input at most 64 KiB.",
+        "security": [{"TenantBearer": []}],
+        "externalDocs": {"url": "schedules-v1.md"},
+        "parameters": [{"name": "Idempotency-Key", "in": "header", "required": true, "schema": {"type": "string", "pattern": "^[!-~]{1,128}$"}}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ScheduleCreation"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "Identical committed replay in its current state.",
+            "headers": {"Location": {"schema": {"type": "string", "format": "uri-reference"}}},
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Schedule"}}}
+          },
+          "201": {
+            "description": "Created schedule.",
+            "headers": {"Location": {"schema": {"type": "string", "format": "uri-reference"}}},
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Schedule"}}}
+          },
+          "400": {"$ref": "#/components/responses/Invalid"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/ScheduleNotFound"},
+          "409": {"$ref": "#/components/responses/ScheduleConflict"},
+          "413": {"$ref": "#/components/responses/TooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "422": {"$ref": "#/components/responses/InvalidScheduleTarget"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      },
+      "get": {
+        "operationId": "listSchedules",
+        "security": [{"TenantBearer": []}],
+        "parameters": [
+          {"$ref": "#/components/parameters/TaskDefinitionPageLimit"},
+          {"name": "after_id", "in": "query", "schema": {"$ref": "#/components/schemas/ID"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of schedule summaries in ID order.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SchedulePage"}}}
+          },
+          "400": {"$ref": "#/components/responses/Invalid"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/v1/schedules/{schedule_id}": {
+      "parameters": [{"$ref": "#/components/parameters/ScheduleID"}],
+      "get": {
+        "operationId": "getSchedule",
+        "security": [{"TenantBearer": []}],
+        "responses": {
+          "200": {
+            "description": "The schedule and its workflow input.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Schedule"}}}
+          },
+          "400": {"$ref": "#/components/responses/Invalid"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/ScheduleNotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      },
+      "patch": {
+        "operationId": "updateSchedule",
+        "description": "Change the supplied members. Omitted members keep their values. Only starts_at and ends_at accept null, which removes the boundary, and input accepts any JSON value. Existing runs are unaffected.",
+        "security": [{"TenantBearer": []}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ScheduleUpdate"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "The schedule after the operation.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Schedule"}}}
+          },
+          "400": {"$ref": "#/components/responses/Invalid"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/ScheduleNotFound"},
+          "409": {"$ref": "#/components/responses/ScheduleConflict"},
+          "413": {"$ref": "#/components/responses/TooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "422": {"$ref": "#/components/responses/InvalidScheduleTarget"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      },
+      "delete": {
+        "operationId": "deleteSchedule",
+        "description": "Remove the schedule. Its runs continue and remain listed by schedule_id.",
+        "security": [{"TenantBearer": []}],
+        "responses": {
+          "204": {"description": "The schedule was removed."},
+          "400": {"$ref": "#/components/responses/Invalid"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/ScheduleNotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/v1/schedules/{schedule_id}/pause": {
+      "parameters": [{"$ref": "#/components/parameters/ScheduleID"}],
+      "post": {
+        "operationId": "pauseSchedule",
+        "description": "Stop creating runs. Existing runs continue. Pausing a paused schedule changes nothing.",
+        "security": [{"TenantBearer": []}],
+        "responses": {
+          "200": {
+            "description": "The schedule after the operation.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Schedule"}}}
+          },
+          "400": {"$ref": "#/components/responses/Invalid"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/ScheduleNotFound"},
+          "409": {"$ref": "#/components/responses/ScheduleConflict"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/v1/schedules/{schedule_id}/resume": {
+      "parameters": [{"$ref": "#/components/parameters/ScheduleID"}],
+      "post": {
+        "operationId": "resumeSchedule",
+        "description": "Resume from the current time without repaying paused occurrences. Clears last_error. Resuming an active schedule changes nothing.",
+        "security": [{"TenantBearer": []}],
+        "responses": {
+          "200": {
+            "description": "The schedule after the operation.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Schedule"}}}
+          },
+          "400": {"$ref": "#/components/responses/Invalid"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/ScheduleNotFound"},
+          "409": {"$ref": "#/components/responses/ScheduleConflict"},
           "500": {"$ref": "#/components/responses/InternalError"},
           "503": {"$ref": "#/components/responses/Unavailable"}
         }
@@ -1153,6 +1306,7 @@
         "name": "Idempotency-Key", "in": "header", "required": true,
         "schema": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[!-~]+$"}
       },
+      "ScheduleID": {"name": "schedule_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/ID"}},
       "WorkflowRunID": {
         "name": "run_id",
         "in": "path",
@@ -1417,7 +1571,9 @@
           "error_code": {"enum": ["task_failed", "output_mapping_failed", "invalid_workflow_output"]},
           "created_at": {"type": "string", "format": "date-time"},
           "updated_at": {"type": "string", "format": "date-time"},
-          "finished_at": {"type": "string", "format": "date-time", "description": "Immutable completion time for a terminal run."}
+          "finished_at": {"type": "string", "format": "date-time", "description": "Immutable completion time for a terminal run."},
+          "schedule_id": {"$ref": "#/components/schemas/ID", "description": "Originating schedule. It remains after that schedule is deleted."},
+          "scheduled_at": {"type": "string", "format": "date-time", "description": "Intended occurrence time. Present with schedule_id."}
         }
       },
       "WorkflowRun": {
@@ -1463,6 +1619,188 @@
         "properties": {
           "items": {"type": "array", "items": {"$ref": "#/components/schemas/WorkflowRunNode"}, "maxItems": 100},
           "next_after_key": {"$ref": "#/components/schemas/ID"}
+        }
+      },
+      "ScheduleDefinitionReference": {
+        "type": "object",
+        "description": "Omit version to select the latest version when each run is created.",
+        "required": ["name"],
+        "additionalProperties": false,
+        "properties": {
+          "name": {"$ref": "#/components/schemas/TaskDefinitionName"},
+          "version": {"$ref": "#/components/schemas/TaskDefinitionVersionNumber"}
+        }
+      },
+      "ScheduleCreation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "definition", "type", "input"],
+        "oneOf": [
+          {
+            "required": ["cron_expression"],
+            "properties": {"type": {"const": "cron"}},
+            "not": {"anyOf": [{"required": ["interval"]}, {"required": ["initial_delay"]}]}
+          },
+          {
+            "required": ["interval"],
+            "properties": {"type": {"const": "interval"}},
+            "not": {
+              "anyOf": [{"required": ["cron_expression"]}, {"required": ["timezone"]}, {"required": ["overlap_policy"]}, {"required": ["misfire_policy"]}]
+            }
+          }
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "Printable text without surrounding whitespace. Names need not be unique."
+          },
+          "definition": {"$ref": "#/components/schemas/ScheduleDefinitionReference"},
+          "type": {"enum": ["cron", "interval"]},
+          "input": {},
+          "cron_expression": {
+            "type": "string",
+            "description": "Five fields for minute, hour, day of month, month and day of week.",
+            "examples": ["0 9 * * *"]
+          },
+          "timezone": {"type": "string", "default": "UTC", "description": "IANA timezone name."},
+          "overlap_policy": {
+            "enum": ["skip", "allow"],
+            "default": "skip",
+            "description": "Whether to skip an occurrence while any run of this schedule is active."
+          },
+          "misfire_policy": {
+            "enum": ["skip", "fire_once"],
+            "default": "skip",
+            "description": "Whether occurrences missed beyond the grace period create no run or one catch-up run."
+          },
+          "interval": {
+            "type": "string",
+            "description": "Go-style duration of at least 1s in whole milliseconds, measured from the previous run's completion.",
+            "examples": ["30m"]
+          },
+          "initial_delay": {
+            "type": "string",
+            "default": "0s",
+            "description": "Go-style duration before the first run. Applies to first activation only.",
+            "examples": ["5m"]
+          },
+          "starts_at": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "Inclusive start of the activation window."
+          },
+          "ends_at": {"type": ["string", "null"], "format": "date-time", "description": "Exclusive end of the activation window."}
+        }
+      },
+      "ScheduleUpdate": {
+        "type": "object",
+        "additionalProperties": false,
+        "minProperties": 1,
+        "description": "Timing members must match the schedule's type. The type and workflow name are immutable. initial_delay can change only before first activation.",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "Printable text without surrounding whitespace. Names need not be unique."
+          },
+          "definition": {"$ref": "#/components/schemas/ScheduleDefinitionReference"},
+          "input": {},
+          "cron_expression": {
+            "type": "string",
+            "description": "Five fields for minute, hour, day of month, month and day of week.",
+            "examples": ["0 9 * * *"]
+          },
+          "timezone": {"type": "string", "description": "IANA timezone name."},
+          "overlap_policy": {
+            "enum": ["skip", "allow"],
+            "description": "Whether to skip an occurrence while any run of this schedule is active."
+          },
+          "misfire_policy": {
+            "enum": ["skip", "fire_once"],
+            "description": "Whether occurrences missed beyond the grace period create no run or one catch-up run."
+          },
+          "interval": {
+            "type": "string",
+            "description": "Go-style duration of at least 1s in whole milliseconds, measured from the previous run's completion.",
+            "examples": ["30m"]
+          },
+          "initial_delay": {
+            "type": "string",
+            "description": "Go-style duration before the first run. Applies to first activation only.",
+            "examples": ["5m"]
+          },
+          "starts_at": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "Inclusive start of the activation window."
+          },
+          "ends_at": {"type": ["string", "null"], "format": "date-time", "description": "Exclusive end of the activation window."}
+        }
+      },
+      "ScheduleSummary": {
+        "type": "object",
+        "required": ["id", "name", "definition", "type", "status", "created_at", "updated_at"],
+        "properties": {
+          "id": {"$ref": "#/components/schemas/ID"},
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "Printable text without surrounding whitespace. Names need not be unique."
+          },
+          "definition": {"$ref": "#/components/schemas/ScheduleDefinitionReference"},
+          "type": {"enum": ["cron", "interval"]},
+          "cron_expression": {
+            "type": "string",
+            "description": "Five fields for minute, hour, day of month, month and day of week.",
+            "examples": ["0 9 * * *"]
+          },
+          "timezone": {"type": "string", "description": "IANA timezone name."},
+          "overlap_policy": {
+            "enum": ["skip", "allow"],
+            "description": "Whether to skip an occurrence while any run of this schedule is active."
+          },
+          "misfire_policy": {
+            "enum": ["skip", "fire_once"],
+            "description": "Whether occurrences missed beyond the grace period create no run or one catch-up run."
+          },
+          "interval": {
+            "type": "string",
+            "description": "Go-style duration of at least 1s in whole milliseconds, measured from the previous run's completion.",
+            "examples": ["30m"]
+          },
+          "initial_delay": {
+            "type": "string",
+            "description": "Go-style duration before the first run. Applies to first activation only.",
+            "examples": ["5m"]
+          },
+          "status": {"enum": ["active", "paused", "expired"]},
+          "starts_at": {"type": "string", "format": "date-time", "description": "Inclusive start of the activation window."},
+          "ends_at": {"type": "string", "format": "date-time", "description": "Exclusive end of the activation window."},
+          "next_run_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Next due time. Absent while paused or expired, while an interval waits for last_run_id to finish, or when the window ends first."
+          },
+          "last_run_id": {"$ref": "#/components/schemas/ID", "description": "Most recently created run."},
+          "last_error": {
+            "enum": ["invalid_workflow_input", "workflow_not_found", "invalid_policy", "invalid_cron"],
+            "description": "Permanent failure that paused the schedule. Workflow run failures are not recorded here."
+          },
+          "created_at": {"type": "string", "format": "date-time"},
+          "updated_at": {"type": "string", "format": "date-time"}
+        }
+      },
+      "Schedule": {"allOf": [{"$ref": "#/components/schemas/ScheduleSummary"}, {"type": "object", "required": ["input"], "properties": {"input": {}}}]},
+      "SchedulePage": {
+        "type": "object",
+        "required": ["items"],
+        "properties": {
+          "items": {"type": "array", "items": {"$ref": "#/components/schemas/ScheduleSummary"}, "maxItems": 100},
+          "next_after_id": {"$ref": "#/components/schemas/ID"}
         }
       },
       "WorkflowDefinitionRegistration": {
@@ -2068,6 +2406,18 @@
       },
       "InvalidResumeInput": {
         "description": "The input was absent, oversized or invalid under an applicable schema. The suspension remains waiting.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+      },
+      "ScheduleNotFound": {
+        "description": "The schedule, workflow definition or version does not exist for the authenticated tenant.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+      },
+      "ScheduleConflict": {
+        "description": "The current state rejects the request (idempotency_conflict, schedule_limit_reached, schedule_expired, schedule_activated or schedule_changed).",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+      },
+      "InvalidScheduleTarget": {
+        "description": "The selected workflow version rejects the input or effective policy (invalid_workflow_input or invalid_policy).",
         "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
       },
       "WorkflowRunNotFound": {

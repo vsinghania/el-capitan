@@ -20,6 +20,7 @@ import (
 	"github.com/vsinghania/el-capitan/internal/execution"
 	"github.com/vsinghania/el-capitan/internal/platform/postgres/postgrestest"
 	"github.com/vsinghania/el-capitan/internal/platform/telemetry"
+	"github.com/vsinghania/el-capitan/internal/schedule"
 	"github.com/vsinghania/el-capitan/internal/task"
 	taskServiceFactory "github.com/vsinghania/el-capitan/internal/task/factory"
 	"github.com/vsinghania/el-capitan/internal/task/taskpolicy"
@@ -254,7 +255,7 @@ func TestStandaloneAdmissionAtomicIdempotencyAndPolicyReplay(t *testing.T) {
 	}
 
 	readOptions := serverOptions{
-		Runtime:      config.Server{RequestTimeout: time.Second, Lifecycle: execution.DefaultLifecycleOptions()},
+		Runtime:      config.Server{RequestTimeout: time.Second, Lifecycle: execution.DefaultLifecycleOptions(), Scheduler: schedule.DefaultOptions()},
 		PolicyLimits: limits, DefinitionPolicyDefaults: taskpolicy.DefaultPolicy(),
 	}
 	readOptions.PolicyLimits.MaxAttempts = 1

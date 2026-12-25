@@ -24,6 +24,19 @@ type packageBoundary struct {
 // Keep the dependency policy explicit when introducing a capability or adapter.
 func capabilityBoundaries() map[string]packageBoundary {
 	return map[string]packageBoundary{
+		"schedule": {
+			dependencies: []string{"platform/backoff", "platform/identity", "platform/jsondocument", "task/taskpolicy", "taskdefinition", "tenant", "workflowdefinition", "workflowrun"},
+			core:         true,
+			serviceTypes: []string{"scheduleService", "Scheduler"},
+		},
+		"schedule/internal/postgres": {dependencies: []string{"schedule", "tenant", "workflowrun", "platform/postgres"}},
+		"schedule/factory": {dependencies: []string{
+			"schedule", "schedule/internal/postgres", "workflowrun/factory", "platform/cronexpr", "platform/identity", "platform/postgres",
+		}},
+		"httpserver/internal/schedules": {dependencies: []string{
+			"schedule", "task/taskpolicy", "taskdefinition", "tenant", "workflowdefinition", "workflowrun", "httpserver/internal/authentication",
+		}},
+		"platform/cronexpr": {},
 		"integrationtest": {dependencies: []string{
 			"authentication", "authentication/factory", "platform/jsondocument", "platform/jsonschema", "platform/postgres", "platform/rabbitmq",
 			"task/taskpolicy", "taskdefinition", "taskdefinition/factory", "tenant", "tenant/factory", "workerwire",
@@ -65,8 +78,8 @@ func capabilityBoundaries() map[string]packageBoundary {
 		"workflowrun":                             {core: true, serviceTypes: []string{"runService"}, dependencies: []string{"workflowdefinition", "task", "taskdefinition", "task/taskpolicy", "tenant", "platform/identity", "platform/jsondocument"}},
 		"workflowrun/internal/postgres":           {dependencies: []string{"workflowrun", "workflowdefinition", "task", "tenant", "platform/postgres"}},
 		"workflowrun/factory":                     {dependencies: []string{"workflowrun", "workflowrun/internal/postgres", "task/taskpolicy", "platform/identity", "platform/jsonschema", "platform/postgres"}},
-		"httpserver/factory":                      {dependencies: []string{"httpserver", "workflowdefinition", "workflowrun", "httpserver/internal/workflowdefinitions", "httpserver/internal/workflowruns", "httpserver/internal/tasks", "httpserver/internal/workers", "httpserver/internal/taskdefinitions", "httpserver/internal/authentication", "httpserver/internal/administration", "task", "execution", "taskdefinition", "tenant", "authentication"}},
-		"config":                                  {dependencies: []string{"execution", "task/taskpolicy", "orchestration"}},
+		"httpserver/factory":                      {dependencies: []string{"httpserver", "schedule", "workflowdefinition", "workflowrun", "httpserver/internal/schedules", "httpserver/internal/workflowdefinitions", "httpserver/internal/workflowruns", "httpserver/internal/tasks", "httpserver/internal/workers", "httpserver/internal/taskdefinitions", "httpserver/internal/authentication", "httpserver/internal/administration", "task", "execution", "taskdefinition", "tenant", "authentication"}},
+		"config":                                  {dependencies: []string{"execution", "task/taskpolicy", "orchestration", "schedule"}},
 		"orchestration":                           {core: true, serviceTypes: []string{"Service"}, dependencies: []string{"platform/backoff", "task", "tenant", "workflowdefinition", "workflowrun"}},
 		"orchestration/internal/postgres":         {dependencies: []string{"orchestration", "task", "workflowrun", "platform/postgres"}},
 		"orchestration/factory":                   {dependencies: []string{"orchestration", "orchestration/internal/postgres", "platform/identity", "platform/jsonschema", "platform/postgres"}},
@@ -82,7 +95,7 @@ func capabilityBoundaries() map[string]packageBoundary {
 		"dispatch/internal/postgres":              {dependencies: []string{"dispatch"}},
 		"dispatch/internal/rabbitmq":              {dependencies: []string{"dispatch", "platform/rabbitmq", "workerwire"}},
 		"dispatch/factory":                        {dependencies: []string{"dispatch", "dispatch/internal/postgres", "dispatch/internal/rabbitmq", "platform/identity", "platform/postgres"}},
-		"platform/telemetry":                      {dependencies: []string{"execution", "orchestration", "task", "workflowrun"}},
+		"platform/telemetry":                      {dependencies: []string{"execution", "orchestration", "schedule", "task", "workflowrun"}},
 		"platform/identity":                       {},
 		"platform/jsondocument":                   {},
 		"platform/jsonschema":                     {dependencies: []string{"platform/jsondocument"}},

@@ -231,6 +231,8 @@ var publicResponseShapes = map[string]responseShape{
 		"created_at":              {types: []string{"string"}},
 		"updated_at":              {types: []string{"string"}},
 		"finished_at":             {types: []string{"string"}},
+		"schedule_id":             {reference: "ID"},
+		"scheduled_at":            {types: []string{"string"}},
 	}},
 }
 

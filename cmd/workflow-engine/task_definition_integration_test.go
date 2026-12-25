@@ -22,6 +22,7 @@ import (
 	"github.com/vsinghania/el-capitan/internal/platform/postgres"
 	"github.com/vsinghania/el-capitan/internal/platform/postgres/postgrestest"
 	"github.com/vsinghania/el-capitan/internal/platform/telemetry"
+	"github.com/vsinghania/el-capitan/internal/schedule"
 	"github.com/vsinghania/el-capitan/internal/task/taskpolicy"
 	"github.com/vsinghania/el-capitan/internal/tenant"
 	"github.com/vsinghania/el-capitan/sdk/go"
@@ -54,7 +55,7 @@ func TestTaskDefinitionAPIAndSDKDuringDependencyOutages(t *testing.T) {
 		awaitCleanupSignal(t, publisherDone)
 	}()
 	options := serverOptions{
-		Runtime:                  config.Server{RequestTimeout: 2 * time.Second, Lifecycle: execution.DefaultLifecycleOptions()},
+		Runtime:                  config.Server{RequestTimeout: 2 * time.Second, Lifecycle: execution.DefaultLifecycleOptions(), Scheduler: schedule.DefaultOptions()},
 		PolicyLimits:             taskpolicy.DefaultPolicyLimits(),
 		DefinitionPolicyDefaults: taskpolicy.DefaultPolicy(),
 	}

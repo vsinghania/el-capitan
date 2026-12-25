@@ -24,6 +24,7 @@ import (
 	"github.com/vsinghania/el-capitan/internal/platform/postgres"
 	"github.com/vsinghania/el-capitan/internal/platform/postgres/postgrestest"
 	"github.com/vsinghania/el-capitan/internal/platform/telemetry"
+	"github.com/vsinghania/el-capitan/internal/schedule"
 	"github.com/vsinghania/el-capitan/internal/task"
 	"github.com/vsinghania/el-capitan/internal/task/taskpolicy"
 	"github.com/vsinghania/el-capitan/internal/taskdefinition"
@@ -427,16 +428,21 @@ func assertWorkflowEventCount(t *testing.T, db *postgres.Database, runID, nodeID
 func TestServerRegistersLifecycleService(t *testing.T) {
 	database, _ := postgrestest.New(t, true)
 	metrics := telemetry.New()
-	processes, err := assembleBackgroundProcesses(database, serverOptions{Runtime: config.Server{
-		BrokerURL:     os.Getenv("TEST_BROKER_URL"),
-		Lifecycle:     execution.DefaultLifecycleOptions(),
-		Orchestration: orchestration.DefaultOptions(),
-	}}, metrics)
+	processes, err := assembleBackgroundProcesses(database, serverOptions{
+		Runtime: config.Server{
+			BrokerURL:     os.Getenv("TEST_BROKER_URL"),
+			Lifecycle:     execution.DefaultLifecycleOptions(),
+			Orchestration: orchestration.DefaultOptions(),
+			Scheduler:     schedule.DefaultOptions(),
+		},
+		PolicyLimits:             taskpolicy.DefaultPolicyLimits(),
+		DefinitionPolicyDefaults: taskpolicy.DefaultPolicy(),
+	}, metrics)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(processes) != 3 {
-		t.Fatalf("registered %d services, want 3", len(processes))
+	if len(processes) != 4 {
+		t.Fatalf("registered %d services, want 4", len(processes))
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	done := make(chan struct{})
@@ -466,11 +472,40 @@ func TestWorkflowRunReferenceConsumer(t *testing.T) {
 	database, _ := postgrestest.New(t, true)
 	actor := newIntegrationActor(t, database, "workflow-consumer")
 	brokerURL := os.Getenv("TEST_BROKER_URL")
+	ctx, server := startWorkflowEngine(t, database, actor, 35*time.Second)
+	runIndependentExample(t, ctx, server.URL, actor.key, brokerURL, "workflow-runs", "main.go", "scenarios.go")
+	assertRunTableCounts(t, database, 3, 12, 10, 12, 12, 12)
+	var succeeded, failed, skipped, pending int
+	awaitWorkerCondition(t, ctx, "acknowledge all example workflow events", func() bool {
+		err := database.ORM().Raw(`
+			SELECT
+			    (SELECT count(*) FROM workflow_runs WHERE status = 'succeeded'),
+			    (SELECT count(*) FROM workflow_runs WHERE status = 'failed' AND error_code = 'task_failed'),
+			    (SELECT count(*) FROM tasks WHERE status = 'skipped' AND attempt_count = 0 AND current_dispatch_id IS NULL),
+			    (SELECT count(*) FROM workflow_events WHERE processed_at IS NULL)
+		`).Row().Scan(&succeeded, &failed, &skipped, &pending)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pending == 0
+	})
+	if succeeded != 2 || failed != 1 || skipped != 1 {
+		t.Fatalf("example outcomes: %d succeeded, %d failed, %d skipped", succeeded, failed, skipped)
+	}
+	runIndependentExample(t, ctx, server.URL, actor.key, brokerURL, "planning-worker", "main.go")
+}
+
+// startWorkflowEngine serves the API and every background process in the
+// caller's schema until cleanup. It removes the actor's task queues.
+func startWorkflowEngine(t *testing.T, database *postgres.Database, actor integrationActor, timeout time.Duration) (context.Context, *httptest.Server) {
+	t.Helper()
+	brokerURL := os.Getenv("TEST_BROKER_URL")
 	metrics := telemetry.New()
 	options := serverOptions{
 		Runtime: config.Server{
 			BrokerURL: brokerURL, RequestTimeout: 3 * time.Second,
 			Lifecycle: execution.DefaultLifecycleOptions(), Orchestration: orchestration.DefaultOptions(),
+			Scheduler: schedule.DefaultOptions(),
 		},
 		PolicyLimits: taskpolicy.DefaultPolicyLimits(), DefinitionPolicyDefaults: taskpolicy.DefaultPolicy(),
 	}
@@ -484,7 +519,7 @@ func TestWorkflowRunReferenceConsumer(t *testing.T) {
 	}
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
-	ctx, cancel := context.WithTimeout(t.Context(), 35*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), timeout)
 	var background sync.WaitGroup
 	for _, process := range processes {
 		background.Go(func() { process(ctx) })
@@ -510,26 +545,7 @@ func TestWorkflowRunReferenceConsumer(t *testing.T) {
 			removeOwnedQueues(t, brokerURL, string(actor.scope.TenantID), version.ID)
 		}
 	})
-	runIndependentExample(t, ctx, server.URL, actor.key, brokerURL, "workflow-runs", "main.go", "scenarios.go")
-	assertRunTableCounts(t, database, 3, 12, 10, 12, 12, 12)
-	var succeeded, failed, skipped, pending int
-	awaitWorkerCondition(t, ctx, "acknowledge all example workflow events", func() bool {
-		err := database.ORM().Raw(`
-			SELECT
-			    (SELECT count(*) FROM workflow_runs WHERE status = 'succeeded'),
-			    (SELECT count(*) FROM workflow_runs WHERE status = 'failed' AND error_code = 'task_failed'),
-			    (SELECT count(*) FROM tasks WHERE status = 'skipped' AND attempt_count = 0 AND current_dispatch_id IS NULL),
-			    (SELECT count(*) FROM workflow_events WHERE processed_at IS NULL)
-		`).Row().Scan(&succeeded, &failed, &skipped, &pending)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return pending == 0
-	})
-	if succeeded != 2 || failed != 1 || skipped != 1 {
-		t.Fatalf("example outcomes: %d succeeded, %d failed, %d skipped", succeeded, failed, skipped)
-	}
-	runIndependentExample(t, ctx, server.URL, actor.key, brokerURL, "planning-worker", "main.go")
+	return ctx, server
 }
 
 func runIndependentExample(t *testing.T, ctx context.Context, endpoint, key, brokerURL, example string, sourceNames ...string) {

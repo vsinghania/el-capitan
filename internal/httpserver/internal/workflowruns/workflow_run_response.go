@@ -20,6 +20,8 @@ type runSummaryResponse struct {
 	CreatedAt             time.Time            `json:"created_at"`
 	UpdatedAt             time.Time            `json:"updated_at"`
 	FinishedAt            *time.Time           `json:"finished_at,omitempty"`
+	ScheduleID            string               `json:"schedule_id,omitempty"`
+	ScheduledAt           *time.Time           `json:"scheduled_at,omitempty"`
 }
 
 type runResponse struct {
@@ -52,11 +54,15 @@ type nodePageResponse struct {
 }
 
 func summarize(run workflowrun.Summary) runSummaryResponse {
-	return runSummaryResponse{
+	response := runSummaryResponse{
 		ID: run.ID, Definition: (*definitionReference)(run.Definition), DefinitionVersionID: run.DefinitionVersionID,
 		DefinitionContentHash: run.DefinitionContentHash, Status: run.Status, CorrelationID: run.CorrelationID,
 		ErrorCode: run.ErrorCode, CreatedAt: run.CreatedAt, UpdatedAt: run.UpdatedAt, FinishedAt: run.FinishedAt,
 	}
+	if run.Schedule != nil {
+		response.ScheduleID, response.ScheduledAt = run.Schedule.ScheduleID, &run.Schedule.ScheduledAt
+	}
+	return response
 }
 
 func describeNode(node workflowrun.Node) nodeResponse {

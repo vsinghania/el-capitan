@@ -5,6 +5,15 @@ and [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Cron and fixed-delay workflow schedules with overlap and misfire policies,
+  activation windows, and pause and resume. See the
+  [schedule API](api/schedules-v1.md). Requires the
+  [schema 14 upgrade](docs/configuration.md#upgrade-to-schema-14).
+- Workflow runs report `schedule_id` and `scheduled_at`, and run lists accept a
+  `schedule_id` filter. Both SDKs expose the fields and the filter.
+
 ### Changed
 
 - The schema 13 engine pauses `task_timeout_ms` during durable suspension.

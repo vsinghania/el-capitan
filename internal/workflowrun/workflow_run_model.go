@@ -19,6 +19,10 @@ var (
 	ErrNotFound       = errors.New("workflow run or node not found")
 	ErrConflict       = errors.New("workflow submission key already has different content")
 	ErrUnavailable    = errors.New("workflow run storage is unavailable")
+	// ErrAdmissionLimited reports that admission control refused a valid run for
+	// now. The engine has no run limits yet. Callers that admit runs on a
+	// tenant's behalf treat it as a deferral and retry.
+	ErrAdmissionLimited = errors.New("workflow run admission limit reached")
 )
 
 type Status string
@@ -32,6 +36,22 @@ const (
 type DefinitionReference struct {
 	Name    string
 	Version int64
+}
+
+// LatestVersion selects the newest registered version when a run is prepared.
+const LatestVersion int64 = 0
+
+// PrepareRequest selects a registered workflow. Its version may be LatestVersion.
+type PrepareRequest struct {
+	Definition DefinitionReference
+	Input      []byte
+}
+
+// ScheduleOrigin identifies the occurrence that created a run. Submission
+// requests cannot supply it.
+type ScheduleOrigin struct {
+	ScheduleID  string
+	ScheduledAt time.Time
 }
 
 type SubmitRequest struct {
@@ -53,6 +73,7 @@ type Summary struct {
 	CreatedAt             time.Time
 	UpdatedAt             time.Time
 	FinishedAt            *time.Time
+	Schedule              *ScheduleOrigin
 }
 
 type Run struct {
@@ -89,8 +110,9 @@ type NodeAdmission struct {
 }
 
 type RunQuery struct {
-	AfterID string
-	Limit   int
+	AfterID    string
+	ScheduleID string
+	Limit      int
 }
 
 type RunPage struct {

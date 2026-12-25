@@ -84,13 +84,15 @@ func (handler *Handler) getRun(writer http.ResponseWriter, request *http.Request
 }
 
 func (handler *Handler) listRuns(writer http.ResponseWriter, request *http.Request) {
-	after, limit, err := parsePage(request, "after_id")
+	query, limit, err := parsePage(request, "after_id", "schedule_id")
 	if err != nil {
 		handleError(writer, request, err)
 		return
 	}
 	ctx := request.Context()
-	page, err := handler.service.ListRuns(ctx, httpauth.TenantFrom(ctx), workflowrun.RunQuery{AfterID: after, Limit: limit})
+	page, err := handler.service.ListRuns(ctx, httpauth.TenantFrom(ctx), workflowrun.RunQuery{
+		AfterID: query.Get("after_id"), ScheduleID: query.Get("schedule_id"), Limit: limit,
+	})
 	if err != nil {
 		handleError(writer, request, err)
 		return
@@ -103,13 +105,13 @@ func (handler *Handler) listRuns(writer http.ResponseWriter, request *http.Reque
 }
 
 func (handler *Handler) listNodes(writer http.ResponseWriter, request *http.Request) {
-	after, limit, err := parsePage(request, "after_key")
+	query, limit, err := parsePage(request, "after_key")
 	if err != nil {
 		handleError(writer, request, err)
 		return
 	}
 	ctx := request.Context()
-	page, err := handler.service.ListNodes(ctx, httpauth.TenantFrom(ctx), request.PathValue("run_id"), workflowrun.NodeQuery{AfterKey: after, Limit: limit})
+	page, err := handler.service.ListNodes(ctx, httpauth.TenantFrom(ctx), request.PathValue("run_id"), workflowrun.NodeQuery{AfterKey: query.Get("after_key"), Limit: limit})
 	if err != nil {
 		handleError(writer, request, err)
 		return

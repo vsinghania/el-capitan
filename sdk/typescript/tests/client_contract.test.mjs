@@ -40,6 +40,7 @@ const run = {
   id: 'run', status: 'running', definition_content_hash: 'a'.repeat(64), correlation_id: 'trace',
   created_at: date, updated_at: date
 };
+const scheduled_run = { ...run, schedule_id: 'daily', scheduled_at: date };
 const node = { id: 'node', kind: 'task', key: 'echo', task_id: task.id, status: 'blocked', depends_on: [] };
 const suspension = {
   id: 'suspension', attempt_id: attempt.id, number: 1, status: 'waiting',
@@ -168,6 +169,8 @@ test('every public operation uses its canonical route, payload and response cont
       c => c.workflow_runs.get('run'), { ...run, input: null, input_schema: true, output_schema: true, output: false }),
     call('/v1/workflow-runs?limit=1&after_id=first', { items: [run], next_after_id: 'run' },
       c => c.workflow_runs.list({ limit: 1, after_id: 'first' }), { items: [run], next_after_id: 'run' }),
+    call('/v1/workflow-runs?schedule_id=daily', { items: [scheduled_run] },
+      c => c.workflow_runs.list({ schedule_id: 'daily' }), { items: [scheduled_run] }),
     call('/v1/workflow-runs/run/nodes?limit=1&after_key=first', { items: [node], next_after_key: 'echo' },
       c => c.workflow_runs.listNodes('run', { limit: 1, after_key: 'first' }), { items: [node], next_after_key: 'echo' }),
     call('/v1/workflow-runs/run/nodes/echo', { ...node, input: null },

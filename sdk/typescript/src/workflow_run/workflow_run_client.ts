@@ -47,7 +47,7 @@ export class WorkflowRunClient implements WorkflowRunClientInterface {
 
   list(query: ListWorkflowRunsQuery = {}, options?: RequestOptions): Promise<WorkflowRunPage> {
     return this.api.get(
-      () => Request.query('/v1/workflow-runs', query, 'limit', 'after_id'),
+      () => Request.query('/v1/workflow-runs', query, 'limit', 'after_id', 'schedule_id'),
       json => Response.workflowRunPage(json),
       options
     );

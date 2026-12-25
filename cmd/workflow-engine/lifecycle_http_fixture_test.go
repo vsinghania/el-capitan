@@ -21,6 +21,7 @@ import (
 	"github.com/vsinghania/el-capitan/internal/platform/postgres/postgrestest"
 	"github.com/vsinghania/el-capitan/internal/platform/rabbitmq"
 	"github.com/vsinghania/el-capitan/internal/platform/telemetry"
+	"github.com/vsinghania/el-capitan/internal/schedule"
 	"github.com/vsinghania/el-capitan/internal/task/taskpolicy"
 	"github.com/vsinghania/el-capitan/internal/workerwire"
 	"github.com/vsinghania/el-capitan/sdk/go"
@@ -68,7 +69,7 @@ func startLifecycleHTTPFixture(t *testing.T, database *postgres.Database, actor 
 	}
 	handler, err := buildHandler(database, serverOptions{
 		DefinitionPolicyDefaults: taskpolicy.DefaultPolicy(),
-		Runtime:                  config.Server{RequestTimeout: 2 * time.Second, Lifecycle: options},
+		Runtime:                  config.Server{RequestTimeout: 2 * time.Second, Lifecycle: options, Schedules: schedule.DefaultServiceOptions()},
 		PolicyLimits:             limits,
 	}, metrics)
 	if err != nil {

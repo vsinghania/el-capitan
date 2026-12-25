@@ -41,6 +41,12 @@ export class WorkflowRunResponse {
     if (fields.finished_at !== undefined) {
       result.finished_at = Fields.timestamp(fields.finished_at);
     }
+    if (fields.schedule_id !== undefined) {
+      result.schedule_id = Fields.id(fields.schedule_id);
+    }
+    if (fields.scheduled_at !== undefined) {
+      result.scheduled_at = Fields.timestamp(fields.scheduled_at);
+    }
     return result;
   }
 

@@ -24,6 +24,10 @@ flowchart LR
     Execution --> DB
     Lifecycle[Execution lifecycle] --> DB
     Orchestration[Workflow orchestration processor] --> DB
+    API --> Schedules[Schedule management]
+    Schedules --> DB
+    Scheduler[Workflow scheduler] --> Runs
+    Scheduler --> DB
     DB --> Publisher[Dispatch publisher]
     Publisher --> Broker[RabbitMQ]
     Broker --> Worker[Consumer worker SDK]
@@ -82,6 +86,7 @@ reports that their original commit ended the attempt.
 | `internal/workflowdefinition` | Tenant-private immutable DAGs, pinned task contracts, structural validation and pure mapping resolution. |
 | `internal/workflowrun` | Exact-version and inline admission, immutable runtime snapshots, eager graph persistence and tenant-scoped inspection. |
 | `internal/orchestration` | Durable terminal event processing, dependency eligibility and activation, branch failure and workflow finalization. |
+| `internal/schedule` | Tenant-scoped cron and fixed-delay schedules, durable due times, atomic scheduled admission and completion reconciliation. |
 | `internal/tenant` and `internal/authentication` | Tenant identity and current tenant/operator credentials. |
 | `internal/execution` | Worker capabilities, named claims, fenced attempt ownership, outcome validation, retry and recovery, checkpointing, suspensions and attempt history. |
 | `internal/dispatch` | Outbox reservation, confirmed notification publication and reconnect orchestration. |
@@ -131,9 +136,9 @@ An optional task deadline starts on first eligibility and caps every attempt.
 Recovery scans overall deadlines for queued and retrying tasks. Durable
 suspension pauses the budget until resume. [ADR 0032](decisions/0032-task-timeout.md)
 
-The server starts and joins three services under a shared context. The dispatch
-publisher and workflow orchestration run alongside the execution lifecycle
-service. The lifecycle service starts and joins four independent loops for
+The server starts and joins four services under a shared context. The dispatch
+publisher, workflow orchestration and workflow scheduler run alongside the
+execution lifecycle service. The lifecycle service starts and joins four independent loops for
 recovery, retry activation, dispatch reconciliation and suspension expiry.
 Each loop scans immediately at startup and waits its configured interval after
 each scan. It discovers a bounded set of candidates across tenants and rechecks
@@ -212,3 +217,16 @@ and validates its final result. Task completion and the corresponding run
 transition are eventually consistent. Failed event transactions retain their
 obligation and retry with durable backoff.
 [Workflow admission ADR](decisions/0024-workflow-run-admission.md), [Orchestration ADR](decisions/0025-durable-workflow-orchestration.md)
+
+## Workflow scheduling
+
+A schedule is durable state that decides when a workflow run is created. The
+scheduler prepares the run through workflow admission, then locks the schedule
+and commits the run with the next due time in one transaction. The resulting
+run follows the ordinary dispatch and orchestration path.
+
+One loop triggers due schedules and expires ended ones. The other finds
+interval schedules whose last run finished and sets the next due time from the
+run's `finished_at`. Both poll PostgreSQL in every replica and coordinate
+through row locks. Orchestration has no dependency on schedules.
+[Workflow scheduling ADR](decisions/0034-workflow-scheduling.md)

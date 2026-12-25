@@ -24,6 +24,7 @@ import (
 	"github.com/vsinghania/el-capitan/internal/integrationtest"
 	"github.com/vsinghania/el-capitan/internal/platform/postgres/postgrestest"
 	"github.com/vsinghania/el-capitan/internal/platform/telemetry"
+	"github.com/vsinghania/el-capitan/internal/schedule"
 	"github.com/vsinghania/el-capitan/internal/task"
 	taskServiceFactory "github.com/vsinghania/el-capitan/internal/task/factory"
 	"github.com/vsinghania/el-capitan/internal/task/taskpolicy"
@@ -68,7 +69,7 @@ func TestDispatchThroughTwoWorkersWithLostResponses(t *testing.T) {
 	lifecycle.Lease.Heartbeat = 50 * time.Millisecond
 	handler, err := buildHandler(database, serverOptions{
 		DefinitionPolicyDefaults: taskpolicy.DefaultPolicy(),
-		Runtime:                  config.Server{RequestTimeout: 3 * time.Second, Lifecycle: lifecycle},
+		Runtime:                  config.Server{RequestTimeout: 3 * time.Second, Lifecycle: lifecycle, Schedules: schedule.DefaultServiceOptions()},
 		PolicyLimits:             taskpolicy.DefaultPolicyLimits(),
 	}, telemetry.New())
 	if err != nil {

@@ -10,11 +10,13 @@ import (
 	"github.com/vsinghania/el-capitan/internal/httpserver"
 	"github.com/vsinghania/el-capitan/internal/httpserver/internal/administration"
 	httpauth "github.com/vsinghania/el-capitan/internal/httpserver/internal/authentication"
+	"github.com/vsinghania/el-capitan/internal/httpserver/internal/schedules"
 	"github.com/vsinghania/el-capitan/internal/httpserver/internal/taskdefinitions"
 	"github.com/vsinghania/el-capitan/internal/httpserver/internal/tasks"
 	"github.com/vsinghania/el-capitan/internal/httpserver/internal/workers"
 	"github.com/vsinghania/el-capitan/internal/httpserver/internal/workflowdefinitions"
 	"github.com/vsinghania/el-capitan/internal/httpserver/internal/workflowruns"
+	"github.com/vsinghania/el-capitan/internal/schedule"
 	"github.com/vsinghania/el-capitan/internal/task"
 	"github.com/vsinghania/el-capitan/internal/taskdefinition"
 	"github.com/vsinghania/el-capitan/internal/tenant"
@@ -45,6 +47,10 @@ type WorkflowRunHandlerDependencies struct {
 	Service workflowrun.IService
 }
 
+type ScheduleHandlerDependencies struct {
+	Service schedule.IService
+}
+
 type AdministrationHandlerDependencies struct {
 	TenantService tenant.IService
 	KeyService    authentication.ITenantKeyService
@@ -63,6 +69,7 @@ type HandlerFactory struct {
 	TaskDefinitions     TaskDefinitionHandlerDependencies
 	WorkflowDefinitions WorkflowDefinitionHandlerDependencies
 	WorkflowRuns        WorkflowRunHandlerDependencies
+	Schedules           ScheduleHandlerDependencies
 	Administration      AdministrationHandlerDependencies
 	Authentication      AuthenticationDependencies
 	Readiness           httpserver.IReadiness
@@ -118,6 +125,13 @@ func (factory HandlerFactory) buildProtectedRoutes() ([]httpserver.IRoutes, erro
 	}
 	if factory.WorkflowRuns.Service != nil {
 		handler, err := workflowruns.NewHandler(factory.WorkflowRuns.Service, middleware)
+		if err != nil {
+			return nil, err
+		}
+		routes = append(routes, handler)
+	}
+	if factory.Schedules.Service != nil {
+		handler, err := schedules.NewHandler(factory.Schedules.Service, middleware)
 		if err != nil {
 			return nil, err
 		}

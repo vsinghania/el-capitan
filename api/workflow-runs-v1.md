@@ -68,6 +68,10 @@ Run lists accept `after_id` and return `next_after_id`. Node lists accept
 `after_key` and return `next_after_key`. Both accept `limit` from 1 to 100,
 defaulting to 25. Follow the returned cursor to retrieve the next page.
 
+Runs created by a [schedule](schedules-v1.md) include its `schedule_id` and
+their intended `scheduled_at`. Filter the run list with `schedule_id` to read
+that schedule's history, including after the schedule is deleted.
+
 Use a node's `task_id` with `GET /v1/tasks/{task_id}` for the pinned task
 contract, snapshot policy, attempt counters, resolved input and outcome.
 Workflow task responses include `workflow_run_id`. A dependent task is

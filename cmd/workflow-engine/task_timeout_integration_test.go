@@ -137,6 +137,7 @@ func TestTaskTimeoutUpgradeFromSchema12(t *testing.T) {
 		t.Fatal(err)
 	}
 	fixture.exec(t, string(rollback))
+	removeScheduleSchema(t, db)
 	fixture.exec(t, "UPDATE schema_migrations SET version = 12")
 	checkIndex(true)
 	if err := db.CheckSchema(ctx); !errors.Is(err, postgres.ErrSchemaVersion) {

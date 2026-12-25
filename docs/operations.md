@@ -18,7 +18,9 @@ workflow events. Use readiness, metrics and authenticated inspection together.
 After a lost task submission, completion, suspension or resume response,
 reconcile through the supported API and replay with the original identity and
 payload. A waiting suspension normally has no active lease or consumer slot.
-If a resumed task remains queued, inspect the publisher first, then the
+On schema 13, `task_timeout_ms` pauses during a durable wait. Check the
+suspension's own expiry for `suspension_timeout`. If a resumed task remains
+queued, its remaining task budget is running. Inspect the publisher first, then the
 registered definition version and RabbitMQ queue authorization.
 
 API key revocation applies at the next authenticated HTTP request. The Go and TypeScript SDK workers

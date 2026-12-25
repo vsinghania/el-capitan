@@ -38,7 +38,9 @@ APIKey: apiKey})`. Use a context with a deadline for calls.
 Set `TaskTimeoutMS` on `TaskDefinitionPolicyOverrides` for an overall
 [task timeout](../../api/tasks-v1.md#overall-task-timeout). A nil field inherits
 the definition's policy. Inspect the effective value on `TaskExecution.ExecutionPolicy`.
-This feature requires an engine with schema 12 and an SDK with timeout support.
+This feature requires an engine with schema 12 or later and an SDK with timeout support.
+Starting with schema 13, durable suspension pauses the overall budget. Queueing
+after resume and retry backoff count toward it.
 The v0.1.0 worker can use the existing capped assignment deadline.
 
 ## Worker

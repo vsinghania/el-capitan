@@ -771,6 +771,20 @@ func persistSuspensionResolution(tx *gorm.DB, scope tenant.TenantContext, resolu
 }
 
 func commitResume(tx *gorm.DB, task taskSnapshot, suspension suspensionRecord, resolution suspensionResolution, now time.Time) error {
+	changes := map[string]any{
+		"current_dispatch_id":          resolution.dispatchID,
+		"active_suspension_id":         nil,
+		"pending_resume_suspension_id": suspension.ID,
+	}
+	if task.TaskDeadlineAt != nil {
+		// Carry the budget left at suspension forward to the locked resume time.
+		// This also avoids representing an unbounded wait as a time.Duration.
+		remaining := task.TaskDeadlineAt.Sub(suspension.SuspendedAt)
+		if remaining <= 0 {
+			return execution.ErrInteractionConflict
+		}
+		changes["task_deadline_at"] = now.Add(remaining)
+	}
 	if err := insertDispatch(tx, task, resolution.dispatchID, now); err != nil {
 		return err
 	}
@@ -783,11 +797,7 @@ func commitResume(tx *gorm.DB, task taskSnapshot, suspension suspensionRecord, r
 	}); err != nil {
 		return err
 	}
-	return updateTaskStatus(tx, task, "queued", now, map[string]any{
-		"current_dispatch_id":          resolution.dispatchID,
-		"active_suspension_id":         nil,
-		"pending_resume_suspension_id": suspension.ID,
-	})
+	return updateTaskStatus(tx, task, "queued", now, changes)
 }
 
 func endSuspension(tx *gorm.DB, task taskSnapshot, suspension suspensionRecord, status, code string, now time.Time, changes map[string]any) error {

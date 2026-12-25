@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -115,6 +116,63 @@ func timedTaskFixture(t *testing.T, timeout time.Duration) lifecycleDatabaseFixt
 	return buildLifecycleDatabaseFixture(t, db, options, definition, execution.DefaultLifecycleOptions())
 }
 
+func TestTaskTimeoutUpgradeFromSchema12(t *testing.T) {
+	fixture := timedTaskFixture(t, time.Minute)
+	ctx, db := t.Context(), fixture.database
+	checkIndex := func(wantSuspended bool) {
+		t.Helper()
+		var predicate string
+		err := db.ORM().Raw(`
+			SELECT pg_get_expr(indpred, indrelid) FROM pg_index
+			WHERE indexrelid = 'tasks_due_deadline'::regclass AND indisvalid
+		`).Row().Scan(&predicate)
+		if err != nil || !strings.Contains(predicate, "queued") || !strings.Contains(predicate, "retry_wait") ||
+			strings.Contains(predicate, "suspended") != wantSuspended {
+			t.Fatalf("deadline index predicate: %s, %v", predicate, err)
+		}
+	}
+	checkIndex(false)
+	rollback, err := os.ReadFile("../../internal/platform/postgres/migrations/000013_pause_suspended_task_timeout.down.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.exec(t, string(rollback))
+	fixture.exec(t, "UPDATE schema_migrations SET version = 12")
+	checkIndex(true)
+	if err := db.CheckSchema(ctx); !errors.Is(err, postgres.ErrSchemaVersion) {
+		t.Fatalf("schema 12 startup: %v", err)
+	}
+
+	terminal := fixture.submit(t, "already-failed")
+	fixture.exec(t, "UPDATE tasks SET task_deadline_at = statement_timestamp() WHERE id = ?", terminal.ID)
+	fixture.sweepTogether(t)
+	fixture.readTask(t, terminal.ID, task.Failed)
+
+	item := fixture.submit(t, "retained-wait")
+	claim, assignment := fixture.claim(t, item, "before-upgrade")
+	resume := suspendTimedTask(t, fixture, claim, assignment)
+	remaining := 20*time.Second + 234*time.Microsecond
+	pausePastDeadline(t, fixture, resume.SuspensionTarget, remaining)
+	anchor := storedTaskDeadline(t, db, item.ID)
+	if err := postgres.Migrate(ctx, fixture.dbOptions, 5*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CheckSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	checkIndex(false)
+	fixture.sweepTogether(t)
+	fixture.readTask(t, terminal.ID, task.Failed)
+	fixture.readTask(t, item.ID, task.Suspended)
+	if !anchor.Equal(storedTaskDeadline(t, db, item.ID)) {
+		t.Fatal("upgrade changed the paused anchor")
+	}
+	if _, err := fixture.execution.Resume(ctx, fixture.scope, resume); err != nil {
+		t.Fatal(err)
+	}
+	requireResumedDeadline(t, fixture, resume.SuspensionTarget, remaining)
+}
+
 func TestTaskTimeoutBeforeClaimAndWithoutWorkers(t *testing.T) {
 	fixture := timedTaskFixture(t, time.Minute)
 	first := fixture.submit(t, "late-claim")
@@ -200,18 +258,7 @@ func TestTaskTimeoutAcrossRetriesAndOwnership(t *testing.T) {
 	}
 	// Move the renewed attempt and task together. The heartbeat must remain
 	// inside the half-open lease interval even when the deadline has passed.
-	fixture.exec(t, `
-		WITH expired AS (
-			UPDATE tasks SET task_deadline_at = statement_timestamp()
-			WHERE id = ? RETURNING id, task_deadline_at
-		)
-		UPDATE attempts
-		SET started_at = expired.task_deadline_at - interval '1 second',
-			last_heartbeat_at = expired.task_deadline_at - interval '500 milliseconds',
-			deadline_at = expired.task_deadline_at,
-			lease_expires_at = expired.task_deadline_at
-		FROM expired
-		WHERE attempts.task_id = expired.id AND attempts.id = ?`, item.ID, assignment.AttemptID)
+	expireTimedAttempt(t, fixture, assignment)
 	ctx := t.Context()
 	checkpoint := execution.CheckpointOperation{Ownership: owner, OperationID: "late-checkpoint", State: []byte("null")}
 	if _, err := fixture.execution.Checkpoint(ctx, fixture.scope, checkpoint); !errors.Is(err, execution.ErrStaleOwner) {
@@ -249,6 +296,22 @@ func TestTaskTimeoutAcrossRetriesAndOwnership(t *testing.T) {
 	}
 }
 
+func expireTimedAttempt(t *testing.T, fixture lifecycleDatabaseFixture, assignment *execution.Assignment) {
+	t.Helper()
+	fixture.exec(t, `
+		WITH expired AS (
+			UPDATE tasks SET task_deadline_at = statement_timestamp()
+			WHERE id = ? RETURNING id, task_deadline_at
+		)
+		UPDATE attempts
+		SET started_at = expired.task_deadline_at - interval '1 second',
+			last_heartbeat_at = expired.task_deadline_at - interval '500 milliseconds',
+			deadline_at = expired.task_deadline_at,
+			lease_expires_at = expired.task_deadline_at
+		FROM expired
+		WHERE attempts.task_id = expired.id AND attempts.id = ?`, assignment.TaskID, assignment.AttemptID)
+}
+
 func TestTaskTimeoutDuringBackoffAndSuspension(t *testing.T) {
 	fixture := timedTaskFixture(t, time.Minute)
 	ctx := t.Context()
@@ -264,33 +327,178 @@ func TestTaskTimeoutDuringBackoffAndSuspension(t *testing.T) {
 
 	suspended := fixture.submit(t, "suspended")
 	claim, assignment = fixture.claim(t, suspended, "suspended-worker")
-	suspension, err := fixture.execution.Suspend(ctx, fixture.scope, execution.SuspensionOperation{
-		CheckpointOperation: execution.CheckpointOperation{
-			Ownership:   ownerFor(claim, assignment),
-			OperationID: "suspend",
-			State:       []byte("null"),
-		},
-		Request: []byte("null"),
-	})
+	resume := suspendTimedTask(t, fixture, claim, assignment)
+	remaining := 5*time.Second + 123*time.Microsecond
+	pausePastDeadline(t, fixture, resume.SuspensionTarget, remaining)
+	fixture.sweepTogether(t)
+	failed := fixture.readTask(t, waiting.ID, task.Failed)
+	if failed.ErrorCode != execution.TaskTimeout || failed.NextEligibleAt != nil || failed.AttemptCount != 1 || fixture.dispatchCount(t, waiting.ID) != 1 {
+		t.Fatalf("expired backoff: %+v", failed)
+	}
+	snapshot := fixture.readTask(t, suspended.ID, task.Suspended)
+	if snapshot.FailureCount != 0 || snapshot.AttemptCount != 1 || fixture.dispatchCount(t, suspended.ID) != 1 {
+		t.Fatalf("suspended task changed during recovery: %+v", snapshot)
+	}
+	stale := completionFor(claim, assignment)
+	stale.Result = []byte(`{"sum":6}`)
+	if err := fixture.execution.CompleteAttempt(ctx, fixture.scope, stale); !errors.Is(err, execution.ErrStaleOwner) {
+		t.Fatalf("suspended attempt completed: %v", err)
+	}
+
+	transition, err := fixture.execution.Resume(ctx, fixture.scope, resume)
 	if err != nil {
 		t.Fatal(err)
 	}
-	fixture.exec(t, "UPDATE tasks SET task_deadline_at = clock_timestamp() WHERE id = ?", suspended.ID)
-	target := execution.SuspensionTarget{TaskID: suspended.ID, SuspensionID: suspension.SuspensionID}
-	_, err = fixture.execution.Resume(ctx, fixture.scope, execution.ResumeRequest{SuspensionTarget: target, Key: "resume", Input: []byte("null")})
-	if !errors.Is(err, execution.ErrInteractionConflict) {
-		t.Fatalf("late resume: %v", err)
+	deadline := requireResumedDeadline(t, fixture, resume.SuspensionTarget, remaining)
+	claim, assignment = fixture.claim(t, suspended, "resumed-worker")
+	if claim.DispatchID != transition.DispatchID || assignment.FencingToken != 2 || assignment.PendingResume == nil ||
+		!assignment.DeadlineAt.Equal(deadline) || !assignment.LeaseExpiresAt.Equal(deadline) {
+		t.Fatalf("resumed assignment: %+v", assignment)
 	}
+	timing, err := fixture.execution.RenewLease(ctx, fixture.scope, ownerFor(claim, assignment))
+	if err != nil || !timing.DeadlineAt.Equal(deadline) || !timing.LeaseExpiresAt.Equal(deadline) {
+		t.Fatalf("resumed renewal: %+v %v", timing, err)
+	}
+	expireTimedAttempt(t, fixture, assignment)
 	fixture.sweepTogether(t)
-	for _, item := range []task.Task{waiting, suspended} {
-		failed := fixture.readTask(t, item.ID, task.Failed)
-		if failed.ErrorCode != execution.TaskTimeout || failed.NextEligibleAt != nil || failed.AttemptCount != 1 || fixture.dispatchCount(t, item.ID) != 1 {
-			t.Fatalf("expired task: %+v", failed)
+	if failed := fixture.readTask(t, suspended.ID, task.Failed); failed.ErrorCode != execution.TaskTimeout || failed.AttemptCount != 2 {
+		t.Fatalf("resumed task expiry: %+v", failed)
+	}
+}
+
+func suspendTimedTask(t *testing.T, fixture lifecycleDatabaseFixture, claim execution.Claim, assignment *execution.Assignment) execution.ResumeRequest {
+	t.Helper()
+	anchor := storedTaskDeadline(t, fixture.database, claim.TaskID)
+	result, err := fixture.execution.Suspend(t.Context(), fixture.scope, execution.SuspensionOperation{
+		CheckpointOperation: execution.CheckpointOperation{
+			Ownership:          ownerFor(claim, assignment),
+			OperationID:        "suspend-" + claim.RequestID,
+			ExpectedRevision:   assignment.CheckpointRevision,
+			ConsumeResumeInput: assignment.PendingResume != nil,
+			State:              []byte("null"),
+		},
+		Request:           []byte("null"),
+		ResumeInputSchema: []byte(`{"type":"null"}`),
+	})
+	if err != nil || result.SuspensionID == "" || !anchor.Equal(storedTaskDeadline(t, fixture.database, claim.TaskID)) {
+		t.Fatalf("suspend with deadline: %+v %v", result, err)
+	}
+	return execution.ResumeRequest{
+		SuspensionTarget: execution.SuspensionTarget{TaskID: claim.TaskID, SuspensionID: result.SuspensionID},
+		Key:              "resume-" + claim.RequestID,
+		Input:            []byte("null"),
+	}
+}
+
+// Move the wait into the past with a known remainder at microsecond precision.
+// Both timestamps come from the same database clock and retain their order.
+func pausePastDeadline(t *testing.T, fixture lifecycleDatabaseFixture, target execution.SuspensionTarget, remaining time.Duration) {
+	t.Helper()
+	fixture.exec(t, `
+		WITH waiting AS (
+			UPDATE task_suspensions SET suspended_at = statement_timestamp() - interval '5 minutes'
+			WHERE id = ? RETURNING task_id, suspended_at
+		)
+		UPDATE tasks SET task_deadline_at = waiting.suspended_at + ? * interval '1 microsecond'
+		FROM waiting WHERE tasks.id = waiting.task_id`, target.SuspensionID, remaining.Microseconds())
+}
+
+func requireResumedDeadline(t *testing.T, fixture lifecycleDatabaseFixture, target execution.SuspensionTarget, remaining time.Duration) time.Time {
+	t.Helper()
+	history, err := fixture.execution.GetSuspension(t.Context(), fixture.scope, target)
+	if err != nil || history.ResumedAt == nil {
+		t.Fatalf("resume history: %+v %v", history, err)
+	}
+	deadline := storedTaskDeadline(t, fixture.database, target.TaskID)
+	if !deadline.Equal(history.ResumedAt.Add(remaining)) {
+		t.Fatalf("remaining budget %s, want %s", deadline.Sub(*history.ResumedAt), remaining)
+	}
+	return deadline
+}
+
+func TestTaskTimeoutAcrossSuspensionsAndResumeReplays(t *testing.T) {
+	fixture := timedTaskFixture(t, time.Minute)
+	ctx := t.Context()
+	item := fixture.submit(t, "multiple-waits")
+	claim, assignment := fixture.claim(t, item, "first")
+	first := suspendTimedTask(t, fixture, claim, assignment)
+	firstRemaining := 40*time.Second + 123*time.Microsecond
+	pausePastDeadline(t, fixture, first.SuspensionTarget, firstRemaining)
+	anchor := storedTaskDeadline(t, fixture.database, item.ID)
+	invalid := first
+	invalid.Input = []byte("false")
+	if _, err := fixture.execution.Resume(ctx, fixture.scope, invalid); !errors.Is(err, execution.ErrInvalidResumeInput) ||
+		!anchor.Equal(storedTaskDeadline(t, fixture.database, item.ID)) {
+		t.Fatalf("invalid resume changed the paused budget: %v", err)
+	}
+	committed, err := fixture.execution.Resume(ctx, fixture.scope, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstDeadline := requireResumedDeadline(t, fixture, first.SuspensionTarget, firstRemaining)
+	claim, assignment = fixture.claim(t, item, "second")
+	second := suspendTimedTask(t, fixture, claim, assignment)
+	waiting, err := fixture.execution.GetSuspension(ctx, fixture.scope, second.SuspensionTarget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The interval between the first resume and the second suspension counts.
+	remaining := firstDeadline.Sub(waiting.SuspendedAt)
+	if remaining <= 0 || remaining >= firstRemaining {
+		t.Fatalf("second suspension budget: %s", remaining)
+	}
+	pausePastDeadline(t, fixture, second.SuspensionTarget, remaining)
+	anchor = storedTaskDeadline(t, fixture.database, item.ID)
+	if replay, err := fixture.execution.Resume(ctx, fixture.scope, first); err != nil || replay != committed ||
+		!anchor.Equal(storedTaskDeadline(t, fixture.database, item.ID)) {
+		t.Fatalf("replay during newer suspension: %+v %v", replay, err)
+	}
+	conflict := first
+	conflict.Key = "different-operation"
+	if _, err := fixture.execution.Resume(ctx, fixture.scope, conflict); !errors.Is(err, execution.ErrInteractionConflict) ||
+		!anchor.Equal(storedTaskDeadline(t, fixture.database, item.ID)) {
+		t.Fatalf("wrong suspension changed the deadline: %v", err)
+	}
+	if _, err := fixture.execution.Resume(ctx, fixture.scope, second); err != nil {
+		t.Fatal(err)
+	}
+	requireResumedDeadline(t, fixture, second.SuspensionTarget, remaining)
+	fixture.exec(t, "UPDATE tasks SET task_deadline_at = statement_timestamp() WHERE id = ?", item.ID)
+	fixture.sweepTogether(t)
+	if failed := fixture.readTask(t, item.ID, task.Failed); failed.ErrorCode != execution.TaskTimeout ||
+		failed.FailureCount != 0 || failed.SuspensionCount != 2 || failed.AttemptCount != 2 {
+		t.Fatalf("queued timeout after two suspensions: %+v", failed)
+	}
+	expired := storedTaskDeadline(t, fixture.database, item.ID)
+	if replay, err := fixture.execution.Resume(ctx, fixture.scope, first); err != nil || replay != committed ||
+		!expired.Equal(storedTaskDeadline(t, fixture.database, item.ID)) || fixture.dispatchCount(t, item.ID) != 3 {
+		t.Fatalf("replay after expiry: %+v %v", replay, err)
+	}
+}
+
+func TestTaskTimeoutRejectsInvalidSuspensionTimestamps(t *testing.T) {
+	fixture := timedTaskFixture(t, time.Minute)
+	item := fixture.submit(t, "invalid-clock")
+	claim, assignment := fixture.claim(t, item, "worker")
+	resume := suspendTimedTask(t, fixture, claim, assignment)
+	assertRejected := func() {
+		t.Helper()
+		anchor := storedTaskDeadline(t, fixture.database, item.ID)
+		if _, err := fixture.execution.Resume(t.Context(), fixture.scope, resume); !errors.Is(err, execution.ErrInteractionConflict) {
+			t.Fatalf("resume with invalid timestamps: %v", err)
+		}
+		if !anchor.Equal(storedTaskDeadline(t, fixture.database, item.ID)) {
+			t.Fatal("rejected resume changed the paused deadline")
 		}
 	}
-	history, err := fixture.execution.GetSuspension(ctx, fixture.scope, target)
-	if err != nil || history.Status != "expired" || history.ExpiredAt == nil {
-		t.Fatalf("suspension history: %+v %v", history, err)
+	// Simulate a backwards clock, then an anchor with no budget at suspension.
+	fixture.exec(t, "UPDATE task_suspensions SET suspended_at = clock_timestamp() + interval '10 seconds' WHERE id = ?", resume.SuspensionID)
+	assertRejected()
+	pausePastDeadline(t, fixture, resume.SuspensionTarget, 0)
+	assertRejected()
+	fixture.readTask(t, item.ID, task.Suspended)
+	if fixture.dispatchCount(t, item.ID) != 1 {
+		t.Fatal("invalid suspension times changed task state")
 	}
 }
 
@@ -323,6 +531,19 @@ func TestTaskTimeoutStartsAtWorkflowEligibility(t *testing.T) {
 	childDeadline := storedTaskDeadline(t, fixture.database, childID)
 	if !rootDeadline.Equal(storedTaskDeadline(t, fixture.database, rootID)) || childDeadline.Before(childTask.UpdatedAt.Add(30*time.Second)) {
 		t.Fatal("workflow deadlines did not start at eligibility")
+	}
+	claim, assignment := fixture.claim(t, childTask, "workflow-child")
+	resume := suspendTimedTask(t, fixture, claim, assignment)
+	remaining := 10 * time.Second
+	pausePastDeadline(t, fixture, resume.SuspensionTarget, remaining)
+	fixture.sweepTogether(t)
+	assertWorkflowEventCount(t, fixture.database, run.ID, nodes["child"].ID, childID, 0)
+	if _, err := fixture.execution.Resume(t.Context(), fixture.scope, resume); err != nil {
+		t.Fatal(err)
+	}
+	requireResumedDeadline(t, fixture, resume.SuspensionTarget, remaining)
+	if resumed := fixture.readTask(t, childID, task.Queued); resumed.WorkflowRunID != run.ID || !resumed.HasPendingResume {
+		t.Fatalf("resumed workflow task: %+v", resumed)
 	}
 	fixture.exec(t, "UPDATE tasks SET task_deadline_at = clock_timestamp() WHERE id IN (?, ?)", rootID, childID)
 	fixture.sweepTogether(t)
@@ -383,7 +604,7 @@ func TestTaskTimeoutCompetingTransitions(t *testing.T) {
 		UPDATE tasks SET task_deadline_at = statement_timestamp(), next_eligible_at = statement_timestamp()
 		WHERE id = ?`, retry.ID)
 
-	waiting := fixture.submit(t, "earlier-suspension")
+	waiting := fixture.submit(t, "expired-suspension")
 	claim, attempt = fixture.claim(t, waiting, "suspending-worker")
 	suspension, err := fixture.execution.Suspend(t.Context(), fixture.scope, execution.SuspensionOperation{
 		CheckpointOperation: execution.CheckpointOperation{
@@ -398,14 +619,36 @@ func TestTaskTimeoutCompetingTransitions(t *testing.T) {
 		t.Fatal(err)
 	}
 	fixture.exec(t, `
-		UPDATE task_suspensions SET suspended_at = statement_timestamp() - interval '20 seconds',
-			expires_at = statement_timestamp() - interval '10 seconds' WHERE id = ?`, suspension.SuspensionID)
-	fixture.exec(t, "UPDATE tasks SET task_deadline_at = statement_timestamp() WHERE id = ?", waiting.ID)
+		UPDATE task_suspensions SET suspended_at = statement_timestamp() - interval '10 seconds',
+			expires_at = statement_timestamp() WHERE id = ?`, suspension.SuspensionID)
+	// Both timestamps are due, with the paused anchor earlier than the wait expiry.
+	fixture.exec(t, "UPDATE tasks SET task_deadline_at = statement_timestamp() - interval '5 seconds' WHERE id = ?", waiting.ID)
+	anchor := storedTaskDeadline(t, fixture.database, waiting.ID)
+	target := execution.SuspensionTarget{TaskID: waiting.ID, SuspensionID: suspension.SuspensionID}
+	var competing sync.WaitGroup
+	competing.Go(func() {
+		_, err := fixture.execution.Resume(t.Context(), fixture.scope, execution.ResumeRequest{
+			SuspensionTarget: target, Key: "late", Input: []byte("null"),
+		})
+		if !errors.Is(err, execution.ErrInteractionConflict) {
+			t.Errorf("resume at suspension expiry: %v", err)
+		}
+	})
+	competing.Go(func() {
+		_, err := fixture.execution.Terminate(t.Context(), fixture.scope, execution.TerminateRequest{
+			SuspensionTarget: target, Key: "terminate", Reason: "abandoned",
+		})
+		if !errors.Is(err, execution.ErrInteractionConflict) {
+			t.Errorf("terminate at suspension expiry: %v", err)
+		}
+	})
 	fixture.sweepTogether(t)
+	competing.Wait()
 	if failed := fixture.readTask(t, retry.ID, task.Failed); failed.ErrorCode != execution.TaskTimeout || fixture.dispatchCount(t, retry.ID) != 1 {
 		t.Fatalf("retry raced expiry: %+v", failed)
 	}
-	if failed := fixture.readTask(t, waiting.ID, task.Failed); failed.ErrorCode != execution.SuspensionTimeout {
-		t.Fatalf("earlier suspension deadline: %+v", failed)
+	if failed := fixture.readTask(t, waiting.ID, task.Failed); failed.ErrorCode != execution.SuspensionTimeout ||
+		!anchor.Equal(storedTaskDeadline(t, fixture.database, waiting.ID)) || fixture.dispatchCount(t, waiting.ID) != 1 {
+		t.Fatalf("suspension expiry: %+v", failed)
 	}
 }

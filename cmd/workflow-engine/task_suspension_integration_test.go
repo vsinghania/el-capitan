@@ -230,6 +230,10 @@ func TestCheckpointAndSuspensionTransactions(t *testing.T) {
 	if _, err := service.Resume(ctx, fixture.scope, resume); err != nil {
 		t.Fatal(err)
 	}
+	var unlimited bool
+	if err := reopened.ORM().Raw("SELECT task_deadline_at IS NULL FROM tasks WHERE id = ?", accepted.ID).Row().Scan(&unlimited); err != nil || !unlimited {
+		t.Fatalf("resumption created a deadline for an unlimited task: %v", err)
+	}
 	finalClaim, final := fixture.claim(t, accepted, "final")
 	if final.FencingToken != 4 || final.FailureCount != 1 || final.PendingResume == nil {
 		t.Fatalf("final attempt does not reflect task-wide budgets: %+v", final)
@@ -250,7 +254,7 @@ func TestCheckpointAndSuspensionTransactions(t *testing.T) {
 }
 
 func TestCompetingSuspensionTransitions(t *testing.T) {
-	fixture := newLifecycleDatabaseFixture(t)
+	fixture := timedTaskFixture(t, time.Minute)
 	ctx := t.Context()
 	for _, scenario := range []string{"resume_replay", "resume_vs_terminate", "terminate", "expired", "zero_budget"} {
 		t.Run(scenario, func(t *testing.T) {
@@ -294,6 +298,11 @@ func TestCompetingSuspensionTransitions(t *testing.T) {
 			target := execution.SuspensionTarget{TaskID: accepted.ID, SuspensionID: result.SuspensionID}
 			resume := execution.ResumeRequest{SuspensionTarget: target, Key: "resume", Input: []byte("true")}
 			terminate := execution.TerminateRequest{SuspensionTarget: target, Key: "terminate", Reason: "abandoned"}
+			remaining := 15*time.Second + 456*time.Microsecond
+			if scenario != "expired" {
+				pausePastDeadline(t, fixture, target, remaining)
+			}
+			anchor := storedTaskDeadline(t, fixture.database, accepted.ID)
 			if scenario == "terminate" {
 				first, err := fixture.execution.Terminate(ctx, fixture.scope, terminate)
 				if err != nil || first.Status != "terminated" || first.DispatchID != "" {
@@ -305,6 +314,7 @@ func TestCompetingSuspensionTransitions(t *testing.T) {
 				}
 				history, err := fixture.execution.GetSuspension(ctx, fixture.scope, target)
 				if err != nil || history.TerminatedAt == nil || history.TerminationReason != terminate.Reason ||
+					!anchor.Equal(storedTaskDeadline(t, fixture.database, accepted.ID)) ||
 					fixture.readTask(t, accepted.ID, task.Failed).ErrorCode != execution.SuspensionTerminated {
 					t.Fatalf("termination history: %+v, %v", history, err)
 				}
@@ -356,6 +366,11 @@ func TestCompetingSuspensionTransitions(t *testing.T) {
 			}()
 			close(start)
 			first, second := <-resumes, <-competing
+			if first.err == nil {
+				requireResumedDeadline(t, fixture, target, remaining)
+			} else if !anchor.Equal(storedTaskDeadline(t, fixture.database, accepted.ID)) {
+				t.Fatal("losing resume shifted the deadline")
+			}
 			if scenario == "resume_replay" {
 				if first.err != nil || second.err != nil || first.result != second.result || fixture.dispatchCount(t, accepted.ID) != 2 {
 					t.Fatalf("resume replay created a different outcome: %+v / %+v", first, second)

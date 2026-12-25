@@ -62,19 +62,24 @@ effective value in `execution_policy` when configured.
 PostgreSQL starts the clock once when a task first becomes eligible. For
 standalone tasks and runnable workflow roots this happens at admission.
 Dependents start when their inputs resolve and they enter the queue. The
-budget includes queueing, execution, recovery, retry backoff and suspension.
-Replaying a submission, retrying or resuming preserves the original deadline.
+budget includes queueing, execution, recovery and retry backoff. A committed
+suspension pauses the budget until resume. For example, a task that uses 20
+seconds of a 60-second budget before a five-minute suspension resumes with 40
+seconds left. Queueing after resume counts immediately. Each suspension excludes
+only its own wait. Replays preserve the committed deadline.
+
+This behavior requires the [schema 13 engine](../docs/configuration.md#upgrade-to-schema-13).
+With schema 12, suspension consumes the overall budget.
 
 Each attempt gets the earlier of its own deadline and the task deadline.
 For example, three 60-second attempts under a 90-second task budget share
 those 90 seconds, including any wait between attempts. An earlier attempt
 timeout can still trigger a retry. When the overall deadline passes, the engine
-rejects new claims, renewals, checkpoints, suspensions, resumes and completions.
+rejects new claims, renewals, checkpoints, suspensions and completions.
 It records `failed` with `task_timeout`, even with retries left. Recovery can
 finalize the task after the deadline. A previously committed outcome stays
 replayable.
 
-A suspension with an earlier expiry still fails with `suspension_timeout`.
 The worker receives the capped deadline and signals cancellation locally.
 Handlers must cooperate with cancellation and make external effects idempotent.
 
@@ -143,8 +148,11 @@ suspension. Competing or expired operations return 409. A missing or inaccessibl
 task or suspension returns 404. Input may be explicit JSON null and is limited
 to 64 KiB. Invalid inputs return 422 and leave the suspension waiting. Both the
 registered schema and the suspension-specific schema apply when present.
-Termination reasons are limited to 4 KiB. Expiration marks the task failed with
-`suspension_timeout`. Expiration and termination create no attempt or dispatch.
+Termination reasons are limited to 4 KiB. The worker can set an independent
+suspension timeout. At its expiry, fresh resume and termination requests
+conflict and recovery fails the task with `suspension_timeout`. With no
+suspension timeout, the task can wait indefinitely for resume or termination.
+Expiration and termination create no attempt or dispatch.
 
 Resume commits the new dispatch before publication. It succeeds with PostgreSQL
 available while RabbitMQ is offline. A replacement worker receives pending

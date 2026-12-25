@@ -127,7 +127,9 @@ func TestPublicMutationsPreserveWireRequests(t *testing.T) {
 func TestWorkflowResponsesPreservePresenceAndExactValues(t *testing.T) {
 	client := newDefinitionTestClient(t)
 	body := `{"items":[]}`
-	client.httpClient.Transport = definitionRoundTripper(func(*http.Request) (*http.Response, error) {
+	var query string
+	client.httpClient.Transport = definitionRoundTripper(func(request *http.Request) (*http.Response, error) {
+		query = request.URL.RawQuery
 		return definitionTestResponse(http.StatusOK, body), nil
 	})
 	empty, err := client.ListWorkflowRuns(t.Context(), ListWorkflowRunsOptions{})
@@ -143,6 +145,14 @@ func TestWorkflowResponsesPreservePresenceAndExactValues(t *testing.T) {
 		page.Items[0].Definition.Version != 9007199254740993 || page.Items[0].FinishedAt != nil ||
 		page.Items[0].Status != WorkflowRunSucceeded || page.NextAfterID != "run" {
 		t.Fatalf("unexpected workflow page %+v, %v", page, err)
+	}
+	if page.Items[0].ScheduleID != "" || page.Items[0].ScheduledAt != nil {
+		t.Fatalf("manual run carried schedule provenance: %+v", page.Items[0])
+	}
+	body = `{"items":[{` + base + `,"schedule_id":"daily","scheduled_at":"` + responseTestTimestamp + `"}]}`
+	page, err = client.ListWorkflowRuns(t.Context(), ListWorkflowRunsOptions{ScheduleID: "daily"})
+	if err != nil || query != "schedule_id=daily" || page.Items[0].ScheduleID != "daily" || page.Items[0].ScheduledAt == nil {
+		t.Fatalf("unexpected scheduled runs for %q: %+v, %v", query, page, err)
 	}
 
 	body = `{` + base + `,"input":null,"input_schema":true,"output_schema":false,"output":false,"result":null}`

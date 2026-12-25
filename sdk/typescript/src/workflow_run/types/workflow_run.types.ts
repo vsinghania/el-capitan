@@ -29,6 +29,8 @@ export interface WorkflowRunSummary {
   created_at: string;
   updated_at: string;
   finished_at?: string;
+  schedule_id?: string;
+  scheduled_at?: string;
 }
 
 export interface WorkflowRun extends WorkflowRunSummary {
@@ -62,6 +64,7 @@ export interface WorkflowRunNodePage {
 export interface ListWorkflowRunsQuery {
   limit?: number;
   after_id?: string;
+  schedule_id?: string;
 }
 
 export interface ListWorkflowNodesQuery {

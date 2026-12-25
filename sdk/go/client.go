@@ -474,6 +474,9 @@ func (client *Client) ListWorkflowRuns(ctx context.Context, options ListWorkflow
 	if options.AfterID != "" {
 		query.Set("after_id", options.AfterID)
 	}
+	if options.ScheduleID != "" {
+		query.Set("schedule_id", options.ScheduleID)
+	}
 	var page WorkflowRunPage
 	err := client.get(ctx, workflowRunsPath, query, &page, defaultResponseLimit)
 	return page, err

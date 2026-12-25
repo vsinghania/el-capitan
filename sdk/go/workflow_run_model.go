@@ -37,6 +37,8 @@ type SubmitWorkflowRequest struct {
 	Input            json.RawMessage              `json:"input"`
 }
 
+// WorkflowRunSummary carries ScheduleID and ScheduledAt only for runs created
+// by a schedule. ScheduledAt is the intended occurrence.
 type WorkflowRunSummary struct {
 	ID                    string                       `json:"id"`
 	Definition            *WorkflowDefinitionReference `json:"definition,omitempty"`
@@ -48,6 +50,8 @@ type WorkflowRunSummary struct {
 	CreatedAt             time.Time                    `json:"created_at"`
 	UpdatedAt             time.Time                    `json:"updated_at"`
 	FinishedAt            *time.Time                   `json:"finished_at,omitempty"`
+	ScheduleID            string                       `json:"schedule_id,omitempty"`
+	ScheduledAt           *time.Time                   `json:"scheduled_at,omitempty"`
 }
 
 // WorkflowRun includes the immutable workflow-level execution snapshot.
@@ -73,8 +77,9 @@ type WorkflowRunNode struct {
 }
 
 type ListWorkflowRunsOptions struct {
-	Limit   int
-	AfterID string
+	Limit      int
+	AfterID    string
+	ScheduleID string
 }
 
 type WorkflowRunPage struct {

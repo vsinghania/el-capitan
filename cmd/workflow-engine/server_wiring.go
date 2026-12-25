@@ -61,7 +61,7 @@ func buildHandler(database *postgres.Database, options serverOptions, metrics *t
 	if err != nil {
 		return nil, err
 	}
-	scheduleService, err := scheduleServiceFactory.NewPostgresService(database, workflows.runs, options.Runtime.Scheduler)
+	scheduleService, err := scheduleServiceFactory.NewPostgresService(database, workflows.runs, options.Runtime.Schedules)
 	if err != nil {
 		return nil, err
 	}

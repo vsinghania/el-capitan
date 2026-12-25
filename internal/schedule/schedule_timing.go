@@ -25,8 +25,7 @@ type decision struct {
 // timetable computes schedule state from an authoritative current time. It
 // performs no I/O, so every transition can run under the schedule's row lock.
 type timetable struct {
-	parseCron    ParseCron
-	misfireGrace time.Duration
+	parseCron ParseCron
 }
 
 // activate starts a new schedule, resumes a cron schedule, or gives an
@@ -145,9 +144,9 @@ func (table timetable) startInterval(schedule Schedule, from time.Time) Schedule
 }
 
 // decide evaluates the due time once. An occurrence is timely while its lag is
-// at most the grace period. Later occurrences that are already due coalesce
+// at most misfireGrace. Later occurrences that are already due coalesce
 // into the most recent one, so an outage never produces a backlog.
-func (table timetable) decide(schedule Schedule, now time.Time) (decision, error) {
+func (table timetable) decide(schedule Schedule, now time.Time, misfireGrace time.Duration) (decision, error) {
 	if !schedule.eligible(now) {
 		return decision{}, nil
 	}
@@ -163,7 +162,7 @@ func (table timetable) decide(schedule Schedule, now time.Time) (decision, error
 	if next.IsZero() {
 		return decision{}, ErrInvalidCron
 	}
-	misfired := now.Sub(due) > table.misfireGrace
+	misfired := now.Sub(due) > misfireGrace
 	if misfired && schedule.Cron.Misfire == MisfireSkip {
 		return decision{action: actionSkipMisfire, scheduledAt: due, next: &next, misfired: true}, nil
 	}

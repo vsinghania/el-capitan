@@ -123,7 +123,7 @@ func newTestScheduler(t *testing.T, store *memoryStore, prepareErr error) (*Sche
 		Runs: preparerFunc(func(workflowrun.PrepareRequest) (workflowrun.Admission, error) {
 			return workflowrun.Admission{}, prepareErr
 		}),
-	}, DefaultOptions())
+	}, DefaultSchedulerOptions())
 	if err != nil {
 		t.Fatal(err)
 	}

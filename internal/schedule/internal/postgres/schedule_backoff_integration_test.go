@@ -17,7 +17,7 @@ import (
 )
 
 func TestStaleCandidateHonorsAnotherReplicasBackoff(t *testing.T) {
-	fixture := newFixture(t, schedule.DefaultOptions())
+	fixture := newFixture(t, schedule.DefaultServiceOptions())
 	competitor := fixture.failingScheduler(t)
 	item := fixture.create(t, cronRequest("stale", schedule.OverlapSkip, schedule.MisfireSkip))
 	due := fixture.makeDue(t, item.ID, time.Second)
@@ -31,7 +31,7 @@ func TestStaleCandidateHonorsAnotherReplicasBackoff(t *testing.T) {
 			integrationtest.ExecSQL(t, fixture.database, "UPDATE workflow_schedules SET retry_at = clock_timestamp() + interval '1 hour'")
 		}
 		return fixture.runs.Prepare(ctx, owner, request)
-	}), schedule.DefaultOptions())
+	}), schedule.DefaultSchedulerOptions())
 	scheduler.PollTriggers(t.Context())
 	state, stored := fixture.retryState(t, item.ID), fixture.get(t, item.ID)
 	if runs := fixture.history(t, item.ID); len(runs) != 0 || !stored.NextRunAt.Equal(due) || state.RetryAt == nil || state.TriggerFailureCount != 1 {
@@ -55,7 +55,7 @@ func TestStaleCandidateHonorsAnotherReplicasBackoff(t *testing.T) {
 // A slow replica can lock an occurrence after another replica's backoff has
 // already elapsed. Its own failure must extend the backoff it found.
 func TestFailureAfterElapsedBackoffExtendsIt(t *testing.T) {
-	fixture := newFixture(t, schedule.DefaultOptions())
+	fixture := newFixture(t, schedule.DefaultServiceOptions())
 	competitor := fixture.failingScheduler(t)
 	item := fixture.create(t, cronRequest("elapsed", schedule.OverlapSkip, schedule.MisfireSkip))
 	fixture.makeDue(t, item.ID, time.Second)
@@ -63,7 +63,7 @@ func TestFailureAfterElapsedBackoffExtendsIt(t *testing.T) {
 		competitor.PollTriggers(ctx)
 		integrationtest.ExecSQL(t, fixture.database, "UPDATE workflow_schedules SET retry_at = clock_timestamp()")
 		return workflowrun.Admission{}, errors.New("connection reset")
-	}), schedule.DefaultOptions())
+	}), schedule.DefaultSchedulerOptions())
 	scheduler.PollTriggers(t.Context())
 	if state := fixture.retryState(t, item.ID); state.TriggerFailureCount != 2 {
 		t.Fatalf("second failure was not recorded: %+v", state)
@@ -71,7 +71,7 @@ func TestFailureAfterElapsedBackoffExtendsIt(t *testing.T) {
 }
 
 func TestCandidateDeferredAfterDiscoveryIsNotPrepared(t *testing.T) {
-	fixture := newFixture(t, schedule.DefaultOptions())
+	fixture := newFixture(t, schedule.DefaultServiceOptions())
 	first := fixture.create(t, cronRequest("first", schedule.OverlapSkip, schedule.MisfireSkip))
 	secondRequest := cronRequest("second", schedule.OverlapSkip, schedule.MisfireSkip)
 	secondRequest.Input = []byte(`{"second":true}`)
@@ -84,7 +84,7 @@ func TestCandidateDeferredAfterDiscoveryIsNotPrepared(t *testing.T) {
 		prepared = append(prepared, string(request.Input))
 		integrationtest.ExecSQL(t, fixture.database, "UPDATE workflow_schedules SET retry_at = clock_timestamp() + interval '1 hour', trigger_failure_count = 1 WHERE id = ?", deferred.ID)
 		return fixture.runs.Prepare(ctx, owner, request)
-	}), schedule.DefaultOptions())
+	}), schedule.DefaultSchedulerOptions())
 	scheduler.PollTriggers(t.Context())
 	if len(prepared) != 1 || prepared[0] != "{}" || len(fixture.history(t, first.ID)) != 1 || len(fixture.history(t, deferred.ID)) != 0 {
 		t.Fatalf("prepared %v", prepared)
@@ -92,7 +92,7 @@ func TestCandidateDeferredAfterDiscoveryIsNotPrepared(t *testing.T) {
 }
 
 func TestStaleFailureCannotReplaceNewerState(t *testing.T) {
-	fixture := newFixture(t, schedule.DefaultOptions())
+	fixture := newFixture(t, schedule.DefaultServiceOptions())
 	repository := postgres.NewSchedulerRepository(fixture.database.ORM(), nil)
 	for name, supersede := range map[string]func(schedule.Schedule){
 		"retargeted": func(item schedule.Schedule) {
@@ -141,7 +141,7 @@ func TestStaleFailureCannotReplaceNewerState(t *testing.T) {
 }
 
 func TestCompetingFailuresRecordOneBackoff(t *testing.T) {
-	fixture := newFixture(t, schedule.DefaultOptions())
+	fixture := newFixture(t, schedule.DefaultServiceOptions())
 	repository := postgres.NewSchedulerRepository(fixture.database.ORM(), nil)
 	item := fixture.create(t, cronRequest("competing", schedule.OverlapSkip, schedule.MisfireSkip))
 	due := fixture.makeDue(t, item.ID, time.Second)

@@ -69,7 +69,7 @@ func TestDispatchThroughTwoWorkersWithLostResponses(t *testing.T) {
 	lifecycle.Lease.Heartbeat = 50 * time.Millisecond
 	handler, err := buildHandler(database, serverOptions{
 		DefinitionPolicyDefaults: taskpolicy.DefaultPolicy(),
-		Runtime:                  config.Server{RequestTimeout: 3 * time.Second, Lifecycle: lifecycle, Scheduler: schedule.DefaultOptions()},
+		Runtime:                  config.Server{RequestTimeout: 3 * time.Second, Lifecycle: lifecycle, Schedules: schedule.DefaultServiceOptions()},
 		PolicyLimits:             taskpolicy.DefaultPolicyLimits(),
 	}, telemetry.New())
 	if err != nil {

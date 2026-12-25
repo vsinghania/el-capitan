@@ -27,7 +27,7 @@ type scheduleService struct {
 	maxPerTenant int
 }
 
-func NewService(dependencies Dependencies, options Options) (IService, error) {
+func NewService(dependencies Dependencies, options ServiceOptions) (IService, error) {
 	if dependencies.Repository == nil || dependencies.Runs == nil || dependencies.ParseCron == nil || dependencies.NewID == nil {
 		return nil, errors.New("schedule service requires persistence, a run preparer, a cron parser and an ID generator")
 	}
@@ -36,7 +36,7 @@ func NewService(dependencies Dependencies, options Options) (IService, error) {
 	}
 	return &scheduleService{
 		dependencies: dependencies,
-		timetable:    timetable{parseCron: dependencies.ParseCron, misfireGrace: options.MisfireGrace},
+		timetable:    timetable{parseCron: dependencies.ParseCron},
 		maxPerTenant: options.MaxPerTenant,
 	}, nil
 }

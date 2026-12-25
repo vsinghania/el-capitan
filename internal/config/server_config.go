@@ -23,7 +23,8 @@ type Server struct {
 	ShutdownTimeout time.Duration
 	Lifecycle       execution.LifecycleOptions
 	Orchestration   orchestration.Options
-	Scheduler       schedule.Options
+	Schedules       schedule.ServiceOptions
+	Scheduler       schedule.SchedulerOptions
 }
 
 // LoadServer is separate so migrate/check do not require broker credentials.
@@ -57,6 +58,10 @@ func LoadServer() (Server, error) {
 		return Server{}, err
 	}
 	configuration.Orchestration, err = loadOrchestrationOptions()
+	if err != nil {
+		return Server{}, err
+	}
+	configuration.Schedules, err = loadScheduleServiceOptions()
 	if err != nil {
 		return Server{}, err
 	}

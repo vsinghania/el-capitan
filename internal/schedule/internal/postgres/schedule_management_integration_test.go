@@ -17,7 +17,7 @@ import (
 )
 
 func TestScheduleCreationReplayAndTenantIsolation(t *testing.T) {
-	fixture := newFixture(t, schedule.DefaultOptions())
+	fixture := newFixture(t, schedule.DefaultServiceOptions())
 	request := cronRequest("same-key", schedule.OverlapSkip, schedule.MisfireSkip)
 	item := fixture.create(t, request)
 	if item.Status != schedule.StatusActive || item.Cron.Timezone != "UTC" || item.NextRunAt == nil || item.LastRunID != "" {
@@ -68,7 +68,7 @@ func TestScheduleCreationReplayAndTenantIsolation(t *testing.T) {
 func second[T any](_ T, err error) error { return err }
 
 func TestSchedulePagination(t *testing.T) {
-	fixture := newFixture(t, schedule.DefaultOptions())
+	fixture := newFixture(t, schedule.DefaultServiceOptions())
 	for index := range 3 {
 		fixture.create(t, intervalRequest(fmt.Sprintf("page-%d", index), time.Hour))
 	}
@@ -86,7 +86,7 @@ func TestSchedulePagination(t *testing.T) {
 }
 
 func TestConcurrentCreationCannotExceedTenantLimit(t *testing.T) {
-	options := schedule.DefaultOptions()
+	options := schedule.DefaultServiceOptions()
 	options.MaxPerTenant = 3
 	fixture := newFixture(t, options)
 	paused := fixture.create(t, intervalRequest("paused", time.Hour))
@@ -122,7 +122,7 @@ func TestConcurrentCreationCannotExceedTenantLimit(t *testing.T) {
 }
 
 func TestConcurrentReplayCreatesOneSchedule(t *testing.T) {
-	fixture := newFixture(t, schedule.DefaultOptions())
+	fixture := newFixture(t, schedule.DefaultServiceOptions())
 	var created atomic.Int64
 	runConcurrently(6, func(int) {
 		_, inserted, err := fixture.service.Create(t.Context(), fixture.owner, intervalRequest("same", time.Hour))
@@ -139,7 +139,7 @@ func TestConcurrentReplayCreatesOneSchedule(t *testing.T) {
 }
 
 func TestScheduleUpdatesAndIdempotentLifecycle(t *testing.T) {
-	fixture := newFixture(t, schedule.DefaultOptions())
+	fixture := newFixture(t, schedule.DefaultServiceOptions())
 	fixture.registerVersion(t, fixture.owner, "second", `{"type":"object","required":["id"]}`)
 	request := intervalRequest("update", time.Hour)
 	request.Definition.Version = 1
@@ -192,8 +192,8 @@ func TestScheduleUpdatesAndIdempotentLifecycle(t *testing.T) {
 }
 
 func TestEndedSchedulesExpireInEveryState(t *testing.T) {
-	fixture := newFixture(t, schedule.DefaultOptions())
-	scheduler := fixture.newScheduler(t, fixture.runs, schedule.DefaultOptions())
+	fixture := newFixture(t, schedule.DefaultServiceOptions())
+	scheduler := fixture.newScheduler(t, fixture.runs, schedule.DefaultSchedulerOptions())
 	end := func(key string) schedule.Schedule {
 		request := intervalRequest(key, time.Hour)
 		request.EndsAt = new(time.Now().Add(time.Hour))
@@ -233,8 +233,8 @@ func TestEndedSchedulesExpireInEveryState(t *testing.T) {
 }
 
 func TestPausedCronUpdatesValidateTiming(t *testing.T) {
-	fixture := newFixture(t, schedule.DefaultOptions())
-	scheduler := fixture.newScheduler(t, fixture.runs, schedule.DefaultOptions())
+	fixture := newFixture(t, schedule.DefaultServiceOptions())
+	scheduler := fixture.newScheduler(t, fixture.runs, schedule.DefaultSchedulerOptions())
 	item := fixture.create(t, cronRequest("paused-cron", schedule.OverlapSkip, schedule.MisfireFireOnce))
 	if _, err := fixture.service.Pause(t.Context(), fixture.owner, item.ID); err != nil {
 		t.Fatal(err)

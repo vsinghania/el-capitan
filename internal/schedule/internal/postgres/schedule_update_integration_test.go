@@ -14,8 +14,8 @@ import (
 )
 
 func TestIntervalUpdateRestartsFromAnUnreconciledCompletion(t *testing.T) {
-	fixture := newFixture(t, schedule.DefaultOptions())
-	scheduler := fixture.newScheduler(t, fixture.runs, schedule.DefaultOptions())
+	fixture := newFixture(t, schedule.DefaultServiceOptions())
+	scheduler := fixture.newScheduler(t, fixture.runs, schedule.DefaultSchedulerOptions())
 	item := fixture.create(t, intervalRequest("unreconciled", time.Hour))
 	scheduler.PollTriggers(t.Context())
 	finishedAt := integrationtest.DatabaseTime(t, fixture.database).Add(-10 * time.Minute)
@@ -42,8 +42,8 @@ func TestIntervalUpdateRestartsFromAnUnreconciledCompletion(t *testing.T) {
 }
 
 func TestIntervalConfigurationUpdateKeepsTheCompletionTime(t *testing.T) {
-	fixture := newFixture(t, schedule.DefaultOptions())
-	scheduler := fixture.newScheduler(t, fixture.runs, schedule.DefaultOptions())
+	fixture := newFixture(t, schedule.DefaultServiceOptions())
+	scheduler := fixture.newScheduler(t, fixture.runs, schedule.DefaultSchedulerOptions())
 	item := fixture.create(t, intervalRequest("configuration", time.Hour))
 	scheduler.PollTriggers(t.Context())
 	finishedAt := integrationtest.DatabaseTime(t, fixture.database).Add(-10 * time.Minute)
@@ -59,8 +59,8 @@ func TestIntervalConfigurationUpdateKeepsTheCompletionTime(t *testing.T) {
 
 // A completion that commits after the update is measured from its terminal time.
 func TestIntervalUpdateWaitsForAnUncommittedCompletion(t *testing.T) {
-	fixture := newFixture(t, schedule.DefaultOptions())
-	scheduler := fixture.newScheduler(t, fixture.runs, schedule.DefaultOptions())
+	fixture := newFixture(t, schedule.DefaultServiceOptions())
+	scheduler := fixture.newScheduler(t, fixture.runs, schedule.DefaultSchedulerOptions())
 	item := fixture.create(t, intervalRequest("uncommitted", time.Hour))
 	scheduler.PollTriggers(t.Context())
 
@@ -90,8 +90,8 @@ func TestIntervalUpdateWaitsForAnUncommittedCompletion(t *testing.T) {
 }
 
 func TestIntervalUpdateAndReconciliationCommute(t *testing.T) {
-	fixture := newFixture(t, schedule.DefaultOptions())
-	scheduler := fixture.newScheduler(t, fixture.runs, schedule.DefaultOptions())
+	fixture := newFixture(t, schedule.DefaultServiceOptions())
+	scheduler := fixture.newScheduler(t, fixture.runs, schedule.DefaultSchedulerOptions())
 	item := fixture.create(t, intervalRequest("commute", time.Hour))
 	for round := range 12 {
 		if round > 0 {
@@ -122,8 +122,8 @@ func TestIntervalUpdateAndReconciliationCommute(t *testing.T) {
 }
 
 func TestIntervalUpdateReportsAMissingRunAsAnIntegrityError(t *testing.T) {
-	fixture := newFixture(t, schedule.DefaultOptions())
-	scheduler := fixture.newScheduler(t, fixture.runs, schedule.DefaultOptions())
+	fixture := newFixture(t, schedule.DefaultServiceOptions())
+	scheduler := fixture.newScheduler(t, fixture.runs, schedule.DefaultSchedulerOptions())
 	item := fixture.create(t, intervalRequest("missing-run", time.Hour))
 	scheduler.PollTriggers(t.Context())
 	integrationtest.ExecSQL(t, fixture.database, "ALTER TABLE workflow_schedules DROP CONSTRAINT workflow_schedules_tenant_id_last_run_id_fkey")

@@ -284,25 +284,43 @@ type Creation struct {
 	MaxPerTenant int
 }
 
-type Options struct {
+// ServiceOptions configures schedule management.
+type ServiceOptions struct {
+	MaxPerTenant int
+}
+
+func DefaultServiceOptions() ServiceOptions {
+	return ServiceOptions{MaxPerTenant: 100}
+}
+
+func (options ServiceOptions) Validate() error {
+	if options.MaxPerTenant < 1 || options.MaxPerTenant > 100_000 {
+		return errors.New("tenant schedule limit must be between 1 and 100000")
+	}
+	return nil
+}
+
+// SchedulerOptions configures the background loops.
+type SchedulerOptions struct {
 	TriggerInterval    time.Duration
 	TriggerBatchSize   int
 	ReconcileInterval  time.Duration
 	ReconcileBatchSize int
 	// MisfireGrace separates ordinary polling delay from a missed occurrence.
 	MisfireGrace time.Duration
-	MaxPerTenant int
 }
 
-func DefaultOptions() Options {
-	return Options{
-		TriggerInterval: time.Second, TriggerBatchSize: 100,
-		ReconcileInterval: time.Second, ReconcileBatchSize: 100,
-		MisfireGrace: time.Minute, MaxPerTenant: 100,
+func DefaultSchedulerOptions() SchedulerOptions {
+	return SchedulerOptions{
+		TriggerInterval:    time.Second,
+		TriggerBatchSize:   100,
+		ReconcileInterval:  time.Second,
+		ReconcileBatchSize: 100,
+		MisfireGrace:       time.Minute,
 	}
 }
 
-func (options Options) Validate() error {
+func (options SchedulerOptions) Validate() error {
 	for _, duration := range []time.Duration{options.TriggerInterval, options.ReconcileInterval, options.MisfireGrace} {
 		if duration < time.Millisecond || duration > 24*time.Hour || duration%time.Millisecond != 0 {
 			return errors.New("scheduler durations must be whole milliseconds between 1ms and 24h")
@@ -314,9 +332,6 @@ func (options Options) Validate() error {
 	}
 	if options.MisfireGrace < 2*options.TriggerInterval {
 		return errors.New("scheduler misfire grace must be at least twice the trigger poll interval")
-	}
-	if options.MaxPerTenant < 1 || options.MaxPerTenant > 100_000 {
-		return errors.New("scheduler tenant limit must be between 1 and 100000")
 	}
 	return nil
 }

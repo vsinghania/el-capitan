@@ -36,7 +36,7 @@ type fixture struct {
 	service   schedule.IService
 }
 
-func newFixture(t *testing.T, options schedule.Options) fixture {
+func newFixture(t *testing.T, options schedule.ServiceOptions) fixture {
 	t.Helper()
 	database, _ := postgrestest.New(t, true)
 	taskDefinitions := integrationtest.DefinitionService(t, database)
@@ -82,7 +82,7 @@ func (fixture fixture) registerVersion(t *testing.T, owner tenant.TenantContext,
 	}
 }
 
-func (fixture fixture) newScheduler(t *testing.T, runs schedule.IRunPreparer, options schedule.Options) *schedule.Scheduler {
+func (fixture fixture) newScheduler(t *testing.T, runs schedule.IRunPreparer, options schedule.SchedulerOptions) *schedule.Scheduler {
 	t.Helper()
 	scheduler, err := scheduleServiceFactory.NewPostgresScheduler(fixture.database, runs, telemetry.New(), options)
 	if err != nil {
@@ -158,7 +158,7 @@ func (fixture fixture) failingScheduler(t *testing.T) *schedule.Scheduler {
 	t.Helper()
 	return fixture.newScheduler(t, preparerFunc(func(context.Context, tenant.TenantContext, workflowrun.PrepareRequest) (workflowrun.Admission, error) {
 		return workflowrun.Admission{}, errors.New("connection reset")
-	}), schedule.DefaultOptions())
+	}), schedule.DefaultSchedulerOptions())
 }
 
 type retryState struct {

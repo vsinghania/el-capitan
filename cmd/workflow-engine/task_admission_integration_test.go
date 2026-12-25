@@ -255,7 +255,7 @@ func TestStandaloneAdmissionAtomicIdempotencyAndPolicyReplay(t *testing.T) {
 	}
 
 	readOptions := serverOptions{
-		Runtime:      config.Server{RequestTimeout: time.Second, Lifecycle: execution.DefaultLifecycleOptions(), Scheduler: schedule.DefaultOptions()},
+		Runtime:      config.Server{RequestTimeout: time.Second, Lifecycle: execution.DefaultLifecycleOptions(), Schedules: schedule.DefaultServiceOptions()},
 		PolicyLimits: limits, DefinitionPolicyDefaults: taskpolicy.DefaultPolicy(),
 	}
 	readOptions.PolicyLimits.MaxAttempts = 1

@@ -66,10 +66,10 @@ type SchedulerDependencies struct {
 type Scheduler struct {
 	dependencies SchedulerDependencies
 	timetable    timetable
-	options      Options
+	options      SchedulerOptions
 }
 
-func NewScheduler(dependencies SchedulerDependencies, options Options) (*Scheduler, error) {
+func NewScheduler(dependencies SchedulerDependencies, options SchedulerOptions) (*Scheduler, error) {
 	if dependencies.Repository == nil || dependencies.Runs == nil || dependencies.ParseCron == nil || dependencies.Observer == nil {
 		return nil, errors.New("scheduler requires persistence, a run preparer, a cron parser and telemetry")
 	}
@@ -78,7 +78,7 @@ func NewScheduler(dependencies SchedulerDependencies, options Options) (*Schedul
 	}
 	return &Scheduler{
 		dependencies: dependencies,
-		timetable:    timetable{parseCron: dependencies.ParseCron, misfireGrace: options.MisfireGrace},
+		timetable:    timetable{parseCron: dependencies.ParseCron},
 		options:      options,
 	}, nil
 }
@@ -223,7 +223,7 @@ func (scheduler *Scheduler) attemptTrigger(ctx context.Context, candidate Schedu
 // evaluateTrigger runs under the schedule's lock. The run, its dispatches and
 // the advanced schedule state share the caller's transaction.
 func (scheduler *Scheduler) evaluateTrigger(ctx context.Context, tx ITransaction, current Schedule, now time.Time, admission workflowrun.Admission, prepareErr error) (Schedule, Trigger, error) {
-	due, err := scheduler.timetable.decide(current, now)
+	due, err := scheduler.timetable.decide(current, now, scheduler.options.MisfireGrace)
 	if errors.Is(err, ErrInvalidCron) {
 		return scheduler.pauseAfterFailure(current, now, FailureInvalidCron)
 	}

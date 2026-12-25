@@ -9,6 +9,8 @@ import (
 	"github.com/vsinghania/el-capitan/internal/workflowrun"
 )
 
+const testMisfireGrace = time.Minute
+
 var base = time.Date(2026, time.March, 2, 10, 0, 30, 0, time.UTC)
 
 func parseTestCron(expression, timezone string) (ICronExpression, error) {
@@ -16,7 +18,7 @@ func parseTestCron(expression, timezone string) (ICronExpression, error) {
 }
 
 func testTimetable() timetable {
-	return timetable{parseCron: parseTestCron, misfireGrace: time.Minute}
+	return timetable{parseCron: parseTestCron}
 }
 
 func cronSchedule(expression string) Schedule {
@@ -96,7 +98,7 @@ func TestCronDecisionAppliesGraceAndMisfirePolicy(t *testing.T) {
 			item := cronSchedule(test.expression)
 			item.Cron.Misfire = test.misfire
 			item.NextRunAt = &due
-			got, err := testTimetable().decide(item, due.Add(test.lag))
+			got, err := testTimetable().decide(item, due.Add(test.lag), testMisfireGrace)
 			if err != nil || got.action != test.action || !got.scheduledAt.Equal(test.scheduled) || got.misfired != test.misfired {
 				t.Fatalf("decision: %+v, %v", got, err)
 			}
@@ -151,7 +153,7 @@ func TestDecisionsRespectStatusAndWindow(t *testing.T) {
 			item := intervalSchedule(time.Minute, 0)
 			item.NextRunAt = &due
 			test.change(&item)
-			if got, err := testTimetable().decide(item, base); err != nil || got.action != test.want {
+			if got, err := testTimetable().decide(item, base, testMisfireGrace); err != nil || got.action != test.want {
 				t.Fatalf("decision: %+v, %v", got, err)
 			}
 		})
@@ -165,10 +167,10 @@ func TestDecisionsWaitForRetryBackoff(t *testing.T) {
 	cron.NextRunAt = new(base.Truncate(time.Hour))
 	for _, item := range []Schedule{interval, cron} {
 		item.RetryAt, item.FailureCount = new(base.Add(5*time.Second)), 2
-		if early, err := table.decide(item, item.RetryAt.Add(-time.Microsecond)); err != nil || early.action != actionNone {
+		if early, err := table.decide(item, item.RetryAt.Add(-time.Microsecond), testMisfireGrace); err != nil || early.action != actionNone {
 			t.Fatalf("%s decision during backoff: %+v, %v", item.Type, early, err)
 		}
-		due, err := table.decide(item, *item.RetryAt)
+		due, err := table.decide(item, *item.RetryAt, testMisfireGrace)
 		if err != nil || due.action != actionFire || !due.scheduledAt.Equal(*item.NextRunAt) {
 			t.Fatalf("%s decision after backoff: %+v, %v", item.Type, due, err)
 		}
@@ -181,7 +183,7 @@ func TestIntervalLifecycle(t *testing.T) {
 	assertNext(t, item, base.Add(5*time.Minute))
 
 	// An overdue interval fires once and then waits for its run.
-	fired, err := table.decide(item, base.Add(3*time.Hour))
+	fired, err := table.decide(item, base.Add(3*time.Hour), testMisfireGrace)
 	if err != nil || fired.action != actionFire || fired.next != nil || !fired.scheduledAt.Equal(base.Add(5*time.Minute)) || fired.misfired {
 		t.Fatalf("overdue interval: %+v, %v", fired, err)
 	}

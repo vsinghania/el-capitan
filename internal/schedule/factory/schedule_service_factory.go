@@ -10,16 +10,21 @@ import (
 	workflowRunServiceFactory "github.com/vsinghania/el-capitan/internal/workflowrun/factory"
 )
 
-func NewPostgresService(database *platformpostgres.Database, runs schedule.IRunPreparer, options schedule.Options) (schedule.IService, error) {
+func NewPostgresService(database *platformpostgres.Database, runs schedule.IRunPreparer, options schedule.ServiceOptions) (schedule.IService, error) {
 	return schedule.NewService(schedule.Dependencies{
-		Repository: postgres.NewRepository(database.ORM()), Runs: runs, ParseCron: parseCron, NewID: identity.NewID,
+		Repository: postgres.NewRepository(database.ORM()),
+		Runs:       runs,
+		ParseCron:  parseCron,
+		NewID:      identity.NewID,
 	}, options)
 }
 
-func NewPostgresScheduler(database *platformpostgres.Database, runs schedule.IRunPreparer, observer schedule.IObserver, options schedule.Options) (*schedule.Scheduler, error) {
+func NewPostgresScheduler(database *platformpostgres.Database, runs schedule.IRunPreparer, observer schedule.IObserver, options schedule.SchedulerOptions) (*schedule.Scheduler, error) {
 	return schedule.NewScheduler(schedule.SchedulerDependencies{
 		Repository: postgres.NewSchedulerRepository(database.ORM(), workflowRunServiceFactory.NewTransactionalWriter),
-		Runs:       runs, ParseCron: parseCron, Observer: observer,
+		Runs:       runs,
+		ParseCron:  parseCron,
+		Observer:   observer,
 	}, options)
 }
 

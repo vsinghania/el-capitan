@@ -426,7 +426,7 @@ func TestServerStartsDuringBrokerOutage(t *testing.T) {
 func registryTestServer(t *testing.T, database *postgres.Database) *httptest.Server {
 	t.Helper()
 	handler, err := buildHandler(database, serverOptions{
-		Runtime:                  config.Server{RequestTimeout: 2 * time.Second, Lifecycle: execution.DefaultLifecycleOptions(), Scheduler: schedule.DefaultOptions()},
+		Runtime:                  config.Server{RequestTimeout: 2 * time.Second, Lifecycle: execution.DefaultLifecycleOptions(), Schedules: schedule.DefaultServiceOptions()},
 		DefinitionPolicyDefaults: taskpolicy.DefaultPolicy(), PolicyLimits: taskpolicy.DefaultPolicyLimits(),
 	}, telemetry.New())
 	if err != nil {

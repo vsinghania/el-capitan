@@ -47,11 +47,22 @@ func describe(item schedule.Schedule) scheduleResponse {
 
 func summarize(item schedule.Schedule) scheduleSummaryResponse {
 	response := scheduleSummaryResponse{
-		ID: item.ID, Name: item.Name, Definition: definitionReference{Name: item.Definition.Name}, Type: item.Type,
-		CronExpression: item.Cron.Expression, Timezone: item.Cron.Timezone,
-		OverlapPolicy: item.Cron.Overlap, MisfirePolicy: item.Cron.Misfire,
-		Status: item.Status, StartsAt: item.StartsAt, EndsAt: item.EndsAt, NextRunAt: item.PlannedRunAt(),
-		LastRunID: item.LastRunID, LastError: item.LastError, CreatedAt: item.CreatedAt, UpdatedAt: item.UpdatedAt,
+		ID:             item.ID,
+		Name:           item.Name,
+		Definition:     definitionReference{Name: item.Definition.Name},
+		Type:           item.Type,
+		CronExpression: item.Cron.Expression,
+		Timezone:       item.Cron.Timezone,
+		OverlapPolicy:  item.Cron.Overlap,
+		MisfirePolicy:  item.Cron.Misfire,
+		Status:         item.Status,
+		StartsAt:       item.StartsAt,
+		EndsAt:         item.EndsAt,
+		NextRunAt:      item.PlannedRunAt(),
+		LastRunID:      item.LastRunID,
+		LastError:      item.LastError,
+		CreatedAt:      item.CreatedAt,
+		UpdatedAt:      item.UpdatedAt,
 	}
 	if item.Definition.Version != workflowrun.LatestVersion {
 		response.Definition.Version = &item.Definition.Version

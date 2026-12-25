@@ -87,8 +87,12 @@ func replayed(existing Schedule, stored, requested string) (Schedule, bool, erro
 
 func newDraft(owner tenant.TenantContext, request CreateRequest) (Schedule, error) {
 	draft := Schedule{
-		Key: Key{TenantID: owner.TenantID}, Name: request.Name, Definition: request.Definition, Type: request.Type,
-		StartsAt: databaseTime(request.StartsAt), EndsAt: databaseTime(request.EndsAt),
+		Key:        Key{TenantID: owner.TenantID},
+		Name:       request.Name,
+		Definition: request.Definition,
+		Type:       request.Type,
+		StartsAt:   databaseTime(request.StartsAt),
+		EndsAt:     databaseTime(request.EndsAt),
 	}
 	if draft.Type == TypeCron {
 		draft.Cron = CronTiming{Timezone: DefaultTimezone, Overlap: OverlapSkip, Misfire: MisfireSkip}
@@ -120,7 +124,8 @@ func creationFingerprint(draft Schedule) (string, error) {
 // checkTarget applies run admission's own version, input and policy rules.
 func (service *scheduleService) checkTarget(ctx context.Context, owner tenant.TenantContext, schedule Schedule) error {
 	_, err := service.dependencies.Runs.Prepare(ctx, owner, workflowrun.PrepareRequest{
-		Definition: schedule.Definition, Input: schedule.Input,
+		Definition: schedule.Definition,
+		Input:      schedule.Input,
 	})
 	return err
 }

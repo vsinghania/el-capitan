@@ -23,15 +23,23 @@ func testTimetable() timetable {
 
 func cronSchedule(expression string) Schedule {
 	return Schedule{
-		Name: "cron", Definition: workflowrun.DefinitionReference{Name: "flow"}, Input: []byte("{}"), Type: TypeCron, Status: StatusActive,
-		Cron: CronTiming{Expression: expression, Timezone: DefaultTimezone, Overlap: OverlapSkip, Misfire: MisfireSkip},
+		Name:       "cron",
+		Definition: workflowrun.DefinitionReference{Name: "flow"},
+		Input:      []byte("{}"),
+		Type:       TypeCron,
+		Status:     StatusActive,
+		Cron:       CronTiming{Expression: expression, Timezone: DefaultTimezone, Overlap: OverlapSkip, Misfire: MisfireSkip},
 	}
 }
 
 func intervalSchedule(every, initialDelay time.Duration) Schedule {
 	return Schedule{
-		Name: "interval", Definition: workflowrun.DefinitionReference{Name: "flow"}, Input: []byte("{}"), Type: TypeInterval, Status: StatusActive,
-		Interval: IntervalTiming{Every: every, InitialDelay: initialDelay},
+		Name:       "interval",
+		Definition: workflowrun.DefinitionReference{Name: "flow"},
+		Input:      []byte("{}"),
+		Type:       TypeInterval,
+		Status:     StatusActive,
+		Interval:   IntervalTiming{Every: every, InitialDelay: initialDelay},
 	}
 }
 

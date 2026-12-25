@@ -23,7 +23,9 @@ func TestIntervalUpdateRestartsFromAnUnreconciledCompletion(t *testing.T) {
 
 	// Other edits leave the completed run for reconciliation.
 	renamed, err := fixture.service.Update(t.Context(), fixture.owner, item.ID, schedule.Update{
-		Name: new("renamed"), Input: []byte(`{"a":1}`), Timing: schedule.Timing{Interval: new(time.Hour)},
+		Name:   new("renamed"),
+		Input:  []byte(`{"a":1}`),
+		Timing: schedule.Timing{Interval: new(time.Hour)},
 	})
 	if err != nil || renamed.NextRunAt != nil {
 		t.Fatalf("configuration update: %+v, %v", renamed, err)

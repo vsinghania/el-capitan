@@ -53,13 +53,19 @@ func newFixture(t *testing.T, options schedule.ServiceOptions) fixture {
 		t.Fatal(err)
 	}
 	result := fixture{
-		database: database, workflows: workflows, runs: runs, service: service,
-		owner: integrationtest.NewActor(t, database, "schedule-owner").Scope,
-		other: integrationtest.NewActor(t, database, "schedule-other").Scope,
+		database:  database,
+		workflows: workflows,
+		runs:      runs,
+		service:   service,
+		owner:     integrationtest.NewActor(t, database, "schedule-owner").Scope,
+		other:     integrationtest.NewActor(t, database, "schedule-other").Scope,
 	}
 	for _, scope := range []tenant.TenantContext{result.owner, result.other} {
 		integrationtest.RegisterDefinition(t, taskDefinitions, scope, integrationtest.Contract{
-			Name: "scheduled.task", Policy: taskpolicy.DefaultPolicy(), InputSchema: []byte("true"), OutputSchema: []byte("true"),
+			Name:         "scheduled.task",
+			Policy:       taskpolicy.DefaultPolicy(),
+			InputSchema:  []byte("true"),
+			OutputSchema: []byte("true"),
 		})
 		result.registerVersion(t, scope, "first", `{"type":"object"}`)
 	}
@@ -70,9 +76,13 @@ func (fixture fixture) registerVersion(t *testing.T, owner tenant.TenantContext,
 	t.Helper()
 	_, _, err := fixture.workflows.Register(t.Context(), owner, workflowdefinition.RegisterRequest{
 		Key: key, Name: workflowName, Spec: workflowdefinition.Spec{
-			InputSchema: []byte(inputSchema), OutputSchema: []byte("true"), Output: []byte("null"),
+			InputSchema:  []byte(inputSchema),
+			OutputSchema: []byte("true"),
+			Output:       []byte("null"),
 			Nodes: []workflowdefinition.NodeSpec{{
-				Key: "only", Kind: "task", Input: []byte("null"),
+				Key:        "only",
+				Kind:       "task",
+				Input:      []byte("null"),
 				Definition: taskdefinition.VersionReference{Name: "scheduled.task", Version: 1},
 			}},
 		},
@@ -168,7 +178,10 @@ type retryState struct {
 
 func cronRequest(key string, overlap schedule.OverlapPolicy, misfire schedule.MisfirePolicy) schedule.CreateRequest {
 	return schedule.CreateRequest{
-		Key: key, Name: "nightly report", Type: schedule.TypeCron, Input: []byte("{}"),
+		Key:        key,
+		Name:       "nightly report",
+		Type:       schedule.TypeCron,
+		Input:      []byte("{}"),
 		Definition: workflowrun.DefinitionReference{Name: workflowName},
 		// Monthly occurrences keep real time from interfering with controlled ones.
 		Timing: schedule.Timing{CronExpression: new("0 0 1 * *"), Overlap: &overlap, Misfire: &misfire},
@@ -177,8 +190,12 @@ func cronRequest(key string, overlap schedule.OverlapPolicy, misfire schedule.Mi
 
 func intervalRequest(key string, every time.Duration) schedule.CreateRequest {
 	return schedule.CreateRequest{
-		Key: key, Name: "periodic sync", Type: schedule.TypeInterval, Input: []byte("{}"),
-		Definition: workflowrun.DefinitionReference{Name: workflowName}, Timing: schedule.Timing{Interval: &every},
+		Key:        key,
+		Name:       "periodic sync",
+		Type:       schedule.TypeInterval,
+		Input:      []byte("{}"),
+		Definition: workflowrun.DefinitionReference{Name: workflowName},
+		Timing:     schedule.Timing{Interval: &every},
 	}
 }
 

@@ -118,7 +118,9 @@ func TestOverlapConsidersEveryRunOfTheSchedule(t *testing.T) {
 
 	// Manual runs and other schedules of the same workflow do not overlap.
 	manual, _, err := fixture.runs.Submit(t.Context(), fixture.owner, workflowrun.SubmitRequest{
-		Key: "manual", Definition: &workflowrun.DefinitionReference{Name: workflowName, Version: 1}, Input: []byte("{}"),
+		Key:        "manual",
+		Definition: &workflowrun.DefinitionReference{Name: workflowName, Version: 1},
+		Input:      []byte("{}"),
 	})
 	if err != nil || manual.Schedule != nil {
 		t.Fatalf("manual run: %+v, %v", manual, err)

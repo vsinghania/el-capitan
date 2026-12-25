@@ -119,7 +119,9 @@ func newTestScheduler(t *testing.T, store *memoryStore, prepareErr error) (*Sche
 	t.Helper()
 	observed := &observations{}
 	scheduler, err := NewScheduler(SchedulerDependencies{
-		Repository: store, ParseCron: parseTestCron, Observer: observed,
+		Repository: store,
+		ParseCron:  parseTestCron,
+		Observer:   observed,
 		Runs: preparerFunc(func(workflowrun.PrepareRequest) (workflowrun.Admission, error) {
 			return workflowrun.Admission{}, prepareErr
 		}),
@@ -264,7 +266,7 @@ func TestSchedulerRunsIndependentLoopsUntilCancelled(t *testing.T) {
 		item.Status = StatusPaused
 		store := &memoryStore{item: item, now: base}
 		scheduler, _ := newTestScheduler(t, store, nil)
-		scheduler.options.ReconcileInterval = 5 * time.Second
+		scheduler.reconciliation.options.ReconcileInterval = 5 * time.Second
 		ctx, cancel := context.WithCancel(t.Context())
 		stopped := make(chan struct{})
 		go func() {

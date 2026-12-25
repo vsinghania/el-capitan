@@ -44,8 +44,10 @@ func (row scheduleRecord) schedule() schedule.Schedule {
 		Input:      row.Input,
 		Type:       row.ScheduleType,
 		Cron: schedule.CronTiming{
-			Expression: valueOrZero(row.CronExpression), Timezone: valueOrZero(row.Timezone),
-			Overlap: valueOrZero(row.OverlapPolicy), Misfire: valueOrZero(row.MisfirePolicy),
+			Expression: valueOrZero(row.CronExpression),
+			Timezone:   valueOrZero(row.Timezone),
+			Overlap:    valueOrZero(row.OverlapPolicy),
+			Misfire:    valueOrZero(row.MisfirePolicy),
 		},
 		Interval: schedule.IntervalTiming{
 			Every:        time.Duration(valueOrZero(row.IntervalMS)) * time.Millisecond,

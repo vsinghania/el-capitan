@@ -65,10 +65,7 @@ func assembleBackgroundProcesses(database *postgres.Database, options serverOpti
 	metrics.ObservePublisherReadiness(dispatchPublisher.Ready)
 	return []func(context.Context){
 		dispatchPublisher.Run,
-		lifecycleService.RunRecovery,
-		lifecycleService.RunRetryActivation,
-		lifecycleService.RunDispatchReconciliation,
-		lifecycleService.RunSuspensionExpiry,
+		lifecycleService.Run,
 		orchestrationService.Run,
 	}, nil
 }

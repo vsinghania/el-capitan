@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync"
 	"time"
 )
 
@@ -24,24 +25,14 @@ func NewLifecycleService(repository ILifecycleRepository, options LifecycleOptio
 	return &LifecycleService{repository: repository, options: options, observer: observer}, nil
 }
 
-// RunRecovery scans immediately and repeats until ctx is cancelled.
-func (service *LifecycleService) RunRecovery(ctx context.Context) {
-	runRecovery(ctx, service)
-}
-
-// RunRetryActivation scans immediately and repeats until ctx is cancelled.
-func (service *LifecycleService) RunRetryActivation(ctx context.Context) {
-	runRetryActivation(ctx, service)
-}
-
-// RunDispatchReconciliation scans immediately and repeats until ctx is cancelled.
-func (service *LifecycleService) RunDispatchReconciliation(ctx context.Context) {
-	runDispatchReconciliation(ctx, service)
-}
-
-// RunSuspensionExpiry scans immediately and repeats until ctx is cancelled.
-func (service *LifecycleService) RunSuspensionExpiry(ctx context.Context) {
-	runSuspensionExpiry(ctx, service)
+// Run starts all four loops under ctx and waits for them to exit on cancellation.
+func (service *LifecycleService) Run(ctx context.Context) {
+	var loops sync.WaitGroup
+	loops.Go(func() { runRecovery(ctx, service) })
+	loops.Go(func() { runRetryActivation(ctx, service) })
+	loops.Go(func() { runDispatchReconciliation(ctx, service) })
+	loops.Go(func() { runSuspensionExpiry(ctx, service) })
+	loops.Wait()
 }
 
 func (service *LifecycleService) runScan(

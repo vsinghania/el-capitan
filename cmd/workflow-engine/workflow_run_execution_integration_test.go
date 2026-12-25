@@ -424,7 +424,7 @@ func assertWorkflowEventCount(t *testing.T, db *postgres.Database, runID, nodeID
 	}
 }
 
-func TestServerRegistersIndependentLifecycleLoops(t *testing.T) {
+func TestServerRegistersLifecycleService(t *testing.T) {
 	database, _ := postgrestest.New(t, true)
 	metrics := telemetry.New()
 	processes, err := assembleBackgroundProcesses(database, serverOptions{Runtime: config.Server{
@@ -435,30 +435,29 @@ func TestServerRegistersIndependentLifecycleLoops(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(processes) != 6 {
-		t.Fatalf("registered %d processes, want 6", len(processes))
+	if len(processes) != 3 {
+		t.Fatalf("registered %d services, want 3", len(processes))
 	}
-	for index, kind := range []execution.SweepKind{
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		processes[1](ctx)
+	}()
+	defer func() {
+		cancel()
+		integrationtest.AwaitCleanup(t, done)
+	}()
+	for _, kind := range []execution.SweepKind{
 		execution.RecoverExpired,
 		execution.ActivateRetries,
 		execution.ReconcileDispatches,
 		execution.ExpireSuspensions,
 	} {
-		t.Run(string(kind), func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-			defer cancel()
-			done := make(chan struct{})
-			go func() {
-				defer close(done)
-				processes[index+1](ctx)
-			}()
-			integrationtest.Await(t, ctx, "lifecycle scan", func() bool {
-				response := httptest.NewRecorder()
-				metrics.Handler().ServeHTTP(response, httptest.NewRequest("GET", "/metrics", nil))
-				return strings.Contains(response.Body.String(), fmt.Sprintf("workflow_execution_scan_lag_seconds{scan=%q}", kind))
-			})
-			cancel()
-			integrationtest.AwaitCleanup(t, done)
+		integrationtest.Await(t, ctx, string(kind)+" scan", func() bool {
+			response := httptest.NewRecorder()
+			metrics.Handler().ServeHTTP(response, httptest.NewRequest("GET", "/metrics", nil))
+			return strings.Contains(response.Body.String(), fmt.Sprintf("workflow_execution_scan_lag_seconds{scan=%q}", kind))
 		})
 	}
 }

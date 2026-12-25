@@ -77,10 +77,7 @@ func startLifecycleHTTPFixture(t *testing.T, database *postgres.Database, actor 
 	server := httptest.NewServer(handler)
 	var background sync.WaitGroup
 	background.Go(func() { publisher.Run(ctx) })
-	background.Go(func() { lifecycleService.RunRecovery(ctx) })
-	background.Go(func() { lifecycleService.RunRetryActivation(ctx) })
-	background.Go(func() { lifecycleService.RunDispatchReconciliation(ctx) })
-	background.Go(func() { lifecycleService.RunSuspensionExpiry(ctx) })
+	background.Go(func() { lifecycleService.Run(ctx) })
 	stop := sync.OnceFunc(func() {
 		cancel()
 		background.Wait()

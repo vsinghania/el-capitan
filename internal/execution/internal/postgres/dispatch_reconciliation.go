@@ -23,8 +23,8 @@ func reconcileDispatches(database *gorm.DB, limit int, staleAge time.Duration) (
 		outcome.queuedAge = queuedAge
 		return err
 	})
-	if database.Statement.Context.Err() != nil {
-		return result, err
+	if ctxErr := database.Statement.Context.Err(); ctxErr != nil {
+		return result, errors.Join(err, ctxErr)
 	}
 
 	// Cap the depth measurement to avoid scanning the entire unpublished backlog.

@@ -19,7 +19,38 @@ import (
 	"github.com/vsinghania/el-capitan/internal/task/taskpolicy"
 	"github.com/vsinghania/el-capitan/internal/taskdefinition"
 	"github.com/vsinghania/el-capitan/internal/tenant"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
+
+func TestReconciliationCancelledBeforeDepthMeasurement(t *testing.T) {
+	db, _ := postgrestest.New(t, true)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	trace := &cancelAfterCandidateScan{Interface: logger.Discard, cancel: cancel}
+	database := db.ORM().Session(&gorm.Session{Logger: trace})
+	repository := NewLifecycleRepository(database, identity.NewID)
+
+	result, err := repository.ReconcileDispatches(ctx, 1, time.Minute)
+	if !errors.Is(err, context.Canceled) || trace.queries != 1 || result.PendingPublications != 0 {
+		t.Fatalf("reconciliation: result=%+v, queries=%d, error=%v", result, trace.queries, err)
+	}
+}
+
+type cancelAfterCandidateScan struct {
+	logger.Interface
+	cancel  context.CancelFunc
+	queries int
+}
+
+// GORM traces Scan after reading the rows. An empty candidate set leaves
+// only the pending-publication depth query between discovery and return.
+func (trace *cancelAfterCandidateScan) Trace(_ context.Context, _ time.Time, _ func() (string, int64), err error) {
+	trace.queries++
+	if err == nil {
+		trace.cancel()
+	}
+}
 
 func TestRecoveryCandidateSelectedDuringSuspensionCommit(t *testing.T) {
 	db, _ := postgrestest.New(t, true)

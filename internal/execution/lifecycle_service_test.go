@@ -8,6 +8,66 @@ import (
 	"time"
 )
 
+func TestLifecycleServiceStartsAndJoinsAllLoops(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		started := make(chan SweepKind, 4)
+		cancelled := make(chan SweepKind, 4)
+		release := make(chan struct{})
+		defer close(release)
+		repository := lifecycleTestRepository{scan: func(ctx context.Context, kind SweepKind, _ int, _ time.Duration) (SweepResult, error) {
+			started <- kind
+			<-ctx.Done()
+			cancelled <- kind
+			<-release
+			return SweepResult{}, ctx.Err()
+		}}
+		service, err := NewLifecycleService(repository, DefaultLifecycleOptions(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			service.Run(ctx)
+		}()
+
+		// Every scan must start while the others are still blocked.
+		synctest.Wait()
+		requireLifecycleScans(t, started)
+		cancel()
+		synctest.Wait()
+		requireLifecycleScans(t, cancelled)
+		for range 4 {
+			select {
+			case <-done:
+				t.Fatal("Run returned before all scans exited")
+			default:
+			}
+			release <- struct{}{}
+			synctest.Wait()
+		}
+		<-done
+	})
+}
+
+func requireLifecycleScans(t *testing.T, scans <-chan SweepKind) {
+	t.Helper()
+	if len(scans) != 4 {
+		t.Fatalf("received %d scans, want 4", len(scans))
+	}
+	seen := make(map[SweepKind]bool)
+	for range 4 {
+		seen[<-scans] = true
+	}
+	for _, kind := range []SweepKind{RecoverExpired, ActivateRetries, ReconcileDispatches, ExpireSuspensions} {
+		if !seen[kind] {
+			t.Errorf("missing %s scan", kind)
+		}
+	}
+}
+
 func TestLifecycleLoops(t *testing.T) {
 	options := DefaultLifecycleOptions()
 	options.BatchSize = 17
@@ -19,14 +79,14 @@ func TestLifecycleLoops(t *testing.T) {
 
 	for _, loop := range []struct {
 		kind     SweepKind
-		run      func(*LifecycleService, context.Context)
+		run      func(context.Context, *LifecycleService)
 		interval time.Duration
 		staleAge time.Duration
 	}{
-		{RecoverExpired, (*LifecycleService).RunRecovery, options.RecoveryInterval, 0},
-		{ActivateRetries, (*LifecycleService).RunRetryActivation, options.RetryInterval, 0},
-		{ReconcileDispatches, (*LifecycleService).RunDispatchReconciliation, options.ReconcileInterval, options.ReconcileStaleAge},
-		{ExpireSuspensions, (*LifecycleService).RunSuspensionExpiry, options.SuspensionExpiryInterval, 0},
+		{RecoverExpired, runRecovery, options.RecoveryInterval, 0},
+		{ActivateRetries, runRetryActivation, options.RetryInterval, 0},
+		{ReconcileDispatches, runDispatchReconciliation, options.ReconcileInterval, options.ReconcileStaleAge},
+		{ExpireSuspensions, runSuspensionExpiry, options.SuspensionExpiryInterval, 0},
 	} {
 		t.Run(string(loop.kind), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -72,7 +132,7 @@ func TestLifecycleLoops(t *testing.T) {
 				done := make(chan struct{})
 				go func() {
 					defer close(done)
-					loop.run(service, ctx)
+					loop.run(ctx, service)
 				}()
 				time.Sleep(time.Second + loop.interval)
 				synctest.Wait()
@@ -97,7 +157,7 @@ func TestLifecycleLoops(t *testing.T) {
 				done := make(chan struct{})
 				go func() {
 					defer close(done)
-					loop.run(service, ctx)
+					loop.run(ctx, service)
 				}()
 				synctest.Wait()
 				cancelled := time.Now()

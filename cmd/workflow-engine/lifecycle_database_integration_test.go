@@ -445,10 +445,7 @@ func (fixture lifecycleDatabaseFixture) sweepTogether(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, service := range []*execution.LifecycleService{firstLifecycle, secondLifecycle} {
-		swept.Go(func() { service.RunRecovery(ctx) })
-		swept.Go(func() { service.RunRetryActivation(ctx) })
-		swept.Go(func() { service.RunDispatchReconciliation(ctx) })
-		swept.Go(func() { service.RunSuspensionExpiry(ctx) })
+		swept.Go(func() { service.Run(ctx) })
 	}
 	for range 4 {
 		<-first.done

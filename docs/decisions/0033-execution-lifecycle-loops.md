@@ -5,10 +5,12 @@ and [task suspension](0023-durable-task-suspension.md).
 
 ## Decision
 
-The server starts and joins recovery, retry activation, dispatch reconciliation
-and suspension expiry individually. Each loop calls its own repository operation
-immediately on startup and waits its configured interval after a scan finishes.
-The loops share the server's cancellation context and a five-second scan timeout.
+The server starts and joins the dispatch publisher, execution lifecycle service
+and workflow orchestration service. The lifecycle service owns and joins four
+concurrent loops for recovery, retry activation, dispatch reconciliation and
+suspension expiry. They share the caller's cancellation context. Each loop
+runs its own repository operation immediately at startup, bounds each scan
+to five seconds and waits its configured interval after the scan finishes.
 
 Separate repository operations keep each candidate query beside its checks under
 the task lock. Recovery, retry activation and reconciliation require the current

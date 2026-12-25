@@ -131,12 +131,14 @@ An optional task deadline starts on first eligibility and caps every attempt.
 Recovery scans overall deadlines for queued and retrying tasks. Durable
 suspension pauses the budget until resume. [ADR 0032](decisions/0032-task-timeout.md)
 
-The server starts and joins four independent execution loops alongside the
-dispatch publisher and workflow orchestration. Recovery, retry activation,
-dispatch reconciliation and suspension expiry each scan immediately at startup
-and wait their own interval after each scan. Each loop discovers a bounded set
-of candidates across tenants and rechecks each task under lock using its
-persisted tenant identity. [ADR 0033](decisions/0033-execution-lifecycle-loops.md)
+The server starts and joins three services under a shared context. The dispatch
+publisher and workflow orchestration run alongside the execution lifecycle
+service. The lifecycle service starts and joins four independent loops for
+recovery, retry activation, dispatch reconciliation and suspension expiry.
+Each loop scans immediately at startup and waits its configured interval after
+each scan. It discovers a bounded set of candidates across tenants and rechecks
+each task under lock using its persisted tenant identity.
+[ADR 0033](decisions/0033-execution-lifecycle-loops.md)
 
 Reconciliation reissues the same current dispatch after its cooldown if PostgreSQL still shows it as
 unclaimed. At-least-once delivery can produce duplicate notifications and

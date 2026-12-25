@@ -10,6 +10,7 @@ import type {
   ListSchedulesQuery,
   Schedule,
   SchedulePage,
+  ScheduleStatus,
   UpdateScheduleRequest
 } from './types/schedule.types.js';
 
@@ -39,14 +40,20 @@ export class ScheduleClient implements ScheduleClientInterface {
       () => {
         const fields = Request.fields(input, 'idempotency_key', 'type', ...UPDATABLE_FIELDS);
         Request.checkJsonSize(fields.input, MAX_SCHEDULE_INPUT_BYTES);
-        fields.definition = this.encodeDefinition(fields.definition);
+        const definition = this.encodeDefinition(fields.definition);
+        fields.definition = definition;
+        const { type } = fields;
         return {
           method: 'POST',
           path: '/v1/schedules',
           ...Request.mutation(fields, SCHEDULE_BODY_BYTES, false, SCHEDULE_BODY_DEPTH),
-          replayable: true,
+          // Deleting a schedule releases its key, so a repeat can create another schedule.
+          replayable: false,
           success_statuses: [200, 201],
-          decode: (status, json) => ({ schedule: Response.schedule(json), created: status === 201 })
+          decode: (status, json) => ({
+            schedule: Response.createdSchedule(json, definition.name, type),
+            created: status === 201
+          })
         };
       },
       options
@@ -74,18 +81,18 @@ export class ScheduleClient implements ScheduleClientInterface {
         // A repeated update can restart the interval or overwrite a concurrent change.
         replayable: false,
         success_statuses: [200],
-        decode: (_status, json) => Response.schedule(json)
+        decode: (_status, json) => Response.changedSchedule(json, schedule_id)
       }),
       options
     );
   }
 
   pause(schedule_id: string, options?: RequestOptions): Promise<Schedule> {
-    return this.changeStatus(schedule_id, 'pause', options);
+    return this.changeStatus(schedule_id, 'pause', 'paused', options);
   }
 
   resume(schedule_id: string, options?: RequestOptions): Promise<Schedule> {
-    return this.changeStatus(schedule_id, 'resume', options);
+    return this.changeStatus(schedule_id, 'resume', 'active', options);
   }
 
   delete(schedule_id: string, options?: RequestOptions): Promise<void> {
@@ -93,6 +100,7 @@ export class ScheduleClient implements ScheduleClientInterface {
       () => ({
         method: 'DELETE',
         path: this.schedulePath(schedule_id),
+        // IDs are not reused, so a repeat cannot remove another schedule.
         replayable: true,
         success_statuses: [204],
         decode: () => undefined
@@ -104,16 +112,17 @@ export class ScheduleClient implements ScheduleClientInterface {
   private changeStatus(
     schedule_id: string,
     action: 'pause' | 'resume',
+    target: ScheduleStatus,
     options?: RequestOptions
   ): Promise<Schedule> {
     return this.api.execute(
       () => ({
         method: 'POST',
         path: this.schedulePath(schedule_id) + '/' + action,
-        // Repeating the applied action changes nothing.
-        replayable: true,
+        // A repeat can undo a concurrent opposite action.
+        replayable: false,
         success_statuses: [200],
-        decode: (_status, json) => Response.schedule(json)
+        decode: (_status, json) => Response.changedSchedule(json, schedule_id, target)
       }),
       options
     );

@@ -114,6 +114,9 @@ func pageParameters(scope DefinitionScope, limit int) url.Values {
 }
 
 func (client *Client) newMutationRequest(ctx context.Context, path string, body []byte, key string) (*http.Request, error) {
+	if !validClientOperationKey(key) {
+		return nil, errors.New("a printable Idempotency-Key of 1 to 128 bytes is required")
+	}
 	request, err := client.newRequest(ctx, http.MethodPost, path, body)
 	if err != nil {
 		return nil, err
@@ -149,12 +152,6 @@ type clientAttemptResult struct {
 // and response validation. Each HTTP round trip has its own shorter budget.
 func (client *Client) send(request *http.Request, replay replayClass, decode func([]byte) error, limit int64, successes ...int) (int, error) {
 	ctx := request.Context()
-
-	key := request.Header.Get("Idempotency-Key")
-	if replay == replayMutation && !validClientOperationKey(key) {
-		return 0, errors.New("a printable Idempotency-Key of 1 to 128 bytes is required")
-	}
-
 	unknown := false
 	for attempt := 1; ; attempt++ {
 		if err := ctx.Err(); err != nil {
@@ -505,8 +502,9 @@ func workflowNodesPath(runID string) string {
 const schedulesPath = "/v1/schedules"
 
 // CreateSchedule returns created=false with the schedule's current state when
-// the engine replays a key. Retry an uncertain outcome with the original
-// request and key.
+// the engine replays a key. It is never retried, because deleting a schedule
+// releases its key and a repeat can then create another one. After an uncertain
+// outcome, look for the schedule with ListSchedules before creating it again.
 func (client *Client) CreateSchedule(ctx context.Context, creation CreateScheduleRequest) (Schedule, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, client.retry.operationTimeout)
 	defer cancel()
@@ -522,11 +520,15 @@ func (client *Client) CreateSchedule(ctx context.Context, creation CreateSchedul
 	if err != nil {
 		return Schedule{}, false, err
 	}
+	// net/http resends a keyed request after losing a reused connection if it
+	// can rewind the body.
+	request.GetBody = nil
+
 	var schedule Schedule
 	response := expectMutationResponse(&schedule, func(reply Schedule) bool {
 		return matchesCreatedSchedule(reply, creation)
 	})
-	status, err := client.send(request, replayMutation, response, defaultResponseLimit, http.StatusCreated, http.StatusOK)
+	status, err := client.send(request, replayNever, response, defaultResponseLimit, http.StatusCreated, http.StatusOK)
 	return schedule, status == http.StatusCreated && err == nil, err
 }
 
@@ -550,23 +552,32 @@ func (client *Client) ListSchedules(ctx context.Context, options ListSchedulesOp
 // repeated update can restart the interval or overwrite a concurrent change.
 // After an uncertain outcome, read the schedule before updating it again.
 func (client *Client) UpdateSchedule(ctx context.Context, scheduleID string, update UpdateScheduleRequest) (Schedule, error) {
+	ctx, cancel := context.WithTimeout(ctx, client.retry.operationTimeout)
+	defer cancel()
+
 	body, err := json.Marshal(update)
 	if err != nil {
 		return Schedule{}, fmt.Errorf("encode schedule update: %w", err)
 	}
-	return client.changeSchedule(ctx, http.MethodPatch, schedulePath(scheduleID), scheduleID, body, replayNever)
+	return client.changeSchedule(ctx, http.MethodPatch, schedulePath(scheduleID), body, func(reply Schedule) bool {
+		return reply.ID == scheduleID
+	})
 }
 
 // PauseSchedule stops creating runs. Existing runs continue. Pausing a paused
-// schedule changes nothing.
+// schedule changes nothing. It is never retried, because a repeat can undo a
+// concurrent resume. After an uncertain outcome, read the schedule before
+// pausing it again.
 func (client *Client) PauseSchedule(ctx context.Context, scheduleID string) (Schedule, error) {
-	return client.changeSchedule(ctx, http.MethodPost, schedulePath(scheduleID)+"/pause", scheduleID, nil, replayIdempotent)
+	return client.transitionSchedule(ctx, scheduleID, "pause", SchedulePaused)
 }
 
 // ResumeSchedule continues from the current time and clears LastError.
-// Resuming an active schedule changes nothing.
+// Resuming an active schedule changes nothing. It is never retried, because a
+// repeat can undo a concurrent pause. After an uncertain outcome, read the
+// schedule before resuming it again.
 func (client *Client) ResumeSchedule(ctx context.Context, scheduleID string) (Schedule, error) {
-	return client.changeSchedule(ctx, http.MethodPost, schedulePath(scheduleID)+"/resume", scheduleID, nil, replayIdempotent)
+	return client.transitionSchedule(ctx, scheduleID, "resume", ScheduleActive)
 }
 
 // DeleteSchedule removes a schedule and keeps its runs. When a response is lost
@@ -580,23 +591,29 @@ func (client *Client) DeleteSchedule(ctx context.Context, scheduleID string) err
 	if err != nil {
 		return err
 	}
-	_, err = client.send(request, replayIdempotent, expectNoContent, defaultResponseLimit, http.StatusNoContent)
+	_, err = client.send(request, replayDelete, expectNoContent, defaultResponseLimit, http.StatusNoContent)
 	return err
 }
 
-func (client *Client) changeSchedule(ctx context.Context, method, path, scheduleID string, body []byte, replay replayClass) (Schedule, error) {
+func (client *Client) transitionSchedule(ctx context.Context, scheduleID, action string, target ScheduleStatus) (Schedule, error) {
 	ctx, cancel := context.WithTimeout(ctx, client.retry.operationTimeout)
 	defer cancel()
 
+	return client.changeSchedule(ctx, http.MethodPost, schedulePath(scheduleID)+"/"+action, nil, func(reply Schedule) bool {
+		return reply.ID == scheduleID && reply.Status == target
+	})
+}
+
+// changeSchedule sends a change once. A repeat can overwrite a concurrent
+// change. The caller owns the operation timeout.
+func (client *Client) changeSchedule(ctx context.Context, method, path string, body []byte, matches func(Schedule) bool) (Schedule, error) {
 	request, err := client.newRequest(ctx, method, path, body)
 	if err != nil {
 		return Schedule{}, err
 	}
 	var schedule Schedule
-	response := expectMutationResponse(&schedule, func(reply Schedule) bool {
-		return reply.ID == scheduleID
-	})
-	_, err = client.send(request, replay, response, defaultResponseLimit, http.StatusOK)
+	response := expectMutationResponse(&schedule, matches)
+	_, err = client.send(request, replayNever, response, defaultResponseLimit, http.StatusOK)
 	return schedule, err
 }
 

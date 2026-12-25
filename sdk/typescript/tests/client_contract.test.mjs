@@ -224,8 +224,8 @@ test('every public operation uses its canonical route, payload and response cont
       { ...interval_schedule, input: null }, { method: 'PATCH', keyless: true, body: schedule_update }),
     call('/v1/schedules/sync/pause', { ...interval_schedule, input: null }, c => c.schedules.pause('sync'),
       { ...interval_schedule, input: null }, { method: 'POST' }),
-    call('/v1/schedules/sync/resume', { ...interval_schedule, input: null }, c => c.schedules.resume('sync'),
-      { ...interval_schedule, input: null }, { method: 'POST' }),
+    call('/v1/schedules/daily/resume', { ...cron_schedule, input: null }, c => c.schedules.resume('daily'),
+      { ...cron_schedule, input: null }, { method: 'POST' }),
     call('/v1/schedules/sync', undefined, c => c.schedules.delete('sync'), undefined, { method: 'DELETE', status: 204 })
   ];
   let next;
@@ -362,6 +362,45 @@ test('schedule requests keep omitted, null and invalid members distinct', async 
   }
   await assert.rejects(client.schedules.delete('../daily'), RequestValidationError);
   assert.equal(fetch.mock.callCount(), 4);
+});
+
+test('schedule mutations reject a response for another resource or transition', async t => {
+  let reply;
+  const fetch = t.mock.method(globalThis, 'fetch', async () => json(reply));
+  const client = WorkflowClient.create({ endpoint, api_key });
+  const active = { ...cron_schedule, input: null };
+  const paused = { ...active, status: 'paused' };
+  const create = () => client.schedules.create({
+    idempotency_key: 'key', name: 'Daily report', definition: { name: workflow_version.name }, type: 'cron',
+    cron_expression: '0 9 * * *', input: { original: true }
+  });
+  const update = () => client.schedules.update('daily', { name: 'renamed' });
+  const pause = () => client.schedules.pause('daily');
+  const resume = () => client.schedules.resume('daily');
+  const mismatches = [
+    [create, { ...active, definition: { name: 'other.flow' } }], [create, { ...active, type: 'interval' }],
+    [update, { ...active, id: 'other' }],
+    [pause, { ...paused, id: 'other' }], [pause, active], [pause, { ...active, status: 'expired' }],
+    [resume, { ...active, id: 'other' }], [resume, paused], [resume, { ...active, status: 'expired' }]
+  ];
+  for (const [invoke, mismatch] of mismatches) {
+    reply = mismatch;
+    await assert.rejects(invoke(), error => error instanceof ProtocolError &&
+      error.diagnostics.attempts === 1 && error.diagnostics.outcome_unknown);
+  }
+  assert.equal(fetch.mock.callCount(), mismatches.length);
+
+  // A replay reports the current state, which can differ from the request.
+  reply = {
+    ...paused, name: 'renamed', definition: { name: workflow_version.name, version: 3n },
+    cron_expression: '0 10 * * *', timezone: 'UTC', overlap_policy: 'allow'
+  };
+  assert.deepEqual(await create(), { schedule: reply, created: false });
+  reply = paused;
+  assert.deepEqual(await pause(), paused);
+  assert.deepEqual(await update(), paused);
+  reply = active;
+  assert.deepEqual(await resume(), active);
 });
 
 test('schedule rejections keep their documented codes', async t => {

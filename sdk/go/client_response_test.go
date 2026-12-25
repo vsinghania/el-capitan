@@ -73,10 +73,14 @@ func TestPublicClientRejectsMismatchedMutationResponses(t *testing.T) {
 		{"missing registered version identity", "submitWorkflow", strings.Replace(run, `,"definition_version_id":"version-1"`, "", 1)},
 		{"unrelated suspension", "resumeTaskSuspension", `{"suspension_id":"different","status":"resumed","dispatch_id":"dispatch-1"}`},
 		{"resume without dispatch", "resumeTaskSuspension", `{"suspension_id":"suspension-1","status":"resumed"}`},
-		{"schedule of another workflow", "createSchedule", scheduleReply("schedule-1", `"definition":{"name":"other"},"type":"cron"`)},
-		{"schedule of another type", "createSchedule", scheduleReply("schedule-1", `"definition":{"name":"sum"},"type":"interval"`)},
-		{"unrelated updated schedule", "updateSchedule", scheduleReply("different", `"definition":{"name":"sum"},"type":"cron"`)},
-		{"unrelated paused schedule", "pauseSchedule", scheduleReply("different", `"definition":{"name":"sum"},"type":"cron"`)},
+		{"schedule of another workflow", "createSchedule", scheduleReply("schedule-1", ScheduleActive, `"definition":{"name":"other"},"type":"cron"`)},
+		{"schedule of another type", "createSchedule", scheduleReply("schedule-1", ScheduleActive, `"definition":{"name":"sum"},"type":"interval"`)},
+		{"unrelated updated schedule", "updateSchedule", scheduleReply("different", ScheduleActive, cronReplyMembers)},
+		{"unrelated paused schedule", "pauseSchedule", scheduleReply("different", SchedulePaused, cronReplyMembers)},
+		{"unrelated resumed schedule", "resumeSchedule", scheduleReply("different", ScheduleActive, cronReplyMembers)},
+		{"active schedule after pause", "pauseSchedule", scheduleReply("schedule-1", ScheduleActive, cronReplyMembers)},
+		{"paused schedule after resume", "resumeSchedule", scheduleReply("schedule-1", SchedulePaused, cronReplyMembers)},
+		{"expired schedule after resume", "resumeSchedule", scheduleReply("schedule-1", ScheduleExpired, cronReplyMembers)},
 		{"wrong suspension status", "terminateTaskSuspension", `{"suspension_id":"suspension-1","status":"resumed","dispatch_id":"dispatch-1"}`},
 	} {
 		t.Run(example.name, func(t *testing.T) {

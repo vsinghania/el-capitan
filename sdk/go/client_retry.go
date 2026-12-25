@@ -35,8 +35,9 @@ const (
 	replayRead
 	// replayMutation requires an Idempotency-Key that the engine retains.
 	replayMutation
-	// replayIdempotent has no key. Repeating the applied mutation changes nothing.
-	replayIdempotent
+	// replayDelete has no key. IDs are not reused, so a repeat cannot remove
+	// another resource.
+	replayDelete
 )
 
 // RequestError describes a failed public HTTP operation. Unwrap preserves

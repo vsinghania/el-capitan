@@ -193,16 +193,9 @@ test('schedule operations retry only when a repeat is safe', async t => {
     idempotency_key: 'operation', name: 'daily', definition: { name: 'test.flow' }, type: 'cron',
     cron_expression: '0 9 * * *', input: null
   };
-  for (const invoke of [
-    () => client.schedules.create(creation), () => client.schedules.get('daily'),
-    () => client.schedules.pause('daily'), () => client.schedules.resume('daily')
-  ]) {
-    replies = [connection('ECONNRESET'), response(null, 503), response(schedule)];
-    await invoke();
-    assert.equal(replies.length, 0);
-  }
-  assert.deepEqual(requests.slice(0, 3).map(init => init.headers.get('idempotency-key')), Array(3).fill('operation'));
-  assert.equal(requests[1].body, requests[0].body);
+  replies = [connection('ECONNRESET'), response(null, 503), response(schedule)];
+  assert.equal((await client.schedules.get('daily')).id, 'daily');
+  assert.equal(replies.length, 0);
 
   replies = [response(null, 503), new Response(null, { status: 204 })];
   assert.equal(await client.schedules.delete('daily'), undefined);
@@ -210,10 +203,75 @@ test('schedule operations retry only when a repeat is safe', async t => {
   await assert.rejects(client.schedules.delete('daily'), error => error instanceof APIError && error.status === 404 &&
     error.diagnostics.attempts === 2 && error.diagnostics.outcome_unknown);
 
-  replies = [response(null, 503), response(schedule)];
-  await assert.rejects(client.schedules.update('daily', { interval: '1m' }), error => error instanceof APIError &&
-    error.diagnostics.attempts === 1 && error.diagnostics.outcome_unknown);
-  assert.equal(replies.length, 1);
+  requests.length = 0;
+  for (const invoke of [
+    () => client.schedules.create(creation), () => client.schedules.update('daily', { interval: '1m' }),
+    () => client.schedules.pause('daily'), () => client.schedules.resume('daily')
+  ]) {
+    for (const failure of [connection('ECONNRESET'), response(null, 503)]) {
+      replies = [failure, response(schedule)];
+      await assert.rejects(invoke(), error => error.diagnostics.attempts === 1 && error.diagnostics.outcome_unknown);
+      assert.equal(replies.length, 1);
+    }
+  }
+
+  // The caller can still repeat a creation while the schedule exists.
+  replies = [response(schedule)];
+  assert.equal((await client.schedules.create(creation)).created, false);
+  const creations = [requests[0], requests.at(-1)];
+  assert.deepEqual(creations.map(init => init.headers.get('idempotency-key')), ['operation', 'operation']);
+  assert.equal(creations[1].body, creations[0].body);
+});
+
+test('a lost schedule response does not undo a concurrent change', async t => {
+  const engine = { status: undefined, mutations: 0 };
+  let concurrent;
+  let failure;
+  t.mock.method(globalThis, 'fetch', async url => {
+    engine.mutations++;
+    if (url.endsWith('/pause')) {
+      engine.status = 'paused';
+    } else {
+      engine.status = 'active';
+    }
+    if (engine.mutations === 1) {
+      engine.status = concurrent;
+      return failure();
+    }
+    return response({
+      id: 'daily', name: 'daily', definition: { name: 'test.flow' }, type: 'cron', status: engine.status,
+      input: null, created_at: date, updated_at: date
+    });
+  });
+  const { schedules } = WorkflowClient.create({ endpoint, api_key, retry: { initial_backoff_ms: 1, max_backoff_ms: 1 } });
+  const creation = {
+    idempotency_key: 'operation', name: 'daily', definition: { name: 'test.flow' }, type: 'cron',
+    cron_expression: '0 9 * * *', input: null
+  };
+  const failures = {
+    'connection reset': () => { throw connection('ECONNRESET'); },
+    unavailable: () => response(null, 503),
+    'interrupted body': () => new Response(
+      new ReadableStream({ start: stream => stream.error(connection('UND_ERR_SOCKET')) }),
+      { headers: { 'content-type': 'application/json' } }
+    )
+  };
+  // An undefined status means that no schedule exists.
+  for (const { name, status, invoke } of [
+    { name: 'creation then deletion', status: undefined, invoke: () => schedules.create(creation) },
+    { name: 'pause then resume', status: 'active', invoke: () => schedules.pause('daily') },
+    { name: 'resume then pause', status: 'paused', invoke: () => schedules.resume('daily') }
+  ]) {
+    for (const [reason, fail] of Object.entries(failures)) {
+      await t.test(name + ' after ' + reason, async () => {
+        Object.assign(engine, { status, mutations: 0 });
+        concurrent = status;
+        failure = fail;
+        await assert.rejects(invoke(), error => error.diagnostics.attempts === 1 && error.diagnostics.outcome_unknown);
+        assert.deepEqual(engine, { status, mutations: 1 });
+      });
+    }
+  }
 });
 
 test('public API rejects non-replayable retries even on transient server status', async () => {

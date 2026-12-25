@@ -75,17 +75,30 @@ func (table timetable) revise(before, after Schedule, now time.Time) (Schedule, 
 	if before.activated(now) && before.Interval.InitialDelay != after.Interval.InitialDelay {
 		return Schedule{}, ErrActivated
 	}
+	if after.Type == TypeCron {
+		return table.reviseCron(before, after, now)
+	}
 	if after.Status != StatusActive {
 		return after, nil
 	}
-	if after.Type == TypeInterval {
-		return table.reviseInterval(before, after, now)
+	return table.reviseInterval(before, after, now)
+}
+
+// reviseCron rejects an unusable expression in every state. A paused schedule
+// keeps no due time, so resume computes the next occurrence.
+func (table timetable) reviseCron(before, after Schedule, now time.Time) (Schedule, error) {
+	if before.Cron.Expression == after.Cron.Expression && before.Cron.Timezone == after.Cron.Timezone &&
+		sameTime(before.StartsAt, after.StartsAt) {
+		return after, nil
 	}
-	if before.Cron.Expression != after.Cron.Expression || before.Cron.Timezone != after.Cron.Timezone ||
-		!sameTime(before.StartsAt, after.StartsAt) {
-		return table.scheduleUpcoming(after, now)
+	upcoming, err := table.scheduleUpcoming(after, now)
+	if err != nil {
+		return Schedule{}, err
 	}
-	return after, nil
+	if after.Status != StatusActive {
+		return after, nil
+	}
+	return upcoming, nil
 }
 
 func (table timetable) reviseInterval(before, after Schedule, now time.Time) (Schedule, error) {

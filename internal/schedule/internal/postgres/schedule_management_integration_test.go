@@ -5,6 +5,7 @@ package postgres_test
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -228,5 +229,45 @@ func TestEndedSchedulesExpireInEveryState(t *testing.T) {
 	}
 	if err := fixture.service.Delete(t.Context(), fixture.owner, due.ID); err != nil {
 		t.Fatalf("delete expired schedule: %v", err)
+	}
+}
+
+func TestPausedCronUpdatesValidateTiming(t *testing.T) {
+	fixture := newFixture(t, schedule.DefaultOptions())
+	scheduler := fixture.newScheduler(t, fixture.runs, schedule.DefaultOptions())
+	item := fixture.create(t, cronRequest("paused-cron", schedule.OverlapSkip, schedule.MisfireFireOnce))
+	if _, err := fixture.service.Pause(t.Context(), fixture.owner, item.ID); err != nil {
+		t.Fatal(err)
+	}
+	paused := fixture.get(t, item.ID)
+	for name, timing := range map[string]schedule.Timing{
+		"syntax":        {CronExpression: new("0 0 * *")},
+		"descriptor":    {CronExpression: new("@daily")},
+		"unsatisfiable": {CronExpression: new("0 9 30 2 *")},
+		"timezone":      {Timezone: new("Mars/Olympus")},
+	} {
+		if _, err := fixture.service.Update(t.Context(), fixture.owner, item.ID, schedule.Update{Name: new("renamed"), Timing: timing}); !errors.Is(err, schedule.ErrInvalidCron) {
+			t.Errorf("%s update: %v", name, err)
+		}
+		if stored := fixture.get(t, item.ID); !reflect.DeepEqual(stored, paused) {
+			t.Errorf("%s update changed the schedule: %+v", name, stored)
+		}
+	}
+
+	// Separate updates merge under the lock and take effect on resume.
+	for _, timing := range []schedule.Timing{{CronExpression: new("30 6 * * *")}, {Timezone: new("Asia/Kolkata")}} {
+		changed, err := fixture.service.Update(t.Context(), fixture.owner, item.ID, schedule.Update{Timing: timing})
+		if err != nil || changed.Status != schedule.StatusPaused || changed.NextRunAt != nil {
+			t.Fatalf("valid paused update: %+v, %v", changed, err)
+		}
+	}
+	scheduler.PollTriggers(t.Context())
+	if runs := fixture.history(t, item.ID); len(runs) != 0 {
+		t.Fatalf("a paused update created runs: %+v", runs)
+	}
+	resumed, err := fixture.service.Resume(t.Context(), fixture.owner, item.ID)
+	if err != nil || resumed.NextRunAt.Format("15:04:05") != "01:00:00" || !resumed.NextRunAt.After(resumed.UpdatedAt) ||
+		resumed.NextRunAt.Sub(resumed.UpdatedAt) > 24*time.Hour {
+		t.Fatalf("resumed schedule: %+v, %v", resumed, err)
 	}
 }

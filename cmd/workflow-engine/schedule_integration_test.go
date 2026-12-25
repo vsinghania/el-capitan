@@ -101,6 +101,15 @@ func TestScheduleAPIContract(t *testing.T) {
 	if replay := send(http.MethodPost, testSchedulesPath, "cron", cron, http.StatusOK, ""); replay.ID != created.ID {
 		t.Fatalf("replayed schedule: %+v", replay)
 	}
+	cronPath := testSchedulesPath + "/" + created.ID
+	send(http.MethodPost, cronPath+"/pause", "", "", http.StatusOK, "")
+	paused, _ := registryHTTP(t, server.URL, http.MethodGet, cronPath, owner.key, "", "", http.StatusOK)
+	for _, body := range []string{`{"cron_expression":"@daily"}`, `{"cron_expression":"0 9 30 2 *"}`, `{"name":"changed","timezone":"Mars/Olympus"}`} {
+		send(http.MethodPatch, cronPath, "", body, http.StatusBadRequest, "invalid_cron")
+	}
+	if stored, _ := registryHTTP(t, server.URL, http.MethodGet, cronPath, owner.key, "", "", http.StatusOK); stored != paused {
+		t.Fatalf("a rejected update changed %s to %s", paused, stored)
+	}
 	send(http.MethodPost, testSchedulesPath, "cron", strings.Replace(cron, "daily", "weekly", 1), http.StatusConflict, "idempotency_conflict")
 	send(http.MethodPost, testSchedulesPath, "", cron, http.StatusBadRequest, "invalid_input")
 

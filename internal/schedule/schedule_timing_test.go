@@ -280,3 +280,31 @@ func TestRevisionRecomputesOnlyInvalidatedTiming(t *testing.T) {
 		t.Fatalf("paused update became eligible: %+v", got)
 	}
 }
+
+func TestCronRevisionIsValidatedInEveryState(t *testing.T) {
+	table := testTimetable()
+	active := mustSchedule(t)(table.activate(cronSchedule("0 * * * *"), base))
+	for _, before := range []Schedule{active, table.pause(active, base, "")} {
+		for _, cron := range []CronTiming{
+			{Expression: "0 0 * *", Timezone: "UTC"},
+			{Expression: "@daily", Timezone: "UTC"},
+			{Expression: "0 9 30 2 *", Timezone: "UTC"},
+			{Expression: "0 * * * *", Timezone: "Mars/Olympus"},
+		} {
+			after := before
+			after.Cron.Expression, after.Cron.Timezone = cron.Expression, cron.Timezone
+			if _, err := table.revise(before, after, base); !errors.Is(err, ErrInvalidCron) {
+				t.Errorf("%s schedule accepted %+v: %v", before.Status, cron, err)
+			}
+		}
+	}
+
+	// Edits that leave the timing alone cannot be blocked by an expression
+	// that already paused the schedule.
+	exhausted := table.pause(cronSchedule("0 9 30 2 *"), base, FailureInvalidCron)
+	renamed := exhausted
+	renamed.Name = "renamed"
+	if got := mustSchedule(t)(table.revise(exhausted, renamed, base)); got.LastError != FailureInvalidCron || got.Name != "renamed" {
+		t.Fatalf("unrelated update: %+v", got)
+	}
+}

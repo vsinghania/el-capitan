@@ -70,10 +70,13 @@ type ISchedulerRepository interface {
 	// TryChange returns false if another transaction holds the schedule or the
 	// transition changed nothing.
 	TryChange(context.Context, Key, Transition) (bool, error)
-	Get(context.Context, Key) (Schedule, error)
+	// GetDue returns ErrNotFound once a discovered schedule is no longer due,
+	// so a stale candidate costs no preparation.
+	GetDue(context.Context, Key) (Schedule, error)
 	ExpireEnded(ctx context.Context, limit int) ([]Key, error)
-	// DeferTrigger delays rediscovery if the same due time is still pending.
-	DeferTrigger(ctx context.Context, candidate Schedule, delay time.Duration) error
+	// DeferTrigger records backoff for a failed attempt on the attempted state.
+	// It returns false if a later transition or another failure superseded it.
+	DeferTrigger(ctx context.Context, attempted Schedule, delay time.Duration) (bool, error)
 	CountActive(context.Context) (int, error)
 }
 

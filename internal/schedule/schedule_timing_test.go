@@ -158,6 +158,23 @@ func TestDecisionsRespectStatusAndWindow(t *testing.T) {
 	}
 }
 
+func TestDecisionsWaitForRetryBackoff(t *testing.T) {
+	table := testTimetable()
+	interval := mustSchedule(t)(table.activate(intervalSchedule(time.Hour, 0), base))
+	cron := cronSchedule("0 * * * *")
+	cron.NextRunAt = new(base.Truncate(time.Hour))
+	for _, item := range []Schedule{interval, cron} {
+		item.RetryAt, item.FailureCount = new(base.Add(5*time.Second)), 2
+		if early, err := table.decide(item, item.RetryAt.Add(-time.Microsecond)); err != nil || early.action != actionNone {
+			t.Fatalf("%s decision during backoff: %+v, %v", item.Type, early, err)
+		}
+		due, err := table.decide(item, *item.RetryAt)
+		if err != nil || due.action != actionFire || !due.scheduledAt.Equal(*item.NextRunAt) {
+			t.Fatalf("%s decision after backoff: %+v, %v", item.Type, due, err)
+		}
+	}
+}
+
 func TestIntervalLifecycle(t *testing.T) {
 	table := testTimetable()
 	item := mustSchedule(t)(table.activate(intervalSchedule(10*time.Minute, 5*time.Minute), base))

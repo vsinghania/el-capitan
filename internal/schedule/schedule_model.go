@@ -106,12 +106,16 @@ type Schedule struct {
 	// the future. Nil means the schedule was paused before activating.
 	ActivatedAt *time.Time
 	// NextRunAt is nil for an active interval schedule while LastRunID is in flight.
-	NextRunAt    *time.Time
-	LastRunID    string
-	LastError    FailureCode
+	NextRunAt *time.Time
+	LastRunID string
+	LastError FailureCode
+	// RetryAt delays NextRunAt after FailureCount failed or deferred attempts.
+	// It never changes the occurrence's identity. Saving a transition clears both.
+	RetryAt      *time.Time
 	FailureCount int64
 	CreatedAt    time.Time
-	UpdatedAt    time.Time
+	// UpdatedAt identifies the last saved transition. Deferral leaves it unchanged.
+	UpdatedAt time.Time
 }
 
 // PlannedRunAt hides a computed time that the activation window rules out.
@@ -126,6 +130,15 @@ func (schedule Schedule) PlannedRunAt() *time.Time {
 // scheduler has persisted the expired status.
 func (schedule Schedule) expired(now time.Time) bool {
 	return schedule.Status == StatusExpired || schedule.EndsAt != nil && !now.Before(*schedule.EndsAt)
+}
+
+// eligible requires both the due time and any retry backoff to have passed.
+// Discovery takes no locks, so only a locked row and PostgreSQL's clock decide.
+func (schedule Schedule) eligible(now time.Time) bool {
+	return schedule.Status == StatusActive && !schedule.expired(now) &&
+		schedule.NextRunAt != nil && !schedule.NextRunAt.After(now) &&
+		(schedule.RetryAt == nil || !schedule.RetryAt.After(now)) &&
+		(schedule.StartsAt == nil || !schedule.StartsAt.After(now))
 }
 
 func (schedule Schedule) activated(now time.Time) bool {

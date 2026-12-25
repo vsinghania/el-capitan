@@ -4,6 +4,7 @@ package postgres_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"sync"
 	"testing"
@@ -140,6 +141,29 @@ func (fixture fixture) finishRun(t *testing.T, id string, status workflowrun.Sta
 	}
 	integrationtest.ExecSQL(t, fixture.database,
 		"UPDATE workflow_runs SET status = 'failed', error_code = 'task_failed', created_at = ?, updated_at = ?, finished_at = ? WHERE id = ?", finishedAt, finishedAt, finishedAt, id)
+}
+
+func (fixture fixture) retryState(t *testing.T, id string) retryState {
+	t.Helper()
+	var state retryState
+	err := fixture.database.ORM().Raw("SELECT retry_at, trigger_failure_count FROM workflow_schedules WHERE id = ?", id).Scan(&state).Error
+	if err != nil {
+		t.Fatal(err)
+	}
+	return state
+}
+
+// failingScheduler loses every trigger to a transient error and records it.
+func (fixture fixture) failingScheduler(t *testing.T) *schedule.Scheduler {
+	t.Helper()
+	return fixture.newScheduler(t, preparerFunc(func(context.Context, tenant.TenantContext, workflowrun.PrepareRequest) (workflowrun.Admission, error) {
+		return workflowrun.Admission{}, errors.New("connection reset")
+	}), schedule.DefaultOptions())
+}
+
+type retryState struct {
+	RetryAt             *time.Time
+	TriggerFailureCount int64
 }
 
 func cronRequest(key string, overlap schedule.OverlapPolicy, misfire schedule.MisfirePolicy) schedule.CreateRequest {

@@ -178,7 +178,7 @@ func (scheduler *Scheduler) sampleActive(ctx context.Context) error {
 func (scheduler *Scheduler) trigger(ctx context.Context, key Key) {
 	triggerCtx, cancel := context.WithTimeout(ctx, transitionTimeout)
 	defer cancel()
-	candidate, err := scheduler.dependencies.Repository.Get(triggerCtx, key)
+	candidate, err := scheduler.dependencies.Repository.GetDue(triggerCtx, key)
 	if errors.Is(err, ErrNotFound) || ctx.Err() != nil {
 		return
 	}
@@ -186,34 +186,38 @@ func (scheduler *Scheduler) trigger(ctx context.Context, key Key) {
 		scheduler.reportFailure(ctx, key, "schedule loading failed", err)
 		return
 	}
-	result, committed, err := scheduler.attemptTrigger(triggerCtx, candidate)
+	result, attempted, committed, err := scheduler.attemptTrigger(triggerCtx, candidate)
 	switch {
 	case err != nil && ctx.Err() != nil:
 		return
 	case err != nil:
-		scheduler.deferTrigger(ctx, candidate, err)
+		scheduler.deferTrigger(ctx, attempted, err)
 	case committed:
 		scheduler.dependencies.Observer.ObserveScheduleTrigger(result)
 		logTrigger(ctx, key, result)
 	}
 }
 
-func (scheduler *Scheduler) attemptTrigger(ctx context.Context, candidate Schedule) (Trigger, bool, error) {
+// attemptTrigger also returns the state it acted on. That is the locked row
+// once the lock is held, because another replica may have deferred the candidate.
+func (scheduler *Scheduler) attemptTrigger(ctx context.Context, candidate Schedule) (Trigger, Schedule, bool, error) {
 	// Resolve definitions and validate input before taking the row lock. The
 	// transition discards this work if the schedule was retargeted meanwhile.
 	admission, prepareErr := scheduler.dependencies.Runs.Prepare(ctx, tenant.TenantContext{TenantID: candidate.TenantID},
 		workflowrun.PrepareRequest{Definition: candidate.Definition, Input: candidate.Input})
 	var result Trigger
+	attempted := candidate
 	committed, err := scheduler.dependencies.Repository.TryChange(ctx, candidate.Key,
 		func(ctx context.Context, tx ITransaction, current Schedule, now time.Time) (Schedule, bool, error) {
 			if !current.targets(candidate.Definition, candidate.Input) {
 				return current, false, nil
 			}
+			attempted = current
 			next, evaluated, err := scheduler.evaluateTrigger(ctx, tx, current, now, admission, prepareErr)
 			result = evaluated
 			return next, evaluated.Outcome != "", err
 		})
-	return result, committed, err
+	return result, attempted, committed, err
 }
 
 // evaluateTrigger runs under the schedule's lock. The run, its dispatches and
@@ -282,22 +286,29 @@ func permanentFailure(err error) (FailureCode, bool) {
 }
 
 // deferTrigger keeps the due time and moves the schedule behind healthy ones.
-func (scheduler *Scheduler) deferTrigger(ctx context.Context, candidate Schedule, cause error) {
-	if errors.Is(cause, workflowrun.ErrAdmissionLimited) {
-		scheduler.dependencies.Observer.ObserveScheduleEvents(EventAdmissionDeferred, 1)
-	} else {
-		scheduler.reportFailure(ctx, candidate.Key, "schedule trigger failed", cause)
-	}
+// A failure superseded by newer state is neither recorded nor reported.
+func (scheduler *Scheduler) deferTrigger(ctx context.Context, attempted Schedule, cause error) {
 	// A cron occurrence needs several attempts before it becomes a misfire.
 	longest := min(retryCap, scheduler.options.MisfireGrace/2)
 	delay := backoff.Delay(min(retryBase, longest).Milliseconds(), longest.Milliseconds(),
-		int(min(candidate.FailureCount, 63))+1, rand.Int64N)
+		int(min(attempted.FailureCount, 63))+1, rand.Int64N)
 	deferCtx, cancel := context.WithTimeout(ctx, discoveryTimeout)
 	defer cancel()
-	if err := scheduler.dependencies.Repository.DeferTrigger(deferCtx, candidate, delay); err != nil && ctx.Err() == nil {
-		slog.WarnContext(ctx, "schedule retry recording failed", "tenant_id", candidate.TenantID, "schedule_id", candidate.ID,
-			"error", failureCategory(err))
+	recorded, err := scheduler.dependencies.Repository.DeferTrigger(deferCtx, attempted, delay)
+	if ctx.Err() != nil {
+		return
 	}
+	if err != nil {
+		slog.WarnContext(ctx, "schedule retry recording failed", "tenant_id", attempted.TenantID, "schedule_id", attempted.ID,
+			"error", failureCategory(err))
+	} else if !recorded {
+		return
+	}
+	if errors.Is(cause, workflowrun.ErrAdmissionLimited) {
+		scheduler.dependencies.Observer.ObserveScheduleEvents(EventAdmissionDeferred, 1)
+		return
+	}
+	scheduler.reportFailure(ctx, attempted.Key, "schedule trigger failed", cause)
 }
 
 func (scheduler *Scheduler) reconcile(ctx context.Context, key Key) {

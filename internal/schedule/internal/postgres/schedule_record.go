@@ -30,6 +30,7 @@ type scheduleRecord struct {
 	NextRunAt           *time.Time
 	LastRunID           *string
 	LastError           *schedule.FailureCode
+	RetryAt             *time.Time
 	TriggerFailureCount int64
 	CreatedAt           time.Time
 	UpdatedAt           time.Time
@@ -57,14 +58,14 @@ func (row scheduleRecord) schedule() schedule.Schedule {
 		NextRunAt:    utc(row.NextRunAt),
 		LastRunID:    valueOrZero(row.LastRunID),
 		LastError:    valueOrZero(row.LastError),
+		RetryAt:      utc(row.RetryAt),
 		FailureCount: row.TriggerFailureCount,
 		CreatedAt:    row.CreatedAt.UTC(),
 		UpdatedAt:    row.UpdatedAt.UTC(),
 	}
 }
 
-// mutableColumns are the values a transition may change. Saving a transition
-// clears its retry state.
+// mutableColumns are the values a transition may change.
 func mutableColumns(item schedule.Schedule) map[string]any {
 	columns := map[string]any{
 		"name":                  item.Name,
@@ -77,8 +78,8 @@ func mutableColumns(item schedule.Schedule) map[string]any {
 		"next_run_at":           item.NextRunAt,
 		"last_run_id":           nullIfZero(item.LastRunID),
 		"last_error":            nullIfZero(item.LastError),
-		"retry_at":              nil,
-		"trigger_failure_count": 0,
+		"retry_at":              item.RetryAt,
+		"trigger_failure_count": item.FailureCount,
 		"updated_at":            item.UpdatedAt,
 	}
 	if item.Type == schedule.TypeCron {

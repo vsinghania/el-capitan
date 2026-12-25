@@ -30,6 +30,7 @@ type memoryStore struct {
 	admitErr   error
 	admitted   []workflowrun.ScheduleOrigin
 	delays     []time.Duration
+	superseded bool
 	polls      map[string]int
 	mutex      sync.Mutex
 }
@@ -59,7 +60,7 @@ func (store *memoryStore) ExpireEnded(context.Context, int) ([]Key, error) {
 
 func (store *memoryStore) CountActive(context.Context) (int, error) { return 1, nil }
 
-func (store *memoryStore) Get(context.Context, Key) (Schedule, error) { return store.item, nil }
+func (store *memoryStore) GetDue(context.Context, Key) (Schedule, error) { return store.item, nil }
 
 func (store *memoryStore) TryChange(ctx context.Context, _ Key, transition Transition) (bool, error) {
 	next, changed, err := transition(ctx, store, store.item, store.now)
@@ -72,9 +73,14 @@ func (store *memoryStore) TryChange(ctx context.Context, _ Key, transition Trans
 	return changed, nil
 }
 
-func (store *memoryStore) DeferTrigger(_ context.Context, _ Schedule, delay time.Duration) error {
+func (store *memoryStore) DeferTrigger(_ context.Context, attempted Schedule, delay time.Duration) (bool, error) {
+	if store.superseded {
+		return false, nil
+	}
 	store.delays = append(store.delays, delay)
-	return nil
+	store.item.RetryAt = new(store.now.Add(delay))
+	store.item.FailureCount = attempted.FailureCount + 1
+	return true, nil
 }
 
 func (store *memoryStore) HasActiveRun(context.Context) (bool, error) { return store.activeRun, nil }
@@ -210,6 +216,17 @@ func TestTriggerFailureClassification(t *testing.T) {
 				t.Fatalf("events %v, failures %v", observed.events, observed.failures)
 			}
 		})
+	}
+}
+
+func TestSupersededFailureIsNotReported(t *testing.T) {
+	for _, cause := range []error{errors.New("connection reset"), workflowrun.ErrAdmissionLimited} {
+		store := &memoryStore{item: dueCron(OverlapSkip, MisfireSkip), now: base, admitErr: cause, superseded: true}
+		scheduler, observed := newTestScheduler(t, store, nil)
+		scheduler.PollTriggers(t.Context())
+		if len(observed.failures) != 0 || len(observed.events) != 0 || len(observed.triggers) != 0 {
+			t.Fatalf("superseded failure was observed: %+v", observed)
+		}
 	}
 }
 

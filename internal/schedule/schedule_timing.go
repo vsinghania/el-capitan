@@ -148,8 +148,7 @@ func (table timetable) startInterval(schedule Schedule, from time.Time) Schedule
 // at most the grace period. Later occurrences that are already due coalesce
 // into the most recent one, so an outage never produces a backlog.
 func (table timetable) decide(schedule Schedule, now time.Time) (decision, error) {
-	if schedule.Status != StatusActive || schedule.NextRunAt == nil || schedule.NextRunAt.After(now) ||
-		schedule.expired(now) || schedule.StartsAt != nil && schedule.StartsAt.After(now) {
+	if !schedule.eligible(now) {
 		return decision{}, nil
 	}
 	due := *schedule.NextRunAt

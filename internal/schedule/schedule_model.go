@@ -105,7 +105,8 @@ type Schedule struct {
 	// ActivatedAt starts an interval schedule's first activation. It can be in
 	// the future. Nil means the schedule was paused before activating.
 	ActivatedAt *time.Time
-	// NextRunAt is nil for an active interval schedule while LastRunID is in flight.
+	// NextRunAt is nil for an active interval schedule until reconciliation
+	// observes that LastRunID finished. The run may already be terminal.
 	NextRunAt *time.Time
 	LastRunID string
 	LastError FailureCode

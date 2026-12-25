@@ -62,6 +62,7 @@ choices in ADRs; distinguish decisions from proposals. Keep plans out of this fi
 ## Concurrency and durable execution
 
 - Pass `context.Context` explicitly as the first parameter for cancellable operations. Propagate deadlines and cancellation; do not store request contexts in long-lived structs.
+- Give each background service one `Run(ctx)` that starts, owns and joins its loops. Put each independently scheduled loop in its own `<capability>_<purpose>.go` file as an explicit package-private function or a private component whose methods stay with it. The service file keeps construction, `Run` and shared polling.
 - Bound worker concurrency, queues and external calls. Every goroutine must have an owner, a defined shutdown path and error handling. Clean up timers, resources and cancelled work.
 - Keep database transactions short. Execute task handlers, network calls and expensive computation outside claim/finalization transactions.
 - Claim work atomically. Persist the attempt, ownership token and lease consistently before executing a handler.

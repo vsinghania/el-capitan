@@ -320,7 +320,7 @@ func (scheduler *Scheduler) restartInterval(ctx context.Context, tx ITransaction
 	if err != nil || finishedAt == nil {
 		return current, false, err
 	}
-	return scheduler.timetable.complete(current, *finishedAt), true, nil
+	return scheduler.timetable.startInterval(current, *finishedAt), true, nil
 }
 
 func (scheduler *Scheduler) reportFailure(ctx context.Context, key Key, message string, err error) {

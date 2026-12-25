@@ -180,7 +180,7 @@ func (service *scheduleService) Update(ctx context.Context, owner tenant.TenantC
 			return Schedule{}, err
 		}
 	}
-	return service.dependencies.Repository.Change(ctx, key, func(_ context.Context, _ ITransaction, current Schedule, now time.Time) (Schedule, bool, error) {
+	return service.dependencies.Repository.Change(ctx, key, func(ctx context.Context, tx ITransaction, current Schedule, now time.Time) (Schedule, bool, error) {
 		if current.expired(now) {
 			return current, false, ErrExpired
 		}
@@ -194,7 +194,13 @@ func (service *scheduleService) Update(ctx context.Context, owner tenant.TenantC
 			}
 			merged.LastError = ""
 		}
-		revised, err := service.timetable.revise(current, merged, now)
+		var lastFinishedAt *time.Time
+		if changesAwaitedInterval(current, merged) {
+			if lastFinishedAt, err = tx.LastRunFinishedAt(ctx); err != nil {
+				return current, false, err
+			}
+		}
+		revised, err := service.timetable.revise(current, merged, now, lastFinishedAt)
 		return revised, true, err
 	})
 }

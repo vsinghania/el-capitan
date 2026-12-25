@@ -68,7 +68,9 @@ func (table timetable) pause(schedule Schedule, now time.Time, failure FailureCo
 }
 
 // revise recomputes the due time that a configuration change invalidates.
-func (table timetable) revise(before, after Schedule, now time.Time) (Schedule, error) {
+// lastFinishedAt is the terminal time of a run that an interval schedule still
+// waits for, or nil if that run is nonterminal or the interval is unchanged.
+func (table timetable) revise(before, after Schedule, now time.Time, lastFinishedAt *time.Time) (Schedule, error) {
 	if after.EndsAt != nil && !after.EndsAt.After(now) {
 		return Schedule{}, ErrInvalidRequest
 	}
@@ -81,7 +83,7 @@ func (table timetable) revise(before, after Schedule, now time.Time) (Schedule, 
 	if after.Status != StatusActive {
 		return after, nil
 	}
-	return table.reviseInterval(before, after, now)
+	return table.reviseInterval(before, after, now, lastFinishedAt)
 }
 
 // reviseCron rejects an unusable expression in every state. A paused schedule
@@ -101,12 +103,17 @@ func (table timetable) reviseCron(before, after Schedule, now time.Time) (Schedu
 	return upcoming, nil
 }
 
-func (table timetable) reviseInterval(before, after Schedule, now time.Time) (Schedule, error) {
+func (table timetable) reviseInterval(before, after Schedule, now time.Time, lastFinishedAt *time.Time) (Schedule, error) {
 	if !before.activated(now) {
 		return table.activate(after, now)
 	}
 	if after.waitingForRun() {
-		return after, nil
+		if lastFinishedAt == nil || !changesAwaitedInterval(before, after) {
+			return after, nil
+		}
+		// Reconciliation has not observed this completion. The new interval
+		// starts at the update, or at a completion that raced past it.
+		return table.startInterval(after, notBefore(now, lastFinishedAt)), nil
 	}
 	next := *after.NextRunAt
 	restarted := now.Add(after.Interval.Every)
@@ -124,10 +131,16 @@ func (table timetable) reviseInterval(before, after Schedule, now time.Time) (Sc
 	return after, nil
 }
 
-// complete measures the fixed delay from the run's persisted terminal time,
-// however late the completion is observed.
-func (table timetable) complete(schedule Schedule, finishedAt time.Time) Schedule {
-	schedule.NextRunAt = new(notBefore(finishedAt.Add(schedule.Interval.Every), schedule.StartsAt))
+// changesAwaitedInterval reports an update whose timing depends on whether the
+// last run has finished. A missing due time does not answer that by itself.
+func changesAwaitedInterval(before, after Schedule) bool {
+	return before.waitingForRun() && before.Interval.Every != after.Interval.Every
+}
+
+// startInterval measures the fixed delay from an instant. A completed run
+// supplies its persisted terminal time, however late it is observed.
+func (table timetable) startInterval(schedule Schedule, from time.Time) Schedule {
+	schedule.NextRunAt = new(notBefore(from.Add(schedule.Interval.Every), schedule.StartsAt))
 	return schedule
 }
 

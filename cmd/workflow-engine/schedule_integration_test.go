@@ -213,7 +213,7 @@ func TestFixedDelayScheduleThroughWorkers(t *testing.T) {
 		}},
 	})
 	raw, _ := registryHTTP(t, server.URL, http.MethodPost, testSchedulesPath, actor.key, "delayed",
-		`{"name":"delayed","definition":{"name":"delayed.flow"},"type":"interval","interval":"1s","input":{}}`, http.StatusCreated)
+		`{"name":"delayed","definition":{"name":"delayed.flow"},"type":"interval","interval":"1h","input":{}}`, http.StatusCreated)
 	var item scheduleBody
 	if err := json.Unmarshal([]byte(raw), &item); err != nil {
 		t.Fatal(err)
@@ -238,7 +238,9 @@ func TestFixedDelayScheduleThroughWorkers(t *testing.T) {
 		suspended = tasks.Items[0]
 		return true
 	})
-	// Several polls and more than one interval pass while the run is suspended.
+	// A suspended run is nonterminal, so its shorter interval waits for it.
+	// Several polls and more than one interval pass meanwhile.
+	registryHTTP(t, server.URL, http.MethodPatch, testSchedulesPath+"/"+item.ID, actor.key, "", `{"interval":"1s"}`, http.StatusOK)
 	time.Sleep(2500 * time.Millisecond)
 	raw, _ = registryHTTP(t, server.URL, http.MethodGet, testSchedulesPath+"/"+item.ID, actor.key, "", "", http.StatusOK)
 	if runs := history(); len(runs) != 1 || strings.Contains(raw, "next_run_at") || !strings.Contains(raw, runs[0].ID) {

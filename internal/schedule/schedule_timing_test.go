@@ -170,9 +170,9 @@ func TestIntervalLifecycle(t *testing.T) {
 	}
 	item.LastRunID, item.NextRunAt = "run", nil
 	finished := base.Add(4 * time.Hour)
-	assertNext(t, table.complete(item, finished), finished.Add(10*time.Minute))
+	assertNext(t, table.startInterval(item, finished), finished.Add(10*time.Minute))
 	item.StartsAt = new(finished.Add(time.Hour))
-	assertNext(t, table.complete(item, finished), *item.StartsAt)
+	assertNext(t, table.startInterval(item, finished), *item.StartsAt)
 }
 
 func TestIntervalPauseAndResume(t *testing.T) {
@@ -250,7 +250,7 @@ func TestRevisionRecomputesOnlyInvalidatedTiming(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			after := test.before
 			test.change(&after)
-			got := mustSchedule(t)(table.revise(test.before, after, later))
+			got := mustSchedule(t)(table.revise(test.before, after, later, nil))
 			if !sameTime(got.NextRunAt, test.want) {
 				t.Fatalf("next run at %v, want %v", got.NextRunAt, test.want)
 			}
@@ -261,22 +261,22 @@ func TestRevisionRecomputesOnlyInvalidatedTiming(t *testing.T) {
 	held.StartsAt, held.NextRunAt = new(base.Add(2*time.Hour)), new(base.Add(2*time.Hour))
 	released := held
 	released.StartsAt = nil
-	assertNext(t, mustSchedule(t)(table.revise(held, released, later)), later.Add(10*time.Minute))
+	assertNext(t, mustSchedule(t)(table.revise(held, released, later, nil)), later.Add(10*time.Minute))
 
 	delayed := repeating
 	delayed.Interval.InitialDelay = 0
-	if _, err := table.revise(repeating, delayed, later); !errors.Is(err, ErrActivated) {
+	if _, err := table.revise(repeating, delayed, later, nil); !errors.Is(err, ErrActivated) {
 		t.Fatalf("initial delay after activation: %v", err)
 	}
 	ended := cron
 	ended.EndsAt = &later
-	if _, err := table.revise(cron, ended, later); !errors.Is(err, ErrInvalidRequest) {
+	if _, err := table.revise(cron, ended, later, nil); !errors.Is(err, ErrInvalidRequest) {
 		t.Fatalf("end at the current time: %v", err)
 	}
 	paused := table.pause(cron, later, "")
 	changed := paused
 	changed.Cron.Expression = "* * * * *"
-	if got := mustSchedule(t)(table.revise(paused, changed, later)); got.NextRunAt != nil || got.Status != StatusPaused {
+	if got := mustSchedule(t)(table.revise(paused, changed, later, nil)); got.NextRunAt != nil || got.Status != StatusPaused {
 		t.Fatalf("paused update became eligible: %+v", got)
 	}
 }
@@ -293,7 +293,7 @@ func TestCronRevisionIsValidatedInEveryState(t *testing.T) {
 		} {
 			after := before
 			after.Cron.Expression, after.Cron.Timezone = cron.Expression, cron.Timezone
-			if _, err := table.revise(before, after, base); !errors.Is(err, ErrInvalidCron) {
+			if _, err := table.revise(before, after, base, nil); !errors.Is(err, ErrInvalidCron) {
 				t.Errorf("%s schedule accepted %+v: %v", before.Status, cron, err)
 			}
 		}
@@ -304,7 +304,43 @@ func TestCronRevisionIsValidatedInEveryState(t *testing.T) {
 	exhausted := table.pause(cronSchedule("0 9 30 2 *"), base, FailureInvalidCron)
 	renamed := exhausted
 	renamed.Name = "renamed"
-	if got := mustSchedule(t)(table.revise(exhausted, renamed, base)); got.LastError != FailureInvalidCron || got.Name != "renamed" {
+	if got := mustSchedule(t)(table.revise(exhausted, renamed, base, nil)); got.LastError != FailureInvalidCron || got.Name != "renamed" {
 		t.Fatalf("unrelated update: %+v", got)
+	}
+}
+
+func TestIntervalRevisionObservesTheAwaitedRun(t *testing.T) {
+	table := testTimetable()
+	waiting := intervalSchedule(time.Hour, 0)
+	waiting.ActivatedAt, waiting.LastRunID = &base, "run"
+	finished := base.Add(2 * time.Hour)
+	later := finished.Add(10 * time.Minute)
+	raced := later.Add(time.Second)
+	held := waiting
+	held.StartsAt = new(later.Add(time.Hour))
+	shorten := func(item *Schedule) { item.Interval.Every = 5 * time.Minute }
+
+	for _, test := range []struct {
+		name       string
+		before     Schedule
+		change     func(*Schedule)
+		finishedAt *time.Time
+		want       *time.Time
+	}{
+		{"nonterminal run keeps waiting", waiting, shorten, nil, nil},
+		{"terminal run restarts from the update", waiting, shorten, &finished, new(later.Add(5 * time.Minute))},
+		{"completion after the update time", waiting, shorten, &raced, new(raced.Add(5 * time.Minute))},
+		{"start boundary still applies", held, shorten, &finished, held.StartsAt},
+		{"other changes leave reconciliation alone", waiting, func(item *Schedule) { item.Input = []byte("1") }, &finished, nil},
+		{"paused schedule stays ineligible", table.pause(waiting, later, ""), shorten, &finished, nil},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			after := test.before
+			test.change(&after)
+			got := mustSchedule(t)(table.revise(test.before, after, later, test.finishedAt))
+			if !sameTime(got.NextRunAt, test.want) {
+				t.Fatalf("next run at %v, want %v", got.NextRunAt, test.want)
+			}
+		})
 	}
 }

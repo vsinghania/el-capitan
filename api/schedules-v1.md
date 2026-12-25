@@ -58,8 +58,8 @@ schedule type are rejected.
 
 A new schedule returns HTTP 201. An identical replay returns HTTP 200 with the
 schedule in its current state. Reusing a key with different content returns
-HTTP 409 `idempotency_conflict`. Deleting a schedule releases its key. Names
-need not be unique.
+HTTP 409 `idempotency_conflict`. Deleting a schedule releases its key,
+so the same request then creates another schedule. Names need not be unique.
 
 The input must match the selected workflow version when the schedule is created
 and when its input or version changes. It is checked again for every run.

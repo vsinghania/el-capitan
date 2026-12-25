@@ -64,7 +64,8 @@ schedule, created, err := client.CreateSchedule(ctx, workflow.CreateScheduleRequ
 A zero `Version` selects the latest workflow version for each run. `Interval`
 and `InitialDelay` are duration strings in whole milliseconds, such as `"30m"`
 or the result of `time.Duration.String`. A replayed key returns `created=false`
-with the schedule's current state.
+with the schedule's current state. Deleting a schedule releases its key, so the
+same request then creates another schedule.
 
 `UpdateSchedule` sends only the fields you set. Pass
 `json.RawMessage("null")` as `Input` to store a JSON null.
@@ -135,11 +136,16 @@ to two retries, full-jitter backoff from 200 ms capped at 2 seconds, a
 `Retry-After` is honored within the operation budget. A caller context with an
 earlier deadline takes precedence.
 
-Pausing, resuming and deleting a schedule are also retried, because a repeat
-changes nothing. If the first deletion committed, the retry returns HTTP 404
-with `OutcomeUnknown` set, and the schedule no longer exists. `UpdateSchedule`
-is never retried. A repeat can restart an interval or overwrite a concurrent
-change, so read the schedule after an uncertain outcome.
+`CreateSchedule`, `UpdateSchedule`, `PauseSchedule` and `ResumeSchedule` are
+never retried. A repeat can recreate a schedule that another client deleted,
+restart an interval or undo a concurrent change. When `OutcomeUnknown` is set,
+check the current state with `GetSchedule` or `ListSchedules`, then decide
+whether to send another change. The new call is a separate operation, not a
+replay of the first.
+
+`DeleteSchedule` is retried because IDs are not reused. If the first deletion
+committed, the retry returns HTTP 404 with `OutcomeUnknown` set, and the
+schedule no longer exists.
 
 ```go
 client, err := workflow.NewClient(workflow.ClientOptions{
@@ -153,7 +159,8 @@ client, err := workflow.NewClient(workflow.ClientOptions{
 A nil `Retry` uses the defaults and a non-nil policy with `MaxRetries: 0`
 disables SDK-managed retries. `AttemptTimeout` and `OperationTimeout` override
 the defaults when supplied. Go's HTTP transport can perform its own narrowly
-scoped connection retries underneath SDK-managed attempts. Worker lease,
+scoped connection retries underneath SDK-managed attempts, except for
+`CreateSchedule` requests that may have reached the engine. Worker lease,
 checkpoint and reconciliation loops use their existing policy.
 
 Supply and retain the same idempotency key and request for a logical mutation

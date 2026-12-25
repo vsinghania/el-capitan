@@ -94,7 +94,8 @@ await client.schedules.update(schedule.id, {
 Omit `definition.version` to select the latest workflow version for each run.
 `interval` and `initial_delay` are Go-style duration strings in whole
 milliseconds, such as `30m`. A replayed key returns `created: false` with the
-schedule's current state.
+schedule's current state. Deleting a schedule releases its key, so the same
+request then creates another schedule.
 
 `update` sends only the properties you supply. `null` removes `starts_at` or
 `ends_at`, and stores a JSON null for `input`. `list` returns summaries without
@@ -153,11 +154,15 @@ request can leave a committed mutation, and `diagnostics.outcome_unknown`
 reports that possibility. Engine task retry policy governs durable execution
 attempts separately.
 
-Pausing, resuming and deleting a schedule are also retried, because a repeat
-changes nothing. If the first deletion committed, the retry fails with HTTP 404
-and `outcome_unknown` set, and the schedule no longer exists. `schedules.update`
-is never retried. A repeat can restart an interval or overwrite a concurrent
-change, so read the schedule after an uncertain outcome.
+`schedules.create`, `update`, `pause` and `resume` are never retried. A repeat
+can recreate a schedule that another client deleted, restart an interval or
+undo a concurrent change. When `outcome_unknown` is set, check the current state
+with `schedules.get` or `list`, then decide whether to send another change. The
+new call is a separate operation, not a replay of the first.
+
+`schedules.delete` is retried because IDs are not reused. If the first deletion
+committed, the retry fails with HTTP 404 and `outcome_unknown` set, and the
+schedule no longer exists.
 
 The internal `PublicApiClient` and `WorkerApiClient` share a single-attempt
 Fetch transport. Public calls use an `OperationBudget` for request preparation,

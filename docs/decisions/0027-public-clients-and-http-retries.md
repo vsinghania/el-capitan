@@ -64,14 +64,25 @@ same retained transition for the same target, action, key and fingerprint.
 Existing worker lease and reconciliation behavior stays on the dedicated
 worker request path.
 
-Schedule management extends this decision to mutations without a key.
+Schedule mutations have no durable replay contract. The SDKs send each one
+once, except deletion.
 
 | Operation | Retried | Reason |
 | --- | --- | --- |
-| Create | Yes | The engine retains the `Idempotency-Key`. |
-| Pause and resume | Yes | A schedule already in the target state is unchanged. A retry after a lost response can reapply the action over a concurrent opposite change. |
+| Create | No | Deleting a schedule releases its `Idempotency-Key`. A repeat after another client deletes the schedule creates a new one, which can start runs. |
+| Pause and resume | No | A repeat is harmless only if nothing else changed. After a lost response it can undo a concurrent opposite action. |
 | Delete | Yes | IDs are not reused, so a repeat cannot remove another schedule. It returns HTTP 404 if the first attempt committed. The SDKs report that response with an unknown outcome because they cannot tell which attempt removed the schedule. |
-| Update | No | A repeat can restart an interval, recompute the next occurrence or overwrite a concurrent change. The consumer reads the schedule and decides. |
+| Update | No | A repeat can restart an interval, recompute the next occurrence or overwrite a concurrent change. |
+
+After an unknown outcome the consumer reads or lists schedules and decides
+whether to send another mutation. Creation still requires a key, so an explicit
+repeat returns the schedule while it exists.
+
+The SDKs do not retry a creation even when a response such as HTTP 429 shows
+that it was not applied. That exception would need another replay class for
+little benefit. The Go client also prevents `net/http` from resending a
+creation. That transport treats any request with an `Idempotency-Key` as
+replayable when a reused connection closes without a response.
 
 ## 71. Consumer-owned operation identity
 

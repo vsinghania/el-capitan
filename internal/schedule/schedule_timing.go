@@ -25,8 +25,7 @@ type decision struct {
 // timetable computes schedule state from an authoritative current time. It
 // performs no I/O, so every transition can run under the schedule's row lock.
 type timetable struct {
-	parseCron    ParseCron
-	misfireGrace time.Duration
+	parseCron ParseCron
 }
 
 // activate starts a new schedule, resumes a cron schedule, or gives an
@@ -68,32 +67,52 @@ func (table timetable) pause(schedule Schedule, now time.Time, failure FailureCo
 }
 
 // revise recomputes the due time that a configuration change invalidates.
-func (table timetable) revise(before, after Schedule, now time.Time) (Schedule, error) {
+// lastFinishedAt is the terminal time of a run that an interval schedule still
+// waits for, or nil if that run is nonterminal or the interval is unchanged.
+func (table timetable) revise(before, after Schedule, now time.Time, lastFinishedAt *time.Time) (Schedule, error) {
 	if after.EndsAt != nil && !after.EndsAt.After(now) {
 		return Schedule{}, ErrInvalidRequest
 	}
 	if before.activated(now) && before.Interval.InitialDelay != after.Interval.InitialDelay {
 		return Schedule{}, ErrActivated
 	}
+	if after.Type == TypeCron {
+		return table.reviseCron(before, after, now)
+	}
 	if after.Status != StatusActive {
 		return after, nil
 	}
-	if after.Type == TypeInterval {
-		return table.reviseInterval(before, after, now)
-	}
-	if before.Cron.Expression != after.Cron.Expression || before.Cron.Timezone != after.Cron.Timezone ||
-		!sameTime(before.StartsAt, after.StartsAt) {
-		return table.scheduleUpcoming(after, now)
-	}
-	return after, nil
+	return table.reviseInterval(before, after, now, lastFinishedAt)
 }
 
-func (table timetable) reviseInterval(before, after Schedule, now time.Time) (Schedule, error) {
+// reviseCron rejects an unusable expression in every state. A paused schedule
+// keeps no due time, so resume computes the next occurrence.
+func (table timetable) reviseCron(before, after Schedule, now time.Time) (Schedule, error) {
+	if before.Cron.Expression == after.Cron.Expression && before.Cron.Timezone == after.Cron.Timezone &&
+		sameTime(before.StartsAt, after.StartsAt) {
+		return after, nil
+	}
+	upcoming, err := table.scheduleUpcoming(after, now)
+	if err != nil {
+		return Schedule{}, err
+	}
+	if after.Status != StatusActive {
+		return after, nil
+	}
+	return upcoming, nil
+}
+
+func (table timetable) reviseInterval(before, after Schedule, now time.Time, lastFinishedAt *time.Time) (Schedule, error) {
 	if !before.activated(now) {
 		return table.activate(after, now)
 	}
 	if after.waitingForRun() {
-		return after, nil
+		if lastFinishedAt == nil || !changesAwaitedInterval(before, after) {
+			return after, nil
+		}
+		// Reconciliation has not observed this completion. The new interval
+		// starts at the update, or at a completion that raced past it.
+		return table.startInterval(after, notBefore(now, lastFinishedAt)), nil
 	}
 	next := *after.NextRunAt
 	restarted := now.Add(after.Interval.Every)
@@ -111,19 +130,24 @@ func (table timetable) reviseInterval(before, after Schedule, now time.Time) (Sc
 	return after, nil
 }
 
-// complete measures the fixed delay from the run's persisted terminal time,
-// however late the completion is observed.
-func (table timetable) complete(schedule Schedule, finishedAt time.Time) Schedule {
-	schedule.NextRunAt = new(notBefore(finishedAt.Add(schedule.Interval.Every), schedule.StartsAt))
+// changesAwaitedInterval reports an update whose timing depends on whether the
+// last run has finished. A missing due time does not answer that by itself.
+func changesAwaitedInterval(before, after Schedule) bool {
+	return before.waitingForRun() && before.Interval.Every != after.Interval.Every
+}
+
+// startInterval measures the fixed delay from an instant. A completed run
+// supplies its persisted terminal time, however late it is observed.
+func (table timetable) startInterval(schedule Schedule, from time.Time) Schedule {
+	schedule.NextRunAt = new(notBefore(from.Add(schedule.Interval.Every), schedule.StartsAt))
 	return schedule
 }
 
 // decide evaluates the due time once. An occurrence is timely while its lag is
-// at most the grace period. Later occurrences that are already due coalesce
+// at most misfireGrace. Later occurrences that are already due coalesce
 // into the most recent one, so an outage never produces a backlog.
-func (table timetable) decide(schedule Schedule, now time.Time) (decision, error) {
-	if schedule.Status != StatusActive || schedule.NextRunAt == nil || schedule.NextRunAt.After(now) ||
-		schedule.expired(now) || schedule.StartsAt != nil && schedule.StartsAt.After(now) {
+func (table timetable) decide(schedule Schedule, now time.Time, misfireGrace time.Duration) (decision, error) {
+	if !schedule.eligible(now) {
 		return decision{}, nil
 	}
 	due := *schedule.NextRunAt
@@ -138,7 +162,7 @@ func (table timetable) decide(schedule Schedule, now time.Time) (decision, error
 	if next.IsZero() {
 		return decision{}, ErrInvalidCron
 	}
-	misfired := now.Sub(due) > table.misfireGrace
+	misfired := now.Sub(due) > misfireGrace
 	if misfired && schedule.Cron.Misfire == MisfireSkip {
 		return decision{action: actionSkipMisfire, scheduledAt: due, next: &next, misfired: true}, nil
 	}

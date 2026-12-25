@@ -55,7 +55,7 @@ func TestTaskDefinitionAPIAndSDKDuringDependencyOutages(t *testing.T) {
 		awaitCleanupSignal(t, publisherDone)
 	}()
 	options := serverOptions{
-		Runtime:                  config.Server{RequestTimeout: 2 * time.Second, Lifecycle: execution.DefaultLifecycleOptions(), Scheduler: schedule.DefaultOptions()},
+		Runtime:                  config.Server{RequestTimeout: 2 * time.Second, Lifecycle: execution.DefaultLifecycleOptions(), Schedules: schedule.DefaultServiceOptions()},
 		PolicyLimits:             taskpolicy.DefaultPolicyLimits(),
 		DefinitionPolicyDefaults: taskpolicy.DefaultPolicy(),
 	}

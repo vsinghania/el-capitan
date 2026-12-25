@@ -27,7 +27,7 @@ type scheduleService struct {
 	maxPerTenant int
 }
 
-func NewService(dependencies Dependencies, options Options) (IService, error) {
+func NewService(dependencies Dependencies, options ServiceOptions) (IService, error) {
 	if dependencies.Repository == nil || dependencies.Runs == nil || dependencies.ParseCron == nil || dependencies.NewID == nil {
 		return nil, errors.New("schedule service requires persistence, a run preparer, a cron parser and an ID generator")
 	}
@@ -36,7 +36,7 @@ func NewService(dependencies Dependencies, options Options) (IService, error) {
 	}
 	return &scheduleService{
 		dependencies: dependencies,
-		timetable:    timetable{parseCron: dependencies.ParseCron, misfireGrace: options.MisfireGrace},
+		timetable:    timetable{parseCron: dependencies.ParseCron},
 		maxPerTenant: options.MaxPerTenant,
 	}, nil
 }
@@ -87,8 +87,12 @@ func replayed(existing Schedule, stored, requested string) (Schedule, bool, erro
 
 func newDraft(owner tenant.TenantContext, request CreateRequest) (Schedule, error) {
 	draft := Schedule{
-		Key: Key{TenantID: owner.TenantID}, Name: request.Name, Definition: request.Definition, Type: request.Type,
-		StartsAt: databaseTime(request.StartsAt), EndsAt: databaseTime(request.EndsAt),
+		Key:        Key{TenantID: owner.TenantID},
+		Name:       request.Name,
+		Definition: request.Definition,
+		Type:       request.Type,
+		StartsAt:   databaseTime(request.StartsAt),
+		EndsAt:     databaseTime(request.EndsAt),
 	}
 	if draft.Type == TypeCron {
 		draft.Cron = CronTiming{Timezone: DefaultTimezone, Overlap: OverlapSkip, Misfire: MisfireSkip}
@@ -120,7 +124,8 @@ func creationFingerprint(draft Schedule) (string, error) {
 // checkTarget applies run admission's own version, input and policy rules.
 func (service *scheduleService) checkTarget(ctx context.Context, owner tenant.TenantContext, schedule Schedule) error {
 	_, err := service.dependencies.Runs.Prepare(ctx, owner, workflowrun.PrepareRequest{
-		Definition: schedule.Definition, Input: schedule.Input,
+		Definition: schedule.Definition,
+		Input:      schedule.Input,
 	})
 	return err
 }
@@ -180,7 +185,7 @@ func (service *scheduleService) Update(ctx context.Context, owner tenant.TenantC
 			return Schedule{}, err
 		}
 	}
-	return service.dependencies.Repository.Change(ctx, key, func(_ context.Context, _ ITransaction, current Schedule, now time.Time) (Schedule, bool, error) {
+	return service.dependencies.Repository.Change(ctx, key, func(ctx context.Context, tx ITransaction, current Schedule, now time.Time) (Schedule, bool, error) {
 		if current.expired(now) {
 			return current, false, ErrExpired
 		}
@@ -194,7 +199,13 @@ func (service *scheduleService) Update(ctx context.Context, owner tenant.TenantC
 			}
 			merged.LastError = ""
 		}
-		revised, err := service.timetable.revise(current, merged, now)
+		var lastFinishedAt *time.Time
+		if changesAwaitedInterval(current, merged) {
+			if lastFinishedAt, err = tx.LastRunFinishedAt(ctx); err != nil {
+				return current, false, err
+			}
+		}
+		revised, err := service.timetable.revise(current, merged, now, lastFinishedAt)
 		return revised, true, err
 	})
 }

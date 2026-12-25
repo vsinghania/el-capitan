@@ -30,6 +30,7 @@ type memoryStore struct {
 	admitErr   error
 	admitted   []workflowrun.ScheduleOrigin
 	delays     []time.Duration
+	superseded bool
 	polls      map[string]int
 	mutex      sync.Mutex
 }
@@ -59,7 +60,7 @@ func (store *memoryStore) ExpireEnded(context.Context, int) ([]Key, error) {
 
 func (store *memoryStore) CountActive(context.Context) (int, error) { return 1, nil }
 
-func (store *memoryStore) Get(context.Context, Key) (Schedule, error) { return store.item, nil }
+func (store *memoryStore) GetDue(context.Context, Key) (Schedule, error) { return store.item, nil }
 
 func (store *memoryStore) TryChange(ctx context.Context, _ Key, transition Transition) (bool, error) {
 	next, changed, err := transition(ctx, store, store.item, store.now)
@@ -72,9 +73,14 @@ func (store *memoryStore) TryChange(ctx context.Context, _ Key, transition Trans
 	return changed, nil
 }
 
-func (store *memoryStore) DeferTrigger(_ context.Context, _ Schedule, delay time.Duration) error {
+func (store *memoryStore) DeferTrigger(_ context.Context, attempted Schedule, delay time.Duration) (bool, error) {
+	if store.superseded {
+		return false, nil
+	}
 	store.delays = append(store.delays, delay)
-	return nil
+	store.item.RetryAt = new(store.now.Add(delay))
+	store.item.FailureCount = attempted.FailureCount + 1
+	return true, nil
 }
 
 func (store *memoryStore) HasActiveRun(context.Context) (bool, error) { return store.activeRun, nil }
@@ -113,11 +119,13 @@ func newTestScheduler(t *testing.T, store *memoryStore, prepareErr error) (*Sche
 	t.Helper()
 	observed := &observations{}
 	scheduler, err := NewScheduler(SchedulerDependencies{
-		Repository: store, ParseCron: parseTestCron, Observer: observed,
+		Repository: store,
+		ParseCron:  parseTestCron,
+		Observer:   observed,
 		Runs: preparerFunc(func(workflowrun.PrepareRequest) (workflowrun.Admission, error) {
 			return workflowrun.Admission{}, prepareErr
 		}),
-	}, DefaultOptions())
+	}, DefaultSchedulerOptions())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,6 +221,17 @@ func TestTriggerFailureClassification(t *testing.T) {
 	}
 }
 
+func TestSupersededFailureIsNotReported(t *testing.T) {
+	for _, cause := range []error{errors.New("connection reset"), workflowrun.ErrAdmissionLimited} {
+		store := &memoryStore{item: dueCron(OverlapSkip, MisfireSkip), now: base, admitErr: cause, superseded: true}
+		scheduler, observed := newTestScheduler(t, store, nil)
+		scheduler.PollTriggers(t.Context())
+		if len(observed.failures) != 0 || len(observed.events) != 0 || len(observed.triggers) != 0 {
+			t.Fatalf("superseded failure was observed: %+v", observed)
+		}
+	}
+}
+
 func TestDeferredOccurrenceBecomesAMisfire(t *testing.T) {
 	store := &memoryStore{item: dueCron(OverlapSkip, MisfireSkip), now: base, admitErr: workflowrun.ErrAdmissionLimited}
 	scheduler, observed := newTestScheduler(t, store, nil)
@@ -247,7 +266,7 @@ func TestSchedulerRunsIndependentLoopsUntilCancelled(t *testing.T) {
 		item.Status = StatusPaused
 		store := &memoryStore{item: item, now: base}
 		scheduler, _ := newTestScheduler(t, store, nil)
-		scheduler.options.ReconcileInterval = 5 * time.Second
+		scheduler.reconciliation.options.ReconcileInterval = 5 * time.Second
 		ctx, cancel := context.WithCancel(t.Context())
 		stopped := make(chan struct{})
 		go func() {

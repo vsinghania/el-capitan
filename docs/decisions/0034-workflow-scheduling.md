@@ -11,8 +11,8 @@ registered workflow starts and creates an ordinary run. Orchestration, dispatch,
 execution and the worker protocol have no scheduling behavior. A standalone
 task is scheduled through a workflow with one node.
 
-Every server process runs one `Scheduler`. It owns two polling loops and joins
-them on shutdown.
+Every server process runs one `Scheduler`. It owns two polling loops, each in
+its own file, and joins them on shutdown.
 
 | Loop | Work |
 | --- | --- |
@@ -30,8 +30,8 @@ the transaction. Definition versions are immutable. This keeps the transaction
 short and avoids holding one pooled connection while waiting for another.
 
 The transaction locks the schedule with `FOR UPDATE SKIP LOCKED`, then reads the
-row and PostgreSQL's clock. It rechecks the status, due time, window and
-overlap. It discards the prepared run if the workflow reference or input changed
+row and PostgreSQL's clock. It rechecks the status, due time, retry time, window
+and overlap. It discards the prepared run if the workflow reference or input changed
 in the meantime. The run, nodes, tasks, dispatch records and advanced schedule
 commit together. Management operations take the same row lock and wait for it.
 Lock order is schedule, then run inserts. Completion reads take no run lock.
@@ -54,6 +54,20 @@ pending from an interval that has already activated, so the initial delay
 applies once. `retry_at` and `trigger_failure_count` hold backoff after a
 failed or deferred trigger. Discovery orders by the later of the due and retry
 times, so a failing schedule cannot stay ahead of healthy ones.
+
+Backoff binds every replica. A stale candidate is dropped before preparation if
+it is no longer due, and the locked transition checks `retry_at` again. A failure
+is recorded after its transaction rolls back, by a conditional update that
+matches the due time, `updated_at` and failure count of the attempted row. Saved
+transitions replace `updated_at` and reset backoff. Deferrals only raise the
+count. A failure that lost to newer state is discarded and not reported.
+
+A null `next_run_at` means reconciliation is pending, which includes a run that
+has already finished. Changing the interval therefore reads the last run under
+the schedule lock. An unfinished run keeps the wait. Otherwise the new interval
+starts at the update, or at a completion that raced past it. Other changes leave
+the completion to reconciliation. Cron timing is validated on every change,
+including while paused.
 
 An occurrence whose lag equals the misfire grace is on time. The grace is one
 minute by default and must be at least twice the trigger interval. Beyond it,

@@ -5,6 +5,7 @@ package postgres_test
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -16,7 +17,7 @@ import (
 )
 
 func TestScheduleCreationReplayAndTenantIsolation(t *testing.T) {
-	fixture := newFixture(t, schedule.DefaultOptions())
+	fixture := newFixture(t, schedule.DefaultServiceOptions())
 	request := cronRequest("same-key", schedule.OverlapSkip, schedule.MisfireSkip)
 	item := fixture.create(t, request)
 	if item.Status != schedule.StatusActive || item.Cron.Timezone != "UTC" || item.NextRunAt == nil || item.LastRunID != "" {
@@ -67,7 +68,7 @@ func TestScheduleCreationReplayAndTenantIsolation(t *testing.T) {
 func second[T any](_ T, err error) error { return err }
 
 func TestSchedulePagination(t *testing.T) {
-	fixture := newFixture(t, schedule.DefaultOptions())
+	fixture := newFixture(t, schedule.DefaultServiceOptions())
 	for index := range 3 {
 		fixture.create(t, intervalRequest(fmt.Sprintf("page-%d", index), time.Hour))
 	}
@@ -85,7 +86,7 @@ func TestSchedulePagination(t *testing.T) {
 }
 
 func TestConcurrentCreationCannotExceedTenantLimit(t *testing.T) {
-	options := schedule.DefaultOptions()
+	options := schedule.DefaultServiceOptions()
 	options.MaxPerTenant = 3
 	fixture := newFixture(t, options)
 	paused := fixture.create(t, intervalRequest("paused", time.Hour))
@@ -121,7 +122,7 @@ func TestConcurrentCreationCannotExceedTenantLimit(t *testing.T) {
 }
 
 func TestConcurrentReplayCreatesOneSchedule(t *testing.T) {
-	fixture := newFixture(t, schedule.DefaultOptions())
+	fixture := newFixture(t, schedule.DefaultServiceOptions())
 	var created atomic.Int64
 	runConcurrently(6, func(int) {
 		_, inserted, err := fixture.service.Create(t.Context(), fixture.owner, intervalRequest("same", time.Hour))
@@ -138,7 +139,7 @@ func TestConcurrentReplayCreatesOneSchedule(t *testing.T) {
 }
 
 func TestScheduleUpdatesAndIdempotentLifecycle(t *testing.T) {
-	fixture := newFixture(t, schedule.DefaultOptions())
+	fixture := newFixture(t, schedule.DefaultServiceOptions())
 	fixture.registerVersion(t, fixture.owner, "second", `{"type":"object","required":["id"]}`)
 	request := intervalRequest("update", time.Hour)
 	request.Definition.Version = 1
@@ -191,8 +192,8 @@ func TestScheduleUpdatesAndIdempotentLifecycle(t *testing.T) {
 }
 
 func TestEndedSchedulesExpireInEveryState(t *testing.T) {
-	fixture := newFixture(t, schedule.DefaultOptions())
-	scheduler := fixture.newScheduler(t, fixture.runs, schedule.DefaultOptions())
+	fixture := newFixture(t, schedule.DefaultServiceOptions())
+	scheduler := fixture.newScheduler(t, fixture.runs, schedule.DefaultSchedulerOptions())
 	end := func(key string) schedule.Schedule {
 		request := intervalRequest(key, time.Hour)
 		request.EndsAt = new(time.Now().Add(time.Hour))
@@ -228,5 +229,45 @@ func TestEndedSchedulesExpireInEveryState(t *testing.T) {
 	}
 	if err := fixture.service.Delete(t.Context(), fixture.owner, due.ID); err != nil {
 		t.Fatalf("delete expired schedule: %v", err)
+	}
+}
+
+func TestPausedCronUpdatesValidateTiming(t *testing.T) {
+	fixture := newFixture(t, schedule.DefaultServiceOptions())
+	scheduler := fixture.newScheduler(t, fixture.runs, schedule.DefaultSchedulerOptions())
+	item := fixture.create(t, cronRequest("paused-cron", schedule.OverlapSkip, schedule.MisfireFireOnce))
+	if _, err := fixture.service.Pause(t.Context(), fixture.owner, item.ID); err != nil {
+		t.Fatal(err)
+	}
+	paused := fixture.get(t, item.ID)
+	for name, timing := range map[string]schedule.Timing{
+		"syntax":        {CronExpression: new("0 0 * *")},
+		"descriptor":    {CronExpression: new("@daily")},
+		"unsatisfiable": {CronExpression: new("0 9 30 2 *")},
+		"timezone":      {Timezone: new("Mars/Olympus")},
+	} {
+		if _, err := fixture.service.Update(t.Context(), fixture.owner, item.ID, schedule.Update{Name: new("renamed"), Timing: timing}); !errors.Is(err, schedule.ErrInvalidCron) {
+			t.Errorf("%s update: %v", name, err)
+		}
+		if stored := fixture.get(t, item.ID); !reflect.DeepEqual(stored, paused) {
+			t.Errorf("%s update changed the schedule: %+v", name, stored)
+		}
+	}
+
+	// Separate updates merge under the lock and take effect on resume.
+	for _, timing := range []schedule.Timing{{CronExpression: new("30 6 * * *")}, {Timezone: new("Asia/Kolkata")}} {
+		changed, err := fixture.service.Update(t.Context(), fixture.owner, item.ID, schedule.Update{Timing: timing})
+		if err != nil || changed.Status != schedule.StatusPaused || changed.NextRunAt != nil {
+			t.Fatalf("valid paused update: %+v, %v", changed, err)
+		}
+	}
+	scheduler.PollTriggers(t.Context())
+	if runs := fixture.history(t, item.ID); len(runs) != 0 {
+		t.Fatalf("a paused update created runs: %+v", runs)
+	}
+	resumed, err := fixture.service.Resume(t.Context(), fixture.owner, item.ID)
+	if err != nil || resumed.NextRunAt.Format("15:04:05") != "01:00:00" || !resumed.NextRunAt.After(resumed.UpdatedAt) ||
+		resumed.NextRunAt.Sub(resumed.UpdatedAt) > 24*time.Hour {
+		t.Fatalf("resumed schedule: %+v, %v", resumed, err)
 	}
 }

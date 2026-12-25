@@ -19,7 +19,16 @@ const scheduleColumns = `
 	s.id, s.tenant_id, s.name, d.name AS definition_name, s.workflow_version, s.schedule_type,
 	s.cron_expression, s.timezone, s.overlap_policy, s.misfire_policy, s.interval_ms, s.initial_delay_ms,
 	s.status, s.starts_at, s.ends_at, s.activated_at, s.next_run_at, s.last_run_id, s.last_error,
-	s.trigger_failure_count, s.created_at, s.updated_at
+	s.retry_at, s.trigger_failure_count, s.created_at, s.updated_at
+`
+
+// duePredicate selects schedules whose due time and retry backoff have passed.
+// GREATEST ignores NULL and matches the workflow_schedules_due index.
+const duePredicate = `
+	s.status = 'active'
+	AND s.next_run_at IS NOT NULL
+	AND GREATEST(s.next_run_at, s.retry_at) <= statement_timestamp()
+	AND (s.ends_at IS NULL OR s.ends_at > statement_timestamp())
 `
 
 type repository struct {
@@ -134,6 +143,14 @@ func (repository *repository) Get(ctx context.Context, key schedule.Key) (schedu
 	return item, nil
 }
 
+func (repository *repository) GetDue(ctx context.Context, key schedule.Key) (schedule.Schedule, error) {
+	item, err := loadSchedule(repository.database.WithContext(ctx).Where(duePredicate), key)
+	if err != nil {
+		return schedule.Schedule{}, persistenceError("get due schedule", err)
+	}
+	return item, nil
+}
+
 func loadSchedule(database *gorm.DB, key schedule.Key) (schedule.Schedule, error) {
 	var row scheduleRecord
 	err := schedules(database).Select(scheduleColumns+", s.input").
@@ -220,6 +237,7 @@ func (repository *repository) applyTransition(ctx context.Context, tx *gorm.DB, 
 		return current, false, err
 	}
 	next.UpdatedAt = now
+	next.RetryAt, next.FailureCount = nil, 0
 	err = tx.Table("workflow_schedules").Where("tenant_id = ? AND id = ?", key.TenantID, key.ID).
 		Updates(mutableColumns(next)).Error
 	return next, true, err
@@ -238,16 +256,13 @@ func (repository *repository) Delete(ctx context.Context, key schedule.Key) erro
 }
 
 func (repository *repository) DiscoverDue(ctx context.Context, limit int) ([]schedule.Key, error) {
-	// GREATEST ignores NULL, so a deferred schedule sorts by its retry time and
-	// cannot hold its place ahead of healthy schedules.
+	// A deferred schedule sorts by its retry time, so it cannot hold its place
+	// ahead of healthy schedules.
 	return repository.selectKeys(ctx, "discover due schedules", `
-		SELECT tenant_id, id
-		FROM workflow_schedules
-		WHERE status = 'active'
-		    AND next_run_at IS NOT NULL
-		    AND GREATEST(next_run_at, retry_at) <= statement_timestamp()
-		    AND (ends_at IS NULL OR ends_at > statement_timestamp())
-		ORDER BY GREATEST(next_run_at, retry_at), id
+		SELECT s.tenant_id, s.id
+		FROM workflow_schedules s
+		WHERE `+duePredicate+`
+		ORDER BY GREATEST(s.next_run_at, s.retry_at), s.id
 		LIMIT ?
 	`, limit)
 }
@@ -298,17 +313,22 @@ func (repository *repository) selectKeys(ctx context.Context, operation, query s
 	return keys, nil
 }
 
-func (repository *repository) DeferTrigger(ctx context.Context, candidate schedule.Schedule, delay time.Duration) error {
-	err := repository.database.WithContext(ctx).Exec(`
+func (repository *repository) DeferTrigger(ctx context.Context, attempted schedule.Schedule, delay time.Duration) (bool, error) {
+	// Every saved transition replaces updated_at and every deferral raises the
+	// failure count. After a lock wait PostgreSQL checks both again, so only the
+	// first failure of one attempted state can record its backoff.
+	deferred := repository.database.WithContext(ctx).Exec(`
 		UPDATE workflow_schedules
 		SET retry_at = clock_timestamp() + (? * interval '1 millisecond'),
 		    trigger_failure_count = trigger_failure_count + 1
 		WHERE tenant_id = ? AND id = ? AND status = 'active' AND next_run_at = ?
-	`, delay.Milliseconds(), candidate.TenantID, candidate.ID, candidate.NextRunAt).Error
-	if err != nil {
-		return persistenceError("defer schedule trigger", err)
+		    AND updated_at = ? AND trigger_failure_count = ?
+	`, delay.Milliseconds(), attempted.TenantID, attempted.ID, attempted.NextRunAt,
+		attempted.UpdatedAt, attempted.FailureCount)
+	if deferred.Error != nil {
+		return false, persistenceError("defer schedule trigger", deferred.Error)
 	}
-	return nil
+	return deferred.RowsAffected != 0, nil
 }
 
 func (repository *repository) CountActive(ctx context.Context) (int, error) {

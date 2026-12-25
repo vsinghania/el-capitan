@@ -433,7 +433,7 @@ func TestServerRegistersLifecycleService(t *testing.T) {
 			BrokerURL:     os.Getenv("TEST_BROKER_URL"),
 			Lifecycle:     execution.DefaultLifecycleOptions(),
 			Orchestration: orchestration.DefaultOptions(),
-			Scheduler:     schedule.DefaultOptions(),
+			Scheduler:     schedule.DefaultSchedulerOptions(),
 		},
 		PolicyLimits:             taskpolicy.DefaultPolicyLimits(),
 		DefinitionPolicyDefaults: taskpolicy.DefaultPolicy(),
@@ -505,7 +505,7 @@ func startWorkflowEngine(t *testing.T, database *postgres.Database, actor integr
 		Runtime: config.Server{
 			BrokerURL: brokerURL, RequestTimeout: 3 * time.Second,
 			Lifecycle: execution.DefaultLifecycleOptions(), Orchestration: orchestration.DefaultOptions(),
-			Scheduler: schedule.DefaultOptions(),
+			Schedules: schedule.DefaultServiceOptions(), Scheduler: schedule.DefaultSchedulerOptions(),
 		},
 		PolicyLimits: taskpolicy.DefaultPolicyLimits(), DefinitionPolicyDefaults: taskpolicy.DefaultPolicy(),
 	}

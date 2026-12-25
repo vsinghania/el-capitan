@@ -9,8 +9,16 @@ import (
 	"github.com/vsinghania/el-capitan/internal/schedule"
 )
 
-func loadSchedulerOptions() (schedule.Options, error) {
-	options := schedule.DefaultOptions()
+func loadScheduleServiceOptions() (schedule.ServiceOptions, error) {
+	options := schedule.DefaultServiceOptions()
+	if err := overrideCount("SCHEDULER_MAX_SCHEDULES_PER_TENANT", &options.MaxPerTenant); err != nil {
+		return options, err
+	}
+	return options, options.Validate()
+}
+
+func loadSchedulerOptions() (schedule.SchedulerOptions, error) {
+	options := schedule.DefaultSchedulerOptions()
 	for _, setting := range []struct {
 		name   string
 		target *time.Duration
@@ -29,23 +37,24 @@ func loadSchedulerOptions() (schedule.Options, error) {
 		}
 		*setting.target = time.Duration(milliseconds) * time.Millisecond
 	}
-	for _, setting := range []struct {
-		name   string
-		target *int
-	}{
-		{"SCHEDULER_TRIGGER_BATCH_SIZE", &options.TriggerBatchSize},
-		{"SCHEDULER_RECONCILE_BATCH_SIZE", &options.ReconcileBatchSize},
-		{"SCHEDULER_MAX_SCHEDULES_PER_TENANT", &options.MaxPerTenant},
-	} {
-		value := os.Getenv(setting.name)
-		if value == "" {
-			continue
-		}
-		count, err := strconv.Atoi(value)
-		if err != nil {
-			return options, fmt.Errorf("%s must be an integer", setting.name)
-		}
-		*setting.target = count
+	if err := overrideCount("SCHEDULER_TRIGGER_BATCH_SIZE", &options.TriggerBatchSize); err != nil {
+		return options, err
+	}
+	if err := overrideCount("SCHEDULER_RECONCILE_BATCH_SIZE", &options.ReconcileBatchSize); err != nil {
+		return options, err
 	}
 	return options, options.Validate()
+}
+
+func overrideCount(name string, target *int) error {
+	value := os.Getenv(name)
+	if value == "" {
+		return nil
+	}
+	count, err := strconv.Atoi(value)
+	if err != nil {
+		return fmt.Errorf("%s must be an integer", name)
+	}
+	*target = count
+	return nil
 }

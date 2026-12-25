@@ -405,7 +405,7 @@ func TestSuspensionSDKAcrossWorkersAndBrokerOutage(t *testing.T) {
 	}
 	handler, err := buildHandler(fixture.database, serverOptions{
 		DefinitionPolicyDefaults: taskpolicy.DefaultPolicy(), PolicyLimits: taskpolicy.DefaultPolicyLimits(),
-		Runtime: config.Server{RequestTimeout: 3 * time.Second, Lifecycle: options, Scheduler: schedule.DefaultOptions()},
+		Runtime: config.Server{RequestTimeout: 3 * time.Second, Lifecycle: options, Schedules: schedule.DefaultServiceOptions()},
 	}, telemetry.New())
 	if err != nil {
 		t.Fatal(err)
@@ -815,7 +815,7 @@ func TestHandlerCompletionSurvivesUnreconciledCheckpoint(t *testing.T) {
 
 	handler, err := buildHandler(fixture.database, serverOptions{
 		DefinitionPolicyDefaults: taskpolicy.DefaultPolicy(), PolicyLimits: taskpolicy.DefaultPolicyLimits(),
-		Runtime: config.Server{RequestTimeout: 3 * time.Second, Lifecycle: options, Scheduler: schedule.DefaultOptions()},
+		Runtime: config.Server{RequestTimeout: 3 * time.Second, Lifecycle: options, Schedules: schedule.DefaultServiceOptions()},
 	}, telemetry.New())
 	if err != nil {
 		t.Fatal(err)

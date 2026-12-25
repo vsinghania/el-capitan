@@ -68,8 +68,14 @@ func decodeCreate(writer http.ResponseWriter, request *http.Request) (schedule.C
 		return schedule.CreateRequest{}, err
 	}
 	return schedule.CreateRequest{
-		Key: keys[0], Name: *body.Name, Definition: definition, Input: body.Input, Type: *body.Type,
-		Timing: timing, StartsAt: body.StartsAt, EndsAt: body.EndsAt,
+		Key:        keys[0],
+		Name:       *body.Name,
+		Definition: definition,
+		Input:      body.Input,
+		Type:       *body.Type,
+		Timing:     timing,
+		StartsAt:   body.StartsAt,
+		EndsAt:     body.EndsAt,
 	}, nil
 }
 
@@ -86,7 +92,9 @@ func decodeUpdate(writer http.ResponseWriter, request *http.Request) (schedule.U
 		return schedule.Update{}, err
 	}
 	update := schedule.Update{
-		Name: body.Name, Input: body.Input, Timing: timing,
+		Name:     body.Name,
+		Input:    body.Input,
+		Timing:   timing,
 		StartsAt: schedule.Boundary{Supplied: body.has("starts_at"), Time: body.StartsAt},
 		EndsAt:   schedule.Boundary{Supplied: body.has("ends_at"), Time: body.EndsAt},
 	}
@@ -153,9 +161,12 @@ func (body scheduleBody) timing() (schedule.Timing, error) {
 		return schedule.Timing{}, err
 	}
 	return schedule.Timing{
-		CronExpression: body.CronExpression, Timezone: body.Timezone,
-		Overlap: body.OverlapPolicy, Misfire: body.MisfirePolicy,
-		Interval: interval, InitialDelay: initialDelay,
+		CronExpression: body.CronExpression,
+		Timezone:       body.Timezone,
+		Overlap:        body.OverlapPolicy,
+		Misfire:        body.MisfirePolicy,
+		Interval:       interval,
+		InitialDelay:   initialDelay,
 	}, nil
 }
 

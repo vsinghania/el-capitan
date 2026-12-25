@@ -20,7 +20,7 @@ the Go or TypeScript SDK. PostgreSQL is authoritative. Broker messages are hints
 | `cmd/workflow-engine` | Commands (`serve`, `migrate`, `check`, administration) and process assembly in `server_wiring.go` and `serve.go`. |
 | `internal/taskdefinition`, `internal/workflowdefinition` | Immutable, versioned contracts and DAGs. |
 | `internal/task`, `internal/workflowrun` | Admission and inspection of tasks and runs. |
-| `internal/schedule` | Cron and fixed-delay schedules, and the `Scheduler` loops. |
+| `internal/schedule` | Cron and fixed-delay schedules. `schedule_service.go` manages them and `schedule_timing.go` holds pure timing. `scheduler_service.go` runs the loops in `schedule_trigger.go` and `schedule_reconciliation.go`. |
 | `internal/orchestration` | Terminal task events, DAG progress and run completion. |
 | `internal/execution` | Claims, leases, fencing, retries, suspension and the lifecycle loops. |
 | `internal/dispatch` | Outbox publishing to RabbitMQ. |
@@ -35,7 +35,9 @@ A capability keeps its core in the package root, PostgreSQL code in
 every package's allowed imports. Add an entry when you add a package.
 
 `serve` starts the publisher, execution lifecycle, orchestration and scheduler.
-Each has a `Run(ctx)` that owns its goroutines and returns once they stop.
+Each has a `Run(ctx)` that owns its goroutines and returns once they stop. Keep
+each independent loop in its own file, as `internal/execution` and
+`internal/schedule` do.
 `serve` cancels and joins them before PostgreSQL closes.
 
 ## Commands
@@ -87,10 +89,14 @@ Scheduling:
 
 - Only workflows are scheduled. Keep scheduling decisions in `internal/schedule`,
   outside orchestration, execution and dispatch.
+- Discovery results are hints. After locking the schedule, recheck both
+  `next_run_at` and `retry_at` against PostgreSQL's clock. A failed attempt
+  records backoff only if the state it attempted is still current.
 - Creating the run and advancing the schedule commit in one transaction.
   `(schedule_id, scheduled_at)` is unique.
 - Cron times are persisted UTC instants. An interval is measured from the last
-  run's `finished_at`, and its `next_run_at` is null while that run is active.
+  run's `finished_at`. Its `next_run_at` is null until reconciliation observes
+  that completion, so null alone does not mean the run is still active.
 - `starts_at` is inclusive, `ends_at` is exclusive and `expired` is terminal.
 - Missed occurrences coalesce. Resuming never repays paused time.
 - A failed workflow run never pauses its schedule. A permanent trigger failure

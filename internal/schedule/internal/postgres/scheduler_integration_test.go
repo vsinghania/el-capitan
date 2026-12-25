@@ -17,8 +17,8 @@ import (
 )
 
 func TestReplicasCreateOneRunPerOccurrence(t *testing.T) {
-	options := schedule.DefaultOptions()
-	fixture := newFixture(t, options)
+	options := schedule.DefaultSchedulerOptions()
+	fixture := newFixture(t, schedule.DefaultServiceOptions())
 	due := make(map[string]time.Time)
 	for index := range 6 {
 		cron := fixture.create(t, cronRequest(fmt.Sprintf("cron-%d", index), schedule.OverlapAllow, schedule.MisfireSkip))
@@ -47,8 +47,8 @@ func TestReplicasCreateOneRunPerOccurrence(t *testing.T) {
 }
 
 func TestTriggerRollsBackRunWithScheduleAdvancement(t *testing.T) {
-	fixture := newFixture(t, schedule.DefaultOptions())
-	scheduler := fixture.newScheduler(t, fixture.runs, schedule.DefaultOptions())
+	fixture := newFixture(t, schedule.DefaultServiceOptions())
+	scheduler := fixture.newScheduler(t, fixture.runs, schedule.DefaultSchedulerOptions())
 	item := fixture.create(t, cronRequest("rollback", schedule.OverlapSkip, schedule.MisfireSkip))
 	due := fixture.makeDue(t, item.ID, time.Second)
 
@@ -90,8 +90,8 @@ func TestTriggerRollsBackRunWithScheduleAdvancement(t *testing.T) {
 }
 
 func TestOverlapConsidersEveryRunOfTheSchedule(t *testing.T) {
-	fixture := newFixture(t, schedule.DefaultOptions())
-	scheduler := fixture.newScheduler(t, fixture.runs, schedule.DefaultOptions())
+	fixture := newFixture(t, schedule.DefaultServiceOptions())
+	scheduler := fixture.newScheduler(t, fixture.runs, schedule.DefaultSchedulerOptions())
 	item := fixture.create(t, cronRequest("overlap", schedule.OverlapAllow, schedule.MisfireSkip))
 	trigger := func() int {
 		t.Helper()
@@ -118,7 +118,9 @@ func TestOverlapConsidersEveryRunOfTheSchedule(t *testing.T) {
 
 	// Manual runs and other schedules of the same workflow do not overlap.
 	manual, _, err := fixture.runs.Submit(t.Context(), fixture.owner, workflowrun.SubmitRequest{
-		Key: "manual", Definition: &workflowrun.DefinitionReference{Name: workflowName, Version: 1}, Input: []byte("{}"),
+		Key:        "manual",
+		Definition: &workflowrun.DefinitionReference{Name: workflowName, Version: 1},
+		Input:      []byte("{}"),
 	})
 	if err != nil || manual.Schedule != nil {
 		t.Fatalf("manual run: %+v, %v", manual, err)
@@ -130,8 +132,8 @@ func TestOverlapConsidersEveryRunOfTheSchedule(t *testing.T) {
 }
 
 func TestVersionSelectionAndPermanentFailureRecovery(t *testing.T) {
-	fixture := newFixture(t, schedule.DefaultOptions())
-	scheduler := fixture.newScheduler(t, fixture.runs, schedule.DefaultOptions())
+	fixture := newFixture(t, schedule.DefaultServiceOptions())
+	scheduler := fixture.newScheduler(t, fixture.runs, schedule.DefaultSchedulerOptions())
 	latest := fixture.create(t, cronRequest("latest", schedule.OverlapAllow, schedule.MisfireSkip))
 	pinnedRequest := cronRequest("pinned", schedule.OverlapAllow, schedule.MisfireSkip)
 	pinnedRequest.Definition.Version = 1
@@ -182,8 +184,8 @@ func TestVersionSelectionAndPermanentFailureRecovery(t *testing.T) {
 }
 
 func TestIntervalWaitsForEachTerminalOutcome(t *testing.T) {
-	fixture := newFixture(t, schedule.DefaultOptions())
-	scheduler := fixture.newScheduler(t, fixture.runs, schedule.DefaultOptions())
+	fixture := newFixture(t, schedule.DefaultServiceOptions())
+	scheduler := fixture.newScheduler(t, fixture.runs, schedule.DefaultSchedulerOptions())
 	item := fixture.create(t, intervalRequest("interval", time.Hour))
 	for index, status := range []workflowrun.Status{workflowrun.Succeeded, workflowrun.Failed} {
 		scheduler.PollTriggers(t.Context())
@@ -210,8 +212,8 @@ func TestIntervalWaitsForEachTerminalOutcome(t *testing.T) {
 }
 
 func TestPauseAndResumeAroundAnActiveIntervalRun(t *testing.T) {
-	fixture := newFixture(t, schedule.DefaultOptions())
-	scheduler := fixture.newScheduler(t, fixture.runs, schedule.DefaultOptions())
+	fixture := newFixture(t, schedule.DefaultServiceOptions())
+	scheduler := fixture.newScheduler(t, fixture.runs, schedule.DefaultSchedulerOptions())
 	item := fixture.create(t, intervalRequest("pause", time.Hour))
 	scheduler.PollTriggers(t.Context())
 	pause := func() {
@@ -241,8 +243,8 @@ func TestPauseAndResumeAroundAnActiveIntervalRun(t *testing.T) {
 }
 
 func TestSchedulerSkipsALockedScheduleAndHonorsTheCommittedPause(t *testing.T) {
-	fixture := newFixture(t, schedule.DefaultOptions())
-	scheduler := fixture.newScheduler(t, fixture.runs, schedule.DefaultOptions())
+	fixture := newFixture(t, schedule.DefaultServiceOptions())
+	scheduler := fixture.newScheduler(t, fixture.runs, schedule.DefaultSchedulerOptions())
 	locked := fixture.create(t, intervalRequest("locked", time.Hour))
 	free := fixture.create(t, intervalRequest("free", time.Hour))
 
@@ -265,8 +267,8 @@ func TestSchedulerSkipsALockedScheduleAndHonorsTheCommittedPause(t *testing.T) {
 }
 
 func TestConcurrentLifecycleAndTriggersKeepOneSerialHistory(t *testing.T) {
-	options := schedule.DefaultOptions()
-	fixture := newFixture(t, options)
+	options := schedule.DefaultSchedulerOptions()
+	fixture := newFixture(t, schedule.DefaultServiceOptions())
 	item := fixture.create(t, cronRequest("busy", schedule.OverlapSkip, schedule.MisfireFireOnce))
 	ctx := t.Context()
 	runConcurrently(6, func(index int) {
@@ -309,9 +311,9 @@ func TestConcurrentLifecycleAndTriggersKeepOneSerialHistory(t *testing.T) {
 }
 
 func TestDeferredAdmissionRecoversWithoutStarvingOthers(t *testing.T) {
-	options := schedule.DefaultOptions()
+	options := schedule.DefaultSchedulerOptions()
 	options.TriggerBatchSize = 1
-	fixture := newFixture(t, options)
+	fixture := newFixture(t, schedule.DefaultServiceOptions())
 	limited := true
 	runs := preparerFunc(func(ctx context.Context, owner tenant.TenantContext, request workflowrun.PrepareRequest) (workflowrun.Admission, error) {
 		if limited && string(request.Input) == `{"limited":true}` {
@@ -345,8 +347,8 @@ func TestDeferredAdmissionRecoversWithoutStarvingOthers(t *testing.T) {
 }
 
 func TestDeletionPreservesHistoryAndIntervalRunsCannotDisappear(t *testing.T) {
-	fixture := newFixture(t, schedule.DefaultOptions())
-	scheduler := fixture.newScheduler(t, fixture.runs, schedule.DefaultOptions())
+	fixture := newFixture(t, schedule.DefaultServiceOptions())
+	scheduler := fixture.newScheduler(t, fixture.runs, schedule.DefaultSchedulerOptions())
 	item := fixture.create(t, intervalRequest("history", time.Hour))
 	scheduler.PollTriggers(t.Context())
 

@@ -4,6 +4,7 @@ package postgres_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"sync"
 	"testing"
@@ -35,7 +36,7 @@ type fixture struct {
 	service   schedule.IService
 }
 
-func newFixture(t *testing.T, options schedule.Options) fixture {
+func newFixture(t *testing.T, options schedule.ServiceOptions) fixture {
 	t.Helper()
 	database, _ := postgrestest.New(t, true)
 	taskDefinitions := integrationtest.DefinitionService(t, database)
@@ -52,13 +53,19 @@ func newFixture(t *testing.T, options schedule.Options) fixture {
 		t.Fatal(err)
 	}
 	result := fixture{
-		database: database, workflows: workflows, runs: runs, service: service,
-		owner: integrationtest.NewActor(t, database, "schedule-owner").Scope,
-		other: integrationtest.NewActor(t, database, "schedule-other").Scope,
+		database:  database,
+		workflows: workflows,
+		runs:      runs,
+		service:   service,
+		owner:     integrationtest.NewActor(t, database, "schedule-owner").Scope,
+		other:     integrationtest.NewActor(t, database, "schedule-other").Scope,
 	}
 	for _, scope := range []tenant.TenantContext{result.owner, result.other} {
 		integrationtest.RegisterDefinition(t, taskDefinitions, scope, integrationtest.Contract{
-			Name: "scheduled.task", Policy: taskpolicy.DefaultPolicy(), InputSchema: []byte("true"), OutputSchema: []byte("true"),
+			Name:         "scheduled.task",
+			Policy:       taskpolicy.DefaultPolicy(),
+			InputSchema:  []byte("true"),
+			OutputSchema: []byte("true"),
 		})
 		result.registerVersion(t, scope, "first", `{"type":"object"}`)
 	}
@@ -69,9 +76,13 @@ func (fixture fixture) registerVersion(t *testing.T, owner tenant.TenantContext,
 	t.Helper()
 	_, _, err := fixture.workflows.Register(t.Context(), owner, workflowdefinition.RegisterRequest{
 		Key: key, Name: workflowName, Spec: workflowdefinition.Spec{
-			InputSchema: []byte(inputSchema), OutputSchema: []byte("true"), Output: []byte("null"),
+			InputSchema:  []byte(inputSchema),
+			OutputSchema: []byte("true"),
+			Output:       []byte("null"),
 			Nodes: []workflowdefinition.NodeSpec{{
-				Key: "only", Kind: "task", Input: []byte("null"),
+				Key:        "only",
+				Kind:       "task",
+				Input:      []byte("null"),
 				Definition: taskdefinition.VersionReference{Name: "scheduled.task", Version: 1},
 			}},
 		},
@@ -81,7 +92,7 @@ func (fixture fixture) registerVersion(t *testing.T, owner tenant.TenantContext,
 	}
 }
 
-func (fixture fixture) newScheduler(t *testing.T, runs schedule.IRunPreparer, options schedule.Options) *schedule.Scheduler {
+func (fixture fixture) newScheduler(t *testing.T, runs schedule.IRunPreparer, options schedule.SchedulerOptions) *schedule.Scheduler {
 	t.Helper()
 	scheduler, err := scheduleServiceFactory.NewPostgresScheduler(fixture.database, runs, telemetry.New(), options)
 	if err != nil {
@@ -142,9 +153,35 @@ func (fixture fixture) finishRun(t *testing.T, id string, status workflowrun.Sta
 		"UPDATE workflow_runs SET status = 'failed', error_code = 'task_failed', created_at = ?, updated_at = ?, finished_at = ? WHERE id = ?", finishedAt, finishedAt, finishedAt, id)
 }
 
+func (fixture fixture) retryState(t *testing.T, id string) retryState {
+	t.Helper()
+	var state retryState
+	err := fixture.database.ORM().Raw("SELECT retry_at, trigger_failure_count FROM workflow_schedules WHERE id = ?", id).Scan(&state).Error
+	if err != nil {
+		t.Fatal(err)
+	}
+	return state
+}
+
+// failingScheduler loses every trigger to a transient error and records it.
+func (fixture fixture) failingScheduler(t *testing.T) *schedule.Scheduler {
+	t.Helper()
+	return fixture.newScheduler(t, preparerFunc(func(context.Context, tenant.TenantContext, workflowrun.PrepareRequest) (workflowrun.Admission, error) {
+		return workflowrun.Admission{}, errors.New("connection reset")
+	}), schedule.DefaultSchedulerOptions())
+}
+
+type retryState struct {
+	RetryAt             *time.Time
+	TriggerFailureCount int64
+}
+
 func cronRequest(key string, overlap schedule.OverlapPolicy, misfire schedule.MisfirePolicy) schedule.CreateRequest {
 	return schedule.CreateRequest{
-		Key: key, Name: "nightly report", Type: schedule.TypeCron, Input: []byte("{}"),
+		Key:        key,
+		Name:       "nightly report",
+		Type:       schedule.TypeCron,
+		Input:      []byte("{}"),
 		Definition: workflowrun.DefinitionReference{Name: workflowName},
 		// Monthly occurrences keep real time from interfering with controlled ones.
 		Timing: schedule.Timing{CronExpression: new("0 0 1 * *"), Overlap: &overlap, Misfire: &misfire},
@@ -153,8 +190,12 @@ func cronRequest(key string, overlap schedule.OverlapPolicy, misfire schedule.Mi
 
 func intervalRequest(key string, every time.Duration) schedule.CreateRequest {
 	return schedule.CreateRequest{
-		Key: key, Name: "periodic sync", Type: schedule.TypeInterval, Input: []byte("{}"),
-		Definition: workflowrun.DefinitionReference{Name: workflowName}, Timing: schedule.Timing{Interval: &every},
+		Key:        key,
+		Name:       "periodic sync",
+		Type:       schedule.TypeInterval,
+		Input:      []byte("{}"),
+		Definition: workflowrun.DefinitionReference{Name: workflowName},
+		Timing:     schedule.Timing{Interval: &every},
 	}
 }
 

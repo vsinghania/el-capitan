@@ -105,12 +105,13 @@ selects the latest version.
 | Change | Effect on an active schedule |
 | --- | --- |
 | Cron expression, timezone or `starts_at` | The next occurrence is recomputed from now. |
-| Interval | An unfinished run is awaited first. Otherwise the new interval starts now. A pending initial run keeps its time. |
+| Interval | The new interval starts now, or when the last run finishes if it is unfinished. A pending initial run keeps its time. |
 | Input, version, name or policies | The next time is kept. Later runs use the new values. |
 | Initial delay | Allowed until first activation, then HTTP 409 `schedule_activated`. |
 | `ends_at` | Must be in the future. |
 
-An update to a paused schedule takes effect on resume. A change of input or
+An update to a paused schedule takes effect on resume. Its cron expression and
+timezone are still validated immediately. A change of input or
 version returns HTTP 409 `schedule_changed` if another request changed the
 same target meanwhile.
 

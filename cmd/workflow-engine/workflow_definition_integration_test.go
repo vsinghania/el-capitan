@@ -35,7 +35,7 @@ func TestWorkflowDefinitionRegistryConcurrentVersionsAndIsolation(t *testing.T) 
 		Name: "repo.digest", Policy: taskpolicy.DefaultPolicy(), InputSchema: []byte("true"), OutputSchema: []byte("true"),
 	})
 	options := serverOptions{
-		Runtime:      config.Server{RequestTimeout: 5 * time.Second, Lifecycle: execution.DefaultLifecycleOptions(), Scheduler: schedule.DefaultOptions()},
+		Runtime:      config.Server{RequestTimeout: 5 * time.Second, Lifecycle: execution.DefaultLifecycleOptions(), Schedules: schedule.DefaultServiceOptions()},
 		PolicyLimits: taskpolicy.DefaultPolicyLimits(), DefinitionPolicyDefaults: taskpolicy.DefaultPolicy(),
 	}
 	handler, err := buildHandler(database, options, telemetry.New())

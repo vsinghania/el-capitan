@@ -388,7 +388,7 @@ func newWorkflowRunTestServer(t *testing.T, db *postgres.Database, limits taskpo
 	defaults := taskpolicy.DefaultPolicy()
 	defaults.MaxAttempts = min(defaults.MaxAttempts, limits.MaxAttempts)
 	handler, err := buildHandler(db, serverOptions{
-		Runtime:      config.Server{RequestTimeout: 5 * time.Second, Lifecycle: execution.DefaultLifecycleOptions(), Scheduler: schedule.DefaultOptions()},
+		Runtime:      config.Server{RequestTimeout: 5 * time.Second, Lifecycle: execution.DefaultLifecycleOptions(), Schedules: schedule.DefaultServiceOptions()},
 		PolicyLimits: limits, DefinitionPolicyDefaults: defaults,
 	}, telemetry.New())
 	if err != nil {

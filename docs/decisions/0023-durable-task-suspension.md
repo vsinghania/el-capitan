@@ -21,7 +21,10 @@ outbox obligation and queues the same task. PostgreSQL serializes resume,
 termination and expiration using the task row lock and decides expiration
 using its clock after locking. Fresh operations cannot win at or after the
 expiration instant. Committed resume and termination replays remain valid.
-A shared indexed scan materializes expired waits as task failures.
+A shared indexed scan materializes expired waits as task failures. The
+suspension timeout alone governs expiry during the wait. On schema 13,
+resume carries forward the remaining [overall task budget](0032-task-timeout.md)
+in the same transaction as the new dispatch.
 
 Resume input is delivered until an independent checkpoint or another suspension
 atomically acknowledges it. An unacknowledged input remains in history, including

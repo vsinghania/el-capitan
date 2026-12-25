@@ -86,7 +86,7 @@ func findCandidates(database *gorm.DB, kind execution.SweepKind, limit int, stal
 				UNION ALL
 				SELECT tenant_id, id, current_dispatch_id, task_deadline_at
 				FROM tasks
-				WHERE status IN ('queued', 'retry_wait', 'suspended')
+				WHERE status IN ('queued', 'retry_wait')
 				  AND task_deadline_at <= statement_timestamp()
 			) AS due
 			ORDER BY due_at, task_id LIMIT ?
@@ -181,15 +181,13 @@ func recoverExpiredAttempt(tx *gorm.DB, lockedTask taskSnapshot, attempt attempt
 	}, now)
 }
 
-// expireTask runs under the task lock. A waiting suspension may have
-// an earlier deadline of its own, even when both are due at scan time.
+// Recheck the state under the task lock. A candidate selected before a
+// suspension can still reference the same dispatch while the budget is paused.
 func expireTask(tx *gorm.DB, lockedTask taskSnapshot, now time.Time) (execution.Transition, error) {
 	if !lockedTask.deadlineElapsed(now) {
 		return execution.Transition{}, nil
 	}
 	switch lockedTask.Status {
-	case "suspended":
-		return expireSuspension(tx, lockedTask, lockedTask.ActiveSuspensionID)
 	case "queued":
 		// A claim may have staged its marker before reading the clock.
 		// No attempt exists for this queued dispatch.
@@ -313,12 +311,9 @@ func expireSuspension(tx *gorm.DB, lockedTask taskSnapshot, suspensionID string)
 	if err != nil || suspension.Status != "waiting" {
 		return execution.Transition{}, err
 	}
-	reason := execution.SuspensionTimeout
-	if lockedTask.deadlineElapsed(now) && (suspension.ExpiresAt == nil || !suspension.ExpiresAt.Before(*lockedTask.TaskDeadlineAt)) {
-		reason = execution.TaskTimeout
-	} else if suspension.ExpiresAt == nil || now.Before(*suspension.ExpiresAt) {
+	if suspension.ExpiresAt == nil || now.Before(*suspension.ExpiresAt) {
 		return execution.Transition{}, nil
 	}
-	err = endSuspension(tx, lockedTask, suspension, "expired", reason, now, map[string]any{"expired_at": now})
-	return execution.Transition{Status: "failed", Reason: reason}, err
+	err = endSuspension(tx, lockedTask, suspension, "expired", execution.SuspensionTimeout, now, map[string]any{"expired_at": now})
+	return execution.Transition{Status: "failed", Reason: execution.SuspensionTimeout}, err
 }

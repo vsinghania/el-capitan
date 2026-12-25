@@ -35,7 +35,9 @@ func TestEngineProcessRestartsAfterSuspensionAndResumeCommit(t *testing.T) {
 	defer cancel()
 	brokerURL := os.Getenv("TEST_BROKER_URL")
 	broker := integrationtest.NewTCPPartition(t, brokerURL, "5672")
-	fixture := newReliabilityFixture(t, brokerURL)
+	contract := integrationtest.DefaultContract(integrationtest.TaskName())
+	contract.Policy.TaskTimeout = time.Minute
+	fixture := newReliabilityFixtureForContract(t, brokerURL, contract)
 	first := startReliabilityEngine(t, ctx, binary, fixture.options.URL, broker.URL)
 	workerEndpoint, suspendResponse := holdCommittedResponse(t, first.endpoint, workerwire.SuspendPath)
 	stop, done := fixture.startWorker(t, ctx, workerEndpoint, "suspending-worker", suspendReliabilityTask)
@@ -45,6 +47,23 @@ func TestEngineProcessRestartsAfterSuspensionAndResumeCommit(t *testing.T) {
 	suspendResponse.drop()
 	stop()
 	integrationtest.AwaitCleanup(t, done)
+
+	// Age both anchors equally while the engine is down. The old deadline
+	// passes during the wait, with the original remaining budget intact.
+	integrationtest.ExecSQL(t, fixture.database, `
+		UPDATE task_suspensions SET suspended_at = suspended_at - interval '5 minutes' WHERE id = ?
+	`, suspension.SuspensionID)
+	integrationtest.ExecSQL(t, fixture.database, `
+		UPDATE tasks SET task_deadline_at = task_deadline_at - interval '5 minutes' WHERE id = ?
+	`, node.TaskID)
+	var anchor, suspendedAt time.Time
+	err := fixture.database.ORM().Raw(`
+		SELECT t.task_deadline_at, s.suspended_at
+		FROM tasks t JOIN task_suspensions s ON t.active_suspension_id = s.id WHERE t.id = ?
+	`, node.TaskID).Row().Scan(&anchor, &suspendedAt)
+	if err != nil || !anchor.After(suspendedAt) {
+		t.Fatalf("paused budget: deadline %s, suspension %s, %v", anchor, suspendedAt, err)
+	}
 
 	second := startReliabilityEngine(t, ctx, binary, fixture.options.URL, broker.URL)
 	client := integrationtest.Client(t, second.endpoint, fixture.actor.Key)
@@ -85,6 +104,16 @@ func TestEngineProcessRestartsAfterSuspensionAndResumeCommit(t *testing.T) {
 	replayed, err := client.ResumeTask(ctx, node.TaskID, suspension.SuspensionID, request)
 	if err != nil || replayed != resumed {
 		t.Fatalf("resume replay: %+v, want %+v, error %v", replayed, resumed, err)
+	}
+	history, err := client.GetTaskSuspension(ctx, node.TaskID, suspension.SuspensionID)
+	if err != nil || history.ResumedAt == nil {
+		t.Fatalf("resumed history: %+v %v", history, err)
+	}
+	var deadline time.Time
+	err = fixture.database.ORM().Raw("SELECT task_deadline_at FROM tasks WHERE id = ?", node.TaskID).Row().Scan(&deadline)
+	wantDeadline := history.ResumedAt.Add(anchor.Sub(suspendedAt))
+	if err != nil || !deadline.Equal(wantDeadline) {
+		t.Fatalf("restarted task deadline: %s, want %s, error %v", deadline, wantDeadline, err)
 	}
 	broker.SetOnline(true)
 	fixture.finishResume(t, ctx, third.endpoint, node, resumed)
@@ -172,7 +201,9 @@ func TestReliabilityResumeWaitingForTaskLockCannotOvertakeExpiration(t *testing.
 	binary := buildReliabilityEngine(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
-	fixture := newReliabilityFixture(t, os.Getenv("TEST_BROKER_URL"))
+	contract := integrationtest.DefaultContract(integrationtest.TaskName())
+	contract.Policy.TaskTimeout = time.Minute
+	fixture := newReliabilityFixtureForContract(t, os.Getenv("TEST_BROKER_URL"), contract)
 	first := startReliabilityEngine(t, ctx, binary, fixture.options.URL, fixture.brokerURL, "EXECUTION_RECOVERY_INTERVAL=25ms")
 	second := startReliabilityEngine(t, ctx, binary, fixture.options.URL, fixture.brokerURL, "EXECUTION_RECOVERY_INTERVAL=25ms")
 	client := integrationtest.Client(t, first.endpoint, fixture.actor.Key)

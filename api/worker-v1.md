@@ -159,7 +159,9 @@ operation ID for each new write and retain the original request on retries.
   optional `resume_input_schema` and optional `consume_resume_input`. The
   checkpoint limit is 256 KiB, request and dynamic schema are limited to
   64 KiB each, and the endpoint body limit is 388 KiB. Omit the timeout for
-  indefinite waiting. If the task has pending resume input, a new suspension
+  indefinite waiting. On schema 13, the overall task budget pauses on
+  successful suspension and continues when the task is queued on resume.
+  If the task has pending resume input, a new suspension
   must set `consume_resume_input` so acknowledgement and suspension commit
   together.
 

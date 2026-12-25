@@ -15,6 +15,14 @@ historical. Components may version independently after the initial coordinated
 release. Update the applicable workflow's version validation when releasing a
 component separately.
 
+## Engine compatibility
+
+The first engine revision with [migration 13](configuration.md#upgrade-to-schema-13)
+pauses overall task timeouts during durable suspension. Build the server from
+that revision or a descendant and migrate before starting it. TypeScript SDK
+0.2.0 already supports the timeout field and suspension operations over v1.
+The engine change requires no SDK release.
+
 ## Rehearse the release
 
 Run `npm ci --prefix sdk/typescript`, `make check test-race`, and the

@@ -65,9 +65,11 @@ new definitions and admissions in whole milliseconds from 1ms through 24h.
 The default ceiling is 24h. Lowering it preserves accepted tasks and matching
 replays. See [overall task timeout](../api/tasks-v1.md#overall-task-timeout).
 
-## Upgrade to schema 12
+## Upgrade to schema 13
 
-Stop the engine and workers before applying migrations. For a host server, run
+Stop all engine replicas and workers before applying migrations. Run a single
+engine revision across the deployment because schema 12 and 13 apply different
+expiry rules to suspended tasks. For a host server, run
 `make migrate startup-check` before restarting. For a Compose server, run
 `docker compose stop workflow-engine` and then
 `docker compose up -d --build --wait`. Migration 11 extends schema 10 in place.
@@ -76,9 +78,22 @@ events. The processor can act on pending Phase 4 events as soon as the new
 engine starts. Migration 12 adds nullable task timeout and deadline columns,
 a partial expiry index and a dispatch cancellation marker. Existing tasks
 and definitions retain unlimited overall duration. Schema 9 can apply
-migrations 10 through 12 in order. Contract hashes and the worker protocol
-are preserved. Downgrade requires restoring a pre-upgrade backup to a
-database suitable for the older binary.
+migrations 10 through 13 in order. Contract hashes and the worker protocol
+are preserved.
+
+Migration 13 replaces the overall deadline index with one covering queued and
+retrying tasks. The new engine pauses the budget during durable suspension.
+For a task already waiting at upgrade, resume excludes the entire wait from
+its recorded suspension time, including time before the upgrade. The existing
+deadline and suspension timestamp supply the remaining budget without a
+backfill. Terminal tasks and completed suspension history retain their outcomes.
+The independent suspension expiry still applies.
+
+Before downgrading to schema 12, resolve all suspended tasks with an overall
+timeout and stop all engine processes. Schema 12 can immediately expire a
+waiting task whose paused deadline has passed. Migration 13's down script
+restores the previous index. Earlier schema downgrades require a compatible
+pre-upgrade backup.
 
 Earlier development databases still follow the Phase 3B compatibility rule.
 The migration command checks schema 7 or 8 for existing task definition versions

@@ -128,7 +128,8 @@ task retains its final outcome. A previously committed completion can be
 replayed with the same outcome, including after heartbeat rejection.
 
 An optional task deadline starts on first eligibility and caps every attempt.
-Recovery also scans due queued, retrying and suspended tasks. [ADR 0032](decisions/0032-task-timeout.md)
+Recovery scans overall deadlines for queued and retrying tasks. Durable
+suspension pauses the budget until resume. [ADR 0032](decisions/0032-task-timeout.md)
 
 Shared sweepers discover bounded sets of candidate rows across tenants and run
 each transition using persisted tenant identity. Reconciliation reissues the

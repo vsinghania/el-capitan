@@ -97,7 +97,8 @@ test-integration:
 		go test -race -tags=integration -count=1 -timeout=60s \
 			-skip '$(integration_subprocess_tests)' \
 			./internal/taskdefinition/internal/postgres \
-			./internal/platform/postgres ./internal/dispatch/internal/rabbitmq ./internal/integrationtest ./cmd/workflow-engine && \
+			./internal/platform/postgres ./internal/execution/internal/postgres \
+			./internal/dispatch/internal/rabbitmq ./internal/integrationtest ./cmd/workflow-engine && \
 		go test -race -tags=integration -count=1 -timeout=60s \
 			-run '$(integration_subprocess_tests)' ./cmd/workflow-engine
 

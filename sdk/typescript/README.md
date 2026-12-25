@@ -43,8 +43,10 @@ console.log(ExactJson.stringify({ task, created }));
 ```
 
 The optional [task timeout](../../api/tasks-v1.md#overall-task-timeout) covers
-the entire task from first eligibility. Use it with an engine on schema 12
-and an SDK with timeout support. Omit it for older engines. The v0.1.0 client
+queueing, execution, recovery and retry backoff from first eligibility.
+The schema 13 engine pauses this budget during durable suspension. Schema 12
+counts suspension time. Use SDK 0.2.0 with either engine. Omit the field for
+older engines. The v0.1.0 client
 can read legacy tasks but rejects the new `task_timeout` failure code. The
 worker uses the existing assignment deadline.
 

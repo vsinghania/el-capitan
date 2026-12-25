@@ -5,6 +5,13 @@ and [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- The schema 13 engine pauses `task_timeout_ms` during durable suspension.
+  Resume restores the remaining budget once, including for existing waits.
+  Queueing and retry backoff still count. Suspension expiry remains independent.
+  See the [coordinated upgrade instructions](docs/configuration.md#upgrade-to-schema-13).
+
 ## [0.2.0]
 
 ### TypeScript SDK prerelease

@@ -236,6 +236,13 @@ func (service *definitionService) GetVersion(ctx context.Context, owner tenant.T
 	return service.dependencies.Repository.GetVersion(ctx, owner, name, version)
 }
 
+func (service *definitionService) GetLatestVersion(ctx context.Context, owner tenant.TenantContext, name string) (Version, error) {
+	if !owner.ValidExecutionTenant() || !validName(name) {
+		return Version{}, ErrInvalidRequest
+	}
+	return service.dependencies.Repository.GetLatestVersion(ctx, owner, name)
+}
+
 func pageSize(limit int) (int, error) {
 	if limit < 0 || limit > 100 {
 		return 0, ErrInvalidRequest

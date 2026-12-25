@@ -7,6 +7,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 
 	httpjson "encoding/json/v2"
@@ -83,22 +84,22 @@ func decodeSubmission(writer http.ResponseWriter, request *http.Request) (workfl
 	return input, nil
 }
 
-func parsePage(request *http.Request, cursor string) (string, int, error) {
+func parsePage(request *http.Request, parameters ...string) (url.Values, int, error) {
 	query, err := url.ParseQuery(request.URL.RawQuery)
 	if err != nil {
-		return "", 0, workflowrun.ErrInvalidRequest
+		return nil, 0, workflowrun.ErrInvalidRequest
 	}
 	for key, values := range query {
-		if (key != cursor && key != "limit") || len(values) != 1 || values[0] == "" {
-			return "", 0, workflowrun.ErrInvalidRequest
+		if (key != "limit" && !slices.Contains(parameters, key)) || len(values) != 1 || values[0] == "" {
+			return nil, 0, workflowrun.ErrInvalidRequest
 		}
 	}
 	if !query.Has("limit") {
-		return query.Get(cursor), 0, nil
+		return query, 0, nil
 	}
 	limit, err := strconv.ParseUint(query.Get("limit"), 10, strconv.IntSize-1)
 	if err != nil || limit == 0 {
-		return "", 0, workflowrun.ErrInvalidRequest
+		return nil, 0, workflowrun.ErrInvalidRequest
 	}
-	return query.Get(cursor), int(limit), nil
+	return query, int(limit), nil
 }

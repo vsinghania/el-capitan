@@ -12,6 +12,8 @@ type IService interface {
 	ListDefinitions(context.Context, tenant.TenantContext, DefinitionQuery) (DefinitionPage, error)
 	ListVersions(context.Context, tenant.TenantContext, VersionQuery) (VersionPage, error)
 	GetVersion(context.Context, tenant.TenantContext, string, int64) (Version, error)
+	// GetLatestVersion returns the newest committed version of a named workflow.
+	GetLatestVersion(context.Context, tenant.TenantContext, string) (Version, error)
 	// Validate resolves an anonymous graph for callers that do not need registration.
 	Validate(context.Context, tenant.TenantContext, Spec) (ValidatedSpec, error)
 }
@@ -27,4 +29,5 @@ type IDefinitionRepository interface {
 	ListDefinitions(context.Context, tenant.TenantContext, DefinitionQuery) ([]Definition, error)
 	ListVersions(context.Context, tenant.TenantContext, VersionQuery) ([]VersionSummary, error)
 	GetVersion(context.Context, tenant.TenantContext, string, int64) (Version, error)
+	GetLatestVersion(context.Context, tenant.TenantContext, string) (Version, error)
 }

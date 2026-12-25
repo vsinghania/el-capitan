@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	platformpostgres "github.com/vsinghania/el-capitan/internal/platform/postgres"
 	"github.com/vsinghania/el-capitan/internal/tenant"
@@ -51,19 +52,25 @@ func (repository *repository) Admit(ctx context.Context, owner tenant.TenantCont
 
 func insertRunSnapshot(tx *gorm.DB, owner tenant.TenantID, admission workflowrun.Admission) (runRecord, bool, error) {
 	run := admission.Run
+	var scheduleID string
+	var scheduledAt *time.Time
+	if origin := run.Schedule; origin != nil {
+		scheduleID, scheduledAt = origin.ScheduleID, &origin.ScheduledAt
+	}
 	var persisted runRecord
+	// Submissions conflict on their key and scheduled runs on their occurrence.
 	inserted := tx.Raw(`
 		INSERT INTO workflow_runs (id, tenant_id, submission_key, submission_fingerprint,
 		    definition_version_id, definition_content_hash, input, input_schema, output_schema,
-		    output_mapping, status, correlation_id, created_at, updated_at)
-		VALUES (?, ?, ?, ?, NULLIF(?, ''), ?, CAST(? AS json), CAST(? AS json), CAST(? AS json),
-		    CAST(? AS json), ?, ?, statement_timestamp(), statement_timestamp())
-		ON CONFLICT (tenant_id, submission_key) DO NOTHING
+		    output_mapping, status, correlation_id, schedule_id, scheduled_at, created_at, updated_at)
+		VALUES (?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?, CAST(? AS json), CAST(? AS json), CAST(? AS json),
+		    CAST(? AS json), ?, ?, NULLIF(?, ''), ?, statement_timestamp(), statement_timestamp())
+		ON CONFLICT DO NOTHING
 		RETURNING created_at, updated_at
 	`, run.ID, owner, admission.Key, admission.Fingerprint,
 		run.DefinitionVersionID, run.DefinitionContentHash, string(admission.Run.Input),
 		string(admission.Run.InputSchema), string(admission.Run.OutputSchema), string(admission.Run.Output),
-		run.Status, run.CorrelationID).Scan(&persisted)
+		run.Status, run.CorrelationID, scheduleID, scheduledAt).Scan(&persisted)
 	return persisted, inserted.RowsAffected != 0, inserted.Error
 }
 
@@ -129,7 +136,8 @@ func insertTask(tx *gorm.DB, owner tenant.TenantID, node workflowrun.NodeAdmissi
 
 const summaryColumns = `
 	r.id, r.definition_version_id, r.definition_content_hash, d.name AS definition_name,
-	v.version AS definition_version, r.status, r.correlation_id, r.error_code, r.created_at, r.updated_at, r.finished_at
+	v.version AS definition_version, r.status, r.correlation_id, r.error_code, r.created_at, r.updated_at, r.finished_at,
+	r.schedule_id, r.scheduled_at
 `
 
 func (repository *repository) tenantRunsQuery(ctx context.Context, owner tenant.TenantContext) *gorm.DB {
@@ -163,10 +171,12 @@ func (repository *repository) GetRun(ctx context.Context, owner tenant.TenantCon
 }
 
 func (repository *repository) ListRuns(ctx context.Context, owner tenant.TenantContext, query workflowrun.RunQuery) ([]workflowrun.Summary, error) {
+	selected := repository.tenantRunsQuery(ctx, owner).Select(summaryColumns).Where("r.id > ?", query.AfterID)
+	if query.ScheduleID != "" {
+		selected = selected.Where("r.schedule_id = ?", query.ScheduleID)
+	}
 	var rows []runRecord
-	err := repository.tenantRunsQuery(ctx, owner).Select(summaryColumns).Where("r.id > ?", query.AfterID).
-		Order("r.id").Limit(query.Limit).Find(&rows).Error
-	if err != nil {
+	if err := selected.Order("r.id").Limit(query.Limit).Find(&rows).Error; err != nil {
 		return nil, persistenceError("list workflow runs", err)
 	}
 	items := make([]workflowrun.Summary, 0, len(rows))

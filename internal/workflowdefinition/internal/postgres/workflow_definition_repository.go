@@ -148,8 +148,17 @@ func (repository *repository) ListVersions(ctx context.Context, owner tenant.Ten
 }
 
 func (repository *repository) GetVersion(ctx context.Context, owner tenant.TenantContext, name string, version int64) (workflowdefinition.Version, error) {
+	return repository.loadVersion(ctx, owner, repository.versionViews(ctx, owner).Where("d.name = ? AND v.version = ?", name, version))
+}
+
+func (repository *repository) GetLatestVersion(ctx context.Context, owner tenant.TenantContext, name string) (workflowdefinition.Version, error) {
+	// Registration advances latest_version in the transaction that publishes the graph.
+	return repository.loadVersion(ctx, owner, repository.versionViews(ctx, owner).Where("d.name = ? AND v.version = d.latest_version", name))
+}
+
+func (repository *repository) loadVersion(ctx context.Context, owner tenant.TenantContext, selected *gorm.DB) (workflowdefinition.Version, error) {
 	var row versionView
-	if err := repository.versionViews(ctx, owner).Where("d.name = ? AND v.version = ?", name, version).Take(&row).Error; err != nil {
+	if err := selected.Take(&row).Error; err != nil {
 		return workflowdefinition.Version{}, persistenceError("get workflow definition version", err)
 	}
 	// Every graph row is published in the same transaction and remains immutable.

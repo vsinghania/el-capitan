@@ -28,6 +28,8 @@ type runRecord struct {
 	OutputSchema          []byte
 	OutputMapping         []byte
 	Result                []byte
+	ScheduleID            string
+	ScheduledAt           time.Time
 }
 
 func (row runRecord) summary() workflowrun.Summary {
@@ -35,8 +37,12 @@ func (row runRecord) summary() workflowrun.Summary {
 	if row.DefinitionVersionID != "" {
 		definition = &workflowrun.DefinitionReference{Name: row.DefinitionName, Version: row.DefinitionVersion}
 	}
+	var schedule *workflowrun.ScheduleOrigin
+	if row.ScheduleID != "" {
+		schedule = &workflowrun.ScheduleOrigin{ScheduleID: row.ScheduleID, ScheduledAt: row.ScheduledAt}
+	}
 	return workflowrun.Summary{
-		ID: row.ID, Definition: definition, DefinitionVersionID: row.DefinitionVersionID,
+		ID: row.ID, Schedule: schedule, Definition: definition, DefinitionVersionID: row.DefinitionVersionID,
 		DefinitionContentHash: row.DefinitionContentHash, Status: row.Status, CorrelationID: row.CorrelationID,
 		ErrorCode: row.ErrorCode, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt, FinishedAt: row.FinishedAt,
 	}

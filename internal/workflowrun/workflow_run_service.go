@@ -69,6 +69,17 @@ func (service *runService) Submit(ctx context.Context, scope tenant.TenantContex
 	return existing, false, err
 }
 
+func (service *runService) Prepare(ctx context.Context, scope tenant.TenantContext, request PrepareRequest) (Admission, error) {
+	if !scope.ValidExecutionTenant() || request.Definition.Version < LatestVersion {
+		return Admission{}, ErrInvalidRequest
+	}
+	input, err := canonicalInput(request.Input)
+	if err != nil {
+		return Admission{}, err
+	}
+	return service.prepareAdmission(ctx, scope, SubmitRequest{Definition: &request.Definition, Input: input}, "")
+}
+
 func (service *runService) findReplay(ctx context.Context, scope tenant.TenantContext, key, fingerprint string) (Summary, bool, error) {
 	run, stored, found, err := service.dependencies.Repository.FindSubmission(ctx, scope, key)
 	if err == nil && found && stored != fingerprint {
@@ -134,9 +145,9 @@ func (service *runService) prepareRunNodes(ctx context.Context, scope tenant.Ten
 
 func (service *runService) resolveDefinition(ctx context.Context, scope tenant.TenantContext, request SubmitRequest) (workflowdefinition.ValidatedSpec, Summary, error) {
 	if reference := request.Definition; reference != nil {
-		version, err := service.dependencies.WorkflowDefinitions.GetVersion(ctx, scope, reference.Name, reference.Version)
+		version, err := service.registeredVersion(ctx, scope, *reference)
 		return version.ValidatedSpec, Summary{
-			Definition:            reference,
+			Definition:            &DefinitionReference{Name: reference.Name, Version: version.Version},
 			DefinitionVersionID:   version.ID,
 			DefinitionContentHash: version.ContentHash,
 		}, err
@@ -148,6 +159,13 @@ func (service *runService) resolveDefinition(ctx context.Context, scope tenant.T
 	}
 	hash, err := spec.ResolvedContentHash()
 	return spec, Summary{DefinitionContentHash: hash}, err
+}
+
+func (service *runService) registeredVersion(ctx context.Context, scope tenant.TenantContext, reference DefinitionReference) (workflowdefinition.Version, error) {
+	if reference.Version == LatestVersion {
+		return service.dependencies.WorkflowDefinitions.GetLatestVersion(ctx, scope, reference.Name)
+	}
+	return service.dependencies.WorkflowDefinitions.GetVersion(ctx, scope, reference.Name, reference.Version)
 }
 
 func (service *runService) prepareNode(ctx context.Context, scope tenant.TenantContext, run Run, node workflowdefinition.Node, definition taskdefinition.Version) (NodeAdmission, error) {
@@ -224,7 +242,8 @@ func (service *runService) GetRun(ctx context.Context, scope tenant.TenantContex
 
 func (service *runService) ListRuns(ctx context.Context, scope tenant.TenantContext, query RunQuery) (RunPage, error) {
 	limit, err := pageSize(query.Limit, query.AfterID)
-	if err != nil || !scope.ValidExecutionTenant() {
+	if err != nil || !scope.ValidExecutionTenant() ||
+		query.ScheduleID != "" && !identity.ValidDurableIdentifier(query.ScheduleID) {
 		return RunPage{}, ErrInvalidRequest
 	}
 	query.Limit = limit + 1
@@ -284,15 +303,9 @@ func canonicalSubmission(request SubmitRequest) (SubmitRequest, string, error) {
 	if request.Definition != nil && request.Definition.Version < 1 {
 		return SubmitRequest{}, "", ErrInvalidRequest
 	}
-	if len(request.Input) > MaxInputBytes {
-		return SubmitRequest{}, "", ErrTooLarge
-	}
-	input, err := jsondocument.Canonicalize(request.Input)
+	input, err := canonicalInput(request.Input)
 	if err != nil {
-		return SubmitRequest{}, "", ErrInvalidInput
-	}
-	if len(input) > MaxInputBytes {
-		return SubmitRequest{}, "", ErrTooLarge
+		return SubmitRequest{}, "", err
 	}
 	request.Input = input
 	if request.InlineDefinition != nil {
@@ -317,4 +330,18 @@ func canonicalSubmission(request SubmitRequest) (SubmitRequest, string, error) {
 	}
 	digest := sha256.Sum256(payload)
 	return request, hex.EncodeToString(digest[:]), nil
+}
+
+func canonicalInput(raw []byte) ([]byte, error) {
+	if len(raw) > MaxInputBytes {
+		return nil, ErrTooLarge
+	}
+	input, err := jsondocument.Canonicalize(raw)
+	if err != nil {
+		return nil, ErrInvalidInput
+	}
+	if len(input) > MaxInputBytes {
+		return nil, ErrTooLarge
+	}
+	return input, nil
 }

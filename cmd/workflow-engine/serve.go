@@ -54,7 +54,7 @@ func assembleBackgroundProcesses(database *postgres.Database, options serverOpti
 	if err != nil {
 		return nil, err
 	}
-	maintenance, err := executionServiceFactory.NewPostgresMaintenance(database, options.Runtime.Lifecycle, metrics)
+	lifecycleService, err := executionServiceFactory.NewPostgresLifecycleService(database, options.Runtime.Lifecycle, metrics)
 	if err != nil {
 		return nil, err
 	}
@@ -63,7 +63,14 @@ func assembleBackgroundProcesses(database *postgres.Database, options serverOpti
 		return nil, err
 	}
 	metrics.ObservePublisherReadiness(dispatchPublisher.Ready)
-	return []func(context.Context){dispatchPublisher.Run, maintenance.Run, orchestrationService.Run}, nil
+	return []func(context.Context){
+		dispatchPublisher.Run,
+		lifecycleService.RunRecovery,
+		lifecycleService.RunRetryActivation,
+		lifecycleService.RunDispatchReconciliation,
+		lifecycleService.RunSuspensionExpiry,
+		orchestrationService.Run,
+	}, nil
 }
 
 func openListener(configuration config.Server) (net.Listener, error) {

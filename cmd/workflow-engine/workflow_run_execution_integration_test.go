@@ -424,6 +424,45 @@ func assertWorkflowEventCount(t *testing.T, db *postgres.Database, runID, nodeID
 	}
 }
 
+func TestServerRegistersIndependentLifecycleLoops(t *testing.T) {
+	database, _ := postgrestest.New(t, true)
+	metrics := telemetry.New()
+	processes, err := assembleBackgroundProcesses(database, serverOptions{Runtime: config.Server{
+		BrokerURL:     os.Getenv("TEST_BROKER_URL"),
+		Lifecycle:     execution.DefaultLifecycleOptions(),
+		Orchestration: orchestration.DefaultOptions(),
+	}}, metrics)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(processes) != 6 {
+		t.Fatalf("registered %d processes, want 6", len(processes))
+	}
+	for index, kind := range []execution.SweepKind{
+		execution.RecoverExpired,
+		execution.ActivateRetries,
+		execution.ReconcileDispatches,
+		execution.ExpireSuspensions,
+	} {
+		t.Run(string(kind), func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				processes[index+1](ctx)
+			}()
+			integrationtest.Await(t, ctx, "lifecycle scan", func() bool {
+				response := httptest.NewRecorder()
+				metrics.Handler().ServeHTTP(response, httptest.NewRequest("GET", "/metrics", nil))
+				return strings.Contains(response.Body.String(), fmt.Sprintf("workflow_execution_scan_lag_seconds{scan=%q}", kind))
+			})
+			cancel()
+			integrationtest.AwaitCleanup(t, done)
+		})
+	}
+}
+
 func TestWorkflowRunReferenceConsumer(t *testing.T) {
 	database, _ := postgrestest.New(t, true)
 	actor := newIntegrationActor(t, database, "workflow-consumer")

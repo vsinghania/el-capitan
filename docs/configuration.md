@@ -22,7 +22,8 @@ ignored `.env`. See [the template](../.env.example) for defaults and units.
 | `ORCHESTRATION_DISCOVERY_TIMEOUT_MS` | Deadline for one event discovery pass, including the backlog sample. Default 5,000 ms. |
 | `ORCHESTRATION_EVENT_TIMEOUT_MS` | Deadline for one event processing transaction, including lock waits and commit. Default 10,000 ms. |
 | `ORCHESTRATION_RETRY_WRITE_TIMEOUT_MS` | Deadline for recording failure and retry eligibility after an event transaction fails. Default 5,000 ms. |
-| `EXECUTION_RECOVERY_INTERVAL`, `EXECUTION_RETRY_INTERVAL`, `EXECUTION_RECONCILE_INTERVAL`, `EXECUTION_RECONCILE_STALE_AGE`, `EXECUTION_BATCH_SIZE` | Shared bounded lifecycle scan intervals, eligibility age and batch size. |
+| `EXECUTION_RECOVERY_INTERVAL`, `EXECUTION_RETRY_INTERVAL`, `EXECUTION_RECONCILE_INTERVAL`, `EXECUTION_SUSPENSION_EXPIRY_INTERVAL` | Independent delays after each scan. Defaults are 1s, 1s, 5s and 1s respectively. Use whole milliseconds from 1ms through 24h. |
+| `EXECUTION_RECONCILE_STALE_AGE`, `EXECUTION_BATCH_SIZE` | Dispatch reconciliation eligibility age and the batch size shared by all four loops. |
 
 Each worker uses the tenant's API key and restricted AMQP credentials.
 The examples read `WORKFLOW_API_KEY`, `BROKER_URL`, `WORKFLOW_SERVICE_URL`
@@ -105,8 +106,13 @@ The migration command preserves existing databases and contracts.
 
 `DEFAULT_MAX_SUSPENSIONS` defaults to 10 and `MAX_SUSPENSIONS` defaults to
 100. Both allow zero. Existing task snapshots continue to govern retries and
-suspension. The expiration scan uses `EXECUTION_RECOVERY_INTERVAL` and the
-common batch size.
+suspension. The suspension expiry loop uses `EXECUTION_SUSPENSION_EXPIRY_INTERVAL`
+and the common batch size. The interval controls polling frequency. PostgreSQL
+time determines whether a suspension has expired.
+
+If you previously customized `EXECUTION_RECOVERY_INTERVAL` and want suspension
+expiry to keep that cadence, set `EXECUTION_SUSPENSION_EXPIRY_INTERVAL` to the
+same value when upgrading. Both intervals default to 1s.
 
 ## Initialize alongside a retained legacy development database
 

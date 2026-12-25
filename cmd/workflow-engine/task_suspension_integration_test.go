@@ -330,10 +330,10 @@ func TestCompetingSuspensionTransitions(t *testing.T) {
 					                            expires_at = clock_timestamp() - interval '1 second' WHERE id = ?
 				`, target.SuspensionID)
 				if _, err := fixture.execution.Resume(ctx, fixture.scope, resume); !errors.Is(err, execution.ErrInteractionConflict) {
-					t.Fatalf("expired suspension resumed before maintenance: %v", err)
+					t.Fatalf("expired suspension resumed before the expiry scan: %v", err)
 				}
 				if _, err := fixture.execution.Terminate(ctx, fixture.scope, terminate); !errors.Is(err, execution.ErrInteractionConflict) {
-					t.Fatalf("expired suspension terminated before maintenance: %v", err)
+					t.Fatalf("expired suspension terminated before the expiry scan: %v", err)
 				}
 				fixture.sweepTogether(t)
 				failed := fixture.readTask(t, accepted.ID, task.Failed)

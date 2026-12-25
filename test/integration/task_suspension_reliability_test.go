@@ -204,8 +204,8 @@ func TestReliabilityResumeWaitingForTaskLockCannotOvertakeExpiration(t *testing.
 	contract := integrationtest.DefaultContract(integrationtest.TaskName())
 	contract.Policy.TaskTimeout = time.Minute
 	fixture := newReliabilityFixtureForContract(t, os.Getenv("TEST_BROKER_URL"), contract)
-	first := startReliabilityEngine(t, ctx, binary, fixture.options.URL, fixture.brokerURL, "EXECUTION_RECOVERY_INTERVAL=25ms")
-	second := startReliabilityEngine(t, ctx, binary, fixture.options.URL, fixture.brokerURL, "EXECUTION_RECOVERY_INTERVAL=25ms")
+	first := startReliabilityEngine(t, ctx, binary, fixture.options.URL, fixture.brokerURL, "EXECUTION_SUSPENSION_EXPIRY_INTERVAL=25ms")
+	second := startReliabilityEngine(t, ctx, binary, fixture.options.URL, fixture.brokerURL, "EXECUTION_SUSPENSION_EXPIRY_INTERVAL=25ms")
 	client := integrationtest.Client(t, first.endpoint, fixture.actor.Key)
 	other := integrationtest.Client(t, second.endpoint, fixture.actor.Key)
 	stop, done := fixture.startWorker(t, ctx, second.endpoint, "timed-suspension-worker",

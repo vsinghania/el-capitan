@@ -84,3 +84,27 @@ func TestServerRequiresTLSOnNonLoopback(t *testing.T) {
 		t.Fatalf("explicit insecure listener rejected: %v", err)
 	}
 }
+
+func TestSuspensionExpiryInterval(t *testing.T) {
+	t.Setenv("BROKER_URL", "amqp://localhost")
+	t.Setenv("EXECUTION_RECOVERY_INTERVAL", "25ms")
+	t.Setenv("EXECUTION_SUSPENSION_EXPIRY_INTERVAL", "")
+	configuration, err := config.LoadServer()
+	if err != nil || configuration.Lifecycle.SuspensionExpiryInterval != time.Second {
+		t.Fatalf("unexpected default suspension expiry interval: %+v, %v", configuration.Lifecycle, err)
+	}
+
+	t.Setenv("EXECUTION_SUSPENSION_EXPIRY_INTERVAL", "75ms")
+	configuration, err = config.LoadServer()
+	if err != nil || configuration.Lifecycle.SuspensionExpiryInterval != 75*time.Millisecond ||
+		configuration.Lifecycle.RecoveryInterval != 25*time.Millisecond {
+		t.Fatalf("unexpected polling intervals: %+v, %v", configuration.Lifecycle, err)
+	}
+
+	for _, value := range []string{"bad", "0s", "1500us", "24h1ms"} {
+		t.Setenv("EXECUTION_SUSPENSION_EXPIRY_INTERVAL", value)
+		if _, err := config.LoadServer(); err == nil {
+			t.Errorf("accepted suspension expiry interval %q", value)
+		}
+	}
+}

@@ -25,19 +25,24 @@ func (policy LeasePolicy) Validate() error {
 }
 
 type LifecycleOptions struct {
-	Lease             LeasePolicy
-	RecoveryInterval  time.Duration
-	RetryInterval     time.Duration
-	ReconcileInterval time.Duration
-	ReconcileStaleAge time.Duration
-	BatchSize         int
+	Lease                    LeasePolicy
+	RecoveryInterval         time.Duration
+	SuspensionExpiryInterval time.Duration
+	RetryInterval            time.Duration
+	ReconcileInterval        time.Duration
+	ReconcileStaleAge        time.Duration
+	BatchSize                int
 }
 
 func DefaultLifecycleOptions() LifecycleOptions {
 	return LifecycleOptions{
-		Lease:            LeasePolicy{Duration: 30 * time.Second, Heartbeat: 10 * time.Second},
-		RecoveryInterval: time.Second, RetryInterval: time.Second,
-		ReconcileInterval: 5 * time.Second, ReconcileStaleAge: 5 * time.Minute, BatchSize: 100,
+		Lease:                    LeasePolicy{Duration: 30 * time.Second, Heartbeat: 10 * time.Second},
+		RecoveryInterval:         time.Second,
+		SuspensionExpiryInterval: time.Second,
+		RetryInterval:            time.Second,
+		ReconcileInterval:        5 * time.Second,
+		ReconcileStaleAge:        5 * time.Minute,
+		BatchSize:                100,
 	}
 }
 
@@ -50,6 +55,7 @@ func (options LifecycleOptions) Validate() error {
 		duration time.Duration
 	}{
 		{"recovery interval", options.RecoveryInterval},
+		{"suspension expiry interval", options.SuspensionExpiryInterval},
 		{"retry interval", options.RetryInterval},
 		{"reconciliation interval", options.ReconcileInterval},
 		{"reconciliation stale age", options.ReconcileStaleAge},
@@ -72,6 +78,7 @@ func RetryDelay(baseMS, capMS int64, failureCount int, sample func(upperExclusiv
 	return backoff.Delay(baseMS, capMS, failureCount, sample)
 }
 
+// SweepKind identifies a lifecycle scan in logs and metrics.
 type SweepKind string
 
 const (

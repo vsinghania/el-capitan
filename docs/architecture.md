@@ -22,7 +22,7 @@ flowchart LR
     Task --> DB[(PostgreSQL)]
     Registry --> DB
     Execution --> DB
-    Maintenance[Shared lifecycle processors] --> DB
+    Lifecycle[Execution lifecycle] --> DB
     Orchestration[Workflow orchestration processor] --> DB
     DB --> Publisher[Dispatch publisher]
     Publisher --> Broker[RabbitMQ]
@@ -131,9 +131,14 @@ An optional task deadline starts on first eligibility and caps every attempt.
 Recovery scans overall deadlines for queued and retrying tasks. Durable
 suspension pauses the budget until resume. [ADR 0032](decisions/0032-task-timeout.md)
 
-Shared sweepers discover bounded sets of candidate rows across tenants and run
-each transition using persisted tenant identity. Reconciliation reissues the
-same current dispatch after its cooldown if PostgreSQL still shows it as
+The server starts and joins four independent execution loops alongside the
+dispatch publisher and workflow orchestration. Recovery, retry activation,
+dispatch reconciliation and suspension expiry each scan immediately at startup
+and wait their own interval after each scan. Each loop discovers a bounded set
+of candidates across tenants and rechecks each task under lock using its
+persisted tenant identity. [ADR 0033](decisions/0033-execution-lifecycle-loops.md)
+
+Reconciliation reissues the same current dispatch after its cooldown if PostgreSQL still shows it as
 unclaimed. At-least-once delivery can produce duplicate notifications and
 repeated physical execution after a crash. External effects require consumer
 idempotency or fencing. [Execution lifecycle ADR](decisions/0015-durable-execution-lifecycle.md)
@@ -170,7 +175,7 @@ Resume commits the external input and a fresh outbox obligation. The worker
 can spend its concurrency on other tasks while the task waits.
 
 Attempt count determines fencing. Execution failures and suspensions have
-separate counters. The shared lifecycle maintenance scans due suspensions
+separate counters. The suspension expiry loop scans due suspensions
 by expiry and takes the task lock before ending one. Resume and termination
 share that lock and PostgreSQL time. Interaction history remains accessible
 to the execution tenant through bounded inspection APIs.

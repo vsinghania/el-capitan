@@ -3,6 +3,7 @@ package factory
 import (
 	"context"
 	"errors"
+
 	"github.com/vsinghania/el-capitan/internal/execution"
 	"github.com/vsinghania/el-capitan/internal/execution/internal/postgres"
 	"github.com/vsinghania/el-capitan/internal/platform/identity"
@@ -17,8 +18,8 @@ func NewPostgresService(database *platformPostgres.Database, definitions executi
 	return execution.NewService(postgres.NewRepository(database.ORM(), lease), definitions, validateResult, validateInteractionSchema, identity.NewID, observer)
 }
 
-func NewPostgresMaintenance(database *platformPostgres.Database, options execution.LifecycleOptions, observer execution.ILifecycleObserver) (*execution.Maintenance, error) {
-	return execution.NewMaintenance(postgres.NewLifecycleRepository(database.ORM(), identity.NewID), options, observer)
+func NewPostgresLifecycleService(database *platformPostgres.Database, options execution.LifecycleOptions, observer execution.ILifecycleObserver) (*execution.LifecycleService, error) {
+	return execution.NewLifecycleService(postgres.NewLifecycleRepository(database.ORM(), identity.NewID), options, observer)
 }
 
 func validateResult(ctx context.Context, schema, result []byte) ([]byte, error) {

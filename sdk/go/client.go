@@ -501,3 +501,105 @@ func (client *Client) GetWorkflowNode(ctx context.Context, runID, nodeKey string
 func workflowNodesPath(runID string) string {
 	return workflowRunsPath + "/" + url.PathEscape(runID) + "/nodes"
 }
+
+const schedulesPath = "/v1/schedules"
+
+// CreateSchedule returns created=false with the schedule's current state when
+// the engine replays a key. Retry an uncertain outcome with the original
+// request and key.
+func (client *Client) CreateSchedule(ctx context.Context, creation CreateScheduleRequest) (Schedule, bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, client.retry.operationTimeout)
+	defer cancel()
+
+	if len(creation.Input) == 0 {
+		return Schedule{}, false, errors.New("schedule input must contain a JSON value")
+	}
+	body, err := json.Marshal(creation)
+	if err != nil {
+		return Schedule{}, false, fmt.Errorf("encode schedule creation: %w", err)
+	}
+	request, err := client.newMutationRequest(ctx, schedulesPath, body, creation.IdempotencyKey)
+	if err != nil {
+		return Schedule{}, false, err
+	}
+	var schedule Schedule
+	response := expectMutationResponse(&schedule, func(reply Schedule) bool {
+		return matchesCreatedSchedule(reply, creation)
+	})
+	status, err := client.send(request, replayMutation, response, defaultResponseLimit, http.StatusCreated, http.StatusOK)
+	return schedule, status == http.StatusCreated && err == nil, err
+}
+
+func (client *Client) GetSchedule(ctx context.Context, scheduleID string) (Schedule, error) {
+	var schedule Schedule
+	err := client.get(ctx, schedulePath(scheduleID), nil, &schedule, defaultResponseLimit)
+	return schedule, err
+}
+
+func (client *Client) ListSchedules(ctx context.Context, options ListSchedulesOptions) (SchedulePage, error) {
+	query := pageParameters("", options.Limit)
+	if options.AfterID != "" {
+		query.Set("after_id", options.AfterID)
+	}
+	var page SchedulePage
+	err := client.get(ctx, schedulesPath, query, &page, defaultResponseLimit)
+	return page, err
+}
+
+// UpdateSchedule changes the supplied fields. It is never retried, because a
+// repeated update can restart the interval or overwrite a concurrent change.
+// After an uncertain outcome, read the schedule before updating it again.
+func (client *Client) UpdateSchedule(ctx context.Context, scheduleID string, update UpdateScheduleRequest) (Schedule, error) {
+	body, err := json.Marshal(update)
+	if err != nil {
+		return Schedule{}, fmt.Errorf("encode schedule update: %w", err)
+	}
+	return client.changeSchedule(ctx, http.MethodPatch, schedulePath(scheduleID), scheduleID, body, replayNever)
+}
+
+// PauseSchedule stops creating runs. Existing runs continue. Pausing a paused
+// schedule changes nothing.
+func (client *Client) PauseSchedule(ctx context.Context, scheduleID string) (Schedule, error) {
+	return client.changeSchedule(ctx, http.MethodPost, schedulePath(scheduleID)+"/pause", scheduleID, nil, replayIdempotent)
+}
+
+// ResumeSchedule continues from the current time and clears LastError.
+// Resuming an active schedule changes nothing.
+func (client *Client) ResumeSchedule(ctx context.Context, scheduleID string) (Schedule, error) {
+	return client.changeSchedule(ctx, http.MethodPost, schedulePath(scheduleID)+"/resume", scheduleID, nil, replayIdempotent)
+}
+
+// DeleteSchedule removes a schedule and keeps its runs. When a response is lost
+// after the engine commits, the retry fails with HTTP 404 and OutcomeUnknown
+// set on RequestError. The schedule no longer exists in that case.
+func (client *Client) DeleteSchedule(ctx context.Context, scheduleID string) error {
+	ctx, cancel := context.WithTimeout(ctx, client.retry.operationTimeout)
+	defer cancel()
+
+	request, err := client.newRequest(ctx, http.MethodDelete, schedulePath(scheduleID), nil)
+	if err != nil {
+		return err
+	}
+	_, err = client.send(request, replayIdempotent, expectNoContent, defaultResponseLimit, http.StatusNoContent)
+	return err
+}
+
+func (client *Client) changeSchedule(ctx context.Context, method, path, scheduleID string, body []byte, replay replayClass) (Schedule, error) {
+	ctx, cancel := context.WithTimeout(ctx, client.retry.operationTimeout)
+	defer cancel()
+
+	request, err := client.newRequest(ctx, method, path, body)
+	if err != nil {
+		return Schedule{}, err
+	}
+	var schedule Schedule
+	response := expectMutationResponse(&schedule, func(reply Schedule) bool {
+		return reply.ID == scheduleID
+	})
+	_, err = client.send(request, replay, response, defaultResponseLimit, http.StatusOK)
+	return schedule, err
+}
+
+func schedulePath(scheduleID string) string {
+	return schedulesPath + "/" + url.PathEscape(scheduleID)
+}

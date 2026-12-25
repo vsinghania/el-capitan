@@ -192,7 +192,7 @@ function goConstants(packageName) {
 function publicResponseNames() {
   const references = new Set()
   for (const [path, routes] of Object.entries(openAPI.paths)) {
-    if (!/^\/v1\/(?:tasks|task-definitions|workflow-definitions|workflow-runs)(?:\/|$)/.test(path)) continue
+    if (!/^\/v1\/(?:tasks|task-definitions|workflow-definitions|workflow-runs|schedules)(?:\/|$)/.test(path)) continue
     for (const method of ['get', 'post']) {
       const operation = routes[method]
       if (!operation) continue

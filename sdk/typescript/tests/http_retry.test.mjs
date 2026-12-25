@@ -173,6 +173,49 @@ test('overall deadline and caller abort stop in-flight requests, while attempt t
   assert.equal(fetch.mock.callCount(), 4);
 });
 
+test('schedule operations retry only when a repeat is safe', async t => {
+  const schedule = {
+    id: 'daily', name: 'daily', definition: { name: 'test.flow' }, type: 'cron', status: 'active',
+    input: null, created_at: date, updated_at: date
+  };
+  let replies;
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    requests.push(init);
+    const reply = replies.shift();
+    if (reply instanceof Error) {
+      throw reply;
+    }
+    return reply;
+  });
+  const client = WorkflowClient.create({ endpoint, api_key, retry: { initial_backoff_ms: 1, max_backoff_ms: 1 } });
+  const creation = {
+    idempotency_key: 'operation', name: 'daily', definition: { name: 'test.flow' }, type: 'cron',
+    cron_expression: '0 9 * * *', input: null
+  };
+  for (const invoke of [
+    () => client.schedules.create(creation), () => client.schedules.get('daily'),
+    () => client.schedules.pause('daily'), () => client.schedules.resume('daily')
+  ]) {
+    replies = [connection('ECONNRESET'), response(null, 503), response(schedule)];
+    await invoke();
+    assert.equal(replies.length, 0);
+  }
+  assert.deepEqual(requests.slice(0, 3).map(init => init.headers.get('idempotency-key')), Array(3).fill('operation'));
+  assert.equal(requests[1].body, requests[0].body);
+
+  replies = [response(null, 503), new Response(null, { status: 204 })];
+  assert.equal(await client.schedules.delete('daily'), undefined);
+  replies = [connection('ECONNRESET'), response({ error: { code: 'not_found', message: 'gone' } }, 404)];
+  await assert.rejects(client.schedules.delete('daily'), error => error instanceof APIError && error.status === 404 &&
+    error.diagnostics.attempts === 2 && error.diagnostics.outcome_unknown);
+
+  replies = [response(null, 503), response(schedule)];
+  await assert.rejects(client.schedules.update('daily', { interval: '1m' }), error => error instanceof APIError &&
+    error.diagnostics.attempts === 1 && error.diagnostics.outcome_unknown);
+  assert.equal(replies.length, 1);
+});
+
 test('public API rejects non-replayable retries even on transient server status', async () => {
   let attempts = 0;
   const api = PublicApiClient.create({ endpoint, api_key }, new Clock(), async () => {

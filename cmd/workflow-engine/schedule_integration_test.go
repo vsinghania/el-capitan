@@ -178,6 +178,107 @@ func TestScheduleAPIContract(t *testing.T) {
 	send(http.MethodDelete, path, "", "", http.StatusNotFound, "not_found")
 }
 
+func TestGoClientManagesSchedules(t *testing.T) {
+	database, _ := postgrestest.New(t, true)
+	owner := newIntegrationActor(t, database, "schedule-sdk")
+	other := newIntegrationActor(t, database, "schedule-sdk-other")
+	server := newWorkflowRunTestServer(t, database, taskpolicy.DefaultPolicyLimits())
+	client := workflowRunTestClient(t, server.URL, owner)
+	registerScheduleWorkflow(t, client, "sdk.flow")
+	ctx := t.Context()
+
+	creation := workflow.CreateScheduleRequest{
+		IdempotencyKey: "cron", Name: "daily", Type: workflow.CronSchedule, CronExpression: "0 9 * * *", Timezone: "Asia/Kolkata",
+		Definition: workflow.ScheduleDefinitionReference{Name: "sdk.flow"}, Input: json.RawMessage(`{"a":1}`),
+	}
+	cron, created, err := client.CreateSchedule(ctx, creation)
+	if err != nil || !created || cron.Status != workflow.ScheduleActive || cron.Definition.Version != 0 || cron.NextRunAt == nil ||
+		cron.OverlapPolicy != workflow.ScheduleOverlapSkip || cron.MisfirePolicy != workflow.ScheduleMisfireSkip {
+		t.Fatalf("created cron schedule: %+v, created=%t, %v", cron, created, err)
+	}
+	if _, err := client.UpdateSchedule(ctx, cron.ID, workflow.UpdateScheduleRequest{Name: "renamed"}); err != nil {
+		t.Fatal(err)
+	}
+	replay, created, err := client.CreateSchedule(ctx, creation)
+	if err != nil || created || replay.ID != cron.ID || replay.Name != "renamed" {
+		t.Fatalf("replayed creation: %+v, created=%t, %v", replay, created, err)
+	}
+	creation.CronExpression = "0 10 * * *"
+	_, _, err = client.CreateSchedule(ctx, creation)
+	integrationtest.CheckAPIError(t, err, http.StatusConflict, "idempotency_conflict")
+
+	startsAt := time.Date(2126, time.January, 1, 0, 0, 0, 0, time.UTC)
+	interval, created, err := client.CreateSchedule(ctx, workflow.CreateScheduleRequest{
+		IdempotencyKey: "interval", Name: "sync", Type: workflow.IntervalSchedule, Input: json.RawMessage(`{"b":2}`),
+		Definition: workflow.ScheduleDefinitionReference{Name: "sdk.flow", Version: 1},
+		Interval:   (90 * time.Minute).String(), InitialDelay: "5m", StartsAt: &startsAt,
+	})
+	if err != nil || !created || interval.Interval != "1h30m" || interval.InitialDelay != "5m" || interval.Definition.Version != 1 ||
+		interval.StartsAt == nil || !interval.StartsAt.Equal(startsAt) {
+		t.Fatalf("created interval schedule: %+v, created=%t, %v", interval, created, err)
+	}
+
+	endsAt := startsAt.Add(time.Hour)
+	bounded, err := client.UpdateSchedule(ctx, interval.ID, workflow.UpdateScheduleRequest{
+		InitialDelay: "0s", EndsAt: workflow.SetScheduleBoundary(endsAt),
+	})
+	if err != nil || bounded.InitialDelay != "0s" || bounded.EndsAt == nil || !bounded.EndsAt.Equal(endsAt) ||
+		bounded.StartsAt == nil || bounded.Definition.Version != 1 || string(bounded.Input) != `{"b":2}` {
+		t.Fatalf("an update changed omitted fields: %+v, %v", bounded, err)
+	}
+	unbounded, err := client.UpdateSchedule(ctx, interval.ID, workflow.UpdateScheduleRequest{
+		Definition: &workflow.ScheduleDefinitionReference{Name: "sdk.flow"}, EndsAt: workflow.ClearScheduleBoundary(),
+	})
+	if err != nil || unbounded.EndsAt != nil || unbounded.StartsAt == nil || unbounded.Definition.Version != 0 {
+		t.Fatalf("cleared boundary: %+v, %v", unbounded, err)
+	}
+	_, err = client.UpdateSchedule(ctx, interval.ID, workflow.UpdateScheduleRequest{Input: json.RawMessage("null")})
+	integrationtest.CheckAPIError(t, err, http.StatusUnprocessableEntity, "invalid_workflow_input")
+	_, err = client.UpdateSchedule(ctx, interval.ID, workflow.UpdateScheduleRequest{})
+	integrationtest.CheckAPIError(t, err, http.StatusBadRequest, "invalid_input")
+
+	for range 2 {
+		paused, err := client.PauseSchedule(ctx, interval.ID)
+		if err != nil || paused.Status != workflow.SchedulePaused || paused.NextRunAt != nil {
+			t.Fatalf("paused schedule: %+v, %v", paused, err)
+		}
+	}
+	for range 2 {
+		resumed, err := client.ResumeSchedule(ctx, interval.ID)
+		if err != nil || resumed.Status != workflow.ScheduleActive || resumed.NextRunAt == nil {
+			t.Fatalf("resumed schedule: %+v, %v", resumed, err)
+		}
+	}
+
+	var listed []string
+	options := workflow.ListSchedulesOptions{Limit: 1}
+	for range 2 {
+		page, err := client.ListSchedules(ctx, options)
+		if err != nil || len(page.Items) != 1 {
+			t.Fatalf("schedule page: %+v, %v", page, err)
+		}
+		listed = append(listed, page.Items[0].ID)
+		options.AfterID = page.NextAfterID
+	}
+	if want := []string{cron.ID, interval.ID}; options.AfterID != "" || !slices.Contains(listed, want[0]) || !slices.Contains(listed, want[1]) {
+		t.Fatalf("listed schedules %v, want %v", listed, want)
+	}
+
+	outsider := workflowRunTestClient(t, server.URL, other)
+	_, err = outsider.GetSchedule(ctx, cron.ID)
+	integrationtest.CheckAPIError(t, err, http.StatusNotFound, "not_found")
+	integrationtest.CheckAPIError(t, outsider.DeleteSchedule(ctx, cron.ID), http.StatusNotFound, "not_found")
+
+	integrationtest.ExecSQL(t, database, "UPDATE workflow_schedules SET starts_at = NULL, ends_at = clock_timestamp() WHERE id = ?", interval.ID)
+	_, err = client.ResumeSchedule(ctx, interval.ID)
+	integrationtest.CheckAPIError(t, err, http.StatusConflict, "schedule_expired")
+	if err := client.DeleteSchedule(ctx, interval.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, err = client.GetSchedule(ctx, interval.ID)
+	integrationtest.CheckAPIError(t, err, http.StatusNotFound, "not_found")
+}
+
 // A real worker proves that suspension holds the interval, a failed run ends
 // it, and neither needs scheduling support outside the scheduler.
 func TestFixedDelayScheduleThroughWorkers(t *testing.T) {

@@ -8,7 +8,7 @@ import {
 import { assertCanonicalExchange, assertCompleteCoverage, canonicalOperations } from './canonical_http.mjs';
 
 const endpoint = 'https://example.invalid/engine';
-const operations = canonicalOperations(/^\/v1\/(?:tasks|task-definitions|workflow-definitions|workflow-runs)(?:\/|$)/);
+const operations = canonicalOperations(/^\/v1\/(?:tasks|task-definitions|workflow-definitions|workflow-runs|schedules)(?:\/|$)/);
 const api_key = 'tenant-private-key';
 const date = '2026-12-12T01:00:00.123456789Z';
 const max_int64 = 9223372036854775807n;
@@ -46,6 +46,16 @@ const suspension = {
   id: 'suspension', attempt_id: attempt.id, number: 1, status: 'waiting',
   checkpoint_revision: max_int64, suspended_at: date, expires_at: null
 };
+const cron_schedule = {
+  id: 'daily', name: 'Daily report', definition: { name: workflow_version.name }, type: 'cron', status: 'active',
+  cron_expression: '0 9 * * *', timezone: 'Asia/Kolkata', overlap_policy: 'skip', misfire_policy: 'fire_once',
+  next_run_at: date, created_at: date, updated_at: date
+};
+const interval_schedule = {
+  id: 'sync', name: 'Sync', definition: { name: workflow_version.name, version: max_int64 }, type: 'interval', status: 'paused',
+  interval: '1h30m', initial_delay: '0s', starts_at: date, ends_at: date, last_run_id: 'run',
+  last_error: 'invalid_workflow_input', created_at: date, updated_at: date
+};
 const transition = { suspension_id: suspension.id, status: 'resumed', dispatch_id: 'dispatch' };
 
 test('public client rejects the shared malformed success responses without retrying', async t => {
@@ -64,7 +74,15 @@ test('public client rejects the shared malformed success responses without retry
     }),
     resumeTaskSuspension: client => client.suspensions.resume('task-1', 'suspension-1', { idempotency_key, input: null }),
     terminateTaskSuspension: client => client.suspensions.terminate('task-1', 'suspension-1', { idempotency_key, reason: 'done' }),
-    listTasks: client => client.tasks.list()
+    listTasks: client => client.tasks.list(),
+    createSchedule: client => client.schedules.create({
+      idempotency_key, name: 'daily', definition: { name: 'sum' }, type: 'cron', cron_expression: '0 9 * * *', input: null
+    }),
+    updateSchedule: client => client.schedules.update('schedule-1', { name: 'daily' }),
+    pauseSchedule: client => client.schedules.pause('schedule-1'),
+    resumeSchedule: client => client.schedules.resume('schedule-1'),
+    getSchedule: client => client.schedules.get('schedule-1'),
+    listSchedules: client => client.schedules.list()
   };
   for (const fixture of fixtures) {
     await t.test(fixture.name, async t => {
@@ -123,6 +141,15 @@ test('every public operation uses its canonical route, payload and response cont
   const workflow_registration = { name: workflow_version.name, ...workflow_definition };
   const run_reference = { name: workflow_version.name, version: max_int64 };
   const task_submission = { definition, input: [0, false, null], execution_policy: { max_suspensions: 0, task_timeout_ms: 90000 } };
+  const cron_creation = {
+    name: 'Daily report', definition: { name: workflow_version.name }, type: 'cron', cron_expression: '0 9 * * *',
+    timezone: 'Asia/Kolkata', overlap_policy: 'skip', misfire_policy: 'fire_once', input: null
+  };
+  const interval_creation = {
+    name: 'Sync', definition: { name: workflow_version.name, version: max_int64 }, type: 'interval', interval: '90m',
+    initial_delay: '0s', starts_at: date, ends_at: null, input: false
+  };
+  const schedule_update = { definition: { name: workflow_version.name }, input: null, starts_at: null, ends_at: date };
   const key = 'logical-operation';
   const call = (path, response, invoke, expected, details = {}) => ({ path, response, invoke, expected, ...details });
   const cases = [
@@ -183,7 +210,23 @@ test('every public operation uses its canonical route, payload and response cont
       c => c.suspensions.resume('task', 'suspension', { idempotency_key: key, input: null }), transition, { body: { input: null } }),
     call('/v1/tasks/task/suspensions/suspension/terminate', { suspension_id: 'suspension', status: 'terminated' },
       c => c.suspensions.terminate('task', 'suspension', { idempotency_key: key, reason: 'cancelled' }),
-      { suspension_id: 'suspension', status: 'terminated' }, { body: { reason: 'cancelled' } })
+      { suspension_id: 'suspension', status: 'terminated' }, { body: { reason: 'cancelled' } }),
+    call('/v1/schedules', { ...cron_schedule, input: null },
+      c => c.schedules.create({ ...cron_creation, idempotency_key: key }),
+      { schedule: { ...cron_schedule, input: null }, created: true }, { status: 201, body: cron_creation }),
+    call('/v1/schedules', { ...interval_schedule, input: false },
+      c => c.schedules.create({ ...interval_creation, idempotency_key: key }),
+      { schedule: { ...interval_schedule, input: false }, created: false }, { status: 200, body: interval_creation }),
+    call('/v1/schedules/daily', { ...cron_schedule, input: null }, c => c.schedules.get('daily'), { ...cron_schedule, input: null }),
+    call('/v1/schedules?limit=2&after_id=first', { items: [cron_schedule, interval_schedule], next_after_id: 'sync' },
+      c => c.schedules.list({ limit: 2, after_id: 'first' }), { items: [cron_schedule, interval_schedule], next_after_id: 'sync' }),
+    call('/v1/schedules/sync', { ...interval_schedule, input: null }, c => c.schedules.update('sync', schedule_update),
+      { ...interval_schedule, input: null }, { method: 'PATCH', keyless: true, body: schedule_update }),
+    call('/v1/schedules/sync/pause', { ...interval_schedule, input: null }, c => c.schedules.pause('sync'),
+      { ...interval_schedule, input: null }, { method: 'POST' }),
+    call('/v1/schedules/sync/resume', { ...interval_schedule, input: null }, c => c.schedules.resume('sync'),
+      { ...interval_schedule, input: null }, { method: 'POST' }),
+    call('/v1/schedules/sync', undefined, c => c.schedules.delete('sync'), undefined, { method: 'DELETE', status: 204 })
   ];
   let next;
   const observed = new Set();
@@ -194,22 +237,22 @@ test('every public operation uses its canonical route, payload and response cont
     expected_url.searchParams.sort();
     assert.equal(actual_url.href, expected_url.href);
     actual_url.pathname = actual_url.pathname.slice(new URL(endpoint).pathname.length);
-    assertCanonicalExchange(operations, actual_url, init, next.status ?? 200, true, observed);
+    assertCanonicalExchange(operations, actual_url, init, next.status ?? 200, next.status !== 204, observed);
     assert.equal(init.redirect, 'manual');
     assert.equal(init.headers.get('authorization'), 'Bearer ' + api_key);
     assert.equal(init.headers.get('accept'), 'application/json');
     assert.equal(init.headers.get('x-correlation-id'), next.correlation ?? null);
     if (next.body) {
-      assert.equal(init.method, 'POST');
-      assert.equal(init.headers.get('idempotency-key'), key);
+      assert.equal(init.method, next.method ?? 'POST');
+      assert.equal(init.headers.get('idempotency-key'), next.keyless ? null : key);
       assert.equal(init.headers.get('content-type'), 'application/json');
       assert.equal(init.body, ExactJson.stringify(next.body));
     } else {
-      assert.equal(init.method, 'GET');
+      assert.equal(init.method, next.method ?? 'GET');
       assert.equal(init.body, undefined);
       assert.equal(init.headers.get('idempotency-key'), null);
     }
-    return json(next.response, next.status);
+    return next.status === 204 ? new Response(null, { status: 204 }) : json(next.response, next.status);
   });
   const client = WorkflowClient.create(client_options);
   for (next of cases) {
@@ -292,6 +335,48 @@ test('safe business validation reaches the engine and returns its API error', as
   }), invalid);
   assert.deepEqual(bodies[0].default_execution_policy, { max_attempts: 0, max_suspensions: 101 });
   assert.deepEqual(bodies[1].nodes[0].depends_on, ['echo', 'echo']);
+});
+
+test('schedule requests keep omitted, null and invalid members distinct', async t => {
+  const bodies = [];
+  const fetch = t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    bodies.push(init.body);
+    return json({ ...cron_schedule, input: null });
+  });
+  const client = WorkflowClient.create({ endpoint, api_key });
+  for (const update of [{}, { input: null }, { starts_at: null }, { ends_at: null, name: 'renamed' }]) {
+    await client.schedules.update('daily', update);
+  }
+  assert.deepEqual(bodies, ['{}', '{"input":null}', '{"starts_at":null}', '{"ends_at":null,"name":"renamed"}']);
+
+  const creation = { idempotency_key: 'key', name: 'n', definition: { name: 'n' }, type: 'cron', cron_expression: '* * * * *', input: null };
+  for (const invalid of [
+    { ...creation, input: undefined }, { ...creation, idempotency_key: undefined }, { ...creation, next_run_at: date },
+    { ...creation, definition: { name: 'n', version: 1 } }, { ...creation, definition: { name: 'n', scope: 'global' } },
+    { ...creation, input: 'x'.repeat(64 << 10) }
+  ]) {
+    await assert.rejects(client.schedules.create(invalid), RequestValidationError);
+  }
+  for (const invalid of [{ starts_at: undefined }, { type: 'interval' }, { idempotency_key: 'key' }, { input: 'x'.repeat(64 << 10) }]) {
+    await assert.rejects(client.schedules.update('daily', invalid), RequestValidationError);
+  }
+  await assert.rejects(client.schedules.delete('../daily'), RequestValidationError);
+  assert.equal(fetch.mock.callCount(), 4);
+});
+
+test('schedule rejections keep their documented codes', async t => {
+  let failure;
+  t.mock.method(globalThis, 'fetch', async () => json({ error: { code: failure.code, message: 'rejected' } }, failure.status));
+  const client = WorkflowClient.create({ endpoint, api_key });
+  for (failure of [
+    { status: 409, code: 'idempotency_conflict' }, { status: 409, code: 'schedule_limit_reached' },
+    { status: 409, code: 'schedule_expired' }, { status: 409, code: 'schedule_activated' },
+    { status: 409, code: 'schedule_changed' }, { status: 422, code: 'invalid_workflow_input' },
+    { status: 422, code: 'invalid_policy' }
+  ]) {
+    await assert.rejects(client.schedules.update('daily', { input: null }), error => error instanceof APIError &&
+      error.status === failure.status && error.code === failure.code && !error.diagnostics.outcome_unknown);
+  }
 });
 
 test('wire numbers map to bounded native numbers or exact tokens according to decimal value', async t => {

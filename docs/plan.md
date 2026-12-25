@@ -11,6 +11,7 @@ versioned separately from engine and SDK releases.
   tenant-scoped admission and inspection.
 - PostgreSQL-backed retries, transactional dispatch outbox, leased and fenced
   execution, and worker crash recovery.
+- Cron and fixed-delay workflow schedules.
 - Checkpointing, suspension, external resume, and terminal run processing.
 - Independent Go and TypeScript clients and workers, local Compose deployment,
   and operational metrics.
@@ -33,7 +34,7 @@ implementation work for each enhancement.
 
 ## Longer-term candidates
 
-- Scheduling, recurring workflows, and event-driven triggers.
+- Event-driven workflow triggers.
 - Workflow cancellation, conditional or dynamic DAGs, and nested workflows.
 - Artifact references, tenant quotas and rate limits, and an operator dashboard.
 - Additional worker SDKs and Kubernetes deployment guidance.

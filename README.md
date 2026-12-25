@@ -9,6 +9,7 @@ An open-source, durable, multi-tenant workflow orchestration engine for distribu
 El Capitan coordinates tasks that need to survive worker crashes, delayed dependencies, and temporary infrastructure failures. Your workers supply the business logic. The server stores which steps are ready, who owns each attempt, and what to do after a failure. One workflow can use handlers written in both Go and TypeScript.
 
 - Submit standalone tasks or DAGs from immutable, versioned task contracts. Register workflow definitions or submit an inline graph.
+- Schedule workflows with cron or fixed-delay intervals. Runs use the same execution path and history as submitted workflows.
 - Isolate task and run state by tenant. Authenticate HTTP calls and scope RabbitMQ worker credentials to tenant queues.
 - Admit work and record pending dispatch in a single PostgreSQL transaction. Publish notifications through a transactional outbox.
 - Use leases, heartbeats, and fencing for ownership. Persist retry eligibility, checkpoints, suspensions, and external resume input.
@@ -91,6 +92,7 @@ the same cadence for suspension expiry.
 - [Architecture](docs/architecture.md), [implementation status](docs/implementation.md), and [decision records](docs/decisions/)
 - [Configuration and TLS](docs/configuration.md), [operations](docs/operations.md), and [tenant and broker provisioning](api/administration-v1.md)
 - [Fault and recovery verification](docs/reliability.md) and [local performance baseline](docs/performance-baseline.md)
+- [Workflow schedules](api/schedules-v1.md)
 - [Known limitations](docs/known-limitations.md) and [roadmap](docs/plan.md)
 - [Versioning and release verification](docs/release.md)
 

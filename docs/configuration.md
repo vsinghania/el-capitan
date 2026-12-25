@@ -22,6 +22,10 @@ ignored `.env`. See [the template](../.env.example) for defaults and units.
 | `ORCHESTRATION_DISCOVERY_TIMEOUT_MS` | Deadline for one event discovery pass, including the backlog sample. Default 5,000 ms. |
 | `ORCHESTRATION_EVENT_TIMEOUT_MS` | Deadline for one event processing transaction, including lock waits and commit. Default 10,000 ms. |
 | `ORCHESTRATION_RETRY_WRITE_TIMEOUT_MS` | Deadline for recording failure and retry eligibility after an event transaction fails. Default 5,000 ms. |
+| `SCHEDULER_TRIGGER_POLL_INTERVAL_MS`, `SCHEDULER_TRIGGER_BATCH_SIZE` | Delay after each pass over due and ended schedules, and the maximum of each per pass. Defaults 1,000 ms and 100. Batch range 1–1,000. |
+| `SCHEDULER_RECONCILE_POLL_INTERVAL_MS`, `SCHEDULER_RECONCILE_BATCH_SIZE` | Delay after each pass over finished interval runs, and its maximum. Defaults 1,000 ms and 100. Batch range 1–1,000. |
+| `SCHEDULER_MISFIRE_GRACE_MS` | How late a cron occurrence can start and still be on time. Default 60,000 ms. At least twice the trigger interval. |
+| `SCHEDULER_MAX_SCHEDULES_PER_TENANT` | Schedules a tenant can hold, counting paused and expired ones. Default 100, range 1–100,000. Lowering it keeps existing schedules. |
 | `EXECUTION_RECOVERY_INTERVAL`, `EXECUTION_RETRY_INTERVAL`, `EXECUTION_RECONCILE_INTERVAL`, `EXECUTION_SUSPENSION_EXPIRY_INTERVAL` | Independent delays after each scan. Defaults are 1s, 1s, 5s and 1s respectively. Use whole milliseconds from 1ms through 24h. |
 | `EXECUTION_RECONCILE_STALE_AGE`, `EXECUTION_BATCH_SIZE` | Dispatch reconciliation eligibility age and the batch size shared by all four loops. |
 
@@ -35,8 +39,8 @@ broker publisher, tenant worker and operator credentials. Inject secrets from
 the deployment environment. The loopback Compose stack and `make demo` use
 development-only local credentials and plaintext listeners.
 
-Orchestration settings with the `_MS` suffix accept whole milliseconds from
-1 to 86,400,000. The processor runs with `serve` and uses the same connection
+Orchestration and scheduler settings with the `_MS` suffix accept whole milliseconds from
+1 to 86,400,000. Use the same scheduler settings on every replica. The orchestration processor runs with `serve` and uses the same connection
 pool as the API. Each engine replica can run its processor against the same
 PostgreSQL database.
 
@@ -65,6 +69,27 @@ The optional `task_timeout_ms` policy has no default. `MAX_TASK_TIMEOUT` bounds
 new definitions and admissions in whole milliseconds from 1ms through 24h.
 The default ceiling is 24h. Lowering it preserves accepted tasks and matching
 replays. See [overall task timeout](../api/tasks-v1.md#overall-task-timeout).
+
+## Upgrade to schema 14
+
+Migration 14 adds workflow schedules, nullable schedule provenance on runs, and
+their indexes. Existing runs keep their submission identity and gain null
+provenance. Existing API requests and the worker protocol are unchanged.
+
+Stop all engine replicas before migrating, then start the new revision. The
+schema 13 server does not start against schema 14. Workers can keep running and
+reconnect. For a host server, run `make migrate startup-check` before
+restarting. For a Compose server, run `docker compose stop workflow-engine` and
+then `docker compose up -d --build --wait`.
+
+The migration holds an exclusive lock on `workflow_runs` while it scans the
+table to validate a constraint and build indexes. Allow for this with a large
+run history and raise `MIGRATION_TIMEOUT` if needed. A failed migration rolls
+back its changes and leaves the version marked dirty, which blocks startup.
+Resolve the cause and restore the pre-upgrade backup before retrying.
+
+The down migration refuses to run because it would discard schedules and run
+provenance. Take a backup before upgrading, and restore it to return to schema 13.
 
 ## Upgrade to schema 13
 

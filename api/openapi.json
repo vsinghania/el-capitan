@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Workflow Engine v1 API",
-    "version": "0.1.0-dev",
+    "version": "0.3.0",
     "description": "Manage task and workflow definitions, admit and schedule workflow runs, and inspect durable task execution."
   },
   "externalDocs": {"description": "Worker protocol v1", "url": "worker-v1.md"},

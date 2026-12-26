@@ -15,11 +15,11 @@ go mod edit -replace=github.com/vsinghania/el-capitan/sdk/go=/absolute/path/to/w
 GOWORK=off go mod tidy
 ```
 
-Use the replacement only in the local consumer. After the first public release,
-the tagged nested module will be available through the normal Go tooling.
+Use the replacement only in the local consumer. After the coordinated 0.3.0
+release is published, install the tagged nested module through normal Go tooling.
 
 ```sh
-go get github.com/vsinghania/el-capitan/sdk/go@v0.1.0
+go get github.com/vsinghania/el-capitan/sdk/go@v0.3.0
 ```
 
 ## HTTP client
@@ -42,7 +42,7 @@ the definition's policy. Inspect the effective value on `TaskExecution.Execution
 This feature requires an engine with schema 12 or later and an SDK with timeout support.
 Starting with schema 13, durable suspension pauses the overall budget. Queueing
 after resume and retry backoff count toward it.
-The v0.1.0 worker can use the existing capped assignment deadline.
+Existing v1 workers can use the capped assignment deadline.
 
 ## Schedules
 

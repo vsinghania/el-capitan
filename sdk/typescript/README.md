@@ -5,15 +5,25 @@ It exposes the engine's authenticated HTTP client and RabbitMQ worker. A
 consumer can use each independently, alongside workers using the
 [Go worker SDK](../go/README.md).
 
-## Install the GitHub prerelease
+## Installation
+
+The 0.3.0 release adds schedule management. Until it is published, build from a
+checkout: run `npm ci`, `npm run build` and `npm pack` in this package directory.
+After npm publication, install the versioned package:
+
+```sh
+npm install el-capitan-sdk@0.3.0
+```
+
+The existing GitHub prerelease (0.2.0) remains available for consumers that do
+not need the scheduling APIs:
 
 ```sh
 npm install https://github.com/vsinghania/el-capitan/releases/download/typescript-sdk-v0.2.0/el-capitan-sdk-0.2.0.tgz
 ```
 
 Commit the lockfile and use `npm ci` to verify package integrity on subsequent
-installs. To build from a checkout, run `npm ci`, `npm run build` and `npm pack`
-in this package directory.
+installs.
 
 ## HTTP client
 
@@ -45,8 +55,8 @@ console.log(ExactJson.stringify({ task, created }));
 The optional [task timeout](../../api/tasks-v1.md#overall-task-timeout) covers
 queueing, execution, recovery and retry backoff from first eligibility.
 The schema 13 engine pauses this budget during durable suspension. Schema 12
-counts suspension time. Use SDK 0.2.0 with either engine. Omit the field for
-older engines. The v0.1.0 client
+counts suspension time. SDK 0.2.0 and 0.3.0 support the field on either engine.
+Omit the field for older engines. The v0.1.0 client
 can read legacy tasks but rejects the new `task_timeout` failure code. The
 worker uses the existing assignment deadline.
 

@@ -1,14 +1,16 @@
 # Releasing El Capitan
 
-The first public release aligns the engine and Go SDK at `v0.1.0`, the TypeScript
-SDK at `0.1.0`, and the container image at
-`ghcr.io/vsinghania/el-capitan:0.1.0`. The canonical repository is
+The first coordinated release candidate aligns the engine and Go SDK at
+`v0.3.0`, the TypeScript SDK at `0.3.0`, and the container image at
+`ghcr.io/vsinghania/el-capitan:0.3.0`. The canonical repository is
 `vsinghania/el-capitan` and the TypeScript package is `el-capitan-sdk`. The
 HTTP API and worker protocol each stay at `v1`.
 
-The root tag is `v0.1.0`. The Go SDK module at
-`github.com/vsinghania/el-capitan/sdk/go` uses the nested tag
-`sdk/go/v0.1.0`. Follow Semantic Versioning for artifacts. Before 1.0,
+The approved release commit will receive the root tag `v0.3.0`. The Go SDK
+module at `github.com/vsinghania/el-capitan/sdk/go` uses the nested tag
+`sdk/go/v0.3.0` at the same commit. The existing TypeScript GitHub prerelease
+tags `typescript-sdk-v0.1.0` and `typescript-sdk-v0.2.0` remain unchanged.
+Follow Semantic Versioning for artifacts. Before 1.0,
 minor releases can make breaking changes with an explicit migration path.
 Patch releases are for compatible fixes. Internal D0.x milestones are
 historical. Components may version independently after the initial coordinated
@@ -17,11 +19,22 @@ component separately.
 
 ## Engine compatibility
 
-The first engine revision with [migration 13](configuration.md#upgrade-to-schema-13)
-pauses overall task timeouts during durable suspension. Build the server from
-that revision or a descendant and migrate before starting it. TypeScript SDK
-0.2.0 already supports the timeout field and suspension operations over v1.
-The engine change requires no SDK release.
+Release 0.3.0 includes [migration 14](configuration.md#upgrade-to-schema-14).
+Workflow schedule management and scheduled run provenance require a schema 14
+engine. The migration requires stopping all engine replicas and taking a
+PostgreSQL backup; the down migration refuses to discard schedule data.
+
+[Migration 13](configuration.md#upgrade-to-schema-13) pauses overall task
+timeouts during durable suspension. When upgrading from schema 12 or earlier,
+also stop workers and follow the schema 13 upgrade instructions before starting
+the new revision. Task-wide timeouts require schema 12 or later. The previous
+0.2.0 TypeScript prerelease supports timeouts and suspension operations over v1
+but does not expose schedule management.
+
+Both SDKs keep the existing v1 contracts. Consumers can use earlier v1 workers
+with a schema 14 engine; use the 0.3.0 SDKs for the new schedule operations.
+See the [schedule API](../api/schedules-v1.md) for creation replay and deletion
+semantics.
 
 ## Rehearse the release
 
@@ -113,8 +126,9 @@ reviewed identities before creating the versioned index.
   rules, configure a reviewer. A sole maintainer can use the separate
   candidate review and explicit publish dispatch described above.
 - Check `npm view el-capitan-sdk version maintainers --registry https://registry.npmjs.org`.
-  The readiness check returned HTTP 404 for this name. Confirm its status
-  again, and confirm the publishing account's identity and permissions. If
+  The release preparation check returned HTTP 404 for this name; the prior
+  TypeScript releases were GitHub tarballs. Confirm npm status again before
+  publication, and confirm the publishing account's identity and permissions. If
   the package is new, the maintainer needs an authenticated npm account with
   2FA to bootstrap the exact reviewed tarball. Revalidate the checksum and run
   `scripts/check-release-tags.sh VERSION REVIEWED_COMMIT` just before the
@@ -161,12 +175,13 @@ reviewed identities before creating the versioned index.
 
 ## Publication order
 
-1. Obtain explicit owner approval for public visibility and the first release.
-2. Make the repository public. Configure and verify security controls.
-   Clone anonymously from a clean environment and confirm the expected
-   revision, SDK names and image path.
-3. At the approved release revision, create and push the two version tags.
-   Run all three workflows in `prepare` mode and review their candidates.
+1. Obtain explicit owner approval for the coordinated release after the release
+   preparation PR passes verification and is merged.
+2. Confirm public repository visibility and security controls. Clone anonymously
+   from a clean environment and confirm the expected revision and SDK identities.
+3. At the approved `main` revision, create and push `v0.3.0` and
+   `sdk/go/v0.3.0` at that same commit. Run all three workflows in
+   `prepare` mode with version `0.3.0` and review their candidates.
 4. Publish the reviewed npm candidate through its workflow, or use the manual
    first-publication bootstrap for a new package.
 5. Publish the reviewed **Container release** candidate. Verify the final
@@ -179,9 +194,9 @@ reviewed identities before creating the versioned index.
 ## Verify after publication
 
 - In a fresh environment, run
-  `scripts/check-go-sdk-release.sh v0.1.0` with the normal Go proxy.
+  `scripts/check-go-sdk-release.sh v0.3.0` with the normal Go proxy.
   Confirm the module's license and public import path from a clean module cache.
-- Install `el-capitan-sdk@0.1.0` from npm in an external Node.js ESM
+- Install `el-capitan-sdk@0.3.0` from npm in an external Node.js ESM
   project. Compile the two consumer examples against its declarations. Verify
   client and worker creation and npm provenance when published through OIDC.
 - Pull the versioned GHCR image anonymously on each architecture. Check digest,

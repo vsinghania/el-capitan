@@ -60,17 +60,20 @@ For a separate development server without the sample workflow, run `make env` an
 | TypeScript | [Node.js ESM SDK and runnable examples](sdk/typescript/README.md) |
 | HTTP | [OpenAPI](api/openapi.json) and [worker protocol v1](api/worker-v1.md) |
 
-Both SDKs implement the same public contracts. The guides cover local installation from a checkout.
+Both SDKs implement the same public contracts. The guides cover installation
+from a checkout and the available TypeScript GitHub prerelease.
 
-After the public v0.1.0 release, the canonical checkout and distribution
-commands will be:
+The coordinated 0.3.0 release includes schedule management in both SDKs and
+requires schema 14 for scheduling. After the artifacts are published, install
+the versioned distributions with:
 
 ```sh
-git clone https://github.com/vsinghania/el-capitan.git
-go get github.com/vsinghania/el-capitan/sdk/go@v0.1.0
-npm install el-capitan-sdk
-docker pull ghcr.io/vsinghania/el-capitan:0.1.0
+go get github.com/vsinghania/el-capitan/sdk/go@v0.3.0
+npm install el-capitan-sdk@0.3.0
+docker pull ghcr.io/vsinghania/el-capitan:0.3.0
 ```
+
+See the [release guide](docs/release.md) and [schema 14 upgrade](docs/configuration.md#upgrade-to-schema-14).
 
 ## Execution guarantees
 

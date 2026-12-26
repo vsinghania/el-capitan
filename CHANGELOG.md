@@ -5,6 +5,13 @@ and [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.0]
+
+First coordinated engine, Go SDK and TypeScript SDK release. Includes durable
+standalone task execution, DAG workflows, tenant isolation, worker leases and
+retries, checkpoints and suspension from the earlier milestones. The HTTP API
+and worker protocol remain v1.
+
 ### Added
 
 - Cron and fixed-delay workflow schedules with overlap and misfire policies,
@@ -14,6 +21,11 @@ and [Semantic Versioning](https://semver.org/).
 - Workflow runs report `schedule_id` and `scheduled_at`, and run lists accept a
   `schedule_id` filter. Both SDKs expose the fields and the filter.
 - Both SDKs create, get, list, update, pause, resume and delete schedules.
+  Schedule creation, update, pause and resume are not automatically retried;
+  reads and deletion retain bounded retries. See
+  [public client retry rules](docs/decisions/0027-public-clients-and-http-retries.md#70-bounded-public-http-retries).
+- Go and TypeScript clients support task-wide timeouts introduced in schema 12,
+  including the `task_timeout` failure code.
 
 ### Changed
 
@@ -21,6 +33,15 @@ and [Semantic Versioning](https://semver.org/).
   Resume restores the remaining budget once, including for existing waits.
   Queueing and retry backoff still count. Suspension expiry remains independent.
   See the [coordinated upgrade instructions](docs/configuration.md#upgrade-to-schema-13).
+
+### Upgrade
+
+- Stop all engine replicas and back up PostgreSQL before applying schema 14.
+  When upgrading from schema 12 or earlier, also follow the schema 13 upgrade
+  requirements for worker shutdown and suspension timeout semantics.
+- The schedule APIs and SDK schedule management require schema 14; existing v1
+  worker operations are unchanged. Rollback from schema 14 requires restoring a
+  backup. See the [configuration guide](docs/configuration.md#upgrade-to-schema-14).
 
 ## [0.2.0]
 

@@ -5,7 +5,7 @@ on:
     inputs:
       version:
         description: 'Version without the v prefix'
-        default: '0.1.0'
+        default: '0.3.0'
         required: true
         type: string
       mode:
@@ -29,7 +29,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      RELEASE_VERSION: ${{ inputs.version || '0.1.0' }}
+      RELEASE_VERSION: ${{ inputs.version || '0.3.0' }}
       RELEASE_MODE: ${{ inputs.mode || 'rehearse' }}
       RELEASE_REPOSITORY_VISIBILITY: ${{ github.event.repository.visibility }}
     steps:

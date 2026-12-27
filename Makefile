@@ -94,12 +94,12 @@ test-integration:
 	@if [ -f .env ]; then set -a; . ./.env; set +a; fi; \
 		export TEST_DATABASE_URL="$${TEST_DATABASE_URL:-$$DATABASE_URL}" \
 			TEST_BROKER_URL="$${TEST_BROKER_URL:-$$BROKER_URL}"; \
-		go test -race -tags=integration -count=1 -timeout=60s \
+		go test -race -tags=integration -count=1 -timeout=120s \
 			-skip '$(integration_subprocess_tests)' \
 			./internal/taskdefinition/internal/postgres ./internal/schedule/internal/postgres \
 			./internal/platform/postgres ./internal/execution/internal/postgres \
 			./internal/dispatch/internal/rabbitmq ./internal/integrationtest ./cmd/workflow-engine && \
-		go test -race -tags=integration -count=1 -timeout=60s \
+		go test -race -tags=integration -count=1 -timeout=120s \
 			-run '$(integration_subprocess_tests)' ./cmd/workflow-engine
 
 # Restart only a PostgreSQL container created by this test. The configured

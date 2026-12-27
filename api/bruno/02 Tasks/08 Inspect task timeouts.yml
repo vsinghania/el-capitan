@@ -1,0 +1,26 @@
+info:
+  name: Inspect task timeouts
+  type: http
+  seq: 8
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/tasks/{{timeoutTaskId}}"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Inspection returns the snapshotted timeouts", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().id).to.equal(bru.getVar("timeoutTaskId"));
+          expect(res.getBody().execution_policy.attempt_timeout_ms).to.equal(10000);
+          expect(res.getBody().execution_policy.task_timeout_ms).to.equal(60000);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

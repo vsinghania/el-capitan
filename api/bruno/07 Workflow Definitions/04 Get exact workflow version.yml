@@ -14,6 +14,8 @@ runtime:
   scripts:
     - type: tests
       code: |-
-        test("Read succeeded", function () {
+        test("The exact version returns its graph", function () {
           expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().name).to.equal(bru.getVar("workflowName"));
+          expect(res.getBody().nodes[0].key).to.equal("digest");
         });

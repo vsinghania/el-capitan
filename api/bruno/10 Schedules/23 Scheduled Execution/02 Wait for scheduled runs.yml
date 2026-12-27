@@ -1,0 +1,50 @@
+info:
+  name: Wait for scheduled runs
+  type: http
+  seq: 2
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/workflow-runs?schedule_id={{executionScheduleId}}"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        const runs = res.getStatus() === 200 ? res.getBody().items : [];
+        const polls = Number(bru.getVar("scheduledRunPolls") || 0) + 1;
+        const pending = runs.length < 2 && polls < 20;
+        bru.setVar("scheduledRunPolls", polls);
+        bru.setVar("scheduledRunsPending", pending);
+        if (runs.length > 0) bru.setVar("scheduledRunId", runs[0].id);
+        if (pending) {
+          await bru.sleep(1000);
+          bru.runner.setNextRequest("Wait for scheduled runs");
+        }
+    - type: tests
+      code: |-
+        test("The run list is available", function () {
+          expect(res.getStatus()).to.equal(200);
+        });
+        if (!bru.getVar("scheduledRunsPending")) {
+          test("The interval is measured from the previous completion", function () {
+            const runs = res.getBody().items.sort((a, b) => Date.parse(a.scheduled_at) - Date.parse(b.scheduled_at));
+            expect(runs, "is the SHA-256 worker running?").to.have.lengthOf.at.least(2);
+            for (const run of runs) {
+              expect(run.schedule_id).to.equal(bru.getVar("executionScheduleId"));
+              expect(run.scheduled_at).to.be.a("string");
+            }
+            expect(runs[0].status).to.equal("succeeded");
+            expect(Date.parse(runs[1].scheduled_at)).to.be.at.least(Date.parse(runs[0].finished_at));
+          });
+        }
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false
+
+docs: |-
+  A collection run repeats this request up to 20 times, one second apart. Repeat it by hand when sending requests individually.

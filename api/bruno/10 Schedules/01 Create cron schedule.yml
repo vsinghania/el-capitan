@@ -1,0 +1,64 @@
+info:
+  name: Create cron schedule
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/schedules"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
+    - name: Content-Type
+      value: application/json
+    - name: Idempotency-Key
+      value: "{{cronScheduleKey}}"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "{{cronScheduleName}}",
+        "definition": {"name": "{{workflowName}}", "version": 1},
+        "type": "cron",
+        "cron_expression": "0 9 * * 1",
+        "timezone": "UTC",
+        "overlap_policy": "skip",
+        "misfire_policy": "skip",
+        "starts_at": "{{cronStartsAt}}",
+        "input": {"value": "scheduled checksum"}
+      }
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        const suffix = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
+        for (const name of ["cronScheduleId", "intervalScheduleId", "scheduleListCursor", "scheduleNextAfterId"]) {
+          bru.deleteVar(name);
+        }
+        bru.setVar("scheduleSuffix", suffix);
+        bru.setVar("cronScheduleName", "bruno-cron-" + suffix);
+        bru.setVar("cronScheduleKey", "bruno-cron-" + suffix);
+        // A window that opens in a year keeps this schedule from creating runs.
+        bru.setVar("cronStartsAt", new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString());
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 201) bru.setVar("cronScheduleId", res.getBody().id);
+    - type: tests
+      code: |-
+        test("Created an active cron schedule", function () {
+          expect(res.getStatus()).to.equal(201);
+          const schedule = res.getBody();
+          expect(schedule.type).to.equal("cron");
+          expect(schedule.status).to.equal("active");
+          expect(schedule.definition.version).to.equal(1);
+          expect(schedule.input.value).to.equal("scheduled checksum");
+          expect(Date.parse(schedule.next_run_at)).to.be.at.least(Date.parse(bru.getVar("cronStartsAt")));
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false
+
+docs: |-
+  Run Register workflow in the Workflow Definitions folder first. This request pins its version 1.

@@ -1,0 +1,61 @@
+info:
+  name: Claim resumed task
+  type: http
+  seq: 12
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workers/claim"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
+    - name: Content-Type
+      value: application/json
+  body:
+    type: json
+    data: |-
+      {
+        "worker_id": "bruno-manual",
+        "request_id": "{{claimRequestId}}",
+        "dispatch_id": "{{manualDispatchId}}",
+        "task_id": "{{manualTaskId}}",
+        "definition_version_id": "{{manualDefinitionVersionId}}"
+      }
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        bru.setVar("staleAttemptId", bru.getVar("attemptId"));
+        bru.setVar("staleFencingToken", bru.getVar("fencingToken"));
+        bru.setVar("claimRequestId", "bruno-claim-" + Date.now().toString(36));
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 200) {
+          bru.setVar("attemptId", res.getBody().attempt_id);
+          bru.setVar("fencingToken", res.getBody().fencing_token);
+        }
+    - type: tests
+      code: |-
+        test("The new attempt received the checkpoint and input", function () {
+          expect(res.getStatus()).to.equal(200);
+          const assignment = res.getBody();
+          expect(assignment.fencing_token).to.be.greaterThan(bru.getVar("staleFencingToken"));
+          expect(assignment.checkpoint_revision).to.equal(bru.getVar("checkpointRevision"));
+          expect(assignment.checkpoint.stage).to.equal("waiting_for_approval");
+          expect(assignment.pending_resume.suspension_id).to.equal(bru.getVar("suspensionId"));
+          expect(assignment.pending_resume.input).to.equal(true);
+        });
+        test("The suspended time did not consume the task budget", function () {
+          const elapsed = Date.now() - bru.getVar("budgetObservedAt");
+          const consumed = bru.getVar("budgetRemainingMs") - res.getBody().deadline_remaining_ms;
+          // The task waited at least three seconds. Allow one for request overhead.
+          expect(elapsed - consumed).to.be.at.least(2000);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false
+
+docs: |-
+  Resume returns the dispatch ID, so this claim needs no broker lookup.

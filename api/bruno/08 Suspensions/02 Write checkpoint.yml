@@ -1,0 +1,44 @@
+info:
+  name: Write checkpoint
+  type: http
+  seq: 2
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workers/checkpoint"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
+    - name: Content-Type
+      value: application/json
+  body:
+    type: json
+    data: |-
+      {
+        "worker_id": "bruno-manual",
+        "task_id": "{{manualTaskId}}",
+        "attempt_id": "{{attemptId}}",
+        "fencing_token": {{fencingToken}},
+        "expected_checkpoint_revision": 0,
+        "operation_id": "{{checkpointOperationId}}",
+        "state": {"stage": "prepared"}
+      }
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 200) bru.setVar("checkpointRevision", res.getBody().checkpoint_revision);
+    - type: tests
+      code: |-
+        test("The checkpoint advanced the revision", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().checkpoint_revision).to.equal(1);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false
+
+docs: |-
+  A new task has revision 0. Retry an uncertain write with the same operation_id and expected revision.

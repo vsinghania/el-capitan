@@ -1,44 +1,148 @@
-# Workflow Engine Bruno collection
+# El Capitan Bruno collection
 
-Open the directory in Bruno and select **Local**. Start the service against a
-schema 11 database and run `go run ./cmd/workflow-engine builtin install`
-with the engine's database settings. [Quickstart](../../README.md)
+Requests for every operation in the [OpenAPI contract](../openapi.json), with
+tests. Use a disposable local service. The requests create durable rows.
 
-Copy the environment to a private local workspace. Set `tenantApiKey` and
-`operatorApiKey` with credentials from the [administration guide](../administration-v1.md).
+## Setup
 
-| Folder | Setup |
+1. Start a schema 14 server from the repository root. The
+   [configuration guide](../../docs/configuration.md) covers settings and the
+   [schema 14 upgrade](../../docs/configuration.md#upgrade-to-schema-14).
+
+   ```sh
+   make env infra-up migrate startup-check
+   make serve
+   ```
+
+2. In another terminal, install the global SHA-256 definition and create local
+   credentials. The tenant ID comes from `tenant create`. The two key commands
+   print `api_key` once.
+
+   ```sh
+   set -a; . ./.env; set +a
+   go run ./cmd/workflow-engine builtin install
+   go run ./cmd/workflow-engine operator-key create --name bruno
+   go run ./cmd/workflow-engine tenant create --name bruno
+   go run ./cmd/workflow-engine api-key create --tenant-id '<tenant-id>' --name bruno
+   ```
+
+3. Open this directory in Bruno, select **Local** and set `tenantApiKey` and
+   `operatorApiKey`. They are secret variables, so Bruno keeps their values out
+   of `Local.yml`. Set `secondTenantApiKey` to a key of another local tenant to
+   include the schedule isolation check. Never use production credentials.
+
+`make demo` runs its own stack and discards its credentials and workers, so it
+does not replace these steps.
+
+To see tasks finish, start the SHA-256 worker with the same tenant key and
+[broker credentials for that tenant](../administration-v1.md#provision-rabbitmq-workers).
+
+```sh
+WORKFLOW_API_KEY='<tenant-key>' BROKER_URL='<worker-broker-url>' WORKER_ID=bruno-sha256 \
+  go run ./sdk/go/examples/sha256-worker
+```
+
+## Smoke sequence
+
+Run these folders in order. They pass with or without a worker.
+
+| Folder | Needs | Covers |
+| --- | --- | --- |
+| 01 Service | None | Liveness, readiness and metrics |
+| 02 Tasks | Tenant key, SHA-256 definition | Submission, replay, conflict, inspection, attempt and overall timeouts |
+| 03 Validation | Same | Malformed and inaccessible submissions |
+| 04 Task Definitions | Tenant key | Registration, replay, conflict, pages and exact versions |
+| 05 Administration | Operator key | Tenants, temporary keys, global definitions and revocation |
+| 06 Workers | Tenant key, SHA-256 definition | Subscriptions and the claim authentication boundary |
+| 07 Workflow Definitions | Same | Registration and discovery |
+| 09 Workflow Runs | Folder 07 | Registered and inline runs, nodes and a failed branch |
+| 10 Schedules | Folder 07 | Cron and interval lifecycle, pages and validation |
+
+Choose **Run** for a folder, not **Recursive Run**, to leave out the opt-in
+folders inside 06 and 10. With the Bruno CLI, run this from `api/bruno`:
+
+```sh
+bru run '01 Service' '02 Tasks' '03 Validation' '04 Task Definitions' \
+  '05 Administration' '06 Workers' '07 Workflow Definitions' \
+  '09 Workflow Runs' '10 Schedules' --env Local \
+  --env-var tenantApiKey="$TENANT_KEY" --env-var operatorApiKey="$OPERATOR_KEY"
+```
+
+The first request of each sequence generates new names and idempotency keys.
+Replay and conflict requests reuse them, so run a folder from the start.
+Generated IDs and the temporary tenant key are runtime variables. They last for
+one CLI run or until Bruno closes. `workflowName` from **Register workflow**
+is shared with folders 09 and 10.
+
+**Inspect run** and **Inspect failed branch** accept a run that is still in
+progress. Send them again to see the final state.
+
+## Scheduled execution (opt-in)
+
+**10 Schedules / Scheduled Execution** needs the SHA-256 worker and
+**Register workflow**. It creates a two-second interval schedule, polls for at
+most 20 seconds until it has two runs, deletes the schedule and reads the
+history that remains. [Schedule contract](../schedules-v1.md)
+
+```sh
+bru run '07 Workflow Definitions/01 Register workflow.yml' \
+  '10 Schedules/23 Scheduled Execution' --env Local --env-var tenantApiKey="$TENANT_KEY"
+```
+
+## Manual worker scenarios (opt-in)
+
+These requests act as the worker. A claim needs a dispatch ID, which the engine
+sends only through RabbitMQ.
+
+1. Run **06 Workers / Manual Setup**. It registers a new private definition
+   that no worker serves and submits one task. The console shows the queue, the
+   task ID and the definition version ID.
+2. Read the dispatch ID from the queue. Peeking leaves the message in place.
+
+   ```sh
+   docker compose exec -T rabbitmq rabbitmq-queues peek '<queue>' 1
+   ```
+
+   Copy `message_id` to `dispatchId` in the **Local** environment.
+3. Run one scenario. Repeat from step 1 before the next one.
+
+| Scenario | Covers |
 | --- | --- |
-| Service | PostgreSQL ready. Metrics show the publisher's separate state. |
-| Tasks | Tenant API key and global SHA-256 installed. Run in sequence to capture the task ID and exercise replay, inspection and listing. Start the SHA-256 worker if you want to observe completion. |
-| Validation | Same tenant key and global definition. Requests cover malformed submissions and inaccessible resources. |
-| Task Definitions | Tenant API key. Run in order to register, replay, check a conflict, page definitions and read the exact version. |
-| Administration | Operator API key. Run in order to create a tenant, mint a temporary key, manage a global definition, and verify revocation. |
-| Workers | Tenant API key and global SHA-256 installed. Resolve a subscription over HTTP and check the claim authentication boundary. |
+| 06 Workers / Manual Completion | Claim, replay, heartbeat, rejected result, completion and stale ownership |
+| 08 Suspensions | Checkpoint, suspend, resume, a second attempt, a second suspension and its termination |
 
-Tasks, registry registration and administration requests create durable rows.
-The administration sequence revokes its temporary tenant key.
-[OpenAPI contract](../openapi.json)
+A lease lasts 30 seconds by default. Run the folder as a whole, or raise
+`EXECUTION_LEASE` on the server to step through it. After a lease expires the
+task gets another dispatch. Start again from Manual Setup.
 
-The **Workflow Definitions** folder uses the installed global `data.sha256`
-v1 definition. Run its registration request first to initialize the workflow
-name used by the version list and exact lookup.
+A claim returns 204 without a body when the dispatch is obsolete, inaccessible
+or claimed by another request. [Worker protocol](../worker-v1.md)
 
-Use the **Suspensions** folder with a task from the planning example or a
-consumer handler. Set `taskId` and `suspensionId` from inspection. Resume and
-terminate are competing operations on a waiting suspension. Use distinct
-examples for each transition. The worker requests additionally need a live
-ownership tuple and the current checkpoint revision.
+**Suspend attempt** returns 200 for a suspension ID and also for a committed
+rejection such as `suspension_budget_exhausted`. The tests tell them apart.
+**Resume suspension** waits three seconds so that **Claim resumed task** can
+check that suspended time left the overall task budget unchanged, as it does
+from schema 13. A suspension's own `timeout_ms` is a separate limit.
 
-The **Workflow Runs** folder uses the same global definition. Run **Register
-workflow** in the **Workflow Definitions** folder first, then run the workflow
-run requests in sequence. They capture both run IDs, replay the registered
-submission and inspect the anonymous graph. Start the SHA-256 worker and
-repeat **Inspect run** until the anonymous run succeeds. Its result contains
-the dependent task's digest. The dependent node uses the first task's output.
+The CLI keeps runtime variables for one run only, so pass the printed values:
 
-**Submit failed branch** uses an input pointer that cannot resolve. After
-submission, run **Inspect failed branch** to check the failed workflow and
-**List skipped tasks** to see `dependency_failed` with zero attempts. Repeat
-these inspection requests if orchestration is still processing the event.
-[Workflow run API](../workflow-runs-v1.md)
+```sh
+bru run '08 Suspensions' --env Local --env-var tenantApiKey="$TENANT_KEY" \
+  --env-var dispatchId='<message-id>' --env-var manualTaskId='<task-id>' \
+  --env-var manualDefinitionVersionId='<version-id>'
+```
+
+## Cleanup
+
+Complete schedule sequences delete the schedules they create. If one stops
+early, list the schedules and delete any whose name starts with `bruno-`.
+Deleting a schedule keeps its runs and releases its creation key.
+
+Manual scenarios acknowledge no broker messages, so each setup leaves a queue
+with one obsolete notification. Remove it with
+`docker compose exec rabbitmq rabbitmqctl delete_queue '<queue>'`.
+
+Tasks, runs, definitions and tenants stay. There is no API to delete them.
+
+`go test -run TestBrunoCollection .` checks the requests against the OpenAPI
+operations and is part of `make check`.

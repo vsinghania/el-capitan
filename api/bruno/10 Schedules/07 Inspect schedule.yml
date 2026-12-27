@@ -1,0 +1,28 @@
+info:
+  name: Inspect schedule
+  type: http
+  seq: 7
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/schedules/{{cronScheduleId}}"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The exact schedule includes its input", function () {
+          expect(res.getStatus()).to.equal(200);
+          const schedule = res.getBody();
+          expect(schedule.id).to.equal(bru.getVar("cronScheduleId"));
+          expect(schedule.input.value).to.equal("scheduled checksum");
+          expect(schedule.timezone).to.equal("UTC");
+          expect(schedule.overlap_policy).to.equal("skip");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

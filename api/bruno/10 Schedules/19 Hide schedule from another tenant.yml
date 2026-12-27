@@ -1,0 +1,30 @@
+info:
+  name: Hide schedule from another tenant
+  type: http
+  seq: 19
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/schedules/{{cronScheduleId}}"
+  headers:
+    - name: Authorization
+      value: "Bearer {{secondTenantApiKey}}"
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        if (!bru.getEnvVar("secondTenantApiKey")) bru.runner.skipRequest();
+    - type: tests
+      code: |-
+        test("Another tenant's schedule is reported as not found", function () {
+          expect(res.getStatus()).to.equal(404);
+          expect(res.getBody().error.code).to.equal("not_found");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false
+
+docs: |-
+  Set secondTenantApiKey to a key of a different local tenant. Collection runs skip this request when it is blank.

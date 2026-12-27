@@ -1,0 +1,52 @@
+info:
+  name: Create interval schedule
+  type: http
+  seq: 4
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/schedules"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
+    - name: Content-Type
+      value: application/json
+    - name: Idempotency-Key
+      value: "bruno-interval-{{scheduleSuffix}}"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "bruno-interval-{{scheduleSuffix}}",
+        "definition": {"name": "{{workflowName}}"},
+        "type": "interval",
+        "interval": "24h",
+        "initial_delay": "12h",
+        "input": {"value": "scheduled checksum"}
+      }
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 201) {
+          bru.setVar("intervalScheduleId", res.getBody().id);
+          // The cursor is exclusive and need not exist. A prefix sorts just before the full ID.
+          const [firstId] = [bru.getVar("cronScheduleId"), res.getBody().id].sort();
+          bru.setVar("scheduleListCursor", firstId.slice(0, -1));
+        }
+    - type: tests
+      code: |-
+        test("Created an interval schedule for the latest version", function () {
+          expect(res.getStatus()).to.equal(201);
+          const schedule = res.getBody();
+          expect(schedule.type).to.equal("interval");
+          expect(schedule.interval).to.equal("24h");
+          expect(schedule.initial_delay).to.equal("12h");
+          expect(schedule.definition).to.not.have.property("version");
+          expect(schedule).to.not.have.property("cron_expression");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

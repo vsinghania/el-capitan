@@ -42,7 +42,7 @@ runtime:
   scripts:
     - type: before-request
       code: |-
-        bru.setVar("failedRunKey", "bruno.run.failed." + Date.now().toString(36));
+        bru.setVar("failedRunKey", "bruno.run.failed." + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2));
     - type: tests
       code: |-
         test("Submit failed branch", function () {

@@ -1,7 +1,7 @@
 opencollection: 1.0.0
 
 info:
-  name: Workflow Engine
+  name: El Capitan
   version: "1"
 
 request:
@@ -11,9 +11,11 @@ request:
 
 docs:
   content: |-
-    Workflow Engine tenant task execution, registry and operator API.
-    Use private environment values for the API keys.
-    The Tasks, Validation and Workers folders use the installed global SHA-256 contract.
+    El Capitan HTTP API for tasks, workflow runs, schedules, definitions, suspensions,
+    the worker protocol and operator administration.
+    Use local-only environment values for the API keys.
+    Manual Setup, Manual Completion, Suspensions and Scheduled Execution are opt-in.
+    See README.md for the setup and folder order.
   type: text/markdown
 bundled: false
 extensions:

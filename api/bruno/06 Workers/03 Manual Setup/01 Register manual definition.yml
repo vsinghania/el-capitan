@@ -1,0 +1,52 @@
+info:
+  name: Register manual definition
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/task-definitions"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
+    - name: Content-Type
+      value: application/json
+    - name: Idempotency-Key
+      value: "{{manualDefinitionName}}"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "{{manualDefinitionName}}",
+        "input_schema": {"type":"object"},
+        "output_schema": {"type":"object","required":["status"],"properties":{"status":{"type":"string"}}},
+        "checkpoint_schema": {"type":"object","required":["stage"]},
+        "suspension": {
+          "request_schema": {"type":"object","required":["question"]},
+          "resume_input_schema": {"type":"boolean"}
+        },
+        "default_execution_policy": {"max_attempts":3,"attempt_timeout_ms":1800000,"task_timeout_ms":1800000}
+      }
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        for (const name of ["manualTaskId", "manualDefinitionVersionId", "attemptId", "fencingToken", "suspensionId"]) {
+          bru.deleteVar(name);
+        }
+        bru.setVar("manualDefinitionName", "bruno.manual." + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2));
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 201) bru.setVar("manualDefinitionVersionId", res.getBody().id);
+    - type: tests
+      code: |-
+        test("Registered a private definition for manual work", function () {
+          expect(res.getStatus()).to.equal(201);
+          expect(res.getBody().scope).to.equal("tenant");
+          expect(res.getBody().default_execution_policy.task_timeout_ms).to.equal(1800000);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

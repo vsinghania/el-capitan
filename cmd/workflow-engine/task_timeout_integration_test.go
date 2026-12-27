@@ -645,6 +645,8 @@ func TestTaskTimeoutCompetingTransitions(t *testing.T) {
 	})
 	fixture.sweepTogether(t)
 	competing.Wait()
+	// A sweep skips a task locked by a competing operation and leaves it for the next one.
+	fixture.sweepTogether(t)
 	if failed := fixture.readTask(t, retry.ID, task.Failed); failed.ErrorCode != execution.TaskTimeout || fixture.dispatchCount(t, retry.ID) != 1 {
 		t.Fatalf("retry raced expiry: %+v", failed)
 	}

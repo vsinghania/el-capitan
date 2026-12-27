@@ -33,7 +33,9 @@ runtime:
   scripts:
     - type: before-request
       code: |-
-        bru.setVar("workflowName", "bruno.workflow." + Date.now().toString(36));
+        const name = "bruno.workflow." + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
+        bru.setVar("workflowName", name);
+        bru.setVar("workflowNamePrefix", name.slice(0, -1));
     - type: tests
       code: |-
         test("Created version one", function () {

@@ -1,0 +1,28 @@
+info:
+  name: Resume schedule
+  type: http
+  seq: 11
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/schedules/{{cronScheduleId}}/resume"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 200) bru.setVar("scheduleUpdatedAt", res.getBody().updated_at);
+    - type: tests
+      code: |-
+        test("The schedule is active", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().status).to.equal("active");
+          expect(res.getBody().next_run_at).to.be.a("string");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

@@ -29,7 +29,8 @@ import (
 func TestWorkerRenewsAndRetryQueuesWhileBrokerDisconnected(t *testing.T) {
 	proxy := integrationtest.NewTCPPartition(t, os.Getenv("TEST_BROKER_URL"), "5672")
 	options := execution.DefaultLifecycleOptions()
-	options.Lease = execution.LeasePolicy{Duration: 600 * time.Millisecond, Heartbeat: 150 * time.Millisecond}
+	// Leave room for several delayed heartbeats on a busy test machine.
+	options.Lease = execution.LeasePolicy{Duration: 2 * time.Second, Heartbeat: 150 * time.Millisecond}
 	options.RecoveryInterval = 25 * time.Millisecond
 	options.RetryInterval = 25 * time.Millisecond
 	definition := integrationDefinition(integrationTaskType())

@@ -1,0 +1,36 @@
+info:
+  name: Reject invalid result
+  type: http
+  seq: 5
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workers/complete"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
+    - name: Content-Type
+      value: application/json
+  body:
+    type: json
+    data: |-
+      {
+        "worker_id": "bruno-manual",
+        "task_id": "{{manualTaskId}}",
+        "attempt_id": "{{attemptId}}",
+        "fencing_token": {{fencingToken}},
+        "result": {"unexpected": true}
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("A result outside the output schema leaves the attempt running", function () {
+          expect(res.getStatus()).to.equal(422);
+          expect(res.getBody().error.code).to.equal("invalid_result");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

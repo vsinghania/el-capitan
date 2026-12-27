@@ -1,0 +1,28 @@
+info:
+  name: Pause schedule
+  type: http
+  seq: 9
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/schedules/{{cronScheduleId}}/pause"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 200) bru.setVar("scheduleUpdatedAt", res.getBody().updated_at);
+    - type: tests
+      code: |-
+        test("The schedule is paused", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().status).to.equal("paused");
+          expect(res.getBody()).to.not.have.property("next_run_at");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

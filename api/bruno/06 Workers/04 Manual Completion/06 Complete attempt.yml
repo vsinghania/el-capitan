@@ -1,0 +1,39 @@
+info:
+  name: Complete attempt
+  type: http
+  seq: 6
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workers/complete"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
+    - name: Content-Type
+      value: application/json
+  body:
+    type: json
+    data: |-
+      {
+        "worker_id": "bruno-manual",
+        "task_id": "{{manualTaskId}}",
+        "attempt_id": "{{attemptId}}",
+        "fencing_token": {{fencingToken}},
+        "result": {"status": "completed"}
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The result was committed", function () {
+          expect(res.getStatus()).to.equal(204);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false
+
+docs: |-
+  Send either result or error_code. The error codes are retryable_failure,
+  permanent_failure, invalid_result, handler_panicked and handler_failed.

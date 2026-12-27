@@ -27,6 +27,8 @@ runtime:
       code: |-
         if (res.getStatus() === 201) {
           bru.setVar("adminTenantId", res.getBody().id);
+          // A prefix sorts just before the full ID, so the next page starts at this tenant.
+          bru.setVar("adminTenantCursor", res.getBody().id.slice(0, -1));
         }
     - type: tests
       code: |-

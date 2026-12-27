@@ -2,43 +2,15 @@ name: Local
 variables:
   - name: baseUrl
     value: http://127.0.0.1:8080
-  - name: idempotencyKey
-    value: bruno-manual-sha256
-  - name: taskId
-    value: replace-with-a-task-id
-  - name: definitionName
-    value: repository.parse
-  - name: definitionPrefix
-    value: repository
-  - name: definitionKey
-    value: bruno-manual-definition
-  - name: definitionVersion
-    value: "1"
-  - name: definitionVersionId
-    value: replace-with-a-definition-version-id
-  - name: tenantApiKey
+  - secret: true
+    name: tenantApiKey
+  - secret: true
+    name: operatorApiKey
+  - secret: true
+    name: secondTenantApiKey
+  - name: dispatchId
     value: ""
-  - name: operatorApiKey
+  - name: manualTaskId
     value: ""
-  - name: adminTenantId
-    value: replace-with-a-tenant-id
-  - name: adminKeyId
-    value: replace-with-a-key-id
-  - name: suspensionId
-    value: replace-with-a-suspension-id
-  - name: workerId
-    value: replace-with-an-active-worker-id
-  - name: attemptId
-    value: replace-with-an-attempt-id
-  - name: fencingToken
-    value: "1"
-  - name: checkpointRevision
-    value: "0"
-  - name: checkpointOperationId
-    value: bruno-checkpoint-1
-  - name: suspensionOperationId
-    value: bruno-suspension-1
-  - name: resumeKey
-    value: bruno-resume-1
-  - name: terminateKey
-    value: bruno-terminate-1
+  - name: manualDefinitionVersionId
+    value: ""

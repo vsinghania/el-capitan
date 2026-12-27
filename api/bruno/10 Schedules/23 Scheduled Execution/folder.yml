@@ -1,0 +1,13 @@
+info:
+  name: Scheduled Execution
+  type: folder
+  seq: 23
+
+request: {}
+
+docs:
+  content: |-
+    Opt-in. Needs a running SHA-256 worker and the workflow from the Workflow
+    Definitions folder. The requests create real workflow runs and delete the
+    schedule afterwards. The runs stay.
+  type: text/markdown

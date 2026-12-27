@@ -1,0 +1,38 @@
+info:
+  name: Reject invalid cron
+  type: http
+  seq: 14
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/schedules"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
+    - name: Content-Type
+      value: application/json
+    - name: Idempotency-Key
+      value: "bruno-invalid-cron-{{scheduleSuffix}}"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "bruno-invalid-cron",
+        "definition": {"name": "{{workflowName}}"},
+        "type": "cron",
+        "cron_expression": "0 0 9 * * 1",
+        "input": {"value": "never scheduled"}
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("A six-field expression is rejected", function () {
+          expect(res.getStatus()).to.equal(400);
+          expect(res.getBody().error.code).to.equal("invalid_cron");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

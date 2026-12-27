@@ -1,0 +1,35 @@
+info:
+  name: Reject competing claim
+  type: http
+  seq: 3
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workers/claim"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
+    - name: Content-Type
+      value: application/json
+  body:
+    type: json
+    data: |-
+      {
+        "worker_id": "bruno-competitor",
+        "request_id": "{{claimRequestId}}-competitor",
+        "dispatch_id": "{{manualDispatchId}}",
+        "task_id": "{{manualTaskId}}",
+        "definition_version_id": "{{manualDefinitionVersionId}}"
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Another worker cannot take a claimed dispatch", function () {
+          expect(res.getStatus()).to.equal(204);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

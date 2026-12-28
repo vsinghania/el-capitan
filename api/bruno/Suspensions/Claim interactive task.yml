@@ -30,7 +30,7 @@ runtime:
           if (!bru.getVar(name)) bru.setVar(name, bru.getEnvVar(name));
         }
         if (!bru.getEnvVar("dispatchId") || !bru.getVar("manualTaskId") || !bru.getVar("manualDefinitionVersionId")) {
-          throw new Error("Run 06 Workers / Manual Setup, then set dispatchId from the ready queue");
+          throw new Error("Run Workers / Manual Setup, then set dispatchId from the ready queue");
         }
         bru.setVar("manualDispatchId", bru.getEnvVar("dispatchId"));
         bru.setVar("claimRequestId", "bruno-claim-" + Date.now().toString(36));

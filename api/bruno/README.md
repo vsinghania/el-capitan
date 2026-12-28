@@ -45,26 +45,27 @@ WORKFLOW_API_KEY='<tenant-key>' BROKER_URL='<worker-broker-url>' WORKER_ID=bruno
 ## Smoke sequence
 
 Run these folders in order. They pass with or without a worker.
+Bruno uses each folder's and request's `info.seq` metadata for ordering.
 
 | Folder | Needs | Covers |
 | --- | --- | --- |
-| 01 Service | None | Liveness, readiness and metrics |
-| 02 Tasks | Tenant key, SHA-256 definition | Submission, replay, conflict, inspection, attempt and overall timeouts |
-| 03 Validation | Same | Malformed and inaccessible submissions |
-| 04 Task Definitions | Tenant key | Registration, replay, conflict, pages and exact versions |
-| 05 Administration | Operator key | Tenants, temporary keys, global definitions and revocation |
-| 06 Workers | Tenant key, SHA-256 definition | Subscriptions and the claim authentication boundary |
-| 07 Workflow Definitions | Same | Registration and discovery |
-| 09 Workflow Runs | Folder 07 | Registered and inline runs, nodes and a failed branch |
-| 10 Schedules | Folder 07 | Cron and interval lifecycle, pages and validation |
+| Service | None | Liveness, readiness and metrics |
+| Tasks | Tenant key, SHA-256 definition | Submission, replay, conflict, inspection, attempt and overall timeouts |
+| Validation | Same | Malformed and inaccessible submissions |
+| Task Definitions | Tenant key | Registration, replay, conflict, pages and exact versions |
+| Administration | Operator key | Tenants, temporary keys, global definitions and revocation |
+| Workers | Tenant key, SHA-256 definition | Subscriptions and the claim authentication boundary |
+| Workflow Definitions | Same | Registration and discovery |
+| Workflow Runs | Workflow Definitions | Registered and inline runs, nodes and a failed branch |
+| Schedules | Workflow Definitions | Cron and interval lifecycle, pages and validation |
 
 Choose **Run** for a folder, not **Recursive Run**, to leave out the opt-in
-folders inside 06 and 10. With the Bruno CLI, run this from `api/bruno`:
+folders inside Workers and Schedules. With the Bruno CLI, run this from `api/bruno`:
 
 ```sh
-bru run '01 Service' '02 Tasks' '03 Validation' '04 Task Definitions' \
-  '05 Administration' '06 Workers' '07 Workflow Definitions' \
-  '09 Workflow Runs' '10 Schedules' --env Local \
+bru run 'Service' 'Tasks' 'Validation' 'Task Definitions' \
+  'Administration' 'Workers' 'Workflow Definitions' \
+  'Workflow Runs' 'Schedules' --env Local \
   --env-var tenantApiKey="$TENANT_KEY" --env-var operatorApiKey="$OPERATOR_KEY"
 ```
 
@@ -72,21 +73,21 @@ The first request of each sequence generates new names and idempotency keys.
 Replay and conflict requests reuse them, so run a folder from the start.
 Generated IDs and the temporary tenant key are runtime variables. They last for
 one CLI run or until Bruno closes. `workflowName` from **Register workflow**
-is shared with folders 09 and 10.
+is shared with Workflow Runs and Schedules.
 
 **Inspect run** and **Inspect failed branch** accept a run that is still in
 progress. Send them again to see the final state.
 
 ## Scheduled execution (opt-in)
 
-**10 Schedules / Scheduled Execution** needs the SHA-256 worker and
+**Schedules / Scheduled Execution** needs the SHA-256 worker and
 **Register workflow**. It creates a two-second interval schedule, polls for at
 most 20 seconds until it has two runs, deletes the schedule and reads the
 history that remains. [Schedule contract](../schedules-v1.md)
 
 ```sh
-bru run '07 Workflow Definitions/01 Register workflow.yml' \
-  '10 Schedules/23 Scheduled Execution' --env Local --env-var tenantApiKey="$TENANT_KEY"
+bru run 'Workflow Definitions/Register workflow.yml' \
+  'Schedules/Scheduled Execution' --env Local --env-var tenantApiKey="$TENANT_KEY"
 ```
 
 ## Manual worker scenarios (opt-in)
@@ -94,7 +95,7 @@ bru run '07 Workflow Definitions/01 Register workflow.yml' \
 These requests act as the worker. A claim needs a dispatch ID, which the engine
 sends only through RabbitMQ.
 
-1. Run **06 Workers / Manual Setup**. It registers a new private definition
+1. Run **Workers / Manual Setup**. It registers a new private definition
    that no worker serves and submits one task. The console shows the queue, the
    task ID and the definition version ID.
 2. Read the dispatch ID from the queue. Peeking leaves the message in place.
@@ -108,8 +109,8 @@ sends only through RabbitMQ.
 
 | Scenario | Covers |
 | --- | --- |
-| 06 Workers / Manual Completion | Claim, replay, heartbeat, rejected result, completion and stale ownership |
-| 08 Suspensions | Checkpoint, suspend, resume, a second attempt, a second suspension and its termination |
+| Workers / Manual Completion | Claim, replay, heartbeat, rejected result, completion and stale ownership |
+| Suspensions | Checkpoint, suspend, resume, a second attempt, a second suspension and its termination |
 
 A lease lasts 30 seconds by default. Run the folder as a whole, or raise
 `EXECUTION_LEASE` on the server to step through it. After a lease expires the
@@ -127,7 +128,7 @@ from schema 13. A suspension's own `timeout_ms` is a separate limit.
 The CLI keeps runtime variables for one run only, so pass the printed values:
 
 ```sh
-bru run '08 Suspensions' --env Local --env-var tenantApiKey="$TENANT_KEY" \
+bru run 'Suspensions' --env Local --env-var tenantApiKey="$TENANT_KEY" \
   --env-var dispatchId='<message-id>' --env-var manualTaskId='<task-id>' \
   --env-var manualDefinitionVersionId='<version-id>'
 ```

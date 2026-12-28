@@ -15,12 +15,13 @@ import (
 const brunoCollection = "api/bruno"
 
 var (
-	brunoMethod   = regexp.MustCompile(`(?m)^  method: ([A-Z]+)$`)
-	brunoURL      = regexp.MustCompile(`(?m)^  url: "\{\{baseUrl\}\}(/[^"?]*)(?:\?[^"]*)?"$`)
-	brunoName     = regexp.MustCompile(`(?m)^  name: (.+)$`)
-	brunoSequence = regexp.MustCompile(`(?m)^  seq: (\d+)$`)
-	brunoVariable = regexp.MustCompile(`\{\{[^}]+\}\}`)
-	pathParameter = regexp.MustCompile(`^\{[^}]+\}$`)
+	brunoMethod       = regexp.MustCompile(`(?m)^  method: ([A-Z]+)$`)
+	brunoURL          = regexp.MustCompile(`(?m)^  url: "\{\{baseUrl\}\}(/[^"?]*)(?:\?[^"]*)?"$`)
+	brunoName         = regexp.MustCompile(`(?m)^  name: (.+)$`)
+	brunoSequence     = regexp.MustCompile(`(?m)^  seq: (\d+)$`)
+	brunoNumberedName = regexp.MustCompile(`^\d+ `)
+	brunoVariable     = regexp.MustCompile(`\{\{[^}]+\}\}`)
+	pathParameter     = regexp.MustCompile(`^\{[^}]+\}$`)
 )
 
 // Every documented operation needs a request, and every request must call a
@@ -51,28 +52,49 @@ func TestBrunoCollectionCoversOpenAPI(t *testing.T) {
 	}
 }
 
-// Bruno orders by seq and displays info.name. The numbered filenames should agree.
-func TestBrunoCollectionOrderMatchesFilenames(t *testing.T) {
+// Bruno orders by seq and displays info.name. Keep paths readable without
+// duplicating sequence numbers, and require unique positive sibling sequences.
+func TestBrunoCollectionMetadata(t *testing.T) {
 	files := readBrunoFiles(t)
+	type siblingSequence struct {
+		folder   string
+		sequence int
+	}
+	usedSequences := make(map[siblingSequence]string)
 	for path, source := range files {
-		label := strings.TrimSuffix(filepath.Base(path), ".yml")
-		if label == "folder" {
-			label = filepath.Base(filepath.Dir(path))
+		parent := filepath.Dir(path)
+		name := strings.TrimSuffix(filepath.Base(path), ".yml")
+		if filepath.Base(path) == "folder.yml" {
+			name = filepath.Base(parent)
+			parent = filepath.Dir(parent)
 		}
-		number, name, _ := strings.Cut(label, " ")
-		sequence, err := strconv.Atoi(number)
-		if err != nil {
-			t.Errorf("%s: name must start with a sequence number", path)
+		if brunoNumberedName.MatchString(name) {
+			t.Errorf("%s: filenames and folders must not have numeric sequence prefixes", path)
+		}
+		declaredName := brunoName.FindStringSubmatch(source)
+		if declaredName == nil || declaredName[1] != name {
+			t.Errorf("%s: info must declare name %q", path, name)
+		}
+		if parent != brunoCollection {
+			if _, found := files[filepath.Join(parent, "folder.yml")]; !found {
+				t.Errorf("%s: its parent folder has no folder.yml", path)
+			}
+		}
+		declaredSequence := brunoSequence.FindStringSubmatch(source)
+		if declaredSequence == nil {
+			t.Errorf("%s: info must declare a positive seq", path)
 			continue
 		}
-		declaredName, declaredSequence := brunoName.FindStringSubmatch(source), brunoSequence.FindStringSubmatch(source)
-		if declaredName == nil || declaredName[1] != name ||
-			declaredSequence == nil || declaredSequence[1] != strconv.Itoa(sequence) {
-			t.Errorf("%s: info must declare name %q and seq %d", path, name, sequence)
+		sequence, err := strconv.Atoi(declaredSequence[1])
+		if err != nil || sequence < 1 {
+			t.Errorf("%s: info must declare a positive seq", path)
+			continue
 		}
-		if _, found := files[filepath.Join(filepath.Dir(path), "folder.yml")]; !found {
-			t.Errorf("%s: its folder has no folder.yml", path)
+		key := siblingSequence{folder: parent, sequence: sequence}
+		if previous, found := usedSequences[key]; found {
+			t.Errorf("%s and %s: duplicate seq %d in %s", path, previous, sequence, parent)
 		}
+		usedSequences[key] = path
 	}
 }
 

@@ -61,16 +61,17 @@ For a separate development server without the sample workflow, run `make env inf
 | HTTP | [OpenAPI](api/openapi.json) and [worker protocol v1](api/worker-v1.md) |
 
 Both SDKs implement the same public contracts. The guides cover installation
-from a checkout and the available TypeScript GitHub prerelease.
+from a checkout and from a release.
 
-The coordinated 0.3.0 release includes schedule management in both SDKs and
-requires schema 14 for scheduling. After the artifacts are published, install
-the versioned distributions with:
+SDK 0.4.0 changes how workers receive work and renames their concurrency option.
+Raise the RabbitMQ acknowledgement timeout before upgrading workers, as described
+in the [upgrade steps](docs/operations.md#upgrade-workers-to-per-subscription-capacity).
+Schedule management requires a schema 14 engine. The engine has not changed since
+0.3.0. After the release is published, install the SDKs with:
 
 ```sh
-go get github.com/vsinghania/el-capitan/sdk/go@v0.3.0
-npm install el-capitan-sdk@0.3.0
-docker pull ghcr.io/vsinghania/el-capitan:0.3.0
+go get github.com/vsinghania/el-capitan/sdk/go@v0.4.0
+npm install https://github.com/vsinghania/el-capitan/releases/download/typescript-sdk-v0.4.0/el-capitan-sdk-0.4.0.tgz
 ```
 
 See the [release guide](docs/release.md) and [schema 14 upgrade](docs/configuration.md#upgrade-to-schema-14).

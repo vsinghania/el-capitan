@@ -52,9 +52,11 @@ events available for recovery.
 
 ## Run the server in Docker Compose
 
-Run `make env`, then `docker compose up -d --build --wait`. The migration
-container exits after applying migrations to PostgreSQL. The server starts
-after that command succeeds, and Compose checks its `/readyz` endpoint.
+Run `make env infra-up`, then `docker compose up -d --build --wait`. The first
+command also sets the [RabbitMQ acknowledgement timeout](operations.md#rabbitmq-acknowledgement-timeout)
+that workers need. The migration container exits after applying migrations to
+PostgreSQL. The server starts after that command succeeds, and Compose checks its
+`/readyz` endpoint.
 Use `docker compose logs migrate workflow-engine` to inspect startup.
 
 The containers reach PostgreSQL and RabbitMQ at `postgres:5432` and

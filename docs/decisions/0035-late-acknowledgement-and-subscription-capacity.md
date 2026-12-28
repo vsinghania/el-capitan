@@ -31,7 +31,12 @@ assignments.
 
 Shutdown cancels consumers, returns unclaimed notifications one by one and keeps
 the channel open while assignments drain. A delivery is settled only on its own
-channel.
+channel. The connection closes one second after the drain period even if a
+settlement is blocked, and lease recovery then owns any open attempt.
+
+The acknowledgement timeout is a broker policy, not part of the Compose service.
+Changing the service would recreate the container under a new node name and leave
+its users and queues behind.
 
 The option was renamed and has no alias, because the old name would silently
 multiply capacity for workers with several handlers.

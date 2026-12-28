@@ -20,8 +20,10 @@ worker protocol are unchanged.
   could run.
 - Shutdown returns unclaimed notifications and keeps the broker channel open
   while active assignments finish.
-- The development Compose broker uses a three-hour acknowledgement timeout.
-  `make infra-up` recreates its container, which starts an empty RabbitMQ node.
+- `make infra-up` and `make demo` set a three-hour acknowledgement timeout on
+  the development broker with a policy. The container is not recreated, and its
+  users and queues are kept.
+- `scripts/worker-ack-timeout.sh` sets the same policy on other brokers.
 
 ### Upgrade
 

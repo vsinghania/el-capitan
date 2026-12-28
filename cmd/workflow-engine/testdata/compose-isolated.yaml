@@ -1,0 +1,6 @@
+# Uses the default bridge, so the test needs no free Docker network.
+services:
+  postgres:
+    network_mode: bridge
+  rabbitmq:
+    network_mode: bridge

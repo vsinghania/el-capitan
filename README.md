@@ -50,7 +50,7 @@ The final output includes the uppercase text and the SHA-256 digest of the origi
 
 The demo keeps its database and broker volumes. Use `make demo-stop` to stop its Compose project and retain the data. Override `DEMO_HTTP_PORT`, `DEMO_POSTGRES_PORT`, or `DEMO_RABBITMQ_PORT` if ports 8089, 54339, or 56739 are in use. The demo stores its local infrastructure credentials in the ignored `.env.demo` file.
 
-For a separate development server without the sample workflow, run `make env` and `docker compose up -d --build --wait`. See the [configuration guide](docs/configuration.md).
+For a separate development server without the sample workflow, run `make env infra-up` and `docker compose up -d --build --wait`. See the [configuration guide](docs/configuration.md).
 
 ## SDKs
 

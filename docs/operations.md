@@ -57,30 +57,37 @@ the largest value still in the database if the limit was lowered. Raise the
 broker timeout before raising `MAX_ATTEMPT_TIMEOUT`. Keep the timeout enabled so
 that it still exposes stuck consumers.
 
-Compose sets `consumer_timeout = 10800000` for the whole development node. On a
-shared broker, a broker administrator applies a policy to the ready queues. It
-covers existing queues and queues declared later. Add `-p <vhost>` to each
-command for a virtual host other than `/`.
+`scripts/worker-ack-timeout.sh` sets this timeout as a RabbitMQ policy on the
+ready queues. The broker keeps running, and its users, permissions, queues and
+messages stay in place. The policy covers existing queues and queues declared
+later. `make infra-up` and `make demo` run the script for their own brokers.
 
-First, look for a policy that already matches these queues:
+On a shared broker, a broker administrator runs it where `rabbitmqctl` is
+available. The arguments are the virtual host and the timeout in milliseconds,
+which default to `/` and three hours.
+
+```sh
+sh scripts/worker-ack-timeout.sh / 10800000
+```
+
+The script keeps a longer timeout that it set earlier. RabbitMQ applies only the
+highest-priority matching policy to a queue, so the script adds nothing when
+another policy applies to a ready queue. If that policy's timeout is missing or
+too short, the script fails. Set the other policy again with its existing
+pattern, priority and definition plus the `consumer-timeout` key. RabbitMQ 4.4 rejects this key in operator policies.
+
+Run these commands before the change to look for other policies, and afterwards
+to check every ready queue. Add `-p <vhost>` for another virtual host.
 
 ```sh
 rabbitmqctl list_policies
 rabbitmqctl list_queues name type policy effective_policy_definition
 ```
 
-If no policy matches `workflow.v1.ready.*`, add one:
-
-```sh
-rabbitmqctl set_policy --apply-to quorum_queues el-capitan-worker-ack-timeout \
-  '^workflow[.]v1[.]ready[.]' '{"consumer-timeout":10800000}'
-```
-
-RabbitMQ applies only the highest-priority matching policy to a queue. If one
-already matches, set it again with its existing pattern, priority and definition
-plus the `consumer-timeout` key. RabbitMQ 4.4 rejects this key in operator
-policies. Run the `list_queues` command again and check that every ready queue
-shows the timeout before starting the workers.
+**Set the policy before starting the workers.** RabbitMQ gives a consumer its
+timeout when it subscribes. A connected worker keeps the old value until it
+reconnects, even though the queue shows the new policy. Restart workers that
+were already connected.
 
 The setting needs an administrator. Worker and publisher accounts do not, and
 the engine and SDKs neither set nor check it.
@@ -96,7 +103,8 @@ The engine, database and wire protocol do not change, and old and new workers
 can share a queue. Old workers still prefetch extra notifications until they are
 replaced.
 
-1. Raise the acknowledgement timeout and check it on every ready queue.
+1. Raise the acknowledgement timeout and check it on every ready queue. Do this
+   before any new worker connects.
 2. Rename `Concurrency` to `ConcurrencyPerSubscription`, or `concurrency` to
    `concurrency_per_subscription`. Check that handlers multiplied by this value
    give the intended total, at most 64.
@@ -105,13 +113,9 @@ replaced.
 To roll back, restore the previous SDK and option. The longer broker timeout can
 stay in place.
 
-Changing the Compose broker configuration makes `make infra-up` recreate the
-container. The container gets a new hostname, so RabbitMQ starts an empty node
-in the retained volume. The engine publishes unclaimed dispatches again, but
-tenant users and permissions must be
-[provisioned again](../api/administration-v1.md#provision-rabbitmq-workers). To
-keep the current node, leave the container running and use the policy above with
-`docker compose exec rabbitmq` in front of each command.
+For the development stack, run `make infra-up`. It raises the timeout on the
+existing broker without recreating its container, so tenant users, permissions
+and queued messages are kept. `docker compose up` alone does not set the timeout.
 
 ## Metrics and storage
 

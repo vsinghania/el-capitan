@@ -32,6 +32,7 @@ fi
 printf '%s\n' 'Starting the development demo (PostgreSQL, RabbitMQ, migrations and engine)...'
 docker compose -p "$project" --env-file .env.demo up -d --build --wait --wait-timeout 90
 docker compose -p "$project" --env-file .env.demo up -d --wait --wait-timeout 90 rabbitmq
+docker compose -p "$project" --env-file .env.demo exec -T rabbitmq sh -s < scripts/worker-ack-timeout.sh
 npm ci --prefix sdk/typescript
 npm run build --prefix sdk/typescript
 

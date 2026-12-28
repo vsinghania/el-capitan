@@ -141,16 +141,16 @@ func TestRestrictedWorkerCredentialsAndRabbitMQRestart(t *testing.T) {
 }
 
 func TestAssignmentOutlivesBrokerAcknowledgementTimeout(t *testing.T) {
-	if os.Getenv("PHASE2_TEST_BROKER_RESTART") != "1" {
-		t.Skip("run make test-phase2-broker for a disposable RabbitMQ instance")
-	}
+	requireDisposableBroker(t)
 	broker, operatorURL := startBrokerTestContainer(t)
 	t.Setenv("TEST_BROKER_URL", operatorURL)
-	brokerCommand(t, t.Context(), nil, "exec", broker, "rabbitmqctl", "set_policy", "--apply-to", "quorum_queues",
-		"el-capitan-ready", "^workflow[.]v1[.]ready[.]", `{"consumer-timeout":1500}`)
 	definition := integrationDefinition(integrationTaskType())
 	fixture := newLifecycleHTTPFixture(t, execution.DefaultLifecycleOptions(), definition, operatorURL)
 	channel := fixture.openBrokerChannel(t)
+	// RabbitMQ applies the policy to consumers that subscribe after it is set.
+	if output, err := runAckTimeoutScript(t, broker, "/", "1500"); err != nil {
+		t.Fatalf("acknowledgement timeout was not applied: %v: %s", err, output)
+	}
 	handler := newGatedHandler()
 	startCapacityWorker(t, fixture, operatorURL, "long-running-worker", 1, map[string]*gatedHandler{definition.Name: handler})
 	awaitBrokerConsumer(t, fixture.ctx, operatorURL, fixture.queue)
@@ -168,7 +168,7 @@ func TestAssignmentOutlivesBrokerAcknowledgementTimeout(t *testing.T) {
 	if handler.active.Load() != 1 {
 		t.Fatal("acknowledgement timeout cancelled a valid assignment")
 	}
-	brokerCommand(t, fixture.ctx, nil, "exec", broker, "rabbitmqctl", "clear_policy", "el-capitan-ready")
+	brokerCommand(t, fixture.ctx, nil, "exec", broker, "rabbitmqctl", "clear_policy", workerAckTimeoutPolicy)
 	close(handler.release)
 	finished := fixture.awaitTaskStatus(t, accepted.ID, workflow.TaskStatusSucceeded)
 	if finished.AttemptCount != 1 || finished.FailureCount != 0 {

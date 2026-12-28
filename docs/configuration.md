@@ -14,7 +14,7 @@ ignored `.env`. See [the template](../.env.example) for defaults and units.
 | `HTTP_ALLOW_INSECURE` | Explicit opt-in for plain HTTP on a non-loopback address. Defaults to false. The development Compose service enables it and publishes the port on host loopback. |
 | `HTTP_REQUEST_TIMEOUT`, `HTTP_SHUTDOWN_TIMEOUT` | HTTP request and server drain bounds. |
 | `DEFAULT_MAX_ATTEMPTS`, `DEFAULT_MAX_SUSPENSIONS`, `DEFAULT_ATTEMPT_TIMEOUT`, `DEFAULT_RETRY_BASE`, `DEFAULT_RETRY_CAP` | Defaults for new definition registrations. Persisted definitions supply admission defaults. |
-| `MAX_ATTEMPTS`, `MAX_SUSPENSIONS`, `MAX_ATTEMPT_TIMEOUT`, `MAX_TASK_TIMEOUT`, `MAX_RETRY_CAP` | Hard limits for new version registrations and task admissions. Existing submission replays use their original snapshot. |
+| `MAX_ATTEMPTS`, `MAX_SUSPENSIONS`, `MAX_ATTEMPT_TIMEOUT`, `MAX_TASK_TIMEOUT`, `MAX_RETRY_CAP` | Hard limits for new version registrations and task admissions. Existing submission replays use their original snapshot. Raise the [RabbitMQ acknowledgement timeout](operations.md#rabbitmq-acknowledgement-timeout) before raising `MAX_ATTEMPT_TIMEOUT`. |
 | `EXECUTION_LEASE`, `EXECUTION_HEARTBEAT_INTERVAL` | Ownership lease and suggested worker heartbeat. Heartbeats cannot exceed one third of the lease interval. |
 | `ORCHESTRATION_POLL_INTERVAL_MS` | Delay after each event discovery pass, including an unsuccessful pass. Default 250 ms. |
 | `ORCHESTRATION_BATCH_SIZE` | Maximum candidates discovered per pass. Default 100, range 1–1,000. |
@@ -52,9 +52,11 @@ events available for recovery.
 
 ## Run the server in Docker Compose
 
-Run `make env`, then `docker compose up -d --build --wait`. The migration
-container exits after applying migrations to PostgreSQL. The server starts
-after that command succeeds, and Compose checks its `/readyz` endpoint.
+Run `make env infra-up`, then `docker compose up -d --build --wait`. The first
+command also sets the [RabbitMQ acknowledgement timeout](operations.md#rabbitmq-acknowledgement-timeout)
+that workers need. The migration container exits after applying migrations to
+PostgreSQL. The server starts after that command succeeds, and Compose checks its
+`/readyz` endpoint.
 Use `docker compose logs migrate workflow-engine` to inspect startup.
 
 The containers reach PostgreSQL and RabbitMQ at `postgres:5432` and

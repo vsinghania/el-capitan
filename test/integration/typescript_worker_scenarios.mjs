@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { setTimeout } from 'node:timers/promises';
 import {
   CheckpointUncertainError, PermanentTaskError, Sha256Handler, WorkerAuthenticationError,
@@ -7,7 +8,7 @@ import {
 const options = {
   endpoint: process.env.SDK_ENDPOINT, api_key: process.env.SDK_API_KEY,
   broker_url: process.env.SDK_BROKER_URL, worker_id: process.env.SDK_WORKER_ID,
-  shutdown_drain_ms: 150, concurrency: Number(process.env.SDK_CONCURRENCY ?? 1)
+  shutdown_drain_ms: 150, concurrency_per_subscription: Number(process.env.SDK_CONCURRENCY ?? 1)
 };
 const definition = { name: 'phase3.interop', version: 1n };
 
@@ -52,6 +53,9 @@ async function execute(task, signal) {
     case 'delay':
       await setTimeout(input.delay_ms, undefined, { signal });
       return WorkerOutcome.success({ delayed: true });
+    case 'gate':
+      while (!existsSync(input.path)) await setTimeout(20, undefined, { signal });
+      return WorkerOutcome.success({ released: true });
     case 'uncooperative':
       if (task.fencing_token >= 3n) return WorkerOutcome.success({ recovered: true });
       return await new Promise(() => {});

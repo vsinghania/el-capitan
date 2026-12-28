@@ -279,15 +279,27 @@ func runEcho(ctx context.Context, endpoint, apiKey, brokerURL, workerID, taskKey
 }
 ```
 
-`Run` registers capabilities and subscribes to their RabbitMQ queues. A fixed
-pool of `Concurrency` execution slots serves all registered task types. Each
-slot claims through the engine before acknowledging the broker notification,
-then runs the handler, renews the lease, and reports the outcome. The worker
-reconnects after a broker interruption.
+`Run` registers capabilities and subscribes to their RabbitMQ queues. Each
+registered definition version has `ConcurrencyPerSubscription` execution slots,
+one by default. Handlers multiplied by that value cannot exceed 64, and idle
+slots are not shared between definitions. A slot claims through the engine, runs
+the handler, renews the lease, reports the outcome and then acknowledges the
+broker notification. While every slot is busy, further notifications stay in
+RabbitMQ for other workers. The worker reconnects after a broker interruption,
+and claimed assignments continue meanwhile.
 
-Cancelling the context passed to `Run` stops intake. Wait for `Run` to return
+Raise the broker's acknowledgement timeout before running long tasks. The
+RabbitMQ default is 30 minutes. [Acknowledgement timeout](../../docs/operations.md#rabbitmq-acknowledgement-timeout)
+
+`ConcurrencyPerSubscription` replaces `Concurrency`, which was shared by all
+handlers. A worker with one handler keeps the same value. With several handlers,
+choose a value whose product is the total you want.
+
+Cancelling the context passed to `Run` stops intake, returns unclaimed
+notifications and keeps the broker channel open for active assignments. Wait for `Run` to return
 so active attempts can finish within `ShutdownDrain` (five seconds by default).
-At the end of the drain the SDK cancels remaining handler contexts. Handlers
+At the end of the drain the SDK cancels remaining handler contexts. It then
+allows one second to settle with the broker before closing the connection. Handlers
 should observe cancellation and make external effects safe to repeat.
 
 Run `GOWORK=off go test -race ./...` from this directory to verify module

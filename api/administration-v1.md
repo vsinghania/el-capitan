@@ -82,6 +82,11 @@ deleting their own queues and dead-letter exchange and purging their own ready
 queues. These permissions isolate access to resource names. Broker CPU,
 memory, disk, and connection capacity remain shared across tenants.
 
+Workers hold a notification until its attempt ends. Before starting them on a
+shared broker, a broker administrator must raise the ready queues'
+[acknowledgement timeout](../docs/operations.md#rabbitmq-acknowledgement-timeout).
+Worker accounts need no extra permission for it.
+
 Provisioning can be retried independently of the API. If RabbitMQ is offline,
 create the tenant and API key first. Pending tasks stay in PostgreSQL while
 worker access and dispatch recover. The Go worker closes its subscriptions

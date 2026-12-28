@@ -54,7 +54,7 @@ for connection setup, authentication and bounded response reads. The public
 client encodes its own request values and validates successful response
 shapes before decoding. The worker registers exact task versions at startup
 and opens a RabbitMQ subscription session. Reconnect replaces the session
-while the fixed execution slots continue to handle live assignments.
+while each subscription's execution slots continue to handle live assignments.
 Intake, execution and attempt contexts govern different lifetimes, so normal
 shutdown stops claims before draining assignments. The [Go SDK guide](../sdk/go/README.md#worker-lifecycle)
 describes how lease loss and authentication rejection affect the drain.
@@ -66,10 +66,12 @@ transport, then uses capability-specific response decoding. The SDK owns safe
 encoding, byte and depth limits and exact numeric conversion. The engine owns
 the business rules. [ADR 0027](decisions/0027-public-clients-and-http-retries.md)
 
-The TypeScript worker composes a private AMQP adapter, a shared execution pool
-for each instance and assignment-owned HTTP services. A valid delivery flows
-through the pool to a durable claim, original-channel acknowledgement, handler
-execution and outcome persistence. `WorkerApiClient` exposes explicit typed
+The TypeScript worker composes a private AMQP adapter, an execution pool for
+each subscription and assignment-owned HTTP services. In both SDKs a valid
+delivery flows through its subscription's pool to a durable claim, handler
+execution, outcome persistence and an acknowledgement on the original channel.
+Prefetch matches the pool size, so RabbitMQ holds work that no slot can run.
+[Worker delivery capacity](decisions/0035-late-acknowledgement-and-subscription-capacity.md) `WorkerApiClient` exposes explicit typed
 methods and owns ownership-aware retries over the same Fetch transport.
 Broker disconnects end subscription sessions. Valid assignments continue over HTTP with independent
 ownership signals. Checkpoints serialize at the attempt boundary. Completion

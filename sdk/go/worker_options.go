@@ -16,9 +16,9 @@ import (
 )
 
 const (
-	maxWorkerConcurrency = 64
-	defaultShutdownDrain = 5 * time.Second
-	maxShutdownDrain     = 5 * time.Minute
+	maxWorkerExecutionSlots = 64
+	defaultShutdownDrain    = 5 * time.Second
+	maxShutdownDrain        = 5 * time.Minute
 )
 
 // Task describes a claimed task. TaskID is stable across attempts and may be
@@ -60,15 +60,18 @@ func (task Task) Checkpoint(ctx context.Context, request CheckpointRequest) erro
 }
 
 // WorkerOptions configures one tenant worker. WorkerID must be unique
-// among live workers in the same tenant. Concurrency defaults to one and is limited to 64.
+// among live workers in the same tenant.
 type WorkerOptions struct {
-	ServiceURL    string
-	APIKey        string
-	BrokerURL     string
-	WorkerID      string
-	Concurrency   int
-	ShutdownDrain time.Duration // Defaults to five seconds when zero.
-	Handlers      map[DefinitionReference]HandlerRegistration
+	ServiceURL string
+	APIKey     string
+	BrokerURL  string
+	WorkerID   string
+	// ConcurrencyPerSubscription is the number of execution slots dedicated to
+	// each registered definition version. Subscriptions never share slots. It
+	// defaults to one, and slots across all handlers are limited to 64.
+	ConcurrencyPerSubscription int
+	ShutdownDrain              time.Duration // Defaults to five seconds when zero.
+	Handlers                   map[DefinitionReference]HandlerRegistration
 }
 
 // HandlerRegistration can pin a handler to the full immutable contract hash.
@@ -91,16 +94,19 @@ func (options WorkerOptions) validate() (WorkerOptions, []DefinitionReference, e
 	if err != nil {
 		return options, nil, err
 	}
+	if len(references)*options.ConcurrencyPerSubscription > maxWorkerExecutionSlots {
+		return options, nil, errors.New("worker handlers multiplied by concurrency per subscription must not exceed 64")
+	}
 	options.Handlers = handlers
 	return options, references, nil
 }
 
 func (options *WorkerOptions) resolveExecutionLimits() error {
-	if options.Concurrency == 0 {
-		options.Concurrency = 1
+	if options.ConcurrencyPerSubscription == 0 {
+		options.ConcurrencyPerSubscription = 1
 	}
-	if options.Concurrency < 1 || options.Concurrency > maxWorkerConcurrency {
-		return errors.New("worker concurrency must be between 1 and 64")
+	if options.ConcurrencyPerSubscription < 1 || options.ConcurrencyPerSubscription > maxWorkerExecutionSlots {
+		return errors.New("worker concurrency per subscription must be between 1 and 64")
 	}
 	if options.ShutdownDrain == 0 {
 		options.ShutdownDrain = defaultShutdownDrain

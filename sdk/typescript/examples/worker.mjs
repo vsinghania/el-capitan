@@ -63,7 +63,7 @@ class WorkerExample {
     ];
     const worker = WorkflowWorker.create({
       endpoint, api_key, broker_url: process.env.BROKER_URL,
-      worker_id: process.env.WORKER_ID ?? 'node-example', concurrency: 2, handlers,
+      worker_id: process.env.WORKER_ID ?? 'node-example', concurrency_per_subscription: 2, handlers,
       logger: { warn: (fields, event) => console.error(event, fields) }
     });
     const stop = new AbortController();

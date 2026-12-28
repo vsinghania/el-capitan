@@ -1,5 +1,6 @@
 import type { WorkerDelivery } from './broker/broker_interface.js';
 
+/** Fixed execution slots for one subscription. They outlive broker sessions. */
 export class ExecutionPool {
   private readonly active = new Set<Promise<void>>();
   private readonly pending: WorkerDelivery[] = [];
@@ -12,7 +13,11 @@ export class ExecutionPool {
   ) {}
 
   offer(delivery: WorkerDelivery): void {
-    if (this.intake_signal.aborted || delivery.session_signal.aborted) {
+    if (this.intake_signal.aborted) {
+      delivery.returnUnclaimed();
+      return;
+    }
+    if (delivery.session_signal.aborted) {
       return;
     }
     this.pending.push(delivery);
@@ -21,8 +26,10 @@ export class ExecutionPool {
 
   discardClosed(): void {
     for (let index = this.pending.length - 1; index >= 0; index--) {
-      if (this.intake_signal.aborted || this.pending[index]!.session_signal.aborted) {
+      const delivery = this.pending[index]!;
+      if (this.intake_signal.aborted || delivery.session_signal.aborted) {
         this.pending.splice(index, 1);
+        delivery.returnUnclaimed();
       }
     }
   }

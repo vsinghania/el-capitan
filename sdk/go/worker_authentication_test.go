@@ -63,8 +63,9 @@ func TestWorkerDistinguishesRejectedCredentialsFromDeliveryFailures(t *testing.T
 		wantAuthError bool
 		wantReject    bool
 		wantRequeue   bool
+		wantReturn    bool
 	}{
-		{name: "unauthorized", status: http.StatusUnauthorized, wantAuthError: true},
+		{name: "unauthorized", status: http.StatusUnauthorized, wantAuthError: true, wantReturn: true},
 		{name: "malformed notification", malformed: true, wantReject: true},
 		{name: "invalid claim", status: http.StatusBadRequest, wantReject: true},
 		{name: "transient outage", status: http.StatusServiceUnavailable, wantReject: true, wantRequeue: true},
@@ -85,7 +86,7 @@ func TestWorkerDistinguishesRejectedCredentialsFromDeliveryFailures(t *testing.T
 				acknowledger := &workerAcknowledgementProbe{}
 				delivery := workerDelivery{
 					tenantID: "tenant", subscription: protocol.Subscription{DefinitionVersionID: "version", Queue: "tenant-ready"},
-					session: &workerSubscriptions{},
+					session: endedBrokerSession(),
 					brokerDelivery: amqp.Delivery{
 						Acknowledger: acknowledger, ContentType: "application/json", MessageId: "dispatch", RoutingKey: "tenant-ready",
 						Body: []byte(`{"version":1,"tenant_id":"tenant","dispatch_id":"dispatch","task_id":"task","definition_version_id":"version"}`),
@@ -98,7 +99,7 @@ func TestWorkerDistinguishesRejectedCredentialsFromDeliveryFailures(t *testing.T
 				worker.apiClient.onAuthenticationRejected = func() { authRejected = true }
 				worker.handleDelivery(t.Context(), t.Context(), delivery)
 				if authRejected != test.wantAuthError || acknowledger.acknowledged || acknowledger.rejected != test.wantReject ||
-					acknowledger.requeued != test.wantRequeue {
+					acknowledger.requeued != test.wantRequeue || acknowledger.returned != test.wantReturn {
 					t.Fatalf("wrong delivery disposition: authentication rejection=%t, broker=%+v", authRejected, acknowledger)
 				}
 			})
@@ -111,6 +112,7 @@ type workerAcknowledgementProbe struct {
 	acknowledged bool
 	rejected     bool
 	requeued     bool
+	returned     bool
 }
 
 func (probe *workerAcknowledgementProbe) Ack(uint64, bool) error {
@@ -118,8 +120,9 @@ func (probe *workerAcknowledgementProbe) Ack(uint64, bool) error {
 	return probe.ackError
 }
 
-func (probe *workerAcknowledgementProbe) Nack(_ uint64, _ bool, requeue bool) error {
-	return probe.Reject(0, requeue)
+func (probe *workerAcknowledgementProbe) Nack(_ uint64, multiple bool, requeue bool) error {
+	probe.returned = requeue && !multiple
+	return nil
 }
 
 func (probe *workerAcknowledgementProbe) Reject(_ uint64, requeue bool) error {

@@ -237,7 +237,7 @@ const worker = WorkflowWorker.create({
   api_key: process.env.WORKFLOW_API_KEY!,
   broker_url: process.env.BROKER_URL!,
   worker_id: 'processor-1',
-  concurrency: 4,
+  concurrency_per_subscription: 4,
   handlers: [{
     definition: { name: 'example.echo', version: 1n },
     handler: async (task, signal) => {
@@ -254,16 +254,29 @@ await worker.run(shutdown.signal);
 ```
 
 Each instance authenticates as one tenant and can run once. Choose a worker ID
-unique among that tenant's live workers. Concurrency defaults to one and
-supports up to 64 active claims and assignments across at most 32 handlers.
-AMQP prefetch is per subscription, so at most `concurrency × handler count`
-deliveries can be outstanding before settlement, in addition to at most
-`concurrency` acknowledged assignments. Broker callbacks feed one execution
-pool shared across all subscriptions. A ready consumer can start processing
-while other subscriptions are opening. If setup fails, RabbitMQ handles
-unacknowledged deliveries from the closed session and the pool drops its pending
-deliveries from that session. Reconnect preserves the pool, in-flight claim
-reconciliation and valid HTTP ownership.
+unique among that tenant's live workers.
+
+Each handler's subscription has `concurrency_per_subscription` execution slots,
+one by default. A worker accepts up to 32 handlers, and handlers multiplied by
+that value cannot exceed 64. Idle slots are not shared between subscriptions.
+AMQP prefetch equals the slot count, and the SDK acknowledges a notification
+only after the assignment ends. While every slot is busy, further notifications
+stay in RabbitMQ for other workers.
+
+A ready consumer can start processing while other subscriptions are opening. If
+setup fails, RabbitMQ requeues unacknowledged deliveries from the closed session
+and the pools drop their pending ones. Reconnect preserves the pools, in-flight
+claim reconciliation and valid HTTP ownership. The new session can deliver up to
+one prefetch window behind assignments that are still running. Those deliveries
+wait unclaimed for a free slot.
+
+Raise the broker's acknowledgement timeout before running long tasks. The
+RabbitMQ default is 30 minutes. [Acknowledgement timeout](../../docs/operations.md#rabbitmq-acknowledgement-timeout)
+
+`concurrency_per_subscription` replaces `concurrency`, which was shared by all
+handlers. `WorkflowWorker.create` rejects the old option. A worker with one
+handler keeps the same value. With several handlers, choose a value whose
+product is the total you want.
 
 Return `WorkerOutcome.success(value)` or `WorkerOutcome.suspend(options)`.
 Ordinary exceptions map to retryable handler failure. Throw
@@ -291,7 +304,8 @@ the successful request's monotonic send time. The engine is authoritative for
 ownership and fencing.
 
 On caller cancellation, the SDK stops claims and broker reconnection, returns
-outstanding deliveries and drains active assignments. The default drain is
+unclaimed deliveries and drains active assignments, which acknowledge on their
+original channel. The default drain is
 5 seconds and can be configured with `shutdown_drain_ms`. Authentication
 rejection aborts active work and rejects `run()` with
 `WorkerAuthenticationError`. Start a new instance after replacing credentials.

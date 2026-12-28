@@ -16,7 +16,7 @@ type Connection struct {
 
 // Open owns the socket through AMQP negotiation. Close interrupts a blocked
 // channel operation and causes the broker to requeue unacknowledged deliveries.
-func Open(ctx context.Context, brokerURL string) (*Connection, error) {
+func Open(ctx context.Context, brokerURL string, dial func(ctx context.Context, network, address string) (net.Conn, error)) (*Connection, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	var socket net.Conn
@@ -25,7 +25,7 @@ func Open(ctx context.Context, brokerURL string) (*Connection, error) {
 		Heartbeat: 2 * time.Second,
 		Dial: func(network, address string) (net.Conn, error) {
 			var err error
-			socket, err = (&net.Dialer{}).DialContext(ctx, network, address)
+			socket, err = dial(ctx, network, address)
 			if err != nil {
 				return nil, err
 			}

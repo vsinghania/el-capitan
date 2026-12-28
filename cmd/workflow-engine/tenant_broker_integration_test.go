@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"net/url"
 	"os"
 	"strconv"
@@ -16,6 +17,7 @@ import (
 
 	amqp "github.com/rabbitmq/amqp091-go"
 	dispatchPublisherFactory "github.com/vsinghania/el-capitan/internal/dispatch/factory"
+	"github.com/vsinghania/el-capitan/internal/execution"
 	"github.com/vsinghania/el-capitan/internal/integrationtest"
 	"github.com/vsinghania/el-capitan/internal/platform/postgres/postgrestest"
 	"github.com/vsinghania/el-capitan/internal/platform/rabbitmq"
@@ -136,6 +138,45 @@ func TestRestrictedWorkerCredentialsAndRabbitMQRestart(t *testing.T) {
 	awaitBrokerConsumer(t, ctx, operatorURL, bQueue)
 	secondB := submitHashTask(t, ctx, clientB, globalRef, "after-restart")
 	awaitSucceededResult(t, ctx, clientB, secondB.ID, hashed)
+}
+
+func TestAssignmentOutlivesBrokerAcknowledgementTimeout(t *testing.T) {
+	requireDisposableBroker(t)
+	broker, operatorURL := startBrokerTestContainer(t)
+	t.Setenv("TEST_BROKER_URL", operatorURL)
+	definition := integrationDefinition(integrationTaskType())
+	fixture := newLifecycleHTTPFixture(t, execution.DefaultLifecycleOptions(), definition, operatorURL)
+	channel := fixture.openBrokerChannel(t)
+	// RabbitMQ applies the policy to consumers that subscribe after it is set.
+	if output, err := runAckTimeoutScript(t, broker, "/", "1500"); err != nil {
+		t.Fatalf("acknowledgement timeout was not applied: %v: %s", err, output)
+	}
+	handler := newGatedHandler()
+	startCapacityWorker(t, fixture, operatorURL, "long-running-worker", 1, map[string]*gatedHandler{definition.Name: handler})
+	awaitBrokerConsumer(t, fixture.ctx, operatorURL, fixture.queue)
+	accepted := submitLifecycleTask(t, fixture, "outlives-ack-timeout", http.StatusAccepted)
+	receiveAssignment(t, fixture.ctx, handler.started)
+
+	awaitWorkerCondition(t, fixture.ctx, "broker cancelled the overdue consumer", func() bool {
+		queue, err := channel.QueueInspect(fixture.queue)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return queue.Consumers == 0
+	})
+	awaitBrokerConsumer(t, fixture.ctx, operatorURL, fixture.queue)
+	if handler.active.Load() != 1 {
+		t.Fatal("acknowledgement timeout cancelled a valid assignment")
+	}
+	brokerCommand(t, fixture.ctx, nil, "exec", broker, "rabbitmqctl", "clear_policy", workerAckTimeoutPolicy)
+	close(handler.release)
+	finished := fixture.awaitTaskStatus(t, accepted.ID, workflow.TaskStatusSucceeded)
+	if finished.AttemptCount != 1 || finished.FailureCount != 0 {
+		t.Fatalf("acknowledgement timeout consumed another attempt: %+v", finished)
+	}
+	followup := submitLifecycleTask(t, fixture, "after-ack-timeout", http.StatusAccepted)
+	fixture.awaitTaskStatus(t, followup.ID, workflow.TaskStatusSucceeded)
+	handler.requirePeak(t, 1)
 }
 
 func registerPrivateVersions(t *testing.T, client *workflow.Client) (workflow.DefinitionReference, workflow.DefinitionReference) {

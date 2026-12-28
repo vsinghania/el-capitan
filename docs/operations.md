@@ -41,6 +41,84 @@ credentials remain separately managed in RabbitMQ. Coordinate broker
 permission changes or connection termination there when immediate broker
 access removal is required.
 
+## RabbitMQ acknowledgement timeout
+
+Workers acknowledge a notification after its attempt ends, and task heartbeats
+do not extend RabbitMQ's acknowledgement timeout. The default is 30 minutes. On
+expiry RabbitMQ requeues the notification and cancels the consumer or closes its
+channel. The attempt continues and the worker reconnects, but the subscription
+is interrupted.
+
+Set the timeout above twice the longest supported attempt plus a margin. A
+notification received during a reconnect can wait for one attempt before its own
+starts. With the default `MAX_ATTEMPT_TIMEOUT` of one hour, use three hours
+(10,800,000 ms). Tasks keep the attempt timeout they were admitted with, so use
+the largest value still in the database if the limit was lowered. Raise the
+broker timeout before raising `MAX_ATTEMPT_TIMEOUT`. Keep the timeout enabled so
+that it still exposes stuck consumers.
+
+`scripts/worker-ack-timeout.sh` sets this timeout as a RabbitMQ policy on the
+ready queues. The broker keeps running, and its users, permissions, queues and
+messages stay in place. The policy covers existing queues and queues declared
+later. `make infra-up` and `make demo` run the script for their own brokers.
+
+On a shared broker, a broker administrator runs it where `rabbitmqctl` is
+available. The arguments are the virtual host and the timeout in milliseconds,
+which default to `/` and three hours.
+
+```sh
+sh scripts/worker-ack-timeout.sh / 10800000
+```
+
+The script keeps a longer timeout that it set earlier. RabbitMQ applies only the
+highest-priority matching policy to a queue, so the script adds nothing when
+another policy applies to a ready queue. If that policy's timeout is missing or
+too short, the script fails. Set the other policy again with its existing
+pattern, priority and definition plus the `consumer-timeout` key. RabbitMQ 4.4 rejects this key in operator policies.
+
+Run these commands before the change to look for other policies, and afterwards
+to check every ready queue. Add `-p <vhost>` for another virtual host.
+
+```sh
+rabbitmqctl list_policies
+rabbitmqctl list_queues name type policy effective_policy_definition
+```
+
+**Set the policy before starting the workers.** RabbitMQ gives a consumer its
+timeout when it subscribes. A connected worker keeps the old value until it
+reconnects, even though the queue shows the new policy. Restart workers that
+were already connected.
+
+The setting needs an administrator. Worker and publisher accounts do not, and
+the engine and SDKs neither set nor check it.
+[RabbitMQ acknowledgement timeout](https://www.rabbitmq.com/docs/consumers#acknowledgement-timeout)
+
+A draining worker stops receiving work at once, but RabbitMQ counts its consumer
+until the held notifications are acknowledged. Unacknowledged messages on a
+ready queue are normally assignments in progress.
+
+## Upgrade workers to per-subscription capacity
+
+The engine, database and wire protocol do not change, and old and new workers
+can share a queue. Old workers still prefetch extra notifications until they are
+replaced.
+
+1. Raise the acknowledgement timeout and check it on every ready queue. Do this
+   before any new worker connects.
+2. Rename `Concurrency` to `ConcurrencyPerSubscription`, or `concurrency` to
+   `concurrency_per_subscription`. Check that handlers multiplied by this value
+   give the intended total, at most 64.
+3. Replace workers gradually.
+
+To roll back, restore the previous SDK and option. The longer broker timeout can
+stay in place.
+
+For the development stack, run `make infra-up`. It raises the timeout on the
+existing broker without recreating its container, so tenant users, permissions
+and queued messages are kept. `docker compose up` alone does not set the timeout.
+
+## Metrics and storage
+
 Metrics use bounded route, outcome and operation labels. Use task, attempt,
 worker and workflow identifiers in correlated logs. Task details and
 suspension history can contain sensitive application data. Keep those API

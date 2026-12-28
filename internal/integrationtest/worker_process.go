@@ -101,7 +101,7 @@ type WorkerProcessOptions struct {
 }
 
 // The parent starts this test in a separate OS process with a single public SDK
-// handler. The marker is written after durable claim and broker ACK.
+// handler. The marker is written after the durable claim, before the broker ACK.
 func RunWorkerProcess(t *testing.T) {
 	marker := os.Getenv("PHASE4_CHILD_MARKER")
 	if marker == "" {

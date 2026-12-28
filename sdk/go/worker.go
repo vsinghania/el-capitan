@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -13,6 +14,7 @@ import (
 	"github.com/vsinghania/el-capitan/sdk/go/internal/identity"
 	"github.com/vsinghania/el-capitan/sdk/go/internal/jsondocument"
 	"github.com/vsinghania/el-capitan/sdk/go/internal/protocol"
+	"github.com/vsinghania/el-capitan/sdk/go/internal/rabbitmq"
 )
 
 const (
@@ -20,11 +22,13 @@ const (
 	completionWindow = 15 * time.Second
 )
 
-// Worker subscribes to exact definition versions and runs handlers in a fixed pool.
+// Worker subscribes to exact definition versions and runs handlers in a fixed
+// pool of execution slots per subscription.
 type Worker struct {
 	options    WorkerOptions
 	references []DefinitionReference
 	apiClient  workerAPIClient
+	dialBroker func(ctx context.Context, network, address string) (net.Conn, error)
 	runStarted atomic.Bool
 }
 
@@ -43,13 +47,15 @@ func NewWorker(options WorkerOptions) (*Worker, error) {
 		options:    validatedOptions,
 		references: references,
 		apiClient:  workerAPIClient{engineHTTP: transport},
+		dialBroker: (&net.Dialer{}).DialContext,
 	}, nil
 }
 
 // Run registers and consumes until ctx is cancelled. It may be called once per
-// Worker. Cancellation stops new claims and allows the configured drain period before
-// cancelling remaining handler contexts. An authentication rejection stops
-// claims and cancels handlers immediately, and Run returns ErrWorkerAuthentication.
+// Worker. Cancellation stops new claims, returns unclaimed notifications and
+// allows the configured drain period before cancelling remaining handler contexts.
+// An authentication rejection stops claims and cancels handlers immediately, and
+// Run returns ErrWorkerAuthentication.
 // A handler that ignores cancellation may keep running, so consumers must make
 // external effects safe to repeat.
 func (worker *Worker) Run(ctx context.Context) error {
@@ -76,35 +82,100 @@ func (worker *Worker) Run(ctx context.Context) error {
 		cancelIntake(ErrWorkerAuthentication)
 		cancelExecution()
 	}
-	pendingDeliveries := make(chan workerDelivery)
-	var executionSlots sync.WaitGroup
-	for range worker.options.Concurrency {
-		executionSlots.Go(func() { worker.runSlot(intakeCtx, executionCtx, pendingDeliveries) })
-	}
+	pools := startExecutionPools(subscriptions, worker.options.ConcurrencyPerSubscription, func(delivery workerDelivery) {
+		worker.processDelivery(intakeCtx, executionCtx, delivery)
+	})
+	drained := make(chan struct{})
+	var drainLimit sync.WaitGroup
+	drainLimit.Go(func() {
+		cancelExecutionAfterDrain(intakeCtx, worker.options.ShutdownDrain, drained, cancelExecution)
+	})
 
-	consumeWithReconnect(intakeCtx, worker.options, tenantID, subscriptions, pendingDeliveries)
-	close(pendingDeliveries)
-	drainExecutionSlots(&executionSlots, worker.options.ShutdownDrain, cancelExecution)
+	// The last session stays open until its claimed deliveries are settled.
+	worker.consumeWithReconnect(intakeCtx, tenantID, subscriptions, pools)
+	pools.stop()
+	close(drained)
+	drainLimit.Wait()
 	if authenticationRejected.Load() {
 		return ErrWorkerAuthentication
 	}
 	return nil
 }
 
-func drainExecutionSlots(executionSlots *sync.WaitGroup, shutdownDrain time.Duration, cancelExecution context.CancelFunc) {
-	slotsDrained := make(chan struct{})
-	go func() {
-		executionSlots.Wait()
-		close(slotsDrained)
-	}()
+// cancelExecutionAfterDrain starts the drain period when intake stops, while
+// the broker session is still open for settlement.
+func cancelExecutionAfterDrain(intakeCtx context.Context, shutdownDrain time.Duration, drained <-chan struct{}, cancelExecution context.CancelFunc) {
+	<-intakeCtx.Done()
 	drainTimer := time.NewTimer(shutdownDrain)
 	defer drainTimer.Stop()
 	select {
-	case <-slotsDrained:
+	case <-drained:
 	case <-drainTimer.C:
 		cancelExecution()
-		<-slotsDrained
 	}
+}
+
+func (worker *Worker) consumeWithReconnect(intakeCtx context.Context, tenantID string, subscriptions []protocol.Subscription, pools *executionPools) {
+	for intakeCtx.Err() == nil {
+		err := worker.consumeSubscriptions(intakeCtx, tenantID, subscriptions, pools)
+		if err != nil && intakeCtx.Err() == nil {
+			slog.WarnContext(intakeCtx, "worker subscription interrupted", "worker_id", worker.options.WorkerID,
+				"error", "AMQP subscription unavailable")
+			pause(intakeCtx, time.Second)
+		}
+	}
+}
+
+// consumeSubscriptions runs one broker session. Losing the session returns at
+// once and leaves claimed assignments running. Stopping intake keeps the session
+// open until those assignments have been settled on it.
+func (worker *Worker) consumeSubscriptions(intakeCtx context.Context, tenantID string, definitions []protocol.Subscription, pools *executionPools) error {
+	connection, err := rabbitmq.Open(intakeCtx, worker.options.BrokerURL, worker.dialBroker)
+	if err != nil {
+		return err
+	}
+	defer connection.Close()
+
+	session, err := openBrokerSession(intakeCtx, connection, tenantID, definitions, worker.options.ConcurrencyPerSubscription)
+	if err != nil {
+		return err
+	}
+	var subscriptionReaders sync.WaitGroup
+	for subscription, deliveries := range session.deliveries {
+		subscriptionReaders.Go(func() {
+			session.forwardDeliveries(intakeCtx, tenantID, subscription, deliveries, pools.pendingFor(subscription))
+		})
+	}
+
+	select {
+	case <-intakeCtx.Done():
+	case <-session.channelClosed:
+	case <-session.consumerCancelled:
+	}
+	if intakeCtx.Err() == nil {
+		// Reconnect the whole set if any subscription ends.
+		connection.Close()
+		close(session.intakeEnded)
+		subscriptionReaders.Wait()
+		return errors.New("broker subscriptions closed")
+	}
+
+	// An ACK or Nack is a socket write without a deadline, so a stalled broker can
+	// block one after its consumer was cancelled. Closing the socket fails the
+	// write, and lease recovery then owns any attempt that is still open.
+	settlementLimit := time.AfterFunc(worker.options.ShutdownDrain+settlementTimeout, connection.Close)
+	defer settlementLimit.Stop()
+	if err := session.cancelConsumers(min(consumerCancelTimeout, worker.options.ShutdownDrain)); err != nil {
+		slog.WarnContext(intakeCtx, "worker delivery return interrupted", "worker_id", worker.options.WorkerID,
+			"error", "AMQP subscription shutdown interrupted")
+		connection.Close()
+	}
+	close(session.intakeEnded)
+	subscriptionReaders.Wait()
+	// The drain period ends execution and settlementLimit ends blocked settlement.
+	session.inFlight.Wait()
+	session.close()
+	return nil
 }
 
 func (worker *Worker) registerCapabilities(ctx context.Context) (string, []protocol.Subscription, error) {
@@ -128,6 +199,8 @@ func (worker *Worker) registerCapabilities(ctx context.Context) (string, []proto
 	return result.TenantID, result.Subscriptions, nil
 }
 
+// validateRegistration requires one distinct subscription per configured handler,
+// which also keeps the registered capacity within the validated slot limit.
 func (worker *Worker) validateRegistration(result protocol.RegistrationResult) error {
 	if !identity.ValidDurableIdentifier(result.TenantID) || result.TenantID == "system" ||
 		len(result.Subscriptions) != len(worker.references) {
@@ -162,13 +235,13 @@ func definitionFromWorker(reference protocol.DefinitionReference) DefinitionRefe
 	return DefinitionReference{Scope: DefinitionScope(reference.Scope), Name: reference.Name, Version: reference.Version}
 }
 
-func (worker *Worker) runSlot(intakeCtx, executionCtx context.Context, pendingDeliveries <-chan workerDelivery) {
-	for delivery := range pendingDeliveries {
-		if intakeCtx.Err() != nil {
-			return
-		}
-		worker.handleDelivery(intakeCtx, executionCtx, delivery)
+// processDelivery owns one execution slot from claim through settlement.
+func (worker *Worker) processDelivery(intakeCtx, executionCtx context.Context, delivery workerDelivery) {
+	if intakeCtx.Err() != nil || delivery.session.hasEndedIntake() {
+		delivery.returnUnclaimed()
+		return
 	}
+	worker.handleDelivery(intakeCtx, executionCtx, delivery)
 }
 
 func (worker *Worker) handleDelivery(intakeCtx, executionCtx context.Context, delivery workerDelivery) {
@@ -180,27 +253,28 @@ func (worker *Worker) handleDelivery(intakeCtx, executionCtx context.Context, de
 		return
 	}
 	assignment, invalidClaim, err := worker.claimNotification(intakeCtx, notification)
-	if errors.Is(err, ErrWorkerAuthentication) {
-		// Keep the delivery unacknowledged for the subscription shutdown to return.
+	if errors.Is(err, ErrWorkerAuthentication) || (err != nil && intakeCtx.Err() != nil) {
+		// Shutdown interrupted the claim. If it was committed anyway, the engine
+		// recovers that attempt and answers the redelivery as obsolete.
+		delivery.returnUnclaimed()
 		return
 	}
 	if err != nil {
-		if intakeCtx.Err() == nil {
-			slog.WarnContext(intakeCtx, "worker claim deferred", "worker_id", worker.options.WorkerID,
-				"dispatch_id", notification.DispatchID, "error", err.Error())
-			_ = delivery.reject(!invalidClaim)
-		}
+		slog.WarnContext(intakeCtx, "worker claim deferred", "worker_id", worker.options.WorkerID,
+			"dispatch_id", notification.DispatchID, "error", err.Error())
+		_ = delivery.reject(!invalidClaim)
 		return
-	}
-	// A failed acknowledgement can redeliver the notification. The committed
-	// attempt still owns execution, and a different claim ID receives obsolete.
-	if err := delivery.acknowledge(); err != nil {
-		slog.WarnContext(intakeCtx, "worker acknowledgement interrupted", "worker_id", worker.options.WorkerID,
-			"dispatch_id", notification.DispatchID, "error", "AMQP acknowledgement failed")
 	}
 	if assignment != nil {
 		assignment.definition = definitionFromWorker(delivery.subscription.Definition)
 		worker.executeAssignment(executionCtx, *assignment)
+	}
+	// The unacknowledged notification held this slot's delivery credit during
+	// execution. The committed claim owns the attempt whatever its outcome, so
+	// retries come from the engine and never from broker redelivery.
+	if err := delivery.acknowledge(); err != nil {
+		slog.WarnContext(intakeCtx, "worker acknowledgement interrupted", "worker_id", worker.options.WorkerID,
+			"dispatch_id", notification.DispatchID, "error", "AMQP acknowledgement failed")
 	}
 }
 

@@ -843,7 +843,7 @@ func TestHandlerCompletionSurvivesUnreconciledCheckpoint(t *testing.T) {
 	var invocations atomic.Int64
 	worker, err := workflow.NewWorker(workflow.WorkerOptions{
 		ServiceURL: server.URL, APIKey: fixture.actor.key, BrokerURL: fixture.brokerURL,
-		WorkerID: "unreconciled-checkpoint-worker", Concurrency: 3,
+		WorkerID: "unreconciled-checkpoint-worker", ConcurrencyPerSubscription: 3,
 		Handlers: map[workflow.DefinitionReference]workflow.HandlerRegistration{
 			reference: {Handler: func(ctx context.Context, assignment workflow.Task) (workflow.HandlerResult, error) {
 				invocations.Add(1)

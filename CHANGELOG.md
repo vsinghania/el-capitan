@@ -5,6 +5,34 @@ and [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+Both worker SDKs change how they receive work. The engine, database schema and
+worker protocol are unchanged.
+
+### Changed
+
+- **Breaking:** Go `WorkerOptions.Concurrency` is now
+  `ConcurrencyPerSubscription`, and TypeScript `concurrency` is now
+  `concurrency_per_subscription`. The value applies to each registered
+  definition version instead of being shared by all of them. Handlers multiplied
+  by the value cannot exceed 64. TypeScript rejects the old option.
+- Workers acknowledge a notification after its attempt ends instead of after the
+  claim. A saturated worker no longer holds queued work that another worker
+  could run.
+- Shutdown returns unclaimed notifications and keeps the broker channel open
+  while active assignments finish.
+- `make infra-up` and `make demo` set a three-hour acknowledgement timeout on
+  the development broker with a policy. The container is not recreated, and its
+  users and queues are kept.
+- `scripts/worker-ack-timeout.sh` sets the same policy on other brokers.
+
+### Upgrade
+
+- Raise the RabbitMQ acknowledgement timeout on the ready queues before
+  deploying these SDKs. The RabbitMQ default is 30 minutes. See the
+  [worker upgrade steps](docs/operations.md#upgrade-workers-to-per-subscription-capacity).
+- A worker with one handler keeps its value under the new name. With several
+  handlers, lower the value to keep the previous total.
+
 ## [0.3.0]
 
 First coordinated engine, Go SDK and TypeScript SDK release. Includes durable

@@ -99,7 +99,9 @@ The worker target installs its own tarball consumer, provisions restricted
 credentials in a disposable RabbitMQ 4.4.1 container and runs a Go engine
 against an isolated PostgreSQL schema. It observes durable resource state
 and operation identity across AMQP and HTTP fault boundaries. The existing
-client integration remains a separate target. [Phase 3 evidence](d03-phase3-evidence.md)
+client integration remains a separate target. The worker target also saturates a
+Go and a Node worker on one queue and lets a short acknowledgement timeout expire
+during an assignment. [Phase 3 evidence](d03-phase3-evidence.md)
 
 ## Licensing
 

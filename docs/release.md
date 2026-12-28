@@ -1,15 +1,15 @@
 # Releasing El Capitan
 
-The first coordinated release candidate aligns the engine and Go SDK at
-`v0.3.0`, the TypeScript SDK at `0.3.0`, and the container image at
-`ghcr.io/vsinghania/el-capitan:0.3.0`. The canonical repository is
-`vsinghania/el-capitan` and the TypeScript package is `el-capitan-sdk`. The
-HTTP API and worker protocol each stay at `v1`.
+Release 0.4.0 publishes the Go SDK at `v0.4.0` and the TypeScript SDK at `0.4.0`.
+The engine source has not changed since 0.3.0, so new binaries and a container
+image are optional. The canonical repository is `vsinghania/el-capitan` and the
+TypeScript package is `el-capitan-sdk`. The HTTP API and worker protocol each
+stay at `v1`.
 
-The approved release commit will receive the root tag `v0.3.0`. The Go SDK
-module at `github.com/vsinghania/el-capitan/sdk/go` uses the nested tag
-`sdk/go/v0.3.0` at the same commit. The existing TypeScript GitHub prerelease
-tags `typescript-sdk-v0.1.0` and `typescript-sdk-v0.2.0` remain unchanged.
+The approved release commit receives three tags. The root tag `v0.4.0` and the Go
+module tag `sdk/go/v0.4.0` are both required by the release workflows. The
+TypeScript tarball is attached to a GitHub prerelease tagged
+`typescript-sdk-v0.4.0`. Earlier tags remain unchanged.
 Follow Semantic Versioning for artifacts. Before 1.0,
 minor releases can make breaking changes with an explicit migration path.
 Patch releases are for compatible fixes. Internal D0.x milestones are
@@ -31,10 +31,15 @@ the new revision. Task-wide timeouts require schema 12 or later. The previous
 0.2.0 TypeScript prerelease supports timeouts and suspension operations over v1
 but does not expose schedule management.
 
-Both SDKs keep the existing v1 contracts. Consumers can use earlier v1 workers
-with a schema 14 engine; use the 0.3.0 SDKs for the new schedule operations.
-See the [schedule API](../api/schedules-v1.md) for creation replay and deletion
-semantics.
+Both SDKs keep the existing v1 contracts, and workers from earlier releases can
+share queues with 0.4.0 workers. Schedule operations need SDK 0.3.0 or later and a
+schema 14 engine. See the [schedule API](../api/schedules-v1.md) for creation
+replay and deletion semantics.
+
+Release 0.4.0 renames the worker concurrency option and keeps notifications
+unacknowledged while tasks run. Deployments must raise the RabbitMQ
+acknowledgement timeout before the new workers connect.
+[Upgrade steps](operations.md#upgrade-workers-to-per-subscription-capacity)
 
 ## Rehearse the release
 
@@ -179,27 +184,40 @@ reviewed identities before creating the versioned index.
    preparation PR passes verification and is merged.
 2. Confirm public repository visibility and security controls. Clone anonymously
    from a clean environment and confirm the expected revision and SDK identities.
-3. At the approved `main` revision, create and push `v0.3.0` and
-   `sdk/go/v0.3.0` at that same commit. Run all three workflows in
-   `prepare` mode with version `0.3.0` and review their candidates.
-4. Publish the reviewed npm candidate through its workflow, or use the manual
-   first-publication bootstrap for a new package.
-5. Publish the reviewed **Container release** candidate. Verify the final
-   manifest has both platform digests. Retain the manifest digests, SBOMs,
-   APK inventories, attribution and review record.
-6. Publish the reviewed **GitHub release** candidate at the existing root tag.
-   The candidate contains the changelog notes, binary archives and checksums.
-7. Verify all public assets, links and independent installations.
+3. At the approved `main` revision, create and push `v0.4.0` and
+   `sdk/go/v0.4.0` at that same commit. The Go SDK is public once its tag is
+   pushed, and the Go proxy keeps it permanently.
+4. Run the **npm release** workflow in `prepare` mode with version `0.4.0` and
+   review its candidate as described above.
+5. Attach the reviewed tarball to a GitHub prerelease, without rebuilding it.
+   `NOTES_FILE` holds the changelog section, install command, source commit,
+   preparation run and tarball SHA-256.
+
+   ```sh
+   gh release create typescript-sdk-v0.4.0 el-capitan-sdk-0.4.0.tgz \
+     --repo vsinghania/el-capitan --target REVIEWED_COMMIT --prerelease \
+     --title "El Capitan TypeScript SDK 0.4.0" --notes-file NOTES_FILE
+   ```
+
+   If the package moves to the npm registry, publish the same candidate through
+   the workflow, or use the manual first-publication bootstrap above.
+6. If this release includes the engine, run the **Container release** and
+   **GitHub release** workflows in `prepare` mode, then publish their reviewed
+   candidates. Verify that the final manifest has both platform digests. Retain
+   the manifest digests, SBOMs, APK inventories, attribution and review record.
+7. Verify all public assets, links and independent installations. Then give
+   consumers the version, tag, artifact URL and SHA-256.
 
 ## Verify after publication
 
 - In a fresh environment, run
-  `scripts/check-go-sdk-release.sh v0.3.0` with the normal Go proxy.
+  `scripts/check-go-sdk-release.sh v0.4.0` with the normal Go proxy.
   Confirm the module's license and public import path from a clean module cache.
-- Install `el-capitan-sdk@0.3.0` from npm in an external Node.js ESM
-  project. Compile the two consumer examples against its declarations. Verify
-  client and worker creation and npm provenance when published through OIDC.
-- Pull the versioned GHCR image anonymously on each architecture. Check digest,
+- Install the TypeScript SDK from its release URL in an external Node.js ESM
+  project. Compare the tarball with the reviewed SHA-256. Compile the two
+  consumer examples against its declarations. Verify client and worker creation,
+  and npm provenance when published through OIDC.
+- If an image was published, pull it anonymously on each architecture. Check digest,
   OCI metadata, configured user, migrations and health. Use
   `scripts/smoke-release-image.sh IMAGE` to exercise the pulled image.
 - Submit and inspect a task and DAG using public v1 APIs and exercise the Go

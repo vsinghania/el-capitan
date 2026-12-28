@@ -7,20 +7,19 @@ consumer can use each independently, alongside workers using the
 
 ## Installation
 
-The 0.3.0 release adds schedule management. Until it is published, build from a
-checkout: run `npm ci`, `npm run build` and `npm pack` in this package directory.
-After npm publication, install the versioned package:
+The package is distributed as a GitHub release tarball and is not on the npm
+registry. After the 0.4.0 release is published, install it with:
 
 ```sh
-npm install el-capitan-sdk@0.3.0
+npm install https://github.com/vsinghania/el-capitan/releases/download/typescript-sdk-v0.4.0/el-capitan-sdk-0.4.0.tgz
 ```
 
-The existing GitHub prerelease (0.2.0) remains available for consumers that do
-not need the scheduling APIs:
+Release 0.4.0 renames the worker's `concurrency` option and needs a longer
+RabbitMQ acknowledgement timeout. Follow the
+[upgrade steps](../../docs/operations.md#upgrade-workers-to-per-subscription-capacity).
 
-```sh
-npm install https://github.com/vsinghania/el-capitan/releases/download/typescript-sdk-v0.2.0/el-capitan-sdk-0.2.0.tgz
-```
+To build from a checkout instead, run `npm ci`, `npm run build` and `npm pack` in
+this package directory.
 
 Commit the lockfile and use `npm ci` to verify package integrity on subsequent
 installs.
@@ -55,7 +54,7 @@ console.log(ExactJson.stringify({ task, created }));
 The optional [task timeout](../../api/tasks-v1.md#overall-task-timeout) covers
 queueing, execution, recovery and retry backoff from first eligibility.
 The schema 13 engine pauses this budget during durable suspension. Schema 12
-counts suspension time. SDK 0.2.0 and 0.3.0 support the field on either engine.
+counts suspension time. SDK 0.2.0 and later support the field on either engine.
 Omit the field for older engines. The v0.1.0 client
 can read legacy tasks but rejects the new `task_timeout` failure code. The
 worker uses the existing assignment deadline.

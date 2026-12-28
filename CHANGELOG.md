@@ -5,8 +5,10 @@ and [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-Both worker SDKs change how they receive work. The engine, database schema and
-worker protocol are unchanged.
+## [0.4.0]
+
+Go and TypeScript SDK release. Both worker SDKs change how they receive work.
+The engine, database schema and worker protocol are unchanged.
 
 ### Changed
 
@@ -28,7 +30,7 @@ worker protocol are unchanged.
 ### Upgrade
 
 - Raise the RabbitMQ acknowledgement timeout on the ready queues before
-  deploying these SDKs. The RabbitMQ default is 30 minutes. See the
+  these workers connect. The RabbitMQ default is 30 minutes. See the
   [worker upgrade steps](docs/operations.md#upgrade-workers-to-per-subscription-capacity).
 - A worker with one handler keeps its value under the new name. With several
   handlers, lower the value to keep the previous total.

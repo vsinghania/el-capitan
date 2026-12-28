@@ -74,11 +74,46 @@ and message ID to the dispatch ID.
 {"version":1,"tenant_id":"01-tenant","dispatch_id":"01-dispatch","task_id":"01-task","definition_version_id":"01-contract"}
 ```
 
-Workers ACK after a committed claim or a definitive obsolete response. They
-reject malformed or misrouted messages without requeue. For an uncertain
-claim, retry the same request ID while handling the delivery. A reconnect can
-redeliver an unacknowledged notification. Only the authenticated HTTP claim
-supplies the input and execution authority.
+Only the authenticated HTTP claim supplies the input and execution authority.
+A worker holds the notification while it owns the assignment and settles it on
+the channel that delivered it.
+
+| Case | Settlement |
+| --- | --- |
+| Malformed or misrouted notification | Reject without requeue, which quarantines it. |
+| Claim returns 204 because the dispatch is obsolete, already owned or terminal | ACK immediately. No handler runs. |
+| Temporary or uncertain claim failure | Retry the same request ID within the claim window, then reject with requeue under the delivery limit. |
+| Claim returns an assignment | Run the handler, report the outcome, stop lease renewal, ACK, then release the execution slot. |
+| Handler failure, suspension, deadline or lost ownership | Finish the lifecycle, then ACK. The engine creates a new dispatch for any retry. |
+| Outcome still ambiguous after its replay window | ACK. Lease recovery resolves the attempt. |
+| Intake stops before the claim is confirmed | Return the notification to the queue. |
+
+An ACK releases delivery capacity. It does not report task success, and a failed
+ACK never repeats the handler. RabbitMQ redelivers a notification whose
+connection was lost. While the attempt is live or after it ends, the claim
+returns 204 and the notification is discarded. A crashed worker's task recovers
+through lease expiry and a new dispatch, not through redelivery.
+
+### Execution capacity
+
+Both SDKs give each subscription its own execution slots. A subscription is one
+tenant, definition version and worker instance. `concurrency_per_subscription`
+in TypeScript and `ConcurrencyPerSubscription` in Go set the slot count, one by
+default. Subscriptions multiplied by that value cannot exceed 64. Idle slots are
+not lent to other subscriptions.
+
+The SDK sets the consumer prefetch to the same value, so a saturated worker
+receives nothing more. Further notifications stay in RabbitMQ for any worker
+that frees a slot.
+
+A reconnect is the one exception. Assignments from the lost connection keep
+their slots, and the new consumer can receive up to one prefetch window behind
+them. Those notifications are not claimed until a slot is free, and they are
+dropped if that connection is also lost.
+
+RabbitMQ limits how long a notification can stay unacknowledged. Raise that
+limit before running these workers.
+[Acknowledgement timeout](../docs/operations.md#rabbitmq-acknowledgement-timeout)
 
 ## Lease timing and completion
 
@@ -120,8 +155,9 @@ Expired and revoked tenant API keys receive 401 on subsequent requests. A
 401 from registration, claim, heartbeat or completion ends the SDK worker
 with `workflow.ErrWorkerAuthentication`. The SDK stops intake, cancels its
 handler contexts, and closes its broker subscriptions within the configured
-shutdown bound. It cancels the broker consumers and returns outstanding
-deliveries for healthy workers. With RabbitMQ 4.4, returning these deliveries
+shutdown bound. It cancels the broker consumers and returns unclaimed
+deliveries for healthy workers. Normal shutdown keeps the channel open so that
+draining assignments can ACK on it. With RabbitMQ 4.4, returning these deliveries
 with a requeued nack preserves their quorum delivery budget. If the broker
 cannot complete that exchange within the bound, closing the connection
 returns unacknowledged deliveries under the broker's normal delivery-limit

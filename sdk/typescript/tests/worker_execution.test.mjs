@@ -14,6 +14,7 @@ import { AssignmentExecutor } from '../dist/worker/assignment_executor.js';
 import { AssignmentLease } from '../dist/worker/assignment_lease.js';
 import { CheckpointManager } from '../dist/worker/checkpoint_manager.js';
 import { ExecutionPool } from '../dist/worker/execution_pool.js';
+import { SubscriptionPools } from '../dist/worker/subscription_pools.js';
 import { WorkerApiClient } from '../dist/worker/worker_api_client.js';
 import { Clock } from '../dist/common/clock.js';
 import { OperationBudget } from '../dist/common/operation_budget.js';
@@ -55,8 +56,8 @@ test('worker configuration is synchronous, independent and validated', async t =
   t.mock.method(globalThis, 'fetch', () => assert.fail('construction must perform no I/O'));
   for (const invalid of [
     { endpoint: 'http://engine.invalid' }, { api_key: ' contains spaces ' }, { worker_id: 'bad/worker' },
-    { broker_url: 'https://broker.invalid' }, { broker_url: 'amqps:///' }, { concurrency: 65 },
-    { concurrency: 0 }, { concurrency: null }, { shutdown_drain_ms: 0 }, { shutdown_drain_ms: 300001 },
+    { broker_url: 'https://broker.invalid' }, { broker_url: 'amqps:///' }, { concurrency_per_subscription: 65 },
+    { concurrency_per_subscription: 0 }, { concurrency_per_subscription: null }, { shutdown_drain_ms: 0 }, { shutdown_drain_ms: 300001 },
     { handlers: [] }, { handlers: [registration, { ...registration, definition: { name: definition.name, version: definition.version } }] },
     { handlers: [{ ...registration, definition: { ...definition, version: 0n } }] },
     { handlers: [{ ...registration, definition: { ...definition, scope: null } }] },
@@ -66,6 +67,11 @@ test('worker configuration is synchronous, independent and validated', async t =
   ]) {
     assert.throws(() => WorkflowWorker.create({ ...settings, ...invalid }), ConfigurationError);
   }
+  assert.throws(() => WorkflowWorker.create({ ...settings, concurrency: 1 }), /replaced by concurrency_per_subscription/);
+  const handlers = ['demo.first', 'demo.second'].map(name => ({ ...registration, definition: { name, version: 1n } }));
+  assert.throws(() => WorkflowWorker.create({ ...settings, handlers, concurrency_per_subscription: 33 }),
+    /must not exceed 64/);
+  WorkflowWorker.create({ ...settings, handlers, concurrency_per_subscription: 32 });
   const worker = WorkflowWorker.create(settings);
   const other = WorkflowWorker.create({ ...settings, api_key: 'tenant-2' });
   assert.notEqual(worker, other);
@@ -339,28 +345,49 @@ test('worker client validates the same canonical claim and interaction fixtures 
   assert.equal(reply.value.pending_resume.input, null);
 });
 
-test('fixed execution slots are shared across subscriptions and reconnects', async () => {
+test('each subscription keeps its own execution slots across reconnects', async () => {
   const intake_controller = new AbortController();
-  const first_session_controller = new AbortController();
-  const second_session_controller = new AbortController();
   const releases = [];
   const started = [];
-  const pool = new ExecutionPool(2, intake_controller.signal, async delivery => {
-    started.push(delivery.id);
-    await new Promise(resolve => releases.push(resolve));
-  }, assert.fail);
-  for (const id of ['alpha', 'beta', 'stale']) pool.offer({ id, session_signal: first_session_controller.signal });
-  assert.deepEqual(started, ['alpha', 'beta']);
-  first_session_controller.abort();
-  pool.discardClosed();
-  pool.offer({ id: 'gamma', session_signal: second_session_controller.signal });
-  assert.equal(started.length, 2);
+  const returned = [];
+  const pools = SubscriptionPools.create(
+    [{ definition_version_id: 'alpha' }, { definition_version_id: 'beta' }],
+    () => new ExecutionPool(2, intake_controller.signal, async delivery => {
+      started.push(delivery.id);
+      await new Promise(resolve => releases.push(resolve));
+    }, assert.fail)
+  );
+  const offer = (definition_version_id, id, session_controller) => pools.offer({
+    id, subscription: { definition_version_id }, session_signal: session_controller.signal,
+    returnUnclaimed: () => returned.push(id)
+  });
+
+  // Alpha cannot borrow the slots that beta leaves idle.
+  let session_controller = new AbortController();
+  for (const id of ['alpha-1', 'alpha-2', 'stale-0']) offer('alpha', id, session_controller);
+  assert.deepEqual(started, ['alpha-1', 'alpha-2']);
+
+  // Reconnects drop the previous session's buffer and never reset active slots.
+  for (const index of [1, 2, 3]) {
+    session_controller.abort();
+    pools.discardClosed();
+    session_controller = new AbortController();
+    offer('alpha', `stale-${index}`, session_controller);
+  }
+  assert.deepEqual(returned, ['stale-0', 'stale-1', 'stale-2']);
+  for (const id of ['beta-1', 'beta-2', 'beta-3']) offer('beta', id, session_controller);
+  assert.deepEqual(started, ['alpha-1', 'alpha-2', 'beta-1', 'beta-2']);
+
   releases[0]();
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(started, ['alpha', 'beta', 'gamma']);
+  assert.deepEqual(started.slice(4), ['stale-3']);
   intake_controller.abort();
+  offer('beta', 'late', session_controller);
   for (const release of releases) release();
-  await pool.drain();
+  await pools.drain();
+  assert.equal(started.length, 5);
+  assert.deepEqual(returned.slice(3), ['late', 'beta-3']);
+  assert.throws(() => offer('unknown', 'unregistered', session_controller), WorkerProtocolError);
 });
 
 test('checkpoints serialize, reconcile the same operation, and reject a closed queue', async () => {

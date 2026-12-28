@@ -2,7 +2,9 @@
 
 Status accepted for D0.3 Phase 3. The engine routes and database contract
 continue to use worker protocol v1. The existing SDK module and public retry
-decisions apply. [Worker protocol](../../api/worker-v1.md) [ADR 0027](0027-public-clients-and-http-retries.md)
+decisions apply. [ADR 0035](0035-late-acknowledgement-and-subscription-capacity.md)
+supersedes the shared execution pool, the settlement order and the shutdown
+handling of deliveries described here. [Worker protocol](../../api/worker-v1.md) [ADR 0027](0027-public-clients-and-http-retries.md)
 
 ## Session and attempt lifetimes
 

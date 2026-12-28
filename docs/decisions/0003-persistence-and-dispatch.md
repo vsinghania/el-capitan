@@ -40,7 +40,9 @@ Go. Idle worker polling should not generate a database claim query per worker.
 - Phase 2 will persist acceptance and task-ready outbox records together. Phase 3
   will publish persistent messages through mandatory routing and publisher confirms
   to durable quorum queues. SDKs claim named dispatches through the service and
-  acknowledge after a durable claim or definitive obsolete response. PostgreSQL
+  acknowledge after a durable claim or definitive obsolete response.
+  [ADR 0035](0035-late-acknowledgement-and-subscription-capacity.md) later moved
+  the acknowledgement of a claimed notification to the end of its attempt. PostgreSQL
   remains authoritative for attempts, fencing, leases, deadlines and outcomes.
 - Known broker outages reject new submissions with 503 and fail readiness. Existing
   submission keys remain resolvable. A failure racing acceptance cannot revoke a

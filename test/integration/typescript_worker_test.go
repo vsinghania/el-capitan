@@ -160,6 +160,8 @@ func TestTypeScriptWorkerIndependentConsumer(t *testing.T) {
 		versionID: version.ID, database: database, actor: actor, ref: ref, client: client,
 	}
 	t.Run("durable_faults", func(t *testing.T) { faultFixture.verifyFaults(t, ctx) })
+	t.Run("shared_capacity_with_go", func(t *testing.T) { verifySharedCapacityWithGo(t, ctx, faultFixture) })
+	t.Run("broker_ack_timeout", func(t *testing.T) { verifyAcknowledgementTimeout(t, ctx, faultFixture, container) })
 	t.Run("claim_session_loss", func(t *testing.T) { faultFixture.verifyLostClaimAcrossBrokerDisconnect(t, ctx) })
 	t.Run("revocation_and_shutdown", func(t *testing.T) { faultFixture.verifyRevocationAndShutdown(t, ctx) })
 	t.Run("broker_setup_cancellation", func(t *testing.T) { faultFixture.verifyInterruptedBrokerSetup(t, ctx) })

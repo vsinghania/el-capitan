@@ -3,19 +3,27 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
 	"github.com/vsinghania/el-capitan/internal/execution"
+	"github.com/vsinghania/el-capitan/internal/integrationtest"
 	"github.com/vsinghania/el-capitan/internal/workerwire"
+	"github.com/vsinghania/el-capitan/sdk/go"
 )
 
-func TestWorkerProcessKilledAfterACKRecoversAndRenewsLease(t *testing.T) {
+func TestWorkerProcessKilledAfterClaimRecoversAndRenewsLease(t *testing.T) {
 	options := execution.DefaultLifecycleOptions()
 	options.Lease = execution.LeasePolicy{Duration: 1300 * time.Millisecond, Heartbeat: 300 * time.Millisecond}
 	options.RecoveryInterval = 30 * time.Millisecond
@@ -33,16 +41,9 @@ func TestWorkerProcessKilledAfterACKRecoversAndRenewsLease(t *testing.T) {
 		t.Fatalf("unexpected first assignment: %+v", oldAssignment)
 	}
 	deadWorker.Kill(t)
-	// After the connection is gone RabbitMQ would have requeued any delivery
-	// still unacknowledged. Reconciliation is configured well beyond this test.
-	fixture.awaitQueue(t, channel, func(queue amqp.Queue) bool { return queue.Consumers == 0 })
-	delivery, ready, err := channel.Get(fixture.queue, false)
-	if ready {
-		_ = delivery.Nack(false, true)
-	}
-	if err != nil || ready {
-		t.Fatalf("original notification was requeued after kill: ready=%v, err=%v", ready, err)
-	}
+	// The claimed notification was still unacknowledged, so RabbitMQ requeues it.
+	// The engine answers it as obsolete and recovery supplies a new dispatch.
+	fixture.awaitQueue(t, channel, func(queue amqp.Queue) bool { return queue.Consumers == 0 && queue.Messages == 1 })
 
 	_, newAssignment := startWorkerProcess(t, fixture, "recovery-worker", "slow")
 	if newAssignment.TaskID != oldAssignment.TaskID || newAssignment.AttemptID == oldAssignment.AttemptID ||
@@ -67,6 +68,99 @@ func TestWorkerProcessKilledAfterACKRecoversAndRenewsLease(t *testing.T) {
 		history[1].Status != "succeeded" || history[1].LastHeartbeatAt == nil || history[1].FinishedAt == nil ||
 		!history[1].FinishedAt.After(newAssignment.LeaseExpiresAt) || !history[1].DeadlineAt.Equal(newAssignment.DeadlineAt) {
 		t.Fatalf("crash recovery or healthy renewal failed: task=%+v attempts=%+v", finished, history)
+	}
+	var dispatches int64
+	err := fixture.database.ORM().Table("outbox").Where("task_id = ?", accepted.ID).Count(&dispatches).Error
+	if err != nil || dispatches != 2 {
+		t.Fatalf("recovery used %d dispatches, want 2: %v", dispatches, err)
+	}
+	fixture.awaitQueue(t, channel, func(queue amqp.Queue) bool { return queue.Messages == 0 })
+}
+
+func TestWorkerProcessKilledOnFinalAttemptIsNotRetriedByBroker(t *testing.T) {
+	options := execution.DefaultLifecycleOptions()
+	options.Lease = execution.LeasePolicy{Duration: 900 * time.Millisecond, Heartbeat: 200 * time.Millisecond}
+	options.RecoveryInterval = 30 * time.Millisecond
+	definition := integrationDefinition(integrationTaskType())
+	definition.Policy.MaxAttempts = 1
+	fixture := newLifecycleHTTPFixture(t, options, definition, os.Getenv("TEST_BROKER_URL"))
+	channel := fixture.openBrokerChannel(t)
+	accepted := submitLifecycleTask(t, fixture, "final-attempt", http.StatusAccepted)
+	deadWorker, _ := startWorkerProcess(t, fixture, "crash-worker", "block")
+	deadWorker.Kill(t)
+	fixture.awaitQueue(t, channel, func(queue amqp.Queue) bool { return queue.Consumers == 0 && queue.Messages == 1 })
+
+	requireNoRedeliveredExecution(t, fixture, channel, accepted.ID)
+	failed := fixture.awaitTaskStatus(t, accepted.ID, workflow.TaskStatusFailed)
+	history := fixture.readHistory(t, accepted.ID)
+	if failed.ErrorCode != execution.AttemptsExhausted || len(history) != 1 || history[0].Status != execution.LeaseExpired {
+		t.Fatalf("broker redelivery changed the final attempt: %+v, %+v", failed, history)
+	}
+}
+
+func TestWorkerProcessKilledAfterOutcomeCommitDoesNotRunAgain(t *testing.T) {
+	definition := integrationDefinition(integrationTaskType())
+	fixture := newLifecycleHTTPFixture(t, execution.DefaultLifecycleOptions(), definition, os.Getenv("TEST_BROKER_URL"))
+	channel := fixture.openBrokerChannel(t)
+	target, err := url.Parse(fixture.endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := httputil.NewSingleHostReverseProxy(target)
+	committed := make(chan struct{})
+	reportCommit := sync.OnceFunc(func() { close(committed) })
+	proxy := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path != workerwire.CompletePath {
+			engine.ServeHTTP(writer, request)
+			return
+		}
+		// Commit the outcome, then withhold the reply that precedes the ACK.
+		engine.ServeHTTP(httptest.NewRecorder(), request)
+		reportCommit()
+		<-request.Context().Done()
+	}))
+	t.Cleanup(proxy.Close)
+	accepted := submitLifecycleTask(t, fixture, "outcome-before-ack", http.StatusAccepted)
+	worker, _ := integrationtest.StartWorkerProcess(t, fixture.ctx, integrationtest.WorkerProcessOptions{
+		Endpoint: proxy.URL, APIKey: fixture.actor.key, BrokerURL: fixture.brokerURL,
+		TaskName: fixture.taskName, WorkerID: "crash-worker", Mode: "fast",
+	})
+	select {
+	case <-committed:
+	case <-fixture.ctx.Done():
+		t.Fatal("worker did not report its outcome")
+	}
+	worker.Kill(t)
+	fixture.awaitQueue(t, channel, func(queue amqp.Queue) bool { return queue.Consumers == 0 && queue.Messages == 1 })
+
+	requireNoRedeliveredExecution(t, fixture, channel, accepted.ID)
+	finished := fixture.awaitTaskStatus(t, accepted.ID, workflow.TaskStatusSucceeded)
+	if finished.AttemptCount != 1 || string(finished.Result) != `{"sum":6}` {
+		t.Fatalf("redelivery changed the committed outcome: %+v", finished)
+	}
+}
+
+// requireNoRedeliveredExecution gives the redelivered notification to a healthy
+// worker, which must acknowledge it as obsolete and leave the queue empty.
+func requireNoRedeliveredExecution(t *testing.T, fixture lifecycleHTTPFixture, channel *amqp.Channel, taskID string) {
+	t.Helper()
+	stop, done := startLifecycleWorker(t, fixture, fixture.brokerURL, "healthy-worker", time.Second, func(_ context.Context, task workflow.Task) (workflow.HandlerResult, error) {
+		if task.TaskID == taskID {
+			t.Error("broker redelivery executed the task again")
+			return workflow.HandlerResult{}, errors.New("unexpected execution")
+		}
+		return workflow.Success(json.RawMessage(`{"sum":6}`)), nil
+	})
+	// With one delivery at a time, this runs after the redelivery is settled.
+	followup := submitLifecycleTask(t, fixture, "after-redelivery", http.StatusAccepted)
+	fixture.awaitTaskStatus(t, followup.ID, workflow.TaskStatusSucceeded)
+	stop()
+	<-done
+	// An unacknowledged notification would return when the worker disconnects.
+	fixture.awaitQueue(t, channel, func(queue amqp.Queue) bool { return queue.Consumers == 0 })
+	queue, err := channel.QueueInspect(fixture.queue)
+	if err != nil || queue.Messages != 0 {
+		t.Fatalf("obsolete notification was not acknowledged: %+v, %v", queue, err)
 	}
 }
 

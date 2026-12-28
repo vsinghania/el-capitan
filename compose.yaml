@@ -35,6 +35,9 @@ services:
       - "127.0.0.1:${RABBITMQ_PORT:-56729}:5672"
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq
+    configs:
+      - source: rabbitmq_worker_ack_timeout
+        target: /etc/rabbitmq/conf.d/20-worker-ack-timeout.conf
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 3s
@@ -70,6 +73,13 @@ services:
       timeout: 3s
       retries: 15
     stop_grace_period: 5m10s
+
+configs:
+  # Workers acknowledge after a task attempt ends, so this must stay above twice
+  # MAX_ATTEMPT_TIMEOUT plus a margin. See docs/operations.md.
+  rabbitmq_worker_ack_timeout:
+    content: |
+      consumer_timeout = 10800000
 
 volumes:
   postgres_data:

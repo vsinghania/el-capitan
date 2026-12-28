@@ -59,10 +59,11 @@ func (fixture typeScriptWorkerFaultFixture) verifyFaults(t *testing.T, ctx conte
 	if checkpointed.CheckpointRevision != 1 || checkpointed.AttemptCount != 1 || string(checkpointed.Result) != `{"echoed":9223372036854775807}` {
 		t.Fatal("exact retries did not preserve the original execution identity, revision and output")
 	}
+	// The ACK follows the committed outcome. Losing it redelivers the notification.
 	select {
 	case <-brokerFault.dropped:
-	default:
-		t.Fatal("the wire proxy did not drop the committed claim's broker ACK")
+	case <-ctx.Done():
+		t.Fatal("the wire proxy did not drop the settled assignment's broker ACK")
 	}
 
 	taskID = fixture.submit(t, ctx, "fault-suspend", `{"action":"suspend"}`)
@@ -155,8 +156,8 @@ func (fixture typeScriptWorkerFaultFixture) verifyRevocationAndShutdown(t *testi
 	integrationtest.AwaitConsumers(t, ctx, fixture.broker, fixture.queue, 1)
 	deferred := fixture.submit(t, ctx, "revocation-active", `{"action":"uncooperative"}`)
 	awaitReliabilityTask(t, ctx, fixture.client, deferred, workflow.TaskStatusRunning)
-	prefetched := fixture.submit(t, ctx, "revocation-prefetch", `{"payload":false}`)
-	fixture.awaitPrefetch(t, ctx, prefetched)
+	waiting := fixture.submit(t, ctx, "revocation-waiting", `{"payload":false}`)
+	fixture.awaitReady(t, ctx, waiting, 1)
 	if err := keyService.RevokeTenantKey(ctx, fixture.actor.Scope.TenantID, tenant.APIKeyID(issued.Metadata.ID)); err != nil {
 		t.Fatal(err)
 	}
@@ -170,16 +171,16 @@ func (fixture typeScriptWorkerFaultFixture) verifyRevocationAndShutdown(t *testi
 		t.Fatal("worker did not stop on key revocation")
 	}
 	integrationtest.AwaitConsumers(t, ctx, fixture.broker, fixture.queue, 0)
-	prefetchedTask, err := fixture.client.GetTask(ctx, prefetched)
-	if err != nil || prefetchedTask.AttemptCount != 0 {
-		t.Fatal("revoked worker claimed a buffered delivery")
+	waitingTask, err := fixture.client.GetTask(ctx, waiting)
+	if err != nil || waitingTask.AttemptCount != 0 {
+		t.Fatal("revoked worker claimed work beyond its capacity")
 	}
 
 	worker = startTypeScriptWorker(t, ctx, fixture.script, fixture.endpoint, fixture.actor.Key, fixture.restricted, "node-healthy")
 	integrationtest.AwaitConsumers(t, ctx, fixture.broker, fixture.queue, 1)
-	finished := awaitReliabilityTask(t, ctx, fixture.client, prefetched, workflow.TaskStatusSucceeded)
+	finished := awaitReliabilityTask(t, ctx, fixture.client, waiting, workflow.TaskStatusSucceeded)
 	if finished.AttemptCount != 1 || string(finished.Result) != `{"echoed":false}` {
-		t.Fatal("healthy worker did not recover the returned delivery")
+		t.Fatal("healthy worker did not run the waiting task")
 	}
 	integrationtest.ReplayDelivery(t, ctx, fixture.broker, workerwire.Notification{
 		Version: 1, TenantID: string(fixture.actor.Scope.TenantID), DefinitionVersionID: fixture.versionID,
@@ -205,9 +206,11 @@ func (fixture typeScriptWorkerFaultFixture) submit(t *testing.T, ctx context.Con
 	return submitTypeScriptWorkerTask(t, ctx, fixture.client, fixture.ref, key, input)
 }
 
-func (fixture typeScriptWorkerFaultFixture) awaitPrefetch(t *testing.T, ctx context.Context, taskID string) {
+// awaitReady waits until the task's dispatch is published and the queue holds
+// count notifications that no worker has received.
+func (fixture typeScriptWorkerFaultFixture) awaitReady(t *testing.T, ctx context.Context, taskID string, count int) {
 	t.Helper()
-	integrationtest.Await(t, ctx, "outbox published and delivery was prefetched", func() bool {
+	integrationtest.Await(t, ctx, "dispatch waiting in the broker", func() bool {
 		var published bool
 		err := fixture.database.ORM().WithContext(ctx).Raw(`
 			SELECT EXISTS (SELECT 1 FROM outbox WHERE task_id = ? AND published_at IS NOT NULL)
@@ -216,7 +219,7 @@ func (fixture typeScriptWorkerFaultFixture) awaitPrefetch(t *testing.T, ctx cont
 			return false
 		}
 		queue, err := brokerQueue(t, ctx, fixture.broker, fixture.queue)
-		return err == nil && queue.Messages == 0
+		return err == nil && queue.Messages == count
 	})
 }
 

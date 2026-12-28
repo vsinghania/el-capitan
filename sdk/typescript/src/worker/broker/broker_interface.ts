@@ -16,11 +16,15 @@ export interface WorkerDelivery {
   readonly routing_key: string;
   acknowledge(): void;
   reject(requeue: boolean): void;
+  /** Give an unclaimed delivery to another worker once this session has no consumers. */
+  returnUnclaimed(): void;
 }
 
 export interface BrokerSession {
   readonly session_signal: AbortSignal;
-  close(return_outstanding: boolean, timeout_ms: number): Promise<void>;
+  /** Stop new deliveries and keep the session open to settle claimed ones. */
+  stopConsumers(timeout_ms: number): Promise<void>;
+  close(timeout_ms: number): Promise<void>;
 }
 
 export interface BrokerSubscriptionRequest {
@@ -28,6 +32,7 @@ export interface BrokerSubscriptionRequest {
   readonly subscriptions: readonly WorkerSubscription[];
   readonly prefetch: number;
   readonly intake_signal: AbortSignal;
+  readonly shutdown_drain_ms: number;
   readonly on_delivery: (delivery: WorkerDelivery) => void;
 }
 

@@ -4,6 +4,7 @@ import { AssignmentExecutor } from './assignment_executor.js';
 import type { BrokerInterface, BrokerSession, WorkerDelivery, WorkerSubscription } from './broker/broker_interface.js';
 import { RabbitBroker } from './broker/rabbit_broker.js';
 import { ExecutionPool } from './execution_pool.js';
+import { SubscriptionPools } from './subscription_pools.js';
 import type { WorkerOptions } from './types/worker.types.js';
 import { WorkerApiClient } from './worker_api_client.js';
 import type { Assignment, ClaimRequest, WorkerApiInterface, WorkerReply } from './worker_api_interface.js';
@@ -19,6 +20,8 @@ import type { TaskDispatch } from './worker_notification.js';
 
 const BROKER_RECONNECT_DELAY_MS = 1000;
 const CLAIM_TIMEOUT_MS = 15_000;
+const CONSUMER_CANCEL_TIMEOUT_MS = 5000;
+const SESSION_CLOSE_TIMEOUT_MS = 1000;
 
 interface RegisteredWorker {
   readonly tenant_id: string;
@@ -35,11 +38,21 @@ class WorkerRun {
   private readonly intake_controller = new AbortController();
   private readonly execution_controller = new AbortController();
   private terminal: WorkflowSdkError | undefined;
+  private drain_timer: ReturnType<typeof setTimeout> | undefined;
   readonly intake_signal: AbortSignal;
   readonly execution_signal = this.execution_controller.signal;
 
-  constructor(shutdown_signal: AbortSignal, private readonly diagnostics: WorkerDiagnostics) {
+  constructor(
+    shutdown_signal: AbortSignal,
+    private readonly shutdown_drain_ms: number,
+    private readonly diagnostics: WorkerDiagnostics
+  ) {
     this.intake_signal = AbortSignal.any([shutdown_signal, this.intake_controller.signal]);
+    if (this.intake_signal.aborted) {
+      this.beginDrain();
+    } else {
+      this.intake_signal.addEventListener('abort', () => this.beginDrain(), { once: true });
+    }
   }
 
   fail(cause: unknown): void {
@@ -55,16 +68,20 @@ class WorkerRun {
     this.execution_controller.abort();
   }
 
-  async drainAssignments(pool: ExecutionPool, drain_ms: number): Promise<void> {
+  async finish(pools: SubscriptionPools): Promise<void> {
     this.intake_controller.abort();
-    this.diagnostics.event('worker intake stopped');
-    const timer = setTimeout(() => this.execution_controller.abort(), drain_ms);
     try {
-      await pool.drain();
+      await pools.drain();
     } finally {
-      clearTimeout(timer);
+      clearTimeout(this.drain_timer);
       this.execution_controller.abort();
     }
+  }
+
+  /** The drain period starts with intake shutdown, while the broker session can still settle work. */
+  private beginDrain(): void {
+    this.diagnostics.event('worker intake stopped');
+    this.drain_timer = setTimeout(() => this.execution_controller.abort(), this.shutdown_drain_ms);
   }
 
   requireSuccessfulRun(): void {
@@ -92,6 +109,7 @@ export class WorkflowWorker {
     const clock = new Clock();
     const { endpoint, api_key, broker_url } = options;
     const registry = WorkerRegistry.create(settings.worker_id, options.handlers);
+    WorkerConfig.validateExecutionSlots(settings, registry.capabilities().length);
     const api = WorkerApiClient.create(endpoint, api_key, clock);
     const broker = RabbitBroker.create(broker_url);
     const diagnostics = new WorkerDiagnostics(settings.worker_id, options.logger);
@@ -112,12 +130,12 @@ export class WorkflowWorker {
     }
     this.diagnostics.event('worker registered');
 
-    const run = new WorkerRun(shutdown_signal, this.diagnostics);
-    const pool = this.createExecutionPool(registration.tenant_id, run);
+    const run = new WorkerRun(shutdown_signal, this.settings.shutdown_drain_ms, this.diagnostics);
+    const pools = this.createSubscriptionPools(registration, run);
     try {
-      await this.consumeTaskNotifications(registration, run.intake_signal, pool);
+      await this.consumeTaskNotifications(registration, run.intake_signal, pools);
     } finally {
-      await run.drainAssignments(pool, this.settings.shutdown_drain_ms);
+      await run.finish(pools);
     }
     run.requireSuccessfulRun();
     this.diagnostics.event('worker stopped');
@@ -133,7 +151,7 @@ export class WorkflowWorker {
     this.#started = true;
   }
 
-  private createExecutionPool(tenant_id: string, run: WorkerRun): ExecutionPool {
+  private createSubscriptionPools(registration: RegisteredWorker, run: WorkerRun): SubscriptionPools {
     const fail = (error: unknown) => run.fail(error);
     const executor = new AssignmentExecutor(
       this.api,
@@ -144,12 +162,15 @@ export class WorkflowWorker {
         on_authentication: fail
       }
     );
-    const context = { tenant_id, intake_signal: run.intake_signal, executor };
-    return new ExecutionPool(
-      this.settings.concurrency,
-      run.intake_signal,
-      delivery => this.processTaskDelivery(delivery, context),
-      fail
+    const context = { tenant_id: registration.tenant_id, intake_signal: run.intake_signal, executor };
+    return SubscriptionPools.create(
+      registration.subscriptions,
+      () => new ExecutionPool(
+        this.settings.concurrency_per_subscription,
+        run.intake_signal,
+        delivery => this.processTaskDelivery(delivery, context),
+        fail
+      )
     );
   }
 
@@ -168,19 +189,18 @@ export class WorkflowWorker {
     if (reply.status !== 200 || reply.value === undefined) {
       throw new WorkerProtocolError('Worker registration returned HTTP ' + reply.status);
     }
-    return {
-      tenant_id: reply.value.tenant_id,
-      subscriptions: this.registry.resolveWorkerSubscriptions(reply.value)
-    };
+    const subscriptions = this.registry.resolveWorkerSubscriptions(reply.value);
+    WorkerConfig.validateExecutionSlots(this.settings, subscriptions.length);
+    return { tenant_id: reply.value.tenant_id, subscriptions };
   }
 
   private async consumeTaskNotifications(
     registration: RegisteredWorker,
     intake_signal: AbortSignal,
-    pool: ExecutionPool
+    pools: SubscriptionPools
   ): Promise<void> {
     while (!intake_signal.aborted) {
-      await this.monitorBrokerSession(registration, intake_signal, pool);
+      await this.monitorBrokerSession(registration, intake_signal, pools);
       if (!intake_signal.aborted) {
         this.diagnostics.warn('worker subscription interrupted', 'AMQP subscriptions unavailable');
         await this.clock.pause(BROKER_RECONNECT_DELAY_MS, intake_signal);
@@ -191,15 +211,17 @@ export class WorkflowWorker {
   private async monitorBrokerSession(
     registration: RegisteredWorker,
     intake_signal: AbortSignal,
-    pool: ExecutionPool
+    pools: SubscriptionPools
   ): Promise<void> {
     let session: BrokerSession | undefined;
     try {
       session = await this.broker.open({
         ...registration,
         intake_signal,
-        prefetch: this.settings.concurrency,
-        on_delivery: delivery => pool.offer(delivery)
+        // Claimed deliveries stay unacknowledged, so credit matches the subscription's slots.
+        prefetch: this.settings.concurrency_per_subscription,
+        shutdown_drain_ms: this.settings.shutdown_drain_ms,
+        on_delivery: delivery => pools.offer(delivery)
       });
       this.diagnostics.event('worker subscriptions opened');
       await WorkflowWorker.awaitSessionEnd(AbortSignal.any([intake_signal, session.session_signal]));
@@ -207,28 +229,45 @@ export class WorkflowWorker {
       // All subscriptions are rebuilt together after bounded broker failures.
     } finally {
       if (session !== undefined) {
-        await session.close(intake_signal.aborted, this.settings.shutdown_drain_ms);
+        await this.endBrokerSession(session, intake_signal, pools);
       }
-      // A failed open closes its own session and can leave deliveries in the pool.
-      pool.discardClosed();
+      // A failed open closes its own session and can leave deliveries in the pools.
+      pools.discardClosed();
     }
+  }
+
+  private async endBrokerSession(
+    session: BrokerSession,
+    intake_signal: AbortSignal,
+    pools: SubscriptionPools
+  ): Promise<void> {
+    if (intake_signal.aborted) {
+      await session.stopConsumers(Math.min(CONSUMER_CANCEL_TIMEOUT_MS, this.settings.shutdown_drain_ms));
+      // Claimed assignments settle on this session. The drain period bounds the wait.
+      await pools.drain();
+    }
+    await session.close(SESSION_CLOSE_TIMEOUT_MS);
   }
 
   private async processTaskDelivery(delivery: WorkerDelivery, context: DeliveryContext): Promise<void> {
     const notification = this.decodeTaskDelivery(delivery, context.tenant_id);
-    if (notification === undefined || !this.isDeliveryActive(delivery, context.intake_signal)) {
+    if (notification === undefined) {
+      return;
+    }
+    if (!this.isDeliveryActive(delivery, context.intake_signal)) {
+      delivery.returnUnclaimed();
       return;
     }
 
     const claim = this.prepareDeliveryClaim(notification);
-    if (!this.isDeliveryActive(delivery, context.intake_signal)) {
-      return;
-    }
     // A sent claim can outlive its broker session. Settlement stays on its delivery.
     const budget = new OperationBudget(this.clock, context.intake_signal, CLAIM_TIMEOUT_MS);
     let reply: WorkerReply<Assignment>;
     try {
       reply = await this.api.claimAssignment(claim, budget);
+    } catch (error) {
+      delivery.returnUnclaimed();
+      throw error;
     } finally {
       budget.close();
     }
@@ -265,29 +304,46 @@ export class WorkflowWorker {
     reply: WorkerReply<Assignment>,
     context: DeliveryContext
   ): Promise<void> {
-    if (reply.status === 204 || (reply.status === 200 && reply.value !== undefined)) {
-      this.settleBrokerDelivery(() => delivery.acknowledge(), notification.dispatch_id);
-      if (reply.value !== undefined) {
-        await context.executor.execute(
-          this.settings.worker_id,
-          delivery.subscription,
-          reply.value,
-          reply.sent_at_ms
-        );
-      }
+    if (reply.status === 200 && reply.value !== undefined) {
+      await this.executeAssignment(delivery, notification, reply.value, reply.sent_at_ms, context.executor);
       return;
     }
-    if (this.isDeliveryActive(delivery, context.intake_signal)) {
-      this.diagnostics.warn(
-        'worker claim deferred',
-        'claim was not accepted',
-        {
-          dispatch_id: notification.dispatch_id,
-          task_id: notification.task_id,
-          status: reply.status
-        }
-      );
-      this.settleBrokerDelivery(() => delivery.reject(reply.status !== 400), notification.dispatch_id);
+    if (reply.status === 204) {
+      this.settleBrokerDelivery(() => delivery.acknowledge(), notification.dispatch_id);
+      return;
+    }
+    if (!this.isDeliveryActive(delivery, context.intake_signal)) {
+      // Shutdown or session loss interrupted the claim. If it was committed
+      // anyway, the engine recovers it and answers the redelivery as obsolete.
+      delivery.returnUnclaimed();
+      return;
+    }
+    this.diagnostics.warn(
+      'worker claim deferred',
+      'claim was not accepted',
+      {
+        dispatch_id: notification.dispatch_id,
+        task_id: notification.task_id,
+        status: reply.status
+      }
+    );
+    this.settleBrokerDelivery(() => delivery.reject(reply.status !== 400), notification.dispatch_id);
+  }
+
+  private async executeAssignment(
+    delivery: WorkerDelivery,
+    notification: TaskDispatch,
+    assignment: Assignment,
+    sent_at_ms: number,
+    executor: AssignmentExecutor
+  ): Promise<void> {
+    try {
+      await executor.execute(this.settings.worker_id, delivery.subscription, assignment, sent_at_ms);
+    } finally {
+      // The unacknowledged delivery held this slot's credit during execution. The
+      // committed claim owns the attempt whatever its outcome, so retries come
+      // from the engine and never from broker redelivery.
+      this.settleBrokerDelivery(() => delivery.acknowledge(), notification.dispatch_id);
     }
   }
 

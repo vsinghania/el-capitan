@@ -58,8 +58,17 @@ export class RabbitBroker implements BrokerInterface {
     const socket_signal = socket_controller.signal;
     const interrupt = () => socket_controller.abort();
     const timer = setTimeout(interrupt, CONNECTION_TIMEOUT_MS);
-    request.intake_signal.addEventListener('abort', interrupt, { once: true });
     let session: RabbitSession | undefined;
+    let shutdown_timer: ReturnType<typeof setTimeout> | undefined;
+    const stop_setup = () => {
+      if (session?.hasConsumers()) {
+        // An active consumer can already have a claimed delivery to settle.
+        shutdown_timer = setTimeout(interrupt, request.shutdown_drain_ms);
+      } else {
+        interrupt();
+      }
+    };
+    request.intake_signal.addEventListener('abort', stop_setup, { once: true });
     try {
       request.intake_signal.throwIfAborted();
       // Keep the socket signal after setup so stalled AMQP RPCs can be
@@ -79,14 +88,15 @@ export class RabbitBroker implements BrokerInterface {
       return session;
     } catch {
       if (session !== undefined) {
-        await session.close(false, 1);
+        await session.close(1);
       } else {
         socket_controller.abort();
       }
       throw new Error('AMQP subscription setup failed');
     } finally {
       clearTimeout(timer);
-      request.intake_signal.removeEventListener('abort', interrupt);
+      clearTimeout(shutdown_timer);
+      request.intake_signal.removeEventListener('abort', stop_setup);
       session?.session_signal.removeEventListener('abort', interrupt);
     }
   }
@@ -97,6 +107,8 @@ class RabbitSession implements BrokerSession {
   private channel: Channel | undefined;
   private closing: Promise<void> | undefined;
   private readonly consumer_tags: string[] = [];
+  private readonly unclaimed: ConsumeMessage[] = [];
+  private consumers_stopped = false;
 
   constructor(
     private readonly connection: ChannelModel,
@@ -114,6 +126,9 @@ class RabbitSession implements BrokerSession {
     const channel = await this.openSubscriptionChannel(request.prefetch);
     const dead_letter = await this.declareDeadLetterTopology(channel, request.tenant_id);
     for (const subscription of request.subscriptions) {
+      if (request.intake_signal.aborted) {
+        return;
+      }
       await this.declareReadyQueue(channel, subscription.queue, dead_letter);
       await channel.consume(
         subscription.queue,
@@ -175,34 +190,73 @@ class RabbitSession implements BrokerSession {
       this.interrupt();
       return;
     }
-    if (this.session_signal.aborted || request.intake_signal.aborted) {
+    if (this.session_signal.aborted) {
       return;
     }
 
     request.on_delivery(this.createDelivery(channel, subscription, message));
   }
 
-  close(return_outstanding: boolean, timeout_ms: number): Promise<void> {
-    this.closing ??= this.closeSession(return_outstanding, timeout_ms);
+  hasConsumers(): boolean {
+    return this.consumer_tags.length > 0;
+  }
+
+  async stopConsumers(timeout_ms: number): Promise<void> {
+    if (this.session_signal.aborted || this.channel === undefined) {
+      return;
+    }
+    const timer = setTimeout(() => this.socket_controller.abort(), timeout_ms);
+    try {
+      for (const tag of this.consumer_tags) {
+        await this.channel.cancel(tag);
+      }
+      this.consumers_stopped = true;
+      this.returnUnclaimedDeliveries(this.channel);
+    } catch {
+      // Losing the session returns every unsettled delivery.
+      this.interrupt();
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  close(timeout_ms: number): Promise<void> {
+    this.closing ??= this.closeSession(timeout_ms);
     return this.closing;
   }
 
-  private async closeSession(return_outstanding: boolean, timeout_ms: number): Promise<void> {
+  private async closeSession(timeout_ms: number): Promise<void> {
     this.interrupt();
     const timer = setTimeout(() => this.socket_controller.abort(), timeout_ms);
     try {
-      if (return_outstanding && this.channel !== undefined) {
-        for (const tag of this.consumer_tags) {
-          await this.channel.cancel(tag);
-        }
-        this.channel.nackAll(true);
-      }
       await this.connection.close();
     } catch {
       // Closing the socket also returns any deliveries left unacknowledged.
     } finally {
       clearTimeout(timer);
       this.socket_controller.abort();
+    }
+  }
+
+  private returnUnclaimed(channel: Channel, message: ConsumeMessage): void {
+    if (this.session_signal.aborted) {
+      return;
+    }
+    this.unclaimed.push(message);
+    // An active consumer could receive a returned delivery again.
+    if (this.consumers_stopped) {
+      this.returnUnclaimedDeliveries(channel);
+    }
+  }
+
+  private returnUnclaimedDeliveries(channel: Channel): void {
+    try {
+      for (const message of this.unclaimed.splice(0)) {
+        // RabbitMQ 4.3 and later do not charge a requeued nack to the delivery limit.
+        channel.nack(message, false, true);
+      }
+    } catch {
+      this.interrupt();
     }
   }
 
@@ -223,7 +277,8 @@ class RabbitSession implements BrokerSession {
       message_id: message.properties.messageId,
       routing_key: message.fields.routingKey,
       acknowledge: () => this.settleDelivery(() => channel.ack(message)),
-      reject: requeue => this.settleDelivery(() => channel.reject(message, requeue))
+      reject: requeue => this.settleDelivery(() => channel.reject(message, requeue)),
+      returnUnclaimed: () => this.returnUnclaimed(channel, message)
     };
   }
 

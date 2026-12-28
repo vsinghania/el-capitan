@@ -49,8 +49,8 @@ func run(ctx context.Context) error {
 	releaseIndependent := make(chan struct{})
 	worker, err := workflow.NewWorker(workflow.WorkerOptions{
 		ServiceURL: endpoint, APIKey: apiKey, BrokerURL: brokerURL, WorkerID: "workflow-example-" + rand.Text(),
-		Concurrency: 2,
-		Handlers:    map[workflow.DefinitionReference]workflow.HandlerRegistration{ref: {Handler: handler(releaseIndependent)}},
+		ConcurrencyPerSubscription: 2,
+		Handlers:                   map[workflow.DefinitionReference]workflow.HandlerRegistration{ref: {Handler: handler(releaseIndependent)}},
 	})
 	if err != nil {
 		return err

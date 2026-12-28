@@ -75,7 +75,8 @@ export interface WorkerOptions {
   readonly broker_url: string;
   readonly worker_id: string;
   readonly handlers: readonly WorkerHandlerRegistration[];
-  readonly concurrency?: number;
+  /** Slots dedicated to each handler's subscription. Defaults to 1. All handlers together can use 64. */
+  readonly concurrency_per_subscription?: number;
   readonly shutdown_drain_ms?: number;
   readonly logger?: WorkerLogger;
 }

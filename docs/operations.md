@@ -41,6 +41,80 @@ credentials remain separately managed in RabbitMQ. Coordinate broker
 permission changes or connection termination there when immediate broker
 access removal is required.
 
+## RabbitMQ acknowledgement timeout
+
+Workers acknowledge a notification after its attempt ends, and task heartbeats
+do not extend RabbitMQ's acknowledgement timeout. The default is 30 minutes. On
+expiry RabbitMQ requeues the notification and cancels the consumer or closes its
+channel. The attempt continues and the worker reconnects, but the subscription
+is interrupted.
+
+Set the timeout above twice the longest supported attempt plus a margin. A
+notification received during a reconnect can wait for one attempt before its own
+starts. With the default `MAX_ATTEMPT_TIMEOUT` of one hour, use three hours
+(10,800,000 ms). Tasks keep the attempt timeout they were admitted with, so use
+the largest value still in the database if the limit was lowered. Raise the
+broker timeout before raising `MAX_ATTEMPT_TIMEOUT`. Keep the timeout enabled so
+that it still exposes stuck consumers.
+
+Compose sets `consumer_timeout = 10800000` for the whole development node. On a
+shared broker, a broker administrator applies a policy to the ready queues. It
+covers existing queues and queues declared later. Add `-p <vhost>` to each
+command for a virtual host other than `/`.
+
+First, look for a policy that already matches these queues:
+
+```sh
+rabbitmqctl list_policies
+rabbitmqctl list_queues name type policy effective_policy_definition
+```
+
+If no policy matches `workflow.v1.ready.*`, add one:
+
+```sh
+rabbitmqctl set_policy --apply-to quorum_queues el-capitan-worker-ack-timeout \
+  '^workflow[.]v1[.]ready[.]' '{"consumer-timeout":10800000}'
+```
+
+RabbitMQ applies only the highest-priority matching policy to a queue. If one
+already matches, set it again with its existing pattern, priority and definition
+plus the `consumer-timeout` key. RabbitMQ 4.4 rejects this key in operator
+policies. Run the `list_queues` command again and check that every ready queue
+shows the timeout before starting the workers.
+
+The setting needs an administrator. Worker and publisher accounts do not, and
+the engine and SDKs neither set nor check it.
+[RabbitMQ acknowledgement timeout](https://www.rabbitmq.com/docs/consumers#acknowledgement-timeout)
+
+A draining worker stops receiving work at once, but RabbitMQ counts its consumer
+until the held notifications are acknowledged. Unacknowledged messages on a
+ready queue are normally assignments in progress.
+
+## Upgrade workers to per-subscription capacity
+
+The engine, database and wire protocol do not change, and old and new workers
+can share a queue. Old workers still prefetch extra notifications until they are
+replaced.
+
+1. Raise the acknowledgement timeout and check it on every ready queue.
+2. Rename `Concurrency` to `ConcurrencyPerSubscription`, or `concurrency` to
+   `concurrency_per_subscription`. Check that handlers multiplied by this value
+   give the intended total, at most 64.
+3. Replace workers gradually.
+
+To roll back, restore the previous SDK and option. The longer broker timeout can
+stay in place.
+
+Changing the Compose broker configuration makes `make infra-up` recreate the
+container. The container gets a new hostname, so RabbitMQ starts an empty node
+in the retained volume. The engine publishes unclaimed dispatches again, but
+tenant users and permissions must be
+[provisioned again](../api/administration-v1.md#provision-rabbitmq-workers). To
+keep the current node, leave the container running and use the policy above with
+`docker compose exec rabbitmq` in front of each command.
+
+## Metrics and storage
+
 Metrics use bounded route, outcome and operation labels. Use task, attempt,
 worker and workflow identifiers in correlated logs. Task details and
 suspension history can contain sensitive application data. Keep those API

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -13,6 +14,7 @@ import (
 	"github.com/vsinghania/el-capitan/sdk/go/internal/identity"
 	"github.com/vsinghania/el-capitan/sdk/go/internal/jsondocument"
 	"github.com/vsinghania/el-capitan/sdk/go/internal/protocol"
+	"github.com/vsinghania/el-capitan/sdk/go/internal/rabbitmq"
 )
 
 const (
@@ -26,6 +28,7 @@ type Worker struct {
 	options    WorkerOptions
 	references []DefinitionReference
 	apiClient  workerAPIClient
+	dialBroker func(ctx context.Context, network, address string) (net.Conn, error)
 	runStarted atomic.Bool
 }
 
@@ -44,6 +47,7 @@ func NewWorker(options WorkerOptions) (*Worker, error) {
 		options:    validatedOptions,
 		references: references,
 		apiClient:  workerAPIClient{engineHTTP: transport},
+		dialBroker: (&net.Dialer{}).DialContext,
 	}, nil
 }
 
@@ -88,7 +92,7 @@ func (worker *Worker) Run(ctx context.Context) error {
 	})
 
 	// The last session stays open until its claimed deliveries are settled.
-	consumeWithReconnect(intakeCtx, worker.options, tenantID, subscriptions, pools)
+	worker.consumeWithReconnect(intakeCtx, tenantID, subscriptions, pools)
 	pools.stop()
 	close(drained)
 	drainLimit.Wait()
@@ -109,6 +113,69 @@ func cancelExecutionAfterDrain(intakeCtx context.Context, shutdownDrain time.Dur
 	case <-drainTimer.C:
 		cancelExecution()
 	}
+}
+
+func (worker *Worker) consumeWithReconnect(intakeCtx context.Context, tenantID string, subscriptions []protocol.Subscription, pools *executionPools) {
+	for intakeCtx.Err() == nil {
+		err := worker.consumeSubscriptions(intakeCtx, tenantID, subscriptions, pools)
+		if err != nil && intakeCtx.Err() == nil {
+			slog.WarnContext(intakeCtx, "worker subscription interrupted", "worker_id", worker.options.WorkerID,
+				"error", "AMQP subscription unavailable")
+			pause(intakeCtx, time.Second)
+		}
+	}
+}
+
+// consumeSubscriptions runs one broker session. Losing the session returns at
+// once and leaves claimed assignments running. Stopping intake keeps the session
+// open until those assignments have been settled on it.
+func (worker *Worker) consumeSubscriptions(intakeCtx context.Context, tenantID string, definitions []protocol.Subscription, pools *executionPools) error {
+	connection, err := rabbitmq.Open(intakeCtx, worker.options.BrokerURL, worker.dialBroker)
+	if err != nil {
+		return err
+	}
+	defer connection.Close()
+
+	session, err := openBrokerSession(intakeCtx, connection, tenantID, definitions, worker.options.ConcurrencyPerSubscription)
+	if err != nil {
+		return err
+	}
+	var subscriptionReaders sync.WaitGroup
+	for subscription, deliveries := range session.deliveries {
+		subscriptionReaders.Go(func() {
+			session.forwardDeliveries(intakeCtx, tenantID, subscription, deliveries, pools.pendingFor(subscription))
+		})
+	}
+
+	select {
+	case <-intakeCtx.Done():
+	case <-session.channelClosed:
+	case <-session.consumerCancelled:
+	}
+	if intakeCtx.Err() == nil {
+		// Reconnect the whole set if any subscription ends.
+		connection.Close()
+		close(session.intakeEnded)
+		subscriptionReaders.Wait()
+		return errors.New("broker subscriptions closed")
+	}
+
+	// An ACK or Nack is a socket write without a deadline, so a stalled broker can
+	// block one after its consumer was cancelled. Closing the socket fails the
+	// write, and lease recovery then owns any attempt that is still open.
+	settlementLimit := time.AfterFunc(worker.options.ShutdownDrain+settlementTimeout, connection.Close)
+	defer settlementLimit.Stop()
+	if err := session.cancelConsumers(min(consumerCancelTimeout, worker.options.ShutdownDrain)); err != nil {
+		slog.WarnContext(intakeCtx, "worker delivery return interrupted", "worker_id", worker.options.WorkerID,
+			"error", "AMQP subscription shutdown interrupted")
+		connection.Close()
+	}
+	close(session.intakeEnded)
+	subscriptionReaders.Wait()
+	// The drain period ends execution and settlementLimit ends blocked settlement.
+	session.inFlight.Wait()
+	session.close()
+	return nil
 }
 
 func (worker *Worker) registerCapabilities(ctx context.Context) (string, []protocol.Subscription, error) {

@@ -157,7 +157,9 @@ with `workflow.ErrWorkerAuthentication`. The SDK stops intake, cancels its
 handler contexts, and closes its broker subscriptions within the configured
 shutdown bound. It cancels the broker consumers and returns unclaimed
 deliveries for healthy workers. Normal shutdown keeps the channel open so that
-draining assignments can ACK on it. With RabbitMQ 4.4, returning these deliveries
+draining assignments can ACK on it. If the broker stops accepting data, the SDK
+closes the connection shortly after the drain period and leaves recovery to the
+engine. With RabbitMQ 4.4, returning these deliveries
 with a requeued nack preserves their quorum delivery budget. If the broker
 cannot complete that exchange within the bound, closing the connection
 returns unacknowledged deliveries under the broker's normal delivery-limit

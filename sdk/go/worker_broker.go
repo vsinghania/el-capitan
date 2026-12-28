@@ -4,7 +4,6 @@ import (
 	"context"
 	json "encoding/json/v2"
 	"errors"
-	"log/slog"
 	"sync"
 	"time"
 
@@ -18,65 +17,9 @@ const (
 	subscriptionSetupTimeout = 5 * time.Second
 	consumerCancelTimeout    = 5 * time.Second
 	sessionCloseTimeout      = time.Second
+	// settlementTimeout follows the drain period, for reporting to the broker.
+	settlementTimeout = time.Second
 )
-
-func consumeWithReconnect(intakeCtx context.Context, options WorkerOptions, tenantID string, subscriptions []protocol.Subscription, pools *executionPools) {
-	for intakeCtx.Err() == nil {
-		err := consumeSubscriptions(intakeCtx, options, tenantID, subscriptions, pools)
-		if err != nil && intakeCtx.Err() == nil {
-			slog.WarnContext(intakeCtx, "worker subscription interrupted", "worker_id", options.WorkerID,
-				"error", "AMQP subscription unavailable")
-			pause(intakeCtx, time.Second)
-		}
-	}
-}
-
-// consumeSubscriptions runs one broker session. Losing the session returns at
-// once and leaves claimed assignments running. Stopping intake keeps the session
-// open until those assignments have been settled on it.
-func consumeSubscriptions(intakeCtx context.Context, options WorkerOptions, tenantID string, definitions []protocol.Subscription, pools *executionPools) error {
-	connection, err := rabbitmq.Open(intakeCtx, options.BrokerURL)
-	if err != nil {
-		return err
-	}
-	defer connection.Close()
-
-	session, err := openBrokerSession(intakeCtx, connection, tenantID, definitions, options.ConcurrencyPerSubscription)
-	if err != nil {
-		return err
-	}
-	var subscriptionReaders sync.WaitGroup
-	for subscription, deliveries := range session.deliveries {
-		subscriptionReaders.Go(func() {
-			session.forwardDeliveries(intakeCtx, tenantID, subscription, deliveries, pools.pendingFor(subscription))
-		})
-	}
-
-	select {
-	case <-intakeCtx.Done():
-	case <-session.channelClosed:
-	case <-session.consumerCancelled:
-	}
-	if intakeCtx.Err() == nil {
-		// Reconnect the whole set if any subscription ends.
-		connection.Close()
-		close(session.intakeEnded)
-		subscriptionReaders.Wait()
-		return errors.New("broker subscriptions closed")
-	}
-
-	if err := session.cancelConsumers(min(consumerCancelTimeout, options.ShutdownDrain)); err != nil {
-		slog.WarnContext(intakeCtx, "worker delivery return interrupted", "worker_id", options.WorkerID,
-			"error", "AMQP subscription shutdown interrupted")
-		connection.Close()
-	}
-	close(session.intakeEnded)
-	subscriptionReaders.Wait()
-	// The worker's drain period bounds this wait by cancelling execution.
-	session.inFlight.Wait()
-	session.close()
-	return nil
-}
 
 type workerDelivery struct {
 	tenantID       string

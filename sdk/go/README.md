@@ -298,7 +298,8 @@ choose a value whose product is the total you want.
 Cancelling the context passed to `Run` stops intake, returns unclaimed
 notifications and keeps the broker channel open for active assignments. Wait for `Run` to return
 so active attempts can finish within `ShutdownDrain` (five seconds by default).
-At the end of the drain the SDK cancels remaining handler contexts. Handlers
+At the end of the drain the SDK cancels remaining handler contexts. It then
+allows one second to settle with the broker before closing the connection. Handlers
 should observe cancellation and make external effects safe to repeat.
 
 Run `GOWORK=off go test -race ./...` from this directory to verify module

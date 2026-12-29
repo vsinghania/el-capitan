@@ -12,7 +12,7 @@ http:
       value: "25"
       type: query
     - name: after
-      value: "{{lastTenantKeyId}}"
+      value: "{{lastIssuedTenantKeyId}}"
       type: query
       disabled: true
 

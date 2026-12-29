@@ -46,10 +46,16 @@ without a new user, so an outage never leaves more than one behind.
 **New users only.** Usernames are unique, and RabbitMQ must report each write as a
 creation. The engine changes and deletes only users that it recorded first.
 
-**Verified, not assumed.** The engine reads back the user and its permissions,
-and checks that the policy for the tenant's ready queues allows a long enough
-acknowledgement timeout. Setting that policy remains a deployment task, because
-RabbitMQ applies only one policy per queue and another one may exist.
+**Verified, not assumed.** The engine reads back the user and its permissions.
+
+**One policy owned by the deployment.** The acknowledgement timeout of all ready
+queues comes from a single named policy. `scripts/worker-ack-timeout.sh` installs it
+and the engine only checks it. The policy must outrank every other queue policy in
+the virtual host. RabbitMQ then applies it to each ready queue, whatever patterns the
+other policies have, so the guarantee covers queues that do not exist yet. An
+unrelated policy with a higher priority is therefore refused as well. Setting the
+policy remains a deployment task, because RabbitMQ applies only one policy per queue
+and another one may exist.
 
 **Rotation ends old access.** RabbitMQ keeps connections open after a password
 change, and lets a login finish that had already sent the old password. It checks
@@ -102,6 +108,8 @@ paused. Due occurrences wait and then follow their misfire policy.
   first.
 - A provisioning worker: adds a daemon and a place to deliver secrets.
 - Returning the credentials on replay: requires storing recoverable secrets.
+- Selecting the effective policy for a sample queue name, as the first version did:
+  proves nothing about other names, and copies RabbitMQ's pattern matching.
 - Setting the acknowledgement policy from the engine: could replace an operator's
   policy on the same queues.
 - Revoking keys on suspension: also stops the workers that must drain accepted

@@ -10,6 +10,12 @@ and [Semantic Versioning](https://semver.org/).
 - Schema 16 stores at most one unfinished broker user per tenant, in the tenant's
   broker account. Provisioning behaves as before. See the
   [upgrade steps](docs/configuration.md#upgrade-to-schema-16).
+- Creating a tenant requires the policy `el-capitan-worker-ack-timeout`, with a higher
+  priority than every other queue policy in the virtual host. A long timeout in a
+  policy with another name no longer counts. See the
+  [policy contract](docs/operations.md#rabbitmq-acknowledgement-timeout).
+- `scripts/worker-ack-timeout.sh` derives the timeout from `MAX_ATTEMPT_TIMEOUT` and
+  fails on policies that could override it, including those for other queues.
 
 ## [0.5.0]
 

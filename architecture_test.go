@@ -45,7 +45,7 @@ func capabilityBoundaries() map[string]packageBoundary {
 		"tenant/admission":               {dependencies: []string{"tenant"}},
 		"provisioning":                   {core: true, serviceTypes: []string{"provisioningService"}, dependencies: []string{"authentication", "platform/identity", "tenant"}},
 		"provisioning/internal/postgres": {dependencies: []string{"authentication", "platform/postgres", "provisioning", "tenant"}},
-		"provisioning/internal/rabbitmq": {dependencies: []string{"provisioning", "tenant", "workerwire"}},
+		"provisioning/internal/rabbitmq": {dependencies: []string{"provisioning", "tenant"}},
 		"provisioning/factory": {dependencies: []string{
 			"authentication", "authentication/factory", "platform/identity", "platform/postgres", "provisioning",
 			"provisioning/internal/postgres", "provisioning/internal/rabbitmq", "tenant/factory",

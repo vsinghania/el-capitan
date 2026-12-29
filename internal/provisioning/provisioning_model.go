@@ -28,9 +28,9 @@ var (
 
 	ErrBrokerNotConfigured = errors.New("broker provisioning is not configured")
 	ErrBrokerUnavailable   = errors.New("broker management is unavailable")
-	// ErrWorkerQueuePolicy means new ready queues would use an acknowledgement
-	// timeout that is too short for the longest attempt.
-	ErrWorkerQueuePolicy = errors.New("broker policy for worker ready queues is missing or too short")
+	// ErrWorkerQueuePolicy means a ready queue could get an acknowledgement timeout
+	// that is too short for the longest attempt.
+	ErrWorkerQueuePolicy = errors.New("broker policy for worker ready queues is unsafe")
 )
 
 // IncompleteError reports a failed attempt on a reserved tenant. Repeating the

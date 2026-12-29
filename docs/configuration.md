@@ -68,7 +68,7 @@ Prepare a shared broker once, with administrator access:
 rabbitmq-plugins enable rabbitmq_management
 rabbitmqctl add_user provisioner
 rabbitmqctl set_user_tags provisioner administrator
-sh scripts/worker-ack-timeout.sh / 10800000
+MAX_ATTEMPT_TIMEOUT=1h sh scripts/worker-ack-timeout.sh /
 ```
 
 - RabbitMQ requires the `administrator` tag to manage users. Use a separate user
@@ -78,10 +78,10 @@ sh scripts/worker-ack-timeout.sh / 10800000
 - Every replica needs the same values.
 - A proxy in front of the management API must not repeat requests by itself. A
   repeated write could restore a user after its rotation.
-- The engine only reads broker policies. It refuses to activate a tenant unless
-  the policy for its future ready queues sets `consumer-timeout` above twice
-  `MAX_ATTEMPT_TIMEOUT`. A policy pattern that Go's RE2 syntax cannot compile
-  counts as not matching.
+- The engine only reads broker policies. It refuses to activate a tenant unless the
+  deployment's [ready queue policy](operations.md#rabbitmq-acknowledgement-timeout)
+  is installed, sets `consumer-timeout` above twice `MAX_ATTEMPT_TIMEOUT` and
+  outranks every other queue policy of the virtual host.
 
 ## Run the server in Docker Compose
 

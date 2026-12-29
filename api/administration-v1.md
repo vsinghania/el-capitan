@@ -94,7 +94,7 @@ Repeat the request with the same key and body after an error or a lost response:
 | 409 `tenant_name_conflict` | Another tenant has the name. |
 | 503 `provisioning_in_progress` | Another attempt is running, or one crashed. Its lease ends within the management timeout plus 10 seconds. |
 | 503 `broker_unavailable` | A management request failed or its outcome is unknown. |
-| 503 `broker_policy_missing` | New ready queues would not get a long enough [acknowledgement timeout](../docs/operations.md#rabbitmq-acknowledgement-timeout). |
+| 503 `broker_policy_missing` | The [acknowledgement timeout policy](../docs/operations.md#rabbitmq-acknowledgement-timeout) for ready queues is missing, too short or could be overridden. |
 | 503 `broker_not_configured` | The engine has no management settings. Nothing was reserved. |
 
 A 5xx response includes `tenant_id` once the tenant is reserved. The tenant stays

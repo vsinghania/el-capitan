@@ -43,9 +43,9 @@ type IProvisioningRepository interface {
 
 // IBrokerAdministrator changes RabbitMQ users with a management identity.
 type IBrokerAdministrator interface {
-	// CheckWorkerQueuePolicy verifies the policy that the tenant's future ready
-	// queues will receive.
-	CheckWorkerQueuePolicy(context.Context, tenant.TenantID) error
+	// CheckWorkerQueuePolicy verifies that the deployment's policy applies to every
+	// ready queue, including those that tenants declare later.
+	CheckWorkerQueuePolicy(context.Context) error
 	// CreateUser writes a new user and its permissions, then reads both back. It
 	// returns nil only when every write was confirmed, and fails if the user
 	// already exists.

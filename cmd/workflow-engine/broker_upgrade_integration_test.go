@@ -66,27 +66,44 @@ func TestAcknowledgementTimeoutPolicyKeepsOtherSettings(t *testing.T) {
 	const tenantID = "policy-tenant"
 	queue := workerwire.ReadyQueue(tenantID, "policy-version")
 	declareReadyQueueWithMessage(t, operatorURL, operatorURL, tenantID, queue)
-	setPolicy := func(name, definition string) {
+	setPolicy := func(name, pattern, priority, definition string) {
+		t.Helper()
 		brokerCommand(t, t.Context(), nil, "exec", container, "rabbitmqctl", "set_policy", "--apply-to", "quorum_queues",
-			name, "^workflow[.]v1[.]ready[.]", definition)
+			"--priority", priority, name, pattern, definition)
+	}
+	listPolicies := func() string {
+		return brokerCommand(t, t.Context(), nil, "exec", container, "rabbitmqctl", "--quiet", "list_policies")
+	}
+	const readyQueues = "^workflow[.]v1[.]ready[.]"
+	refuse := func(reason string) {
+		t.Helper()
+		before := listPolicies()
+		if output, err := runAckTimeoutScript(t, container); err == nil || !strings.Contains(output, reason) {
+			t.Fatalf("script did not refuse the policies: %v: %s", err, output)
+		}
+		if after := listPolicies(); after != before {
+			t.Fatalf("refusal changed the policies from\n%s\nto\n%s", before, after)
+		}
 	}
 
-	setPolicy("operator", `{"max-length":1000}`)
-	if output, err := runAckTimeoutScript(t, container); err == nil || !strings.Contains(output, "Policy operator already applies") {
-		t.Fatalf("script replaced another policy: %v: %s", err, output)
+	setPolicy("operator", readyQueues, "0", `{"max-length":1000}`)
+	refuse("Policy operator applies to the ready queues")
+	// The operator moves the settings into the deployment's policy, as advised.
+	setPolicy(workerAckTimeoutPolicy, readyQueues, "100", `{"max-length":1000,"consumer-timeout":10800000}`)
+	for range 2 {
+		before := listPolicies()
+		if output, err := runAckTimeoutScript(t, container); err != nil || listPolicies() != before {
+			t.Fatalf("script changed or rejected a sufficient policy: %v: %s", err, output)
+		}
 	}
-	if policy := effectiveQueuePolicy(t, container, queue); !strings.Contains(policy, "max-length") {
-		t.Fatalf("script changed another policy: %s", policy)
+	if policy := effectiveQueuePolicy(t, container, queue); !strings.Contains(policy, "max-length") || !strings.Contains(policy, "10800000") {
+		t.Fatalf("ready queue has effective policy %q", policy)
 	}
-	setPolicy("operator", `{"max-length":1000,"consumer-timeout":10800000}`)
-	if output, err := runAckTimeoutScript(t, container); err != nil {
-		t.Fatalf("script rejected a sufficient policy: %v: %s", err, output)
-	}
-	policies := brokerCommand(t, t.Context(), nil, "exec", container, "rabbitmqctl", "--quiet", "list_policies")
-	if strings.Contains(policies, workerAckTimeoutPolicy) {
-		t.Fatalf("script added a second policy to queues that need none: %s", policies)
-	}
+	// This pattern matches a queue that does not exist yet.
+	setPolicy("operator", "^workflow[.]v1[.]ready[.]policy-tenant[.]later$", "200", `{"consumer-timeout":1000}`)
+	refuse("Policy operator has priority 200")
 	brokerCommand(t, t.Context(), nil, "exec", container, "rabbitmqctl", "clear_policy", "operator")
+	brokerCommand(t, t.Context(), nil, "exec", container, "rabbitmqctl", "clear_policy", workerAckTimeoutPolicy)
 
 	for _, timeout := range []string{"20000000", "10800000"} {
 		if output, err := runAckTimeoutScript(t, container, "/", timeout); err != nil {
@@ -95,6 +112,10 @@ func TestAcknowledgementTimeoutPolicyKeepsOtherSettings(t *testing.T) {
 		if policy := effectiveQueuePolicy(t, container, queue); !strings.Contains(policy, "20000000") {
 			t.Fatalf("script lowered a longer timeout: %s", policy)
 		}
+	}
+	delivery, received, err := openUpgradeChannel(t, operatorURL).Get(queue, true)
+	if err != nil || !received || string(delivery.Body) != "retained" {
+		t.Fatalf("policy changes lost the queued message: received=%t, error=%v", received, err)
 	}
 	if _, err := runAckTimeoutScript(t, container, "missing-vhost"); err == nil {
 		t.Fatal("script reported success for a missing virtual host")

@@ -293,8 +293,7 @@ func TestTenantCreationLeaseSurvivesACrashAndRejectsLateCommits(t *testing.T) {
 	fixture := newProvisioningFixture(t)
 	fixture.management.SetPolicies("[]")
 	id := fixture.createFails(t, "crashed", http.StatusServiceUnavailable, "broker_policy_missing")
-	longPolicy := `[{"pattern":"^workflow","apply-to":"queues","priority":1,"definition":{"consumer-timeout":10800000}}]`
-	fixture.management.SetPolicies(longPolicy)
+	fixture.management.SetPolicies(integrationtest.WorkerQueuePolicies)
 	const takeLease = `UPDATE tenant_broker_accounts SET attempt_id = 'other-instance',
 		attempt_expires_at = clock_timestamp() + interval '1 hour' WHERE tenant_id = ?`
 	const expireLease = "UPDATE tenant_broker_accounts SET attempt_expires_at = clock_timestamp() WHERE tenant_id = ?"

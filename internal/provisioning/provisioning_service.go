@@ -91,7 +91,7 @@ func (service *provisioningService) replayCreation(ctx context.Context, request 
 func (service *provisioningService) finishCreation(ctx context.Context, attempt Attempt, initialKeyName string) (CreatedTenant, error) {
 	ctx, cancel := service.brokerContext(ctx)
 	defer cancel()
-	if err := service.dependencies.Broker.CheckWorkerQueuePolicy(ctx, attempt.TenantID); err != nil {
+	if err := service.dependencies.Broker.CheckWorkerQueuePolicy(ctx); err != nil {
 		return CreatedTenant{}, err
 	}
 	password, err := service.createBrokerUser(ctx, attempt)

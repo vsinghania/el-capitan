@@ -5,9 +5,9 @@ tests. Use a disposable local service. The requests create durable rows.
 
 ## Setup
 
-1. Start a schema 15 server from the repository root. The
-   [configuration guide](../../docs/configuration.md) covers settings and the
-   [schema 15 upgrade](../../docs/configuration.md#upgrade-to-schema-15).
+1. Start the server from the repository root. The
+   [configuration guide](../../docs/configuration.md) covers settings and
+   [schema upgrades](../../docs/configuration.md#upgrade-to-schema-16).
 
    ```sh
    make env infra-up migrate startup-check

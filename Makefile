@@ -1,6 +1,6 @@
 .PHONY: fmt fmt-check vet test build check-server check-sdk-go check-sdk-typescript \
 	generate-sdk check-generated-sdk check test-race env db-up db-stop infra-up infra-stop \
-	migrate startup-check serve test-integration test-phase4-restart test-phase2-broker
+	up migrate startup-check serve test-integration test-phase4-restart test-phase2-broker
 
 go_format_paths := cmd internal sdk/go test/integration *.go
 
@@ -55,19 +55,28 @@ test-race:
 env:
 	@sh scripts/dev-env.sh
 
+# Runs the full stack for other products on the dark-platform network.
+up:
+	@docker network inspect dark-platform > /dev/null 2>&1 || \
+		docker network create dark-platform > /dev/null || \
+		docker network inspect dark-platform > /dev/null
+	docker compose up -d --build --wait --remove-orphans
+
 db-up:
 	docker compose up -d --wait postgres
 
 db-stop:
 	docker compose stop postgres
 
+# Publishes the broker on loopback for an engine, workers and tests on the host.
+host_compose = COMPOSE_FILE="$${COMPOSE_FILE:-compose.yaml:compose.host.yaml}" docker compose
+
 infra-up:
-	docker compose up -d --wait postgres rabbitmq
-	docker compose exec -T rabbitmq sh -s < scripts/worker-ack-timeout.sh
-	@sh scripts/dev-broker-management.sh
+	$(host_compose) up -d --wait --remove-orphans postgres rabbitmq
+	$(host_compose) run --rm -T broker-init
 
 infra-stop:
-	docker compose stop postgres rabbitmq rabbitmq-management
+	docker compose stop postgres rabbitmq
 
 migrate:
 	@if [ -f .env ]; then set -a; . ./.env; set +a; fi; \
@@ -117,7 +126,7 @@ test-phase2-broker:
 	@if [ -f .env ]; then set -a; . ./.env; set +a; fi; \
 		TEST_DATABASE_URL="$${TEST_DATABASE_URL:-$$DATABASE_URL}" PHASE2_TEST_BROKER_RESTART=1 \
 		go test -race -tags=integration -count=1 -timeout=120s \
-		-run '^Test(RestrictedWorkerCredentialsAndRabbitMQRestart|AssignmentOutlivesBrokerAcknowledgementTimeout|DevelopmentBrokerUpgradeKeepsUsersAndQueues|AcknowledgementTimeoutPolicyKeepsOtherSettings|TenantProvisioningAgainstRabbitMQ)$$' ./cmd/workflow-engine
+		-run '^Test(RestrictedWorkerCredentialsAndRabbitMQRestart|AssignmentOutlivesBrokerAcknowledgementTimeout|DevelopmentBrokerUpgradeKeepsUsersAndQueues|BrokerStartsOnlyAStoredNode|AcknowledgementTimeoutPolicyKeepsOtherSettings|TenantProvisioningAgainstRabbitMQ)$$' ./cmd/workflow-engine
 
 # Additional Phase 6 coverage uses owned schemas, queue names and subprocesses.
 .PHONY: test-workflow-reliability test-workflow-fault-injection benchmark-workflow

@@ -60,7 +60,7 @@ jobs:
       - name: Pull dependency images
         run: |
           make env
-          for image in $(docker compose config --images postgres rabbitmq rabbitmq-management); do
+          for image in $(docker compose config --images postgres rabbitmq); do
             if docker pull --quiet "$image"; then
               continue
             fi

@@ -6,14 +6,13 @@ import (
 	"context"
 
 	"github.com/vsinghania/el-capitan/internal/provisioning"
-	"github.com/vsinghania/el-capitan/internal/tenant"
 )
 
 // acceptingBroker activates tenants of tests that supply broker access
 // themselves or never use the broker.
 type acceptingBroker struct{}
 
-func (acceptingBroker) CheckWorkerQueuePolicy(context.Context, tenant.TenantID) error { return nil }
+func (acceptingBroker) CheckWorkerQueuePolicy(context.Context) error { return nil }
 
 func (acceptingBroker) CreateUser(context.Context, provisioning.BrokerUser) error { return nil }
 

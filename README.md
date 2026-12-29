@@ -50,7 +50,7 @@ The final output includes the uppercase text and the SHA-256 digest of the origi
 
 The demo keeps its database and broker volumes. Use `make demo-stop` to stop its Compose project and retain the data. Override `DEMO_HTTP_PORT`, `DEMO_POSTGRES_PORT`, or `DEMO_RABBITMQ_PORT` if ports 8089, 54339, or 56739 are in use. The demo stores its local infrastructure credentials in the ignored `.env.demo` file.
 
-For a separate development server without the sample workflow, run `make env infra-up` and `docker compose up -d --build --wait`. See the [configuration guide](docs/configuration.md).
+For a development server without the sample workflow, run `make env up`. Workers in other containers reach its broker on the Docker network `dark-platform`. To run the engine or workers on the host instead, use `make env infra-up`. See the [configuration guide](docs/configuration.md#run-the-server-in-docker-compose).
 
 ## SDKs
 
@@ -75,7 +75,7 @@ go get github.com/vsinghania/el-capitan/sdk/go@v0.5.0
 npm install https://github.com/vsinghania/el-capitan/releases/download/typescript-sdk-v0.5.0/el-capitan-sdk-0.5.0.tgz
 ```
 
-See the [release guide](docs/release.md) and [schema 15 upgrade](docs/configuration.md#upgrade-to-schema-15).
+See the [release guide](docs/release.md) and [schema 16 upgrade](docs/configuration.md#upgrade-to-schema-16).
 To onboard a tenant, see [tenant administration](api/administration-v1.md#provision-a-tenant).
 
 ## Execution guarantees

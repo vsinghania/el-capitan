@@ -147,10 +147,10 @@ func TestAssignmentOutlivesBrokerAcknowledgementTimeout(t *testing.T) {
 	definition := integrationDefinition(integrationTaskType())
 	fixture := newLifecycleHTTPFixture(t, execution.DefaultLifecycleOptions(), definition, operatorURL)
 	channel := fixture.openBrokerChannel(t)
-	// RabbitMQ applies the policy to consumers that subscribe after it is set.
-	if output, err := runAckTimeoutScript(t, broker, "/", "1500"); err != nil {
-		t.Fatalf("acknowledgement timeout was not applied: %v: %s", err, output)
-	}
+	// RabbitMQ applies the policy to consumers that subscribe after it is set. The
+	// deployment script rejects a timeout this short.
+	brokerCommand(t, fixture.ctx, nil, "exec", broker, "rabbitmqctl", "set_policy", "--apply-to", "quorum_queues",
+		workerAckTimeoutPolicy, "^workflow[.]v1[.]ready[.]", `{"consumer-timeout":1500}`)
 	handler := newGatedHandler()
 	startCapacityWorker(t, fixture, operatorURL, "long-running-worker", 1, map[string]*gatedHandler{definition.Name: handler})
 	awaitBrokerConsumer(t, fixture.ctx, operatorURL, fixture.queue)

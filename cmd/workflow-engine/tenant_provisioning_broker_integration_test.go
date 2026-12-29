@@ -52,6 +52,17 @@ func TestTenantProvisioningAgainstRabbitMQ(t *testing.T) {
 	if output, err := runAckTimeoutScript(t, broker.Container); err != nil {
 		t.Fatalf("acknowledgement timeout was not applied: %v: %s", err, output)
 	}
+	// This policy matches no queue yet, but would take over one of a later
+	// definition. The engine rejects it without evaluating the pattern.
+	const definitionPolicy = "definition"
+	brokerCommand(t, ctx, nil, "exec", broker.Container, "rabbitmqctl", "set_policy", "--priority", "200", "--apply-to", "queues",
+		definitionPolicy, "[.]isolation$", `{"consumer-timeout":60000}`)
+	send(adminTenantsPath, "left", `{"name":"left"}`, http.StatusServiceUnavailable, &refused)
+	if refused.Error.Code != "broker_policy_missing" {
+		t.Fatalf("creation with a conflicting policy returned %q", refused.Error.Code)
+	}
+	brokerCommand(t, ctx, nil, "exec", broker.Container, "rabbitmqctl", "set_policy", "--priority", "99", "--apply-to", "queues",
+		definitionPolicy, "[.]isolation$", `{"consumer-timeout":60000}`)
 	var left, right cliCreatedTenant
 	send(adminTenantsPath, "left", `{"name":"left"}`, http.StatusCreated, &left)
 	send(adminTenantsPath, "right", `{"name":"right"}`, http.StatusCreated, &right)

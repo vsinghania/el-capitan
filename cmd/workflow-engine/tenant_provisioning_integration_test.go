@@ -203,7 +203,7 @@ func TestTenantCreationReturnsCredentialsOnce(t *testing.T) {
 		fixture.send(t, http.MethodGet, adminTenantsPath+"?limit=100", "", "", http.StatusOK, nil),
 		fixture.send(t, http.MethodGet, path+"/api-keys", "", "", http.StatusOK, nil),
 		logs.String())
-	for _, table := range []string{"tenants", "tenant_creations", "tenant_broker_accounts", "tenant_broker_users", "api_keys"} {
+	for _, table := range []string{"tenants", "tenant_creations", "tenant_broker_accounts", "api_keys"} {
 		var rows string
 		err := fixture.database.ORM().Raw("SELECT coalesce(json_agg(item)::text, '') FROM " + table + " item").Row().Scan(&rows)
 		if err != nil {
@@ -293,8 +293,7 @@ func TestTenantCreationLeaseSurvivesACrashAndRejectsLateCommits(t *testing.T) {
 	fixture := newProvisioningFixture(t)
 	fixture.management.SetPolicies("[]")
 	id := fixture.createFails(t, "crashed", http.StatusServiceUnavailable, "broker_policy_missing")
-	longPolicy := `[{"pattern":"^workflow","apply-to":"queues","priority":1,"definition":{"consumer-timeout":10800000}}]`
-	fixture.management.SetPolicies(longPolicy)
+	fixture.management.SetPolicies(integrationtest.WorkerQueuePolicies)
 	const takeLease = `UPDATE tenant_broker_accounts SET attempt_id = 'other-instance',
 		attempt_expires_at = clock_timestamp() + interval '1 hour' WHERE tenant_id = ?`
 	const expireLease = "UPDATE tenant_broker_accounts SET attempt_expires_at = clock_timestamp() WHERE tenant_id = ?"
@@ -528,6 +527,71 @@ func TestDelayedBrokerWritesNeverReachIssuedCredentials(t *testing.T) {
 			t.Fatal("a delayed write granted permissions to an abandoned user")
 		}
 	}
+}
+
+func (fixture provisioningFixture) pendingUsername(t *testing.T, id tenant.TenantID) string {
+	t.Helper()
+	var username string
+	err := fixture.database.ORM().Raw("SELECT COALESCE(pending_username, '') FROM tenant_broker_accounts WHERE tenant_id = ?", id).
+		Row().Scan(&username)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return username
+}
+
+// requireRetainedCandidate repeats an attempt while the unfinished user cannot
+// be deleted. No attempt may forget that user or create another one.
+func (fixture provisioningFixture) requireRetainedCandidate(t *testing.T, id tenant.TenantID, attemptFails func()) {
+	t.Helper()
+	pending := fixture.pendingUsername(t, id)
+	issued := currentUsername(fixture.readTenant(t, id))
+	before := slices.Sorted(maps.Keys(fixture.management.Users()))
+	if pending == issued || !slices.Contains(before, pending) {
+		t.Fatalf("pending user %q does not match broker users %v", pending, before)
+	}
+	fixture.management.SetFault(faultFor(http.MethodDelete, "/api/users/", integrationtest.RejectRequest))
+	for range 2 {
+		attemptFails()
+		if after := slices.Sorted(maps.Keys(fixture.management.Users())); !slices.Equal(after, before) {
+			t.Fatalf("failed cleanup changed broker users from %v to %v", before, after)
+		}
+	}
+	// This deletion takes effect, but the engine cannot know that.
+	fixture.management.SetFault(faultFor(http.MethodDelete, "/api/users/", integrationtest.LoseResponse))
+	attemptFails()
+	if after := fixture.pendingUsername(t, id); after != pending || currentUsername(fixture.readTenant(t, id)) != issued {
+		t.Fatalf("unconfirmed cleanup changed the pending user from %q to %q", pending, after)
+	}
+	fixture.management.SetFault(nil)
+}
+
+func (fixture provisioningFixture) requireOnlyIssuedUser(t *testing.T, id tenant.TenantID, workerURL string) {
+	t.Helper()
+	fixture.requireBrokerPassword(t, workerURL)
+	username, _ := brokerIdentity(t, workerURL)
+	if currentUsername(fixture.readTenant(t, id)) != username || fixture.pendingUsername(t, id) != "" ||
+		len(fixture.management.Users()) != 1 {
+		t.Fatal("recovery left another broker user behind")
+	}
+}
+
+func TestFailedCleanupKeepsThePendingBrokerUser(t *testing.T) {
+	fixture := newProvisioningFixture(t)
+	loseNewUser := faultFor(http.MethodPut, "/api/users/", integrationtest.LoseResponse)
+
+	fixture.management.SetFault(loseNewUser)
+	id := fixture.createFails(t, "cleanup", http.StatusServiceUnavailable, "broker_unavailable")
+	fixture.requireRetainedCandidate(t, id, func() {
+		fixture.createFails(t, "cleanup", http.StatusServiceUnavailable, "broker_unavailable")
+	})
+	created := fixture.create(t, "cleanup", http.StatusCreated)
+	fixture.requireOnlyIssuedUser(t, id, created.BrokerCredentials.URL)
+
+	fixture.management.SetFault(loseNewUser)
+	fixture.rotationFails(t, id)
+	fixture.requireRetainedCandidate(t, id, func() { fixture.rotationFails(t, id) })
+	fixture.requireOnlyIssuedUser(t, id, fixture.rotate(t, id).BrokerCredentials.URL)
 }
 
 func TestRotationAdoptsATenantWithAManualBrokerUser(t *testing.T) {

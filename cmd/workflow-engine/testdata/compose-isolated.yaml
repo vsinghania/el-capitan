@@ -3,4 +3,5 @@ services:
   postgres:
     network_mode: bridge
   rabbitmq:
+    networks: !reset null
     network_mode: bridge

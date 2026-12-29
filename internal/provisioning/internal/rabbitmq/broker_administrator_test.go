@@ -12,14 +12,16 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/vsinghania/el-capitan/internal/provisioning"
+	"github.com/vsinghania/el-capitan/internal/workerwire"
 )
 
-const longPolicy = `{"name":"long","pattern":"^workflow[.]v1[.]ready[.]","apply-to":"quorum_queues","priority":0,"definition":{"consumer-timeout":10800000}}`
+const deployedPolicy = `{"name":"el-capitan-worker-ack-timeout","pattern":"^workflow[.]v1[.]ready[.]","apply-to":"quorum_queues","priority":100,"definition":{"consumer-timeout":10800000}}`
 
 func newTestAdministrator(t *testing.T, handler http.HandlerFunc) provisioning.IBrokerAdministrator {
 	t.Helper()
@@ -59,23 +61,28 @@ func TestPermissionsMatchTheOperatorScript(t *testing.T) {
 	}
 }
 
-func TestQueuePolicyFollowsBrokerSelection(t *testing.T) {
-	shorter := strings.Replace(longPolicy, "10800000", "7200000", 1)
-	raised := strings.Replace(shorter, `"priority":0`, `"priority":5`, 1)
+func TestWorkerQueuePolicyMustOutrankEveryOther(t *testing.T) {
+	other := func(target string, priority int) string {
+		return fmt.Sprintf(`,{"name":"other","pattern":"^unrelated$","apply-to":%q,"priority":%d,"definition":{"max-length":5}}`, target, priority)
+	}
 	for _, test := range []struct {
 		name, policies string
 		accepted       bool
 	}{
-		{"long enough", longPolicy, true},
+		{"deployed", deployedPolicy, true},
+		{"with other settings", strings.Replace(deployedPolicy, `"definition":{`, `"definition":{"max-length":5,`, 1), true},
 		{"none", "", false},
-		{"not longer than the minimum", shorter, false},
-		{"higher priority is too short", longPolicy + "," + raised, false},
-		{"lower priority is too short", strings.Replace(longPolicy, `"priority":0`, `"priority":9`, 1) + "," + raised, true},
-		{"tie with a short policy", longPolicy + "," + shorter, false},
-		{"no timeout in the selected policy", `{"pattern":".*","apply-to":"all","priority":1,"definition":{"max-length":5}},` + longPolicy, false},
-		{"classic queues only", strings.Replace(longPolicy, "quorum_queues", "classic_queues", 1), false},
-		{"other queues only", strings.Replace(longPolicy, "ready", "quarantine", 1), false},
-		{"unsupported pattern", strings.Replace(longPolicy, "^workflow", "(?=workflow)", 1), false},
+		{"another name", strings.Replace(deployedPolicy, "el-capitan-", "", 1), false},
+		{"not longer than the minimum", strings.Replace(deployedPolicy, "10800000", "7200000", 1), false},
+		{"no timeout", strings.Replace(deployedPolicy, "consumer-timeout", "max-length", 1), false},
+		{"narrower pattern", strings.Replace(deployedPolicy, "ready[.]", "ready[.]tenant", 1), false},
+		{"another queue type", strings.Replace(deployedPolicy, "quorum_queues", "classic_queues", 1), false},
+		{"lower priority", deployedPolicy + other("all", 99), true},
+		{"equal priority", deployedPolicy + other("queues", 100), false},
+		{"higher priority", deployedPolicy + other("quorum_queues", 101), false},
+		{"higher priority for exchanges", deployedPolicy + other("exchanges", 101), true},
+		{"higher priority for other queue types", deployedPolicy + other("classic_queues", 101) + other("streams", 101), true},
+		{"unknown target", deployedPolicy + other("future_queues", 101), false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			administrator := newTestAdministrator(t, func(writer http.ResponseWriter, request *http.Request) {
@@ -84,9 +91,116 @@ func TestQueuePolicyFollowsBrokerSelection(t *testing.T) {
 				}
 				_, _ = fmt.Fprintf(writer, "[%s]", test.policies)
 			})
-			err := administrator.CheckWorkerQueuePolicy(t.Context(), "tenant")
+			err := administrator.CheckWorkerQueuePolicy(t.Context())
 			if test.accepted && err != nil || !test.accepted && !errors.Is(err, provisioning.ErrWorkerQueuePolicy) {
 				t.Fatalf("policy check returned %v", err)
+			}
+		})
+	}
+}
+
+// runPolicyScript answers list_policies with policies and returns the arguments
+// of set_policy, one per line.
+func runPolicyScript(t *testing.T, policies, maxAttemptTimeout string, arguments ...string) (string, error) {
+	t.Helper()
+	directory := t.TempDir()
+	broker := `#!/bin/sh
+shift
+case "$1" in
+    list_policies) printf '%b' "$POLICIES" ;;
+    set_policy) printf '%s\n' "$@" > "$RECORD" ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(directory, "rabbitmqctl"), []byte(broker), 0700); err != nil {
+		t.Fatal(err)
+	}
+	record := filepath.Join(directory, "record")
+	command := exec.CommandContext(t.Context(), "sh", append([]string{"../../../../scripts/worker-ack-timeout.sh"}, arguments...)...)
+	command.Env = append(os.Environ(), "PATH="+directory+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"POLICIES="+policies, "RECORD="+record, "MAX_ATTEMPT_TIMEOUT="+maxAttemptTimeout)
+	output, err := command.CombinedOutput()
+	if err != nil {
+		return string(output), err
+	}
+	installed, err := os.ReadFile(record)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	return string(installed), err
+}
+
+func installedPolicy(timeout string, priority string) string {
+	return strings.Join([]string{"set_policy", "-p", "/", "--priority", priority, "--apply-to", workerQueuePolicyTarget,
+		workerQueuePolicyName, workerQueuePolicyPattern, `{"consumer-timeout":` + timeout + "}", ""}, "\n")
+}
+
+func TestDeploymentScriptDerivesTheTimeout(t *testing.T) {
+	if !regexp.MustCompile(workerQueuePolicyPattern).MatchString(workerwire.ReadyQueue("tenant_A-1", "version")) {
+		t.Fatal("policy does not match the ready queues")
+	}
+	for _, test := range []struct{ maximum, argument, timeout string }{
+		{"", "", "10800000"},
+		{"1h", "", "10800000"},
+		{"1500ms", "", "10800000"},
+		{"90m", "", "16200000"},
+		{"2h30m0.5s", "", "27001500"},
+		{"2h", "14400001", "14400001"},
+		{"2h", "14400000", ""},
+		{"", "60000", ""},
+		{"", "7200000", ""},
+		{"", "7200001", "7200001"},
+		{"500ms", "1500", "1500"},
+		{"2 hours", "", ""},
+		{"", "0", ""},
+	} {
+		arguments := []string{"/", test.argument}
+		output, err := runPolicyScript(t, "", test.maximum, arguments...)
+		if test.timeout == "" {
+			if err == nil {
+				t.Errorf("maximum %q with timeout %q installed %s", test.maximum, test.argument, output)
+			}
+			continue
+		}
+		if err != nil || output != installedPolicy(test.timeout, "100") {
+			t.Errorf("maximum %q with timeout %q: %v\n%s", test.maximum, test.argument, err, output)
+		}
+	}
+}
+
+func TestDeploymentScriptKeepsOtherPolicies(t *testing.T) {
+	deployed := func(definition, priority string) string {
+		return strings.Join([]string{"/", workerQueuePolicyName, workerQueuePolicyPattern, workerQueuePolicyTarget, definition, priority}, `\t`) + `\n`
+	}
+	other := func(target, priority string) string {
+		return strings.Join([]string{"/", "other", "^unrelated$", target, `{"max-length":5}`, priority}, `\t`) + `\n`
+	}
+	const long, short, extra = `{"consumer-timeout":10800000}`, `{"consumer-timeout":1000}`, `{"consumer-timeout":1000,"max-length":5}`
+	for _, test := range []struct{ name, policies, installed, failure string }{
+		{"already deployed", deployed(long, "100"), "", ""},
+		{"deployed by an earlier release", deployed(long, "0"), "", ""},
+		{"longer timeout", deployed(`{"consumer-timeout":20000000}`, "0") + other("all", "0"), installedPolicy("20000000", "100"), ""},
+		{"too short", deployed(short, "150"), installedPolicy("10800000", "150"), ""},
+		{"too short with other settings", deployed(extra, "100"), "", "has other settings"},
+		{"changed pattern", strings.Replace(deployed(long, "100"), "ready", "other", 1), "", "another pattern"},
+		{"lower rival", other("all", "99"), installedPolicy("10800000", "100"), ""},
+		{"equal rival", other("queues", "100"), "", "Policy other has priority 100"},
+		{"higher rival", deployed(long, "100") + other("quorum_queues", "101"), "", "Policy other has priority 101"},
+		{"rival for exchanges", other("exchanges", "101"), installedPolicy("10800000", "100"), ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			// The longer existing timeout must win over a valid explicit one too.
+			if test.name == "already deployed" {
+				if output, err := runPolicyScript(t, test.policies, "", "/", "7200001"); err != nil || output != "" {
+					t.Fatalf("script shortened a longer timeout: %v: %s", err, output)
+				}
+			}
+			output, err := runPolicyScript(t, test.policies, "")
+			if test.failure != "" {
+				if err == nil || !strings.Contains(output, test.failure) {
+					t.Fatalf("script returned %v: %s", err, output)
+				}
+			} else if err != nil || output != test.installed {
+				t.Fatalf("script returned %v and installed\n%s", err, output)
 			}
 		})
 	}

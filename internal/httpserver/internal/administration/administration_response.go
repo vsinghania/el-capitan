@@ -121,7 +121,7 @@ func administrationError(err error) (int, string, string) {
 	case errors.Is(err, provisioning.ErrBrokerNotConfigured):
 		return http.StatusServiceUnavailable, "broker_not_configured", "broker provisioning is not configured"
 	case errors.Is(err, provisioning.ErrWorkerQueuePolicy):
-		return http.StatusServiceUnavailable, "broker_policy_missing", "the broker needs a longer acknowledgement timeout policy for worker queues"
+		return http.StatusServiceUnavailable, "broker_policy_missing", "the acknowledgement timeout policy for worker queues is missing, too short or can be overridden"
 	case errors.Is(err, provisioning.ErrBrokerUnavailable):
 		return http.StatusServiceUnavailable, "broker_unavailable", "broker management is unavailable; repeat the request"
 	case errors.Is(err, tenant.ErrNotFound), errors.Is(err, authentication.ErrNotFound):

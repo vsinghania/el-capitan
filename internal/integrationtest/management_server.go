@@ -19,6 +19,10 @@ import (
 
 const managementPassword = "management-fixture"
 
+// WorkerQueuePolicies is what scripts/worker-ack-timeout.sh installs by default.
+const WorkerQueuePolicies = `[{"name":"el-capitan-worker-ack-timeout","pattern":"^workflow[.]v1[.]ready[.]",
+	"apply-to":"quorum_queues","priority":100,"definition":{"consumer-timeout":10800000}}]`
+
 // Fault selects how the management server mishandles one request.
 type Fault int
 
@@ -60,8 +64,7 @@ func NewManagementServer(t *testing.T) *ManagementServer {
 	management := &ManagementServer{
 		users:       make(map[string]BrokerUser),
 		connections: make(map[string]int),
-		policies: `[{"name":"el-capitan-worker-ack-timeout","pattern":"^workflow[.]v1[.]ready[.]",
-			"apply-to":"quorum_queues","priority":0,"definition":{"consumer-timeout":10800000}}]`,
+		policies:    WorkerQueuePolicies,
 	}
 	management.server = httptest.NewServer(management)
 	t.Cleanup(management.server.Close)

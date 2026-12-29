@@ -5,6 +5,31 @@ and [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Schema 16 stores at most one unfinished broker user per tenant, in the tenant's
+  broker account. Provisioning behaves as before. See the
+  [upgrade steps](docs/configuration.md#upgrade-to-schema-16).
+- Creating a tenant requires the policy `el-capitan-worker-ack-timeout`, with a higher
+  priority than every other queue policy in the virtual host. A long timeout in a
+  policy with another name no longer counts. See the
+  [policy contract](docs/operations.md#rabbitmq-acknowledgement-timeout).
+- `scripts/worker-ack-timeout.sh` derives the timeout from `MAX_ATTEMPT_TIMEOUT` and
+  fails on policies that could override it, including those for other queues.
+- The Compose broker runs the RabbitMQ management image and publishes no host port
+  unless `compose.host.yaml` is added, as `make infra-up` does. `make up` runs the
+  full stack with the broker at `el-capitan-rabbitmq:5672` on the `dark-platform`
+  network. Existing volumes keep their data. See the
+  [upgrade notes](docs/configuration.md#upgrade-a-broker-from-release-050-or-earlier).
+- `COMPOSE_WORKER_BROKER_URL` sets the address that workers receive when the Compose
+  engine uses another broker. See
+  [Docker Compose](docs/configuration.md#run-the-server-in-docker-compose).
+
+### Removed
+
+- The `rabbitmq-management` forwarder, `scripts/broker-management.sh` and
+  `scripts/dev-broker-management.sh`. The `broker-init` service replaces them.
+
 ## [0.5.0]
 
 Go and TypeScript SDK release. Both SDKs add one operation and change nothing

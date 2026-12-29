@@ -68,7 +68,7 @@ Prepare a shared broker once, with administrator access:
 rabbitmq-plugins enable rabbitmq_management
 rabbitmqctl add_user provisioner
 rabbitmqctl set_user_tags provisioner administrator
-sh scripts/worker-ack-timeout.sh / 10800000
+MAX_ATTEMPT_TIMEOUT=1h sh scripts/worker-ack-timeout.sh /
 ```
 
 - RabbitMQ requires the `administrator` tag to manage users. Use a separate user
@@ -78,33 +78,124 @@ sh scripts/worker-ack-timeout.sh / 10800000
 - Every replica needs the same values.
 - A proxy in front of the management API must not repeat requests by itself. A
   repeated write could restore a user after its rotation.
-- The engine only reads broker policies. It refuses to activate a tenant unless
-  the policy for its future ready queues sets `consumer-timeout` above twice
-  `MAX_ATTEMPT_TIMEOUT`. A policy pattern that Go's RE2 syntax cannot compile
-  counts as not matching.
+- The engine only reads broker policies. It refuses to activate a tenant unless the
+  deployment's [ready queue policy](operations.md#rabbitmq-acknowledgement-timeout)
+  is installed, sets `consumer-timeout` above twice `MAX_ATTEMPT_TIMEOUT` and
+  outranks every other queue policy of the virtual host.
 
 ## Run the server in Docker Compose
 
-Run `make env infra-up`, then `docker compose up -d --build --wait`. The first
-command also enables RabbitMQ management for tenant provisioning and sets the [RabbitMQ acknowledgement timeout](operations.md#rabbitmq-acknowledgement-timeout)
-that workers need. The migration container exits after applying migrations to
-PostgreSQL. The server starts after that command succeeds, and Compose checks its
-`/readyz` endpoint.
-Use `docker compose logs migrate workflow-engine` to inspect startup.
+| Mode | Start | Broker access |
+| --- | --- | --- |
+| Platform, for workers in containers of other products | `make env up` | `el-capitan-rabbitmq:5672` on the Docker network `dark-platform`. No broker port on the host. |
+| Host, for an engine, workers or tests on the host | `make env infra-up`, then `make migrate serve` | `127.0.0.1` at `RABBITMQ_PORT` for AMQP and `RABBITMQ_MANAGEMENT_PORT` for management. |
+
+To run the engine container with workers on the host, use
+`docker compose -f compose.yaml -f compose.host.yaml up -d --build --wait`.
+Both modes share the project and its volumes. Changing the mode recreates the
+broker container and keeps its data.
+
+`make up` creates `dark-platform` if it is missing. If Docker has no free address
+range for it, create it first with `docker network create --subnet <range> dark-platform`.
+`tenant create` returns a broker URL that fits the mode. Restricted tenant
+credentials are the only ones to give to workers. The management identity stays in
+the engine's settings.
+
+The one-shot `broker-init` container creates that identity and sets the
+[RabbitMQ acknowledgement timeout](operations.md#rabbitmq-acknowledgement-timeout)
+from `MAX_ATTEMPT_TIMEOUT` in `.env`. The migration container applies migrations to
+PostgreSQL. The server starts after both succeed, and Compose checks its `/readyz`
+endpoint. Use `docker compose logs broker-init migrate workflow-engine` to inspect
+startup.
 
 The containers reach PostgreSQL and RabbitMQ at `postgres:5432` and
-`rabbitmq:5672`. Host commands and workers use their existing host URLs.
+`rabbitmq:5672`, and RabbitMQ management at `rabbitmq:15672`.
 Set `COMPOSE_DATABASE_URL` or `COMPOSE_BROKER_URL` in `.env` to override the
 container URLs, for example if the database has a different name or credentials
-need percent-encoding. With another broker, set `COMPOSE_BROKER_MANAGEMENT_URL`
-too. `WORKFLOW_HTTP_PORT` changes the host port from 8080.
+need percent-encoding. `WORKFLOW_HTTP_PORT` changes the host port from 8080.
+
+To use another broker, set all three addresses:
+
+| Variable | Address |
+| --- | --- |
+| `COMPOSE_BROKER_URL` | AMQP for the engine, with the publisher's credentials and the virtual host. |
+| `COMPOSE_BROKER_MANAGEMENT_URL` | Management API of the same broker, with the management identity. |
+| `COMPOSE_WORKER_BROKER_URL` | AMQP address that workers receive, without credentials. It needs the virtual host of `COMPOSE_BROKER_URL`, which startup checks. |
+
+Compose stops with an error if `COMPOSE_BROKER_MANAGEMENT_URL` is set without
+`COMPOSE_WORKER_BROKER_URL` while `.env` still has the local broker's
+`RABBITMQ_MANAGEMENT_PASSWORD`. Without that password workers receive the address in
+`COMPOSE_BROKER_URL`. `broker-init` prepares only the local broker, so
+[prepare the other one](#automatic-tenant-provisioning) yourself. Set
+`COMPOSE_WORKER_BROKER_URL` also if the local broker uses another virtual host than `/`.
+
 See [ADR 0029](decisions/0029-development-compose-server.md) for the listener
-and migration setup.
+and migration setup and [ADR 0037](decisions/0037-local-broker-deployment.md) for
+the broker.
+
+### Upgrade a broker from release 0.5.0 or earlier
+
+The next `make infra-up` or `make up` replaces the RabbitMQ container once and
+removes the former `rabbitmq-management` forwarder. Workers reconnect. The new
+container keeps the node name stored in the `rabbitmq_data` volume, so users,
+passwords, queues and messages stay.
+
+Back up the volume first if its messages matter. Stop the broker so that the copy is
+consistent:
+
+```sh
+docker compose stop rabbitmq
+docker run --rm -v workflow-engine_rabbitmq_data:/data:ro -v "$PWD":/backup alpine \
+  tar czf /backup/rabbitmq-data.tgz -C /data .
+```
+
+A volume can hold several nodes if its container was recreated before. The broker
+then refuses to start and names them. Only the most recently used node has
+current data, usually the one with the newest files in
+`/var/lib/rabbitmq/mnesia`. Set `BROKER_NODE_HOST` in `.env` to the part of its name
+after `rabbit@`. The data of the other nodes stays in the volume. A name that the
+volume does not contain is rejected, unless the volume is empty.
+
+To return to an earlier release, restore its files and set the `hostname` of its
+`rabbitmq` service to the same value. Otherwise it starts an empty node.
 
 The optional `task_timeout_ms` policy has no default. `MAX_TASK_TIMEOUT` bounds
 new definitions and admissions in whole milliseconds from 1ms through 24h.
 The default ceiling is 24h. Lowering it preserves accepted tasks and matching
 replays. See [overall task timeout](../api/tasks-v1.md#overall-task-timeout).
+
+## Upgrade to schema 16
+
+Migration 16 moves the unfinished broker user of each tenant into its broker
+account and drops `tenant_broker_users`. Issued users, unfinished attempts, their
+timestamps, tenant IDs and creation records stay as they are, so an interrupted
+creation or rotation resumes after the upgrade. The HTTP API, CLI and worker
+protocol do not change.
+
+Back up PostgreSQL and stop all engine replicas. A schema 15 server does not start
+against schema 16. Run `make migrate startup-check`, then start the new revision.
+Workers can keep running and reconnect.
+
+The migration fails without changing data if a tenant has more than one
+unfinished user. The engine never leaves such a state, so something else wrote it.
+To find these users:
+
+```sql
+SELECT u.tenant_id, u.username, u.created_at
+FROM tenant_broker_users u
+JOIN tenant_broker_accounts a ON a.tenant_id = u.tenant_id
+WHERE u.username IS DISTINCT FROM a.username
+ORDER BY u.tenant_id, u.created_at;
+```
+
+Keep one per tenant. Delete the others in RabbitMQ first and then from
+`tenant_broker_users`. A failed migration also marks the schema dirty. Clear that
+with `UPDATE schema_migrations SET version = 15, dirty = false`, then migrate
+again.
+
+The down migration restores the schema 15 tables, except for the creation times of
+the individual broker users. No engine command runs it. Stop all replicas, apply
+the script by hand and set the version to 15, or restore the backup.
 
 ## Upgrade to schema 15
 
@@ -135,7 +226,7 @@ Stop all engine replicas before migrating, then start the new revision. The
 schema 13 server does not start against schema 14. Workers can keep running and
 reconnect. For a host server, run `make migrate startup-check` before
 restarting. For a Compose server, run `docker compose stop workflow-engine` and
-then `docker compose up -d --build --wait`.
+then `make up`.
 
 The migration holds an exclusive lock on `workflow_runs` while it scans the
 table to validate a constraint and build indexes. Allow for this with a large
@@ -153,7 +244,7 @@ engine revision across the deployment because schema 12 and 13 apply different
 expiry rules to suspended tasks. For a host server, run
 `make migrate startup-check` before restarting. For a Compose server, run
 `docker compose stop workflow-engine` and then
-`docker compose up -d --build --wait`. Migration 11 extends schema 10 in place.
+`make up`. Migration 11 extends schema 10 in place.
 It retains admitted runs, snapshots, task histories, dispatches and pending
 events. The processor can act on pending Phase 4 events as soon as the new
 engine starts. Migration 12 adds nullable task timeout and deadline columns,

@@ -28,9 +28,9 @@ var (
 
 	ErrBrokerNotConfigured = errors.New("broker provisioning is not configured")
 	ErrBrokerUnavailable   = errors.New("broker management is unavailable")
-	// ErrWorkerQueuePolicy means new ready queues would use an acknowledgement
-	// timeout that is too short for the longest attempt.
-	ErrWorkerQueuePolicy = errors.New("broker policy for worker ready queues is missing or too short")
+	// ErrWorkerQueuePolicy means a ready queue could get an acknowledgement timeout
+	// that is too short for the longest attempt.
+	ErrWorkerQueuePolicy = errors.New("broker policy for worker ready queues is unsafe")
 )
 
 // IncompleteError reports a failed attempt on a reserved tenant. Repeating the
@@ -83,8 +83,9 @@ type Attempt struct {
 	TenantID tenant.TenantID
 	// CurrentUsername is the user issued last, or empty.
 	CurrentUsername string
-	// AbandonedUsernames belong to earlier attempts that did not finish.
-	AbandonedUsernames []string
+	// PendingUsername is the user of an earlier attempt that did not finish, or
+	// empty.
+	PendingUsername string
 }
 
 // Username is unique to the attempt and never used again. RabbitMQ checks a

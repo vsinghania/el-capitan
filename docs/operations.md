@@ -79,24 +79,50 @@ the largest value still in the database if the limit was lowered. Raise the
 broker timeout before raising `MAX_ATTEMPT_TIMEOUT`. Keep the timeout enabled so
 that it still exposes stuck consumers.
 
-`scripts/worker-ack-timeout.sh` sets this timeout as a RabbitMQ policy on the
-ready queues. The broker keeps running, and its users, permissions, queues and
-messages stay in place. The policy covers existing queues and queues declared
-later. `make infra-up` and `make demo` run the script for their own brokers.
+The deployment owns this timeout as one RabbitMQ policy per virtual host:
+
+| Property | Value |
+| --- | --- |
+| Name | `el-capitan-worker-ack-timeout` |
+| Pattern | `^workflow[.]v1[.]ready[.]`, the ready queues of every tenant and definition version |
+| Applies to | `quorum_queues` |
+| Definition | `consumer-timeout` above twice `MAX_ATTEMPT_TIMEOUT`. Other keys are allowed. |
+| Priority | Higher than every other policy for queues in the virtual host. 100 when the script creates it. |
+
+RabbitMQ applies only the highest-priority matching policy to a queue. Because this
+one matches every ready queue and outranks the rest, it also applies to queues that
+are declared later. No other policy's pattern has to be examined.
+
+`scripts/worker-ack-timeout.sh` installs the policy or confirms it, and is safe to
+repeat. The broker keeps running, and its users, permissions, queues and
+messages stay in place. The Compose service `broker-init` runs it with
+`MAX_ATTEMPT_TIMEOUT` from `.env` before the engine starts, so `make up`,
+`make infra-up` and `make demo` need no extra step.
 
 On a shared broker, a broker administrator runs it where `rabbitmqctl` is
-available. The arguments are the virtual host and the timeout in milliseconds,
-which default to `/` and three hours.
+available. The optional arguments are the virtual host, `/` by default, and the
+timeout in milliseconds. Without a timeout the script uses three times
+`MAX_ATTEMPT_TIMEOUT`, but at least three hours. It rejects a timeout that is not
+longer than twice `MAX_ATTEMPT_TIMEOUT`. Pass the engine's value if it differs from
+the default of one hour.
 
 ```sh
-sh scripts/worker-ack-timeout.sh / 10800000
+MAX_ATTEMPT_TIMEOUT=90m sh scripts/worker-ack-timeout.sh /
 ```
 
-The script keeps a longer timeout that it set earlier. RabbitMQ applies only the
-highest-priority matching policy to a queue, so the script adds nothing when
-another policy applies to a ready queue. If that policy's timeout is missing or
-too short, the script fails. Set the other policy again with its existing
-pattern, priority and definition plus the `consumer-timeout` key. RabbitMQ 4.4 rejects this key in operator policies.
+The script never shortens a longer timeout or changes another policy. It fails
+without changing anything in these cases:
+
+| Failure | Resolution |
+| --- | --- |
+| Another queue policy has the same or a higher priority, even for unrelated queues. | Lower its priority below 100, or raise the priority of `el-capitan-worker-ack-timeout`. |
+| Another policy applies to the ready queues now. | Create `el-capitan-worker-ack-timeout` by hand with that policy's settings plus `consumer-timeout`. |
+| `el-capitan-worker-ack-timeout` needs a change but has other settings, or has another pattern or queue type. | Correct it by hand and keep its other settings. |
+
+If the other policies of a shared virtual host cannot rank lower, use a separate
+virtual host for El Capitan. Operator policies do not interfere, because
+RabbitMQ 4.4 rejects `consumer-timeout` in them. Nothing watches the policies
+afterwards. Run the script again after changing any policy.
 
 Run these commands before the change to look for other policies, and afterwards
 to check every ready queue. Add `-p <vhost>` for another virtual host.
@@ -112,7 +138,8 @@ reconnects, even though the queue shows the new policy. Restart workers that
 were already connected.
 
 The setting needs an administrator. The engine never sets it, but it refuses to
-create a tenant while the policy is missing or too short.
+create a tenant while the policy does not meet the contract above. The API returns
+`broker_policy_missing`, and the engine log names the policy and the reason.
 [RabbitMQ acknowledgement timeout](https://www.rabbitmq.com/docs/consumers#acknowledgement-timeout)
 
 A draining worker stops receiving work at once, but RabbitMQ counts its consumer
@@ -135,9 +162,9 @@ replaced.
 To roll back, restore the previous SDK and option. The longer broker timeout can
 stay in place.
 
-For the development stack, run `make infra-up`. It raises the timeout on the
-existing broker without recreating its container, so tenant users, permissions
-and queued messages are kept. `docker compose up` alone does not set the timeout.
+For the development stack, run `make infra-up`. It raises the timeout and keeps
+tenant users, permissions and queued messages. A broker from release 0.5.0 or
+earlier is [replaced once](configuration.md#upgrade-a-broker-from-release-050-or-earlier).
 
 ## Metrics and storage
 

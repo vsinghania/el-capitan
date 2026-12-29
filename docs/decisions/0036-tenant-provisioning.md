@@ -33,15 +33,29 @@ time. No lease or delay on this side can exclude that. So each attempt records a
 creates its own user, `wfe-tenant-<tenant_id>.<attempt_id>`, with its own password.
 Only an attempt whose writes were all confirmed returns credentials. A late write
 from any other attempt can only reach a user whose password nobody received. The
-next attempt deletes the users of earlier ones. The password is never stored.
+next attempt deletes the user of the one before. The password is never stored.
+
+**A current and a pending username.** The broker account holds the user that was
+issued last and at most one candidate. An attempt first deletes the pending user of
+an unfinished attempt and clears it only once RabbitMQ confirmed the deletion. It
+then records its own candidate, before the first write to RabbitMQ. The final
+commit makes that candidate current. Each of these changes requires the lease, and
+none overwrites another pending name. If the deletion fails, the attempt ends
+without a new user, so an outage never leaves more than one behind.
 
 **New users only.** Usernames are unique, and RabbitMQ must report each write as a
 creation. The engine changes and deletes only users that it recorded first.
 
-**Verified, not assumed.** The engine reads back the user and its permissions,
-and checks that the policy for the tenant's ready queues allows a long enough
-acknowledgement timeout. Setting that policy remains a deployment task, because
-RabbitMQ applies only one policy per queue and another one may exist.
+**Verified, not assumed.** The engine reads back the user and its permissions.
+
+**One policy owned by the deployment.** The acknowledgement timeout of all ready
+queues comes from a single named policy. `scripts/worker-ack-timeout.sh` installs it
+and the engine only checks it. The policy must outrank every other queue policy in
+the virtual host. RabbitMQ then applies it to each ready queue, whatever patterns the
+other policies have, so the guarantee covers queues that do not exist yet. An
+unrelated policy with a higher priority is therefore refused as well. Setting the
+policy remains a deployment task, because RabbitMQ applies only one policy per queue
+and another one may exist.
 
 **Rotation ends old access.** RabbitMQ keeps connections open after a password
 change, and lets a login finish that had already sent the old password. It checks
@@ -78,7 +92,7 @@ paused. Due occurrences wait and then follow their misfire policy.
   opened just before the deletion and listed more than a second later, or one on a
   cluster node that is unreachable at the time, could keep consuming until it
   ends.
-- The down migration refuses to run.
+- The down migration of schema 15 refuses to run. Schema 16 can be reversed.
 
 ## Alternatives
 
@@ -89,8 +103,13 @@ paused. Due occurrences wait and then follow their misfire policy.
   excluded only by waiting for limits that the engine cannot verify.
 - Storing the pending password encrypted, so that attempts share it: needs another
   key to manage and does not stop writes from an earlier rotation.
+- A table with every user that an attempt recorded, as in schema 15: it could hold
+  several unfinished users, although attempts run one at a time and each cleans up
+  first.
 - A provisioning worker: adds a daemon and a place to deliver secrets.
 - Returning the credentials on replay: requires storing recoverable secrets.
+- Selecting the effective policy for a sample queue name, as the first version did:
+  proves nothing about other names, and copies RabbitMQ's pattern matching.
 - Setting the acknowledgement policy from the engine: could replace an operator's
   policy on the same queues.
 - Revoking keys on suspension: also stops the workers that must drain accepted

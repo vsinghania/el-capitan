@@ -5,14 +5,14 @@ package rabbitmq
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
-	"regexp"
+	"slices"
 	"time"
 
 	"github.com/vsinghania/el-capitan/internal/provisioning"
 	"github.com/vsinghania/el-capitan/internal/tenant"
-	"github.com/vsinghania/el-capitan/internal/workerwire"
 )
 
 const (
@@ -31,8 +31,8 @@ type Options struct {
 	// WorkerURL is the AMQP address given to workers, without credentials.
 	WorkerURL   *url.URL
 	VirtualHost string
-	// MinimumAckTimeout must stay below the acknowledgement timeout that the
-	// broker applies to ready queues.
+	// MinimumAckTimeout must stay below the timeout of the deployment's policy for
+	// ready queues.
 	MinimumAckTimeout time.Duration
 }
 
@@ -55,7 +55,16 @@ func NewAdministrator(options Options) (provisioning.IBrokerAdministrator, error
 	}, nil
 }
 
+// The deployment installs this policy with scripts/worker-ack-timeout.sh. The
+// pattern matches every name that workerwire.ReadyQueue returns.
+const (
+	workerQueuePolicyName    = "el-capitan-worker-ack-timeout"
+	workerQueuePolicyPattern = "^workflow[.]v1[.]ready[.]"
+	workerQueuePolicyTarget  = "quorum_queues"
+)
+
 type policy struct {
+	Name       string `json:"name"`
 	Pattern    string `json:"pattern"`
 	ApplyTo    string `json:"apply-to"`
 	Priority   int    `json:"priority"`
@@ -64,47 +73,49 @@ type policy struct {
 	} `json:"definition"`
 }
 
-func (policy policy) appliesTo(queue string) bool {
-	switch policy.ApplyTo {
-	case "all", "queues", "quorum_queues":
-	default:
-		return false
-	}
-	pattern, err := regexp.Compile(policy.Pattern)
-	return err == nil && pattern.MatchString(queue)
-}
-
-// CheckWorkerQueuePolicy selects a policy as RabbitMQ does, by the highest
-// priority. Equal priorities have no defined order, so all of them must pass.
-func (administrator *administrator) CheckWorkerQueuePolicy(ctx context.Context, owner tenant.TenantID) error {
+// CheckWorkerQueuePolicy requires the deployment's policy to outrank every other
+// policy that could apply to a quorum queue. RabbitMQ uses only the matching
+// policy with the highest priority, so the deployment's then applies to all ready
+// queues, including those declared later. The patterns of other policies are not
+// evaluated, so an unrelated policy with too high a priority is rejected too.
+func (administrator *administrator) CheckWorkerQueuePolicy(ctx context.Context) error {
 	var policies []policy
 	_, err := administrator.management.call(ctx, "read queue policies", http.MethodGet,
 		"/api/policies/"+administrator.vhost, nil, &policies, http.StatusOK)
 	if err != nil {
 		return err
 	}
-	queue := workerwire.ReadyQueue(string(owner), "policy-check")
-	var effective []policy
-	for _, candidate := range policies {
-		if !candidate.appliesTo(queue) {
-			continue
-		}
-		if len(effective) != 0 && candidate.Priority > effective[0].Priority {
-			effective = nil
-		}
-		if len(effective) == 0 || candidate.Priority == effective[0].Priority {
-			effective = append(effective, candidate)
-		}
+	index := slices.IndexFunc(policies, func(candidate policy) bool { return candidate.Name == workerQueuePolicyName })
+	if index < 0 {
+		return unsafePolicy(workerQueuePolicyName, "is missing")
 	}
-	if len(effective) == 0 {
-		return provisioning.ErrWorkerQueuePolicy
+	installed := policies[index]
+	if installed.Pattern != workerQueuePolicyPattern || installed.ApplyTo != workerQueuePolicyTarget {
+		return unsafePolicy(installed.Name, "has another pattern or queue type")
 	}
-	for _, candidate := range effective {
-		if candidate.Definition.ConsumerTimeout <= administrator.options.MinimumAckTimeout.Milliseconds() {
-			return provisioning.ErrWorkerQueuePolicy
+	if installed.Definition.ConsumerTimeout <= administrator.options.MinimumAckTimeout.Milliseconds() {
+		return unsafePolicy(installed.Name, "has a timeout that is too short")
+	}
+	for _, other := range policies {
+		if other.Name != installed.Name && other.mayApplyToQuorumQueues() && other.Priority >= installed.Priority {
+			return unsafePolicy(other.Name, "could replace "+installed.Name)
 		}
 	}
 	return nil
+}
+
+// mayApplyToQuorumQueues treats a target that it does not know as applicable.
+func (policy policy) mayApplyToQuorumQueues() bool {
+	switch policy.ApplyTo {
+	case "exchanges", "classic_queues", "streams":
+		return false
+	default:
+		return true
+	}
+}
+
+func unsafePolicy(name, reason string) error {
+	return fmt.Errorf("%w: policy %q %s", provisioning.ErrWorkerQueuePolicy, name, reason)
 }
 
 func (administrator *administrator) DeleteUser(ctx context.Context, username string) error {

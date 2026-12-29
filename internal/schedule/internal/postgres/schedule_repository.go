@@ -202,8 +202,23 @@ func (repository *repository) Change(ctx context.Context, key schedule.Key, tran
 }
 
 func (repository *repository) TryChange(ctx context.Context, key schedule.Key, transition schedule.Transition) (bool, error) {
+	return repository.tryChange(ctx, key, transition, nil)
+}
+
+// TryTrigger locks the tenant before the schedule, as the schedule API does.
+func (repository *repository) TryTrigger(ctx context.Context, key schedule.Key, transition schedule.Transition) (bool, error) {
+	return repository.tryChange(ctx, key, transition, admission.RequireActive)
+}
+
+// tryChange runs the optional tenant check before it locks the schedule.
+func (repository *repository) tryChange(ctx context.Context, key schedule.Key, transition schedule.Transition, checkTenant func(*gorm.DB, tenant.TenantID) error) (bool, error) {
 	var changed bool
 	err := repository.inTransaction(ctx, func(tx *gorm.DB) error {
+		if checkTenant != nil {
+			if err := checkTenant(tx, key.TenantID); err != nil {
+				return err
+			}
+		}
 		locked, err := lockSchedule(tx, key, "FOR UPDATE SKIP LOCKED")
 		if err != nil || !locked {
 			return err

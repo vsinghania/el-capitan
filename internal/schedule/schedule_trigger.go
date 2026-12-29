@@ -120,7 +120,7 @@ func (loop *triggerLoop) attemptTrigger(ctx context.Context, candidate Schedule)
 		workflowrun.PrepareRequest{Definition: candidate.Definition, Input: candidate.Input})
 	var result Trigger
 	attempted := candidate
-	committed, err := loop.dependencies.Repository.TryChange(ctx, candidate.Key,
+	committed, err := loop.dependencies.Repository.TryTrigger(ctx, candidate.Key,
 		func(ctx context.Context, tx ITransaction, current Schedule, now time.Time) (Schedule, bool, error) {
 			if !current.targets(candidate.Definition, candidate.Input) {
 				return current, false, nil

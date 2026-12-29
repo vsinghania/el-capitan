@@ -73,6 +73,10 @@ func (store *memoryStore) TryChange(ctx context.Context, _ Key, transition Trans
 	return changed, nil
 }
 
+func (store *memoryStore) TryTrigger(ctx context.Context, key Key, transition Transition) (bool, error) {
+	return store.TryChange(ctx, key, transition)
+}
+
 func (store *memoryStore) DeferTrigger(_ context.Context, attempted Schedule, delay time.Duration) (bool, error) {
 	if store.superseded {
 		return false, nil

@@ -62,20 +62,67 @@ func TestReactivationAppliesTheMisfirePolicy(t *testing.T) {
 	}
 }
 
+// The suspension commits after discovery and preparation. No decision may be
+// taken for the occurrence, whether or not it would have created a run.
 func TestSuspensionAfterDiscoveryDefersWithoutBackoff(t *testing.T) {
-	fixture := newFixture(t, schedule.DefaultServiceOptions())
-	item := fixture.create(t, cronRequest("raced", schedule.OverlapSkip, schedule.MisfireSkip))
-	due := fixture.makeDue(t, item.ID, time.Second)
-	scheduler := fixture.newScheduler(t, preparerFunc(func(ctx context.Context, owner tenant.TenantContext, request workflowrun.PrepareRequest) (workflowrun.Admission, error) {
-		admission, err := fixture.runs.Prepare(ctx, owner, request)
-		fixture.setOwnerStatus(t, tenant.StatusSuspended)
-		return admission, err
-	}), schedule.DefaultSchedulerOptions())
-	scheduler.PollTriggers(t.Context())
-	stored := fixture.get(t, item.ID)
-	if runs := fixture.history(t, item.ID); len(runs) != 0 || !stored.NextRunAt.Equal(due) ||
-		stored.Status != schedule.StatusActive || fixture.retryState(t, item.ID) != (retryState{}) {
-		t.Fatalf("raced suspension: %d runs, %+v", len(runs), stored)
+	const onTime, missed = time.Second, 100 * 24 * time.Hour
+	for _, test := range []struct {
+		name       string
+		misfire    schedule.MisfirePolicy
+		late       time.Duration
+		activeRun  bool
+		prepareErr error
+		// afterwards is what the same occurrence leads to once reactivated.
+		runs   int
+		status schedule.Status
+	}{
+		{"creates a run", schedule.MisfireSkip, onTime, false, nil, 1, schedule.StatusActive},
+		{"skips a misfire", schedule.MisfireSkip, missed, false, nil, 0, schedule.StatusActive},
+		{"catches up a misfire", schedule.MisfireFireOnce, missed, false, nil, 1, schedule.StatusActive},
+		{"skips an overlap", schedule.MisfireSkip, onTime, true, nil, 1, schedule.StatusActive},
+		{"pauses after a permanent failure", schedule.MisfireSkip, onTime, false, workflowrun.ErrInvalidInput, 0, schedule.StatusPaused},
+		{"defers after a transient failure", schedule.MisfireSkip, onTime, false, errors.New("definition storage failed"), 0, schedule.StatusActive},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fixture := newFixture(t, schedule.DefaultServiceOptions())
+			item := fixture.create(t, cronRequest("raced", schedule.OverlapSkip, test.misfire))
+			if test.activeRun {
+				fixture.makeDue(t, item.ID, onTime)
+				fixture.newScheduler(t, fixture.runs, schedule.DefaultSchedulerOptions()).PollTriggers(t.Context())
+			}
+			before := len(fixture.history(t, item.ID))
+			due := fixture.makeDue(t, item.ID, test.late)
+			suspend := true
+			scheduler := fixture.newScheduler(t, preparerFunc(func(ctx context.Context, owner tenant.TenantContext, request workflowrun.PrepareRequest) (workflowrun.Admission, error) {
+				admission, err := fixture.runs.Prepare(ctx, owner, request)
+				if suspend {
+					fixture.setOwnerStatus(t, tenant.StatusSuspended)
+				}
+				if test.prepareErr != nil {
+					err = test.prepareErr
+				}
+				return admission, err
+			}), schedule.DefaultSchedulerOptions())
+			scheduler.PollTriggers(t.Context())
+			stored := fixture.get(t, item.ID)
+			if runs := len(fixture.history(t, item.ID)); runs != before || stored.NextRunAt == nil || !stored.NextRunAt.Equal(due) ||
+				stored.Status != schedule.StatusActive || stored.LastError != "" || fixture.retryState(t, item.ID) != (retryState{}) {
+				t.Fatalf("raced suspension: %d runs, %+v", runs, stored)
+			}
+
+			// The occurrence is evaluated normally after reactivation, which also
+			// shows that this case takes the decision it is named after.
+			suspend = false
+			fixture.setOwnerStatus(t, tenant.StatusActive)
+			scheduler.PollTriggers(t.Context())
+			stored = fixture.get(t, item.ID)
+			if runs := len(fixture.history(t, item.ID)); runs != test.runs || stored.Status != test.status {
+				t.Fatalf("after reactivation: %d runs, %+v", runs, stored)
+			}
+			if deferred := fixture.retryState(t, item.ID) != (retryState{}); deferred != (test.name == "defers after a transient failure") {
+				t.Fatalf("after reactivation: deferred is %t", deferred)
+			}
+		})
 	}
 }
 

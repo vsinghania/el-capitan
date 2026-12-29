@@ -24,16 +24,18 @@ type IProvisioningRepository interface {
 	// with the stored result when the creation is already complete.
 	BeginCreation(context.Context, CreationReservation) (Attempt, CreatedTenant, bool, error)
 	BeginRotation(context.Context, Reservation) (Attempt, error)
-	// RecordUser stores the attempt's username before the first write to it, so a
-	// later attempt can delete the user.
-	RecordUser(context.Context, Attempt) error
-	// ForgetUser removes the record of a deleted user.
-	ForgetUser(ctx context.Context, attempt Attempt, username string) error
-	// CompleteCreation makes the attempt's user current, issues the initial key
-	// and activates the tenant.
+	// RecordCandidate stores the attempt's username as pending before the first
+	// write to it, so a later attempt can delete the user. It fails while another
+	// username is pending.
+	RecordCandidate(context.Context, Attempt) error
+	// ForgetCandidate clears the attempt's PendingUsername after that user was
+	// deleted.
+	ForgetCandidate(context.Context, Attempt) error
+	// CompleteCreation makes the attempt's pending user current, issues the
+	// initial key and activates the tenant.
 	CompleteCreation(ctx context.Context, attempt Attempt, initialKeyName string) (tenant.Tenant, authentication.IssuedKey, error)
-	// CompleteRotation makes the attempt's user current. The previous one must
-	// be revoked.
+	// CompleteRotation makes the attempt's pending user current. The previous one
+	// must be revoked.
 	CompleteRotation(context.Context, Attempt) error
 	// ReleaseAttempt ends the lease early. The change stays pending.
 	ReleaseAttempt(context.Context, Attempt) error

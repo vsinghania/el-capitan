@@ -83,8 +83,9 @@ type Attempt struct {
 	TenantID tenant.TenantID
 	// CurrentUsername is the user issued last, or empty.
 	CurrentUsername string
-	// AbandonedUsernames belong to earlier attempts that did not finish.
-	AbandonedUsernames []string
+	// PendingUsername is the user of an earlier attempt that did not finish, or
+	// empty.
+	PendingUsername string
 }
 
 // Username is unique to the attempt and never used again. RabbitMQ checks a

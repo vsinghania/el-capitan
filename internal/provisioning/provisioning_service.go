@@ -160,18 +160,18 @@ func (service *provisioningService) newReservation(id tenant.TenantID) Reservati
 }
 
 // createBrokerUser returns the password of the attempt's own user. It holds no
-// transaction while it calls the broker. Deleting abandoned users first also
-// keeps an outage from adding more of them.
+// transaction while it calls the broker. The user of an unfinished attempt goes
+// first, so at most one is ever left behind.
 func (service *provisioningService) createBrokerUser(ctx context.Context, attempt Attempt) (string, error) {
-	for _, username := range attempt.AbandonedUsernames {
-		if err := service.dependencies.Broker.DeleteUser(ctx, username); err != nil {
+	if attempt.PendingUsername != "" {
+		if err := service.dependencies.Broker.DeleteUser(ctx, attempt.PendingUsername); err != nil {
 			return "", err
 		}
-		if err := service.dependencies.Repository.ForgetUser(ctx, attempt, username); err != nil {
+		if err := service.dependencies.Repository.ForgetCandidate(ctx, attempt); err != nil {
 			return "", err
 		}
 	}
-	if err := service.dependencies.Repository.RecordUser(ctx, attempt); err != nil {
+	if err := service.dependencies.Repository.RecordCandidate(ctx, attempt); err != nil {
 		return "", err
 	}
 	password := service.dependencies.GeneratePassword()

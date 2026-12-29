@@ -5,6 +5,12 @@ and [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Schema 16 stores at most one unfinished broker user per tenant, in the tenant's
+  broker account. Provisioning behaves as before. See the
+  [upgrade steps](docs/configuration.md#upgrade-to-schema-16).
+
 ## [0.5.0]
 
 Go and TypeScript SDK release. Both SDKs add one operation and change nothing

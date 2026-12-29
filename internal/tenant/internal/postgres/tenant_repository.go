@@ -112,7 +112,7 @@ func (repository *repository) ChangeStatus(ctx context.Context, id tenant.Tenant
 func tenants(database *gorm.DB) *gorm.DB {
 	return database.Table("tenants t").
 		Select(`t.id, t.name, t.status, t.created_at, b.tenant_id IS NOT NULL AS broker_managed,
-			b.username AS broker_username, b.credentials_issued_at, COALESCE(b.change_pending, false) AS change_pending`).
+			b.current_username AS broker_username, b.credentials_issued_at, COALESCE(b.change_pending, false) AS change_pending`).
 		Joins("LEFT JOIN tenant_broker_accounts b ON b.tenant_id = t.id")
 }
 

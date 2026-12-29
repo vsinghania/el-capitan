@@ -19,6 +19,8 @@ import (
 // errCreationRaced means another request reserved the same key first.
 var errCreationRaced = errors.New("tenant creation was reserved concurrently")
 
+var errCandidateChanged = errors.New("pending broker user differs from the attempt's")
+
 // NewKeyService issues API keys inside a provisioning transaction.
 type NewKeyService func(*gorm.DB) (authentication.ITenantKeyService, error)
 
@@ -32,8 +34,9 @@ type creationRecord struct {
 }
 
 type accountRecord struct {
-	Username *string
-	Leased   bool
+	CurrentUsername string
+	PendingUsername string
+	Leased          bool
 }
 
 type repository struct {
@@ -225,7 +228,8 @@ func lockAccount(tx *gorm.DB, owner tenant.TenantID) (accountRecord, error) {
 	}
 	var account accountRecord
 	err = tx.Raw(`
-		SELECT username, COALESCE(attempt_expires_at > clock_timestamp(), false) AS leased
+		SELECT COALESCE(current_username, '') AS current_username, COALESCE(pending_username, '') AS pending_username,
+		       COALESCE(attempt_expires_at > clock_timestamp(), false) AS leased
 		FROM tenant_broker_accounts
 		WHERE tenant_id = ?
 	`, owner).Scan(&account).Error
@@ -236,14 +240,8 @@ func acquireLease(tx *gorm.DB, account accountRecord, attempt provisioning.Attem
 	if account.Leased {
 		return provisioning.Attempt{}, provisioning.ErrInProgress
 	}
-	if account.Username != nil {
-		attempt.CurrentUsername = *account.Username
-	}
-	err := tx.Raw("SELECT username FROM tenant_broker_users WHERE tenant_id = ? AND username <> ? ORDER BY username",
-		attempt.TenantID, attempt.CurrentUsername).Scan(&attempt.AbandonedUsernames).Error
-	if err != nil {
-		return provisioning.Attempt{}, err
-	}
+	attempt.CurrentUsername = account.CurrentUsername
+	attempt.PendingUsername = account.PendingUsername
 	return attempt, startLease(tx, attempt, lease)
 }
 
@@ -256,16 +254,21 @@ func startLease(tx *gorm.DB, attempt provisioning.Attempt, lease time.Duration) 
 	`, attempt.ID, lease.Milliseconds(), attempt.TenantID).Error
 }
 
-func (repository *repository) RecordUser(ctx context.Context, attempt provisioning.Attempt) error {
+func (repository *repository) RecordCandidate(ctx context.Context, attempt provisioning.Attempt) error {
 	return repository.withLease(ctx, "record broker user", attempt, func(tx *gorm.DB) error {
-		return tx.Exec("INSERT INTO tenant_broker_users (username, tenant_id) VALUES (?, ?)",
-			attempt.Username(), attempt.TenantID).Error
+		return requireCandidate(tx.Exec(`
+			UPDATE tenant_broker_accounts SET pending_username = ?
+			WHERE tenant_id = ? AND pending_username IS NULL
+		`, attempt.Username(), attempt.TenantID))
 	})
 }
 
-func (repository *repository) ForgetUser(ctx context.Context, attempt provisioning.Attempt, username string) error {
+func (repository *repository) ForgetCandidate(ctx context.Context, attempt provisioning.Attempt) error {
 	return repository.withLease(ctx, "forget broker user", attempt, func(tx *gorm.DB) error {
-		return tx.Exec("DELETE FROM tenant_broker_users WHERE tenant_id = ? AND username = ?", attempt.TenantID, username).Error
+		return requireCandidate(tx.Exec(`
+			UPDATE tenant_broker_accounts SET pending_username = NULL
+			WHERE tenant_id = ? AND pending_username = ?
+		`, attempt.TenantID, attempt.PendingUsername))
 	})
 }
 
@@ -306,20 +309,25 @@ func requireLease(tx *gorm.DB, attempt provisioning.Attempt) error {
 	return err
 }
 
-// issueCredentials makes the attempt's user current. The caller has already
-// deleted every other user of the tenant.
+// issueCredentials makes the attempt's candidate current. The caller has already
+// revoked the previous user.
 func issueCredentials(tx *gorm.DB, attempt provisioning.Attempt) error {
-	err := tx.Exec("DELETE FROM tenant_broker_users WHERE tenant_id = ? AND username <> ?",
-		attempt.TenantID, attempt.Username()).Error
-	if err != nil {
-		return err
-	}
-	return tx.Exec(`
+	return requireCandidate(tx.Exec(`
 		UPDATE tenant_broker_accounts
-		SET username = ?, credentials_issued_at = clock_timestamp(), change_pending = false,
+		SET current_username = pending_username, pending_username = NULL,
+		    credentials_issued_at = clock_timestamp(), change_pending = false,
 		    attempt_id = NULL, attempt_expires_at = NULL
-		WHERE tenant_id = ?
-	`, attempt.Username(), attempt.TenantID).Error
+		WHERE tenant_id = ? AND pending_username = ?
+	`, attempt.TenantID, attempt.Username()))
+}
+
+// requireCandidate rejects a change that did not find the pending username it
+// expected. Overwriting another one would lose a user that RabbitMQ may hold.
+func requireCandidate(changed *gorm.DB) error {
+	if changed.Error == nil && changed.RowsAffected == 0 {
+		return errCandidateChanged
+	}
+	return changed.Error
 }
 
 func (repository *repository) CompleteCreation(ctx context.Context, attempt provisioning.Attempt, initialKeyName string) (tenant.Tenant, authentication.IssuedKey, error) {

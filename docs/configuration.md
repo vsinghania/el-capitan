@@ -106,6 +106,39 @@ new definitions and admissions in whole milliseconds from 1ms through 24h.
 The default ceiling is 24h. Lowering it preserves accepted tasks and matching
 replays. See [overall task timeout](../api/tasks-v1.md#overall-task-timeout).
 
+## Upgrade to schema 16
+
+Migration 16 moves the unfinished broker user of each tenant into its broker
+account and drops `tenant_broker_users`. Issued users, unfinished attempts, their
+timestamps, tenant IDs and creation records stay as they are, so an interrupted
+creation or rotation resumes after the upgrade. The HTTP API, CLI and worker
+protocol do not change.
+
+Back up PostgreSQL and stop all engine replicas. A schema 15 server does not start
+against schema 16. Run `make migrate startup-check`, then start the new revision.
+Workers can keep running and reconnect.
+
+The migration fails without changing data if a tenant has more than one
+unfinished user. The engine never leaves such a state, so something else wrote it.
+To find these users:
+
+```sql
+SELECT u.tenant_id, u.username, u.created_at
+FROM tenant_broker_users u
+JOIN tenant_broker_accounts a ON a.tenant_id = u.tenant_id
+WHERE u.username IS DISTINCT FROM a.username
+ORDER BY u.tenant_id, u.created_at;
+```
+
+Keep one per tenant. Delete the others in RabbitMQ first and then from
+`tenant_broker_users`. A failed migration also marks the schema dirty. Clear that
+with `UPDATE schema_migrations SET version = 15, dirty = false`, then migrate
+again.
+
+The down migration restores the schema 15 tables, except for the creation times of
+the individual broker users. No engine command runs it. Stop all replicas, apply
+the script by hand and set the version to 15, or restore the backup.
+
 ## Upgrade to schema 15
 
 Migration 15 adds the tenant status, broker accounts and creation records.

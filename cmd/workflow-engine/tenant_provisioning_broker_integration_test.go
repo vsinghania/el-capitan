@@ -4,14 +4,17 @@ package main
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	amqp "github.com/rabbitmq/amqp091-go"
 	"github.com/vsinghania/el-capitan/internal/integrationtest"
 	"github.com/vsinghania/el-capitan/internal/platform/postgres/postgrestest"
 	"github.com/vsinghania/el-capitan/internal/platform/rabbitmq"
@@ -29,7 +32,6 @@ func TestTenantProvisioningAgainstRabbitMQ(t *testing.T) {
 	t.Setenv("BROKER_URL", broker.OperatorURL)
 	t.Setenv("TEST_BROKER_URL", broker.OperatorURL)
 	t.Setenv("BROKER_MANAGEMENT_URL", broker.ManagementURL)
-	t.Setenv("BROKER_CREDENTIAL_KEY", base64.StdEncoding.EncodeToString(make([]byte, 32)))
 	database, options := postgrestest.New(t, true)
 	operator := runRegistryCLI[cliIssuedKey](t, options, "operator-key", "create", "--name", "operator").APIKey
 
@@ -56,7 +58,7 @@ func TestTenantProvisioningAgainstRabbitMQ(t *testing.T) {
 	if left.Tenant.ID != refused.TenantID {
 		t.Fatal("retry created another tenant")
 	}
-	leftUser, leftPassword := brokerIdentity(t, left.BrokerCredentials.URL)
+	leftUser, _ := brokerIdentity(t, left.BrokerCredentials.URL)
 	users := brokerCommand(t, ctx, nil, "exec", broker.Container, "rabbitmqctl", "--quiet", "list_users", "--no-table-headers")
 	if !strings.Contains(users+"\n", leftUser+"\t[]\n") {
 		t.Fatalf("tenant user is missing or has tags: %s", users)
@@ -82,7 +84,7 @@ func TestTenantProvisioningAgainstRabbitMQ(t *testing.T) {
 		stopped := make(chan struct{})
 		go func() {
 			defer close(stopped)
-			// After the rotation the first worker retries its old password until
+			// After the rotation the first worker retries its old credentials until
 			// it is cancelled.
 			_ = worker.Run(workerCtx)
 		}()
@@ -101,18 +103,25 @@ func TestTenantProvisioningAgainstRabbitMQ(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer idle.Close()
+	finishLogin := holdBrokerLogin(t, left.BrokerCredentials.URL)
 	var rotated rotatedCredentials
 	send(adminTenantsPath+"/"+string(left.Tenant.ID)+"/broker-credentials/rotate", "", "", http.StatusOK, &rotated)
 	if _, err := rabbitmq.OpenChannel(ctx, idle); err == nil {
 		t.Fatal("a connection with the previous password survived the rotation")
 	}
+	if err := finishLogin(); err == nil {
+		t.Fatal("a login that started before the rotation finished after it")
+	} else if !strings.Contains(err.Error(), "refused") {
+		t.Fatalf("RabbitMQ did not refuse the held login: %v", err)
+	}
 	if connection, err := rabbitmq.Open(ctx, left.BrokerCredentials.URL); err == nil {
 		connection.Close()
 		t.Fatal("the previous password still works")
 	}
-	newUser, newPassword := brokerIdentity(t, rotated.BrokerCredentials.URL)
-	if newUser != leftUser || newPassword == leftPassword {
-		t.Fatal("rotation did not replace only the password")
+	users = brokerCommand(t, ctx, nil, "exec", broker.Container, "rabbitmqctl", "--quiet", "list_users", "--no-table-headers")
+	newUser, _ := brokerIdentity(t, rotated.BrokerCredentials.URL)
+	if strings.Contains(users, leftUser) || !strings.Contains(users+"\n", newUser+"\t[]\n") {
+		t.Fatalf("rotation did not replace the broker user: %s", users)
 	}
 	startWorker(rotated.BrokerCredentials.URL)
 	runTask("after-rotation")
@@ -143,5 +152,61 @@ func TestTenantProvisioningAgainstRabbitMQ(t *testing.T) {
 	send(adminTenantsPath, "outage", `{"name":"outage"}`, http.StatusCreated, &recovered)
 	if recovered.Tenant.ID != refused.TenantID {
 		t.Fatal("recovery created another tenant")
+	}
+}
+
+// openingMethod is the class and method ID of connection.open. The client sends
+// it after RabbitMQ accepted the password.
+const openingMethod = "\x00\x0a\x00\x28"
+
+// heldLogin blocks a connection before it sends connection.open.
+type heldLogin struct {
+	net.Conn
+	reached, release chan struct{}
+}
+
+func (login *heldLogin) Write(data []byte) (int, error) {
+	const frameHeaderBytes = 7
+	if len(data) > frameHeaderBytes && strings.HasPrefix(string(data[frameHeaderBytes:]), openingMethod) {
+		close(login.reached)
+		<-login.release
+	}
+	return login.Conn.Write(data)
+}
+
+// holdBrokerLogin logs in and stops short of opening the connection. The
+// returned function continues and reports the result.
+func holdBrokerLogin(t *testing.T, brokerURL string) func() error {
+	t.Helper()
+	login := &heldLogin{reached: make(chan struct{}), release: make(chan struct{})}
+	finished := make(chan error, 1)
+	go func() {
+		connection, err := amqp.DialConfig(brokerURL, amqp.Config{Dial: func(network, address string) (net.Conn, error) {
+			socket, err := net.DialTimeout(network, address, 5*time.Second)
+			login.Conn = socket
+			return login, err
+		}})
+		if err == nil {
+			_ = connection.Close()
+		}
+		finished <- err
+	}()
+	release := sync.OnceFunc(func() { close(login.release) })
+	t.Cleanup(release)
+	select {
+	case <-login.reached:
+	case err := <-finished:
+		t.Fatalf("login ended before it was held: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("login did not reach the opening step")
+	}
+	return func() error {
+		release()
+		select {
+		case err := <-finished:
+			return err
+		case <-time.After(10 * time.Second):
+			return errors.New("held login did not end")
+		}
 	}
 }

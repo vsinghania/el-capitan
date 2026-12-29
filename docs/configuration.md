@@ -12,8 +12,7 @@ ignored `.env`. See [the template](../.env.example) for defaults and units.
 | `BROKER_URL` | Trusted AMQP or AMQPS publisher credentials for `serve`. Required as configuration. A reachable broker is unnecessary for startup or admission. The publisher reconnects in the background. |
 | `BROKER_MANAGEMENT_URL` | RabbitMQ Management API with the username and password of a management user. Enables [tenant provisioning](#automatic-tenant-provisioning). |
 | `BROKER_MANAGEMENT_ALLOW_INSECURE` | Permits plain HTTP to a management host other than loopback. Defaults to false. |
-| `BROKER_MANAGEMENT_TIMEOUT` | Limit for all broker requests of one creation or rotation. Default 3s, from 100ms to 1m, and shorter than `HTTP_REQUEST_TIMEOUT`. |
-| `BROKER_CREDENTIAL_KEY` | 32 random bytes in standard base64. Encrypts the password of an unfinished change. |
+| `BROKER_MANAGEMENT_TIMEOUT` | Limit for all broker requests of one creation or rotation. Default 3s, from 2s to 1m, and shorter than `HTTP_REQUEST_TIMEOUT`. A rotation takes at least one second of it. Raise it if RabbitMQ has many connections to close. |
 | `WORKER_BROKER_URL` | AMQP or AMQPS address returned to workers, without credentials. Defaults to the address of `BROKER_URL` and must use its virtual host. |
 | `HTTP_ADDRESS`, `HTTP_TLS_CERT_FILE`, `HTTP_TLS_KEY_FILE` | HTTP listener and direct TLS. Non-loopback addresses require a certificate and key by default. |
 | `HTTP_ALLOW_INSECURE` | Explicit opt-in for plain HTTP on a non-loopback address. Defaults to false. The development Compose service enables it and publishes the port on host loopback. |
@@ -70,15 +69,15 @@ rabbitmq-plugins enable rabbitmq_management
 rabbitmqctl add_user provisioner
 rabbitmqctl set_user_tags provisioner administrator
 sh scripts/worker-ack-timeout.sh / 10800000
-openssl rand -base64 32   # BROKER_CREDENTIAL_KEY
 ```
 
 - RabbitMQ requires the `administrator` tag to manage users. Use a separate user
   from `BROKER_URL`, which startup enforces, and give it no queue permissions.
 - Use HTTPS for the management URL. Certificates are verified against the system
   trust store, and redirects are not followed.
-- Every replica needs the same values. Changing `BROKER_CREDENTIAL_KEY` is safe:
-  a change that was unfinished gets a new password when it is repeated.
+- Every replica needs the same values.
+- A proxy in front of the management API must not repeat requests by itself. A
+  repeated write could restore a user after its rotation.
 - The engine only reads broker policies. It refuses to activate a tenant unless
   the policy for its future ready queues sets `consumer-timeout` above twice
   `MAX_ATTEMPT_TIMEOUT`. A policy pattern that Go's RE2 syntax cannot compile

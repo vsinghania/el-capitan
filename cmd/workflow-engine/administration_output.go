@@ -17,7 +17,7 @@ type cliTenant struct {
 }
 
 type cliBrokerIdentity struct {
-	Username            string     `json:"username"`
+	Username            *string    `json:"username"`
 	CredentialsIssuedAt *time.Time `json:"credentials_issued_at"`
 	ChangePending       bool       `json:"change_pending"`
 }

@@ -15,7 +15,13 @@ import (
 	"github.com/vsinghania/el-capitan/internal/workerwire"
 )
 
-const connectionPollInterval = 100 * time.Millisecond
+const (
+	connectionPollInterval = 100 * time.Millisecond
+	// connectionQuietPeriod is how long a deleted user must stay without
+	// connections. It covers the delay before RabbitMQ lists a connection that
+	// was opened just before the deletion, typically a few milliseconds.
+	connectionQuietPeriod = time.Second
+)
 
 type Options struct {
 	// ManagementURL has no credentials.
@@ -101,10 +107,10 @@ func (administrator *administrator) CheckWorkerQueuePolicy(ctx context.Context, 
 	return nil
 }
 
-func (administrator *administrator) UserExists(ctx context.Context, username string) (bool, error) {
-	status, err := administrator.management.call(ctx, "read user", http.MethodGet, userPath(username), nil, nil,
-		http.StatusOK, http.StatusNotFound)
-	return status == http.StatusOK, err
+func (administrator *administrator) DeleteUser(ctx context.Context, username string) error {
+	_, err := administrator.management.call(ctx, "delete user", http.MethodDelete, userPath(username), nil, nil,
+		http.StatusNoContent, http.StatusNotFound)
+	return err
 }
 
 type userSettings struct {
@@ -118,19 +124,20 @@ type permissions struct {
 	Read      string `json:"read"`
 }
 
-// ApplyUser is idempotent. It verifies the result because a proxy or plugin can
-// accept a write that RabbitMQ does not keep.
-func (administrator *administrator) ApplyUser(ctx context.Context, user provisioning.BrokerUser) error {
+// CreateUser requires RabbitMQ to report each write as a creation, because it
+// answers 204 when it changed something that already existed. It verifies the
+// result because a proxy or plugin can accept a write that RabbitMQ does not keep.
+func (administrator *administrator) CreateUser(ctx context.Context, user provisioning.BrokerUser) error {
 	path := userPath(user.Username)
-	_, err := administrator.management.call(ctx, "write user", http.MethodPut, path,
-		userSettings{Password: user.Password}, nil, http.StatusCreated, http.StatusNoContent)
+	_, err := administrator.management.call(ctx, "create user", http.MethodPut, path,
+		userSettings{Password: user.Password}, nil, http.StatusCreated)
 	if err != nil {
 		return err
 	}
 	wanted := tenantPermissions(user.TenantID)
 	permissionPath := "/api/permissions/" + administrator.vhost + "/" + url.PathEscape(user.Username)
-	_, err = administrator.management.call(ctx, "write permissions", http.MethodPut, permissionPath,
-		wanted, nil, http.StatusCreated, http.StatusNoContent)
+	_, err = administrator.management.call(ctx, "create permissions", http.MethodPut, permissionPath,
+		wanted, nil, http.StatusCreated)
 	if err != nil {
 		return err
 	}
@@ -168,23 +175,42 @@ func tenantPermissions(owner tenant.TenantID) permissions {
 	}
 }
 
-// CloseConnections repeats until two reads in a row find no connection. The
-// second read catches a client that logged in just before the password changed
-// and was not listed yet.
-func (administrator *administrator) CloseConnections(ctx context.Context, username string) error {
+// RevokeUser relies on the deletion to stop new connections, including logins
+// that were still in progress. A connection that was already open can keep
+// consuming until it is closed.
+func (administrator *administrator) RevokeUser(ctx context.Context, username string) error {
+	if err := administrator.DeleteUser(ctx, username); err != nil {
+		return err
+	}
+	_, err := administrator.management.call(ctx, "verify user deletion", http.MethodGet, userPath(username), nil, nil,
+		http.StatusNotFound)
+	if err != nil {
+		return err
+	}
+	return administrator.closeConnections(ctx, username)
+}
+
+// closeConnections returns once no connection was listed for the whole quiet
+// period. Each connection that appears restarts it.
+func (administrator *administrator) closeConnections(ctx context.Context, username string) error {
 	path := "/api/connections/username/" + url.PathEscape(username)
-	for emptyReads := 0; emptyReads < 2; {
+	var quietSince time.Time
+	for {
 		var open []struct{}
 		if _, err := administrator.management.call(ctx, "read connections", http.MethodGet, path, nil, &open, http.StatusOK); err != nil {
 			return err
 		}
-		emptyReads++
-		if len(open) != 0 {
-			emptyReads = 0
+		switch {
+		case len(open) != 0:
+			quietSince = time.Time{}
 			_, err := administrator.management.call(ctx, "close connections", http.MethodDelete, path, nil, nil, http.StatusNoContent)
 			if err != nil {
 				return err
 			}
+		case quietSince.IsZero():
+			quietSince = time.Now()
+		case time.Since(quietSince) >= connectionQuietPeriod:
+			return nil
 		}
 		select {
 		case <-ctx.Done():
@@ -192,7 +218,6 @@ func (administrator *administrator) CloseConnections(ctx context.Context, userna
 		case <-time.After(connectionPollInterval):
 		}
 	}
-	return nil
 }
 
 func (administrator *administrator) WorkerURL(username, password string) string {

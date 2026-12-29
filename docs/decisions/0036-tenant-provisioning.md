@@ -27,14 +27,16 @@ broker account and no transaction during network calls. The lease outlasts the
 broker timeout by 10 seconds. A failed attempt releases it at once. The final
 commit requires it, so a superseded attempt cannot activate the tenant.
 
-**One password per change.** The password is stored encrypted before the first
-broker write, and every attempt at that change uses it. A late write from an
-earlier attempt therefore sets the same value. The final commit deletes it. API
-keys are stored only as hashes. A replay returns no credentials.
+**One broker user per attempt.** RabbitMQ has no conditional writes, and a
+request that failed or timed out here may still take effect there at any later
+time. No lease or delay on this side can exclude that. So each attempt records and
+creates its own user, `wfe-tenant-<tenant_id>.<attempt_id>`, with its own password.
+Only an attempt whose writes were all confirmed returns credentials. A late write
+from any other attempt can only reach a user whose password nobody received. The
+next attempt deletes the users of earlier ones. The password is never stored.
 
-**Ownership of broker users.** The engine checks that a username is unused and
-records its claim before the first write. It never changes a user that it did not
-claim.
+**New users only.** Usernames are unique, and RabbitMQ must report each write as a
+creation. The engine changes and deletes only users that it recorded first.
 
 **Verified, not assumed.** The engine reads back the user and its permissions,
 and checks that the policy for the tenant's ready queues allows a long enough
@@ -42,13 +44,21 @@ acknowledgement timeout. Setting that policy remains a deployment task, because
 RabbitMQ applies only one policy per queue and another one may exist.
 
 **Rotation ends old access.** RabbitMQ keeps connections open after a password
-change. Rotation closes them and succeeds after two consecutive reads find none.
+change, and lets a login finish that had already sent the old password. It checks
+permissions by username when it opens a connection. Rotation therefore creates the
+new user, deletes the old one for good and closes its connections. From the
+deletion on, RabbitMQ itself refuses unfinished logins, so the handshake timeout
+does not matter. Only connections that were already open remain. Rotation succeeds
+once none has been listed for one second. RabbitMQ usually lists a connection
+within milliseconds of opening it. If that cannot be confirmed in time, the
+rotation stays pending and returns an error.
 
 **Suspension stops admission only.** Each admitting transaction takes a share
 lock on the tenant row and checks its status. Worker, recovery and orchestration
 paths do not. Reads by the tenant are rejected too, except `GET /v1/tenants/me`,
-so that a client can tell suspension from a bad key. Due schedules wait and then
-follow their misfire policy.
+so that a client can tell suspension from a bad key. The scheduler checks the status
+before it evaluates an occurrence, so a suspended schedule is neither advanced nor
+paused. Due occurrences wait and then follow their misfire policy.
 
 ## Consequences
 
@@ -60,16 +70,25 @@ follow their misfire policy.
   repeats it.
 - Rotation takes no idempotency key. After a lost response, rotating again is the
   recovery.
-- A client that logged in with the old password but has not finished opening its
-  connection may not be listed during a rotation. RabbitMQ allows 10 seconds for
-  that handshake. Such a connection could outlive the rotation. Rotate again if
-  the old password was compromised.
+- A tenant's broker username changes with every rotation. Tools must read it from
+  the tenant instead of deriving it.
+- A late write can leave an unused user in RabbitMQ. It gives no access, because
+  nobody knows its password.
+- Revocation is as complete as RabbitMQ's list of open connections. A connection
+  opened just before the deletion and listed more than a second later, or one on a
+  cluster node that is unreachable at the time, could keep consuming until it
+  ends.
 - The down migration refuses to run.
 
 ## Alternatives
 
 - Configuring AMQP-only access with `rabbitmqctl`: needs shell access to the
   broker node from every engine.
+- One stable username per tenant: a delayed write could restore an old password,
+  and an unfinished login could complete once the user exists again. Both were
+  excluded only by waiting for limits that the engine cannot verify.
+- Storing the pending password encrypted, so that attempts share it: needs another
+  key to manage and does not stop writes from an earlier rotation.
 - A provisioning worker: adds a daemon and a place to deliver secrets.
 - Returning the credentials on replay: requires storing recoverable secrets.
 - Setting the acknowledgement policy from the engine: could replace an operator's

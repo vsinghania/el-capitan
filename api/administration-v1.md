@@ -70,7 +70,7 @@ request activated the tenant:
     "status": "active",
     "created_at": "2026-12-29T12:10:56.73117Z",
     "broker": {
-      "username": "wfe-tenant-GTP6FCSTQB2GN2AO47ADLEBH3E",
+      "username": "wfe-tenant-GTP6FCSTQB2GN2AO47ADLEBH3E.7R4MBATIUZZPAKWOLPPNUY64F4",
       "credentials_issued_at": "2026-12-29T12:10:56.752101Z",
       "change_pending": false
     }
@@ -81,7 +81,7 @@ request activated the tenant:
 ```
 
 Store `api_key.key` and `broker_credentials.url` at once. The engine keeps only
-a hash of the key and no copy of the password. Give both to the tenant's workers
+a hash of the key and never stores the password. Give both to the tenant's workers
 as `WORKFLOW_API_KEY` and `BROKER_URL`.
 
 Repeat the request with the same key and body after an error or a lost response:
@@ -92,7 +92,6 @@ Repeat the request with the same key and body after an error or a lost response:
 | 200 | It had already finished. `api_key.key` and `broker_credentials` are absent. |
 | 409 `idempotency_conflict` | The key belongs to a request with another name or key name. |
 | 409 `tenant_name_conflict` | Another tenant has the name. |
-| 409 `broker_user_conflict` | RabbitMQ has a user with the tenant's username that the engine did not create. Remove or rename that user, then repeat. |
 | 503 `provisioning_in_progress` | Another attempt is running, or one crashed. Its lease ends within the management timeout plus 10 seconds. |
 | 503 `broker_unavailable` | A management request failed or its outcome is unknown. |
 | 503 `broker_policy_missing` | New ready queues would not get a long enough [acknowledgement timeout](../docs/operations.md#rabbitmq-acknowledgement-timeout). |
@@ -106,8 +105,9 @@ credentials.
 
 ### Broker access
 
-Each tenant has one RabbitMQ user without management tags, named
-`wfe-tenant-<tenant_id>`. The API key authenticates workers to the engine, and
+Each tenant has one RabbitMQ user without management tags. Its name starts with
+`wfe-tenant-<tenant_id>.` and changes with every rotation, so read it from
+`broker.username` instead of building it. The API key authenticates workers to the engine, and
 this user authenticates them to RabbitMQ.
 
 | Permission | Tenant namespace |
@@ -137,25 +137,29 @@ returns 200:
 {"tenant_id": "<tenant-id>", "broker_credentials": {"url": "<shown once>"}}
 ```
 
-The engine changes the password, closes the tenant's broker connections and
-answers once none remain. The tenant ID, API keys and permissions stay. Rotation
-also works while a tenant is suspended.
+The engine creates a new user with the same permissions, deletes the old one and
+closes its connections. It answers once RabbitMQ has listed no connection of the
+old user for a second. The tenant ID and API keys stay. Rotation also works while
+a tenant is suspended.
+
+RabbitMQ refuses the old user from the moment it is deleted, including logins
+that had already sent the password. Its name is never used again.
 
 Connected workers lose their subscriptions. Running tasks keep their lease and
 finish over HTTP, and RabbitMQ redelivers their notifications. The workers retry
-the old password every second, so give them the new URL and restart them. Queued
+the old credentials every second, so give them the new URL and restart them. Queued
 tasks wait in the meantime.
 
-After an error, rotate again. The old password may already have stopped working
-and `broker.change_pending` is true until a rotation succeeds. After a lost
-response, rotate again as well. Each success returns a new password.
+After an error, rotate again. The old credentials may already have stopped
+working, and `broker.change_pending` is true until a rotation succeeds. After a
+lost response, rotate again as well. Each success returns new credentials.
 
 ### Adopt a tenant with a manual broker user
 
 Tenants created before schema 15 have `"broker": null` and keep working with
 the user an operator made. To move one to the engine-managed user:
 
-1. Rotate its broker credentials. This creates `wfe-tenant-<tenant_id>` and
+1. Rotate its broker credentials. This creates an engine-managed user and
    leaves the manual user alone.
 2. Restart the workers with the returned URL.
 3. Delete the manual user with `rabbitmqctl delete_user`, and close its
@@ -204,7 +208,7 @@ Bearer credentials are separate.
 | `GET /v1/admin/tenants` | List tenants with `limit` and an exclusive `after` ID. |
 | `GET /v1/admin/tenants/{id}` | Read the tenant, its status and its broker user. |
 | `PATCH /v1/admin/tenants/{id}` | [Suspend or reactivate](#suspend-and-reactivate-a-tenant) the tenant. |
-| `POST /v1/admin/tenants/{id}/broker-credentials/rotate` | [Replace the RabbitMQ password](#rotate-broker-credentials). |
+| `POST /v1/admin/tenants/{id}/broker-credentials/rotate` | [Replace the RabbitMQ user](#rotate-broker-credentials). |
 | `POST /v1/admin/tenants/{id}/api-keys` | Issue a key from `{"name":"api-client"}`. A tenant that is still provisioning returns 409. Add `expires_at` to set expiration. The 201 response includes `api_key` once and uses `Cache-Control: no-store`. |
 | `GET /v1/admin/tenants/{id}/api-keys` | List key metadata with `limit` and `after`. |
 | `DELETE /v1/admin/tenants/{id}/api-keys/{key_id}` | Revoke the key, returning 204 for repeated calls under the owning tenant. A missing key or mismatched tenant returns 404. |

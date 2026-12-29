@@ -18,6 +18,7 @@ type tenantRecord struct {
 	Name                string
 	Status              string
 	CreatedAt           time.Time
+	BrokerManaged       bool
 	BrokerUsername      *string
 	CredentialsIssuedAt *time.Time
 	ChangePending       bool
@@ -30,10 +31,10 @@ func (record tenantRecord) value() tenant.Tenant {
 		Status:    tenant.Status(record.Status),
 		CreatedAt: record.CreatedAt.UTC(),
 	}
-	if record.BrokerUsername == nil {
+	if !record.BrokerManaged {
 		return value
 	}
-	value.Broker = &tenant.BrokerAccount{Username: *record.BrokerUsername, ChangePending: record.ChangePending}
+	value.Broker = &tenant.BrokerAccount{Username: record.BrokerUsername, ChangePending: record.ChangePending}
 	if record.CredentialsIssuedAt != nil {
 		value.Broker.CredentialsIssuedAt = new(record.CredentialsIssuedAt.UTC())
 	}
@@ -110,8 +111,8 @@ func (repository *repository) ChangeStatus(ctx context.Context, id tenant.Tenant
 
 func tenants(database *gorm.DB) *gorm.DB {
 	return database.Table("tenants t").
-		Select(`t.id, t.name, t.status, t.created_at, b.username AS broker_username,
-			b.credentials_issued_at, b.pending_password IS NOT NULL AS change_pending`).
+		Select(`t.id, t.name, t.status, t.created_at, b.tenant_id IS NOT NULL AS broker_managed,
+			b.username AS broker_username, b.credentials_issued_at, COALESCE(b.change_pending, false) AS change_pending`).
 		Joins("LEFT JOIN tenant_broker_accounts b ON b.tenant_id = t.id")
 }
 

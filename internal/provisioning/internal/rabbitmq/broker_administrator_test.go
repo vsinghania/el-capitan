@@ -2,6 +2,7 @@ package rabbitmq
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -91,32 +92,38 @@ func TestQueuePolicyFollowsBrokerSelection(t *testing.T) {
 	}
 }
 
-func TestApplyUserVerifiesTheStoredUser(t *testing.T) {
+func TestCreateUserConfirmsEveryWrite(t *testing.T) {
 	granted := tenantPermissions("tenant")
 	stored := fmt.Sprintf(`{"configure":%q,"write":%q,"read":%q}`, granted.Configure, granted.Write, granted.Read)
 	for _, test := range []struct {
-		name, user, permissions string
-		accepted                bool
+		name, user, permissions       string
+		userStatus, permissionsStatus int
+		accepted                      bool
 	}{
-		{"as requested", `{"tags":[]}`, stored, true},
-		{"tagged user", `{"tags":["administrator"]}`, stored, false},
-		{"wider permissions", `{"tags":[]}`, `{"configure":".*","write":".*","read":".*"}`, false},
-		{"not JSON", `<html>`, stored, false},
+		{"as requested", `{"tags":[]}`, stored, http.StatusCreated, http.StatusCreated, true},
+		{"existing user", `{"tags":[]}`, stored, http.StatusNoContent, http.StatusCreated, false},
+		{"existing permissions", `{"tags":[]}`, stored, http.StatusCreated, http.StatusNoContent, false},
+		{"tagged user", `{"tags":["administrator"]}`, stored, http.StatusCreated, http.StatusCreated, false},
+		{"wider permissions", `{"tags":[]}`, `{"configure":".*","write":".*","read":".*"}`, http.StatusCreated, http.StatusCreated, false},
+		{"not JSON", `<html>`, stored, http.StatusCreated, http.StatusCreated, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			administrator := newTestAdministrator(t, func(writer http.ResponseWriter, request *http.Request) {
+				permissionRequest := strings.HasPrefix(request.URL.Path, "/api/permissions/")
 				switch {
+				case request.Method == http.MethodPut && permissionRequest:
+					writer.WriteHeader(test.permissionsStatus)
 				case request.Method == http.MethodPut:
-					writer.WriteHeader(http.StatusNoContent)
-				case strings.HasPrefix(request.URL.Path, "/api/permissions/"):
+					writer.WriteHeader(test.userStatus)
+				case permissionRequest:
 					_, _ = writer.Write([]byte(test.permissions))
 				default:
 					_, _ = writer.Write([]byte(test.user))
 				}
 			})
-			err := administrator.ApplyUser(t.Context(), provisioning.BrokerUser{TenantID: "tenant", Username: "user", Password: "new"})
+			err := administrator.CreateUser(t.Context(), provisioning.BrokerUser{TenantID: "tenant", Username: "user", Password: "new"})
 			if test.accepted != (err == nil) || err != nil && !errors.Is(err, provisioning.ErrBrokerUnavailable) {
-				t.Fatalf("apply returned %v", err)
+				t.Fatalf("creation returned %v", err)
 			}
 		})
 	}
@@ -143,7 +150,7 @@ func TestManagementFailuresRevealNoCredentials(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 			defer cancel()
-			err := newTestAdministrator(t, handler).ApplyUser(ctx, provisioning.BrokerUser{
+			err := newTestAdministrator(t, handler).CreateUser(ctx, provisioning.BrokerUser{
 				TenantID: "tenant", Username: "user-name", Password: "tenant-secret",
 			})
 			if !errors.Is(err, provisioning.ErrBrokerUnavailable) {
@@ -158,41 +165,68 @@ func TestManagementFailuresRevealNoCredentials(t *testing.T) {
 	}
 }
 
-// RabbitMQ lists a connection shortly after its login, so one empty read is not
-// enough.
-func TestCloseConnectionsWaitsForTwoEmptyReads(t *testing.T) {
-	reads := []string{"[]", `[{"name":"late"}]`, "[]", "[]"}
-	closed := 0
-	administrator := newTestAdministrator(t, func(writer http.ResponseWriter, request *http.Request) {
-		if request.Method == http.MethodDelete {
-			closed++
-			writer.WriteHeader(http.StatusNoContent)
+// revocationBroker answers for one user. connections decides how many are open
+// at each read and is told when the listed ones are closed.
+type revocationBroker struct {
+	deleted, stays bool
+	closed         int
+	connections    func(sinceDeletion time.Duration, closed int) int
+	deletedAt      time.Time
+}
+
+func (broker *revocationBroker) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
+	connections := strings.HasPrefix(request.URL.Path, "/api/connections/username/")
+	switch {
+	case connections && request.Method == http.MethodDelete:
+		broker.closed++
+		writer.WriteHeader(http.StatusNoContent)
+	case connections:
+		if !broker.deleted {
+			writer.WriteHeader(http.StatusConflict)
 			return
 		}
-		if len(reads) == 0 {
-			t.Error("connections were read after two empty results")
-			return
-		}
-		_, _ = writer.Write([]byte(reads[0]))
-		reads = reads[1:]
-	})
-	if err := administrator.CloseConnections(t.Context(), "user"); err != nil || closed != 1 || len(reads) != 0 {
-		t.Fatalf("closed %d times with %d reads left: %v", closed, len(reads), err)
+		_ = json.NewEncoder(writer).Encode(make([]struct{}, broker.connections(time.Since(broker.deletedAt), broker.closed)))
+	case request.Method == http.MethodDelete:
+		broker.deleted, broker.deletedAt = true, time.Now()
+		writer.WriteHeader(http.StatusNoContent)
+	case broker.deleted && !broker.stays:
+		writer.WriteHeader(http.StatusNotFound)
+	default:
+		_, _ = writer.Write([]byte(`{"tags":[]}`))
 	}
 }
 
-func TestCloseConnectionsFailsWhileAConnectionRemains(t *testing.T) {
-	administrator := newTestAdministrator(t, func(writer http.ResponseWriter, request *http.Request) {
-		if request.Method == http.MethodDelete {
-			writer.WriteHeader(http.StatusNoContent)
-			return
+// RabbitMQ can list a connection some time after it was opened. Two empty reads
+// a poll apart are therefore no proof.
+func TestRevokeUserClosesAConnectionThatIsListedLate(t *testing.T) {
+	broker := &revocationBroker{connections: func(sinceDeletion time.Duration, closed int) int {
+		if sinceDeletion > 6*connectionPollInterval && closed == 0 {
+			return 1
 		}
-		_, _ = writer.Write([]byte(`[{"name":"persistent"}]`))
-	})
-	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
-	defer cancel()
-	if err := administrator.CloseConnections(ctx, "user"); !errors.Is(err, provisioning.ErrBrokerUnavailable) {
-		t.Fatalf("open connection was ignored: %v", err)
+		return 0
+	}}
+	started := time.Now()
+	if err := newTestAdministrator(t, broker.ServeHTTP).RevokeUser(t.Context(), "user"); err != nil || broker.closed != 1 {
+		t.Fatalf("closed %d late connections: %v", broker.closed, err)
+	}
+	if elapsed := time.Since(started); elapsed < 6*connectionPollInterval+connectionQuietPeriod {
+		t.Fatalf("revocation was confirmed %s after the deletion", elapsed)
+	}
+}
+
+func TestRevokeUserFailsUnlessAccessEnded(t *testing.T) {
+	for name, broker := range map[string]*revocationBroker{
+		"connection remains": {connections: func(time.Duration, int) int { return 1 }},
+		"user remains":       {stays: true, connections: func(time.Duration, int) int { return 0 }},
+		"too little time":    {connections: func(time.Duration, int) int { return 0 }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), connectionQuietPeriod/2)
+			defer cancel()
+			if err := newTestAdministrator(t, broker.ServeHTTP).RevokeUser(ctx, "user"); !errors.Is(err, provisioning.ErrBrokerUnavailable) {
+				t.Fatalf("revocation returned %v", err)
+			}
+		})
 	}
 }
 

@@ -991,7 +991,7 @@
       "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/ID"}}],
       "post": {
         "operationId": "rotateTenantBrokerCredentials",
-        "description": "Replace the tenant's RabbitMQ password and close its broker connections. Creates the engine-managed RabbitMQ user of a tenant that has none. The request has no body. If the response is lost, rotate again.",
+        "description": "Replace the tenant's RabbitMQ user and close the old user's connections. Creates the engine-managed RabbitMQ user of a tenant that has none. The request has no body. If the response is lost, rotate again.",
         "security": [{"OperatorBearer": []}],
         "responses": {
           "200": {
@@ -2076,15 +2076,18 @@
         "additionalProperties": false,
         "required": ["username", "credentials_issued_at", "change_pending"],
         "properties": {
-          "username": {"type": "string"},
+          "username": {
+            "type": ["string", "null"],
+            "description": "The current RabbitMQ user. Every rotation replaces it. Null until credentials are first issued."
+          },
           "credentials_issued_at": {
             "type": ["string", "null"],
             "format": "date-time",
-            "description": "When the current password was issued. Null until the first one is."
+            "description": "When the current credentials were issued. Null until the first ones are."
           },
           "change_pending": {
             "type": "boolean",
-            "description": "A password change started and did not finish. Repeat the creation or rotation."
+            "description": "A creation or rotation started and did not finish. Repeat it."
           }
         }
       },
@@ -2683,11 +2686,11 @@
         "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
       },
       "TenantCreationConflict": {
-        "description": "The key was used with another request (idempotency_conflict), the name is registered (tenant_name_conflict), or RabbitMQ has a user of that name that the engine does not manage (broker_user_conflict).",
+        "description": "The key was used with another request (idempotency_conflict) or the name is registered (tenant_name_conflict).",
         "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ProvisioningError"}}}
       },
       "BrokerRotationConflict": {
-        "description": "The tenant's creation has not completed (tenant_provisioning), or RabbitMQ has a user of that name that the engine does not manage (broker_user_conflict).",
+        "description": "The tenant's creation has not completed (tenant_provisioning).",
         "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ProvisioningError"}}}
       },
       "ProvisioningFailed": {

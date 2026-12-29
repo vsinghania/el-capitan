@@ -52,10 +52,11 @@ type Tenant struct {
 
 // BrokerAccount describes a tenant's RabbitMQ user without its credentials.
 type BrokerAccount struct {
-	Username string
-	// CredentialsIssuedAt is nil until the engine first issues credentials.
+	// Username and CredentialsIssuedAt are nil until the engine first issues credentials.
+	Username            *string
 	CredentialsIssuedAt *time.Time
-	// ChangePending means an unfinished change may have replaced the password.
+	// ChangePending means a change started and did not finish. It may have
+	// revoked the current user.
 	ChangePending bool
 }
 

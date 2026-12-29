@@ -3,7 +3,8 @@
 package integrationtest
 
 import (
-	"encoding/base64"
+	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"maps"
@@ -29,6 +30,9 @@ const (
 	LoseResponse
 	// HoldRequest applies nothing and blocks until the client gives up.
 	HoldRequest
+	// DelayRequest drops the connection and applies the change only when the
+	// test calls ApplyDelayed.
+	DelayRequest
 )
 
 type BrokerUser struct {
@@ -48,6 +52,7 @@ type ManagementServer struct {
 	policies    string
 	requests    []string
 	fault       func(method, path string) Fault
+	delayed     []*http.Request
 }
 
 func NewManagementServer(t *testing.T) *ManagementServer {
@@ -70,7 +75,6 @@ func (management *ManagementServer) Environment() map[string]string {
 	return map[string]string{
 		"BROKER_URL":            "amqp://publisher:unused@127.0.0.1:5672/",
 		"BROKER_MANAGEMENT_URL": address.String(),
-		"BROKER_CREDENTIAL_KEY": base64.StdEncoding.EncodeToString([]byte(strings.Repeat("k", 32))),
 	}
 }
 
@@ -79,6 +83,19 @@ func (management *ManagementServer) SetFault(fault func(method, path string) Fau
 	management.mutex.Lock()
 	defer management.mutex.Unlock()
 	management.fault = fault
+}
+
+// ApplyDelayed applies the delayed requests in the order they arrived and
+// returns their count.
+func (management *ManagementServer) ApplyDelayed() int {
+	management.mutex.Lock()
+	delayed := management.delayed
+	management.delayed = nil
+	management.mutex.Unlock()
+	for _, request := range delayed {
+		management.apply(httptest.NewRecorder(), request, request.URL.EscapedPath())
+	}
+	return len(delayed)
 }
 
 func (management *ManagementServer) SetPolicies(policies string) {
@@ -138,6 +155,14 @@ func (management *ManagementServer) ServeHTTP(writer http.ResponseWriter, reques
 	case LoseResponse:
 		management.apply(httptest.NewRecorder(), request, path)
 		panic(http.ErrAbortHandler)
+	case DelayRequest:
+		body, _ := io.ReadAll(request.Body)
+		delayed := request.Clone(context.WithoutCancel(request.Context()))
+		delayed.Body = io.NopCloser(bytes.NewReader(body))
+		management.mutex.Lock()
+		management.delayed = append(management.delayed, delayed)
+		management.mutex.Unlock()
+		panic(http.ErrAbortHandler)
 	}
 	management.apply(writer, request, path)
 }
@@ -171,6 +196,16 @@ func (management *ManagementServer) apply(writer http.ResponseWriter, request *h
 
 func (management *ManagementServer) applyUser(writer http.ResponseWriter, request *http.Request, name string) {
 	user, exists := management.users[name]
+	if request.Method == http.MethodDelete {
+		if !exists {
+			writer.WriteHeader(http.StatusNotFound)
+			return
+		}
+		// Connections stay listed, which RabbitMQ allows for a moment.
+		delete(management.users, name)
+		writer.WriteHeader(http.StatusNoContent)
+		return
+	}
 	if request.Method == http.MethodGet {
 		if !exists {
 			writer.WriteHeader(http.StatusNotFound)

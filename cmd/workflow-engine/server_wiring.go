@@ -71,7 +71,6 @@ func buildProvisioningService(database *postgres.Database, configuration *config
 		ManagementPassword: configuration.ManagementPassword,
 		WorkerURL:          configuration.WorkerBrokerURL,
 		VirtualHost:        configuration.VirtualHost,
-		CredentialKey:      configuration.CredentialKey,
 		Timeout:            configuration.Timeout,
 		MinimumAckTimeout:  2 * limits.MaxAttemptTimeout,
 	})

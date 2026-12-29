@@ -4,13 +4,15 @@ package main
 
 import (
 	"bytes"
-	"encoding/base64"
 	"encoding/json"
 	"io"
 	"log/slog"
+	"maps"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -119,12 +121,28 @@ func brokerIdentity(t *testing.T, workerURL string) (string, string) {
 	return address.User.Username(), password
 }
 
+func currentUsername(value cliTenant) string {
+	if value.Broker == nil || value.Broker.Username == nil {
+		return ""
+	}
+	return *value.Broker.Username
+}
+
 func (fixture provisioningFixture) requireBrokerPassword(t *testing.T, workerURL string) {
 	t.Helper()
 	username, password := brokerIdentity(t, workerURL)
 	user, exists := fixture.management.Users()[username]
 	if !exists || user.Password != password || user.Tags != "" || len(user.Permissions) != 3 {
 		t.Fatalf("broker user %s does not match the returned credentials", username)
+	}
+}
+
+func faultFor(wantedMethod, prefix string, fault integrationtest.Fault) func(method, path string) integrationtest.Fault {
+	return func(method, path string) integrationtest.Fault {
+		if method == wantedMethod && strings.HasPrefix(path, prefix) {
+			return fault
+		}
+		return integrationtest.NoFault
 	}
 }
 
@@ -138,9 +156,9 @@ func TestTenantCreationReturnsCredentialsOnce(t *testing.T) {
 	created := fixture.create(t, "acme", http.StatusCreated)
 	path := adminTenantsPath + "/" + string(created.Tenant.ID)
 	username, password := brokerIdentity(t, created.BrokerCredentials.URL)
-	if created.Tenant.Status != tenant.StatusActive || created.Tenant.Broker == nil || created.Tenant.Broker.Username != username ||
+	if created.Tenant.Status != tenant.StatusActive || created.Tenant.Broker == nil || currentUsername(created.Tenant) != username ||
 		created.Tenant.Broker.CredentialsIssuedAt == nil || created.Tenant.Broker.ChangePending ||
-		username != "wfe-tenant-"+string(created.Tenant.ID) {
+		!strings.HasPrefix(username, "wfe-tenant-"+string(created.Tenant.ID)+".") {
 		t.Fatalf("unexpected tenant %+v", created.Tenant)
 	}
 	fixture.requireBrokerPassword(t, created.BrokerCredentials.URL)
@@ -185,7 +203,7 @@ func TestTenantCreationReturnsCredentialsOnce(t *testing.T) {
 		fixture.send(t, http.MethodGet, adminTenantsPath+"?limit=100", "", "", http.StatusOK, nil),
 		fixture.send(t, http.MethodGet, path+"/api-keys", "", "", http.StatusOK, nil),
 		logs.String())
-	for _, table := range []string{"tenants", "tenant_creations", "tenant_broker_accounts", "api_keys"} {
+	for _, table := range []string{"tenants", "tenant_creations", "tenant_broker_accounts", "tenant_broker_users", "api_keys"} {
 		var rows string
 		err := fixture.database.ORM().Raw("SELECT coalesce(json_agg(item)::text, '') FROM " + table + " item").Row().Scan(&rows)
 		if err != nil {
@@ -208,39 +226,24 @@ func TestTenantCreationReturnsCredentialsOnce(t *testing.T) {
 }
 
 func TestTenantCreationResumesAfterBrokerFailures(t *testing.T) {
-	t.Setenv("BROKER_MANAGEMENT_TIMEOUT", "1s")
+	t.Setenv("BROKER_MANAGEMENT_TIMEOUT", "2s")
 	fixture := newProvisioningFixture(t)
 	for _, test := range []struct {
 		name, method, path string
-		// skip leaves earlier matching requests alone.
-		skip  int
-		fault integrationtest.Fault
+		fault              integrationtest.Fault
 	}{
-		{"policy-rejected", http.MethodGet, "/api/policies/", 0, integrationtest.RejectRequest},
-		{"lookup-rejected", http.MethodGet, "/api/users/", 0, integrationtest.RejectRequest},
-		{"user-rejected", http.MethodPut, "/api/users/", 0, integrationtest.RejectRequest},
-		{"user-uncertain", http.MethodPut, "/api/users/", 0, integrationtest.LoseResponse},
-		{"user-stalled", http.MethodPut, "/api/users/", 0, integrationtest.HoldRequest},
-		{"permissions-rejected", http.MethodPut, "/api/permissions/", 0, integrationtest.RejectRequest},
-		{"permissions-uncertain", http.MethodPut, "/api/permissions/", 0, integrationtest.LoseResponse},
-		{"verification-lost", http.MethodGet, "/api/users/", 1, integrationtest.LoseResponse},
-		{"permission-check-rejected", http.MethodGet, "/api/permissions/", 0, integrationtest.RejectRequest},
+		{"policy-rejected", http.MethodGet, "/api/policies/", integrationtest.RejectRequest},
+		{"user-rejected", http.MethodPut, "/api/users/", integrationtest.RejectRequest},
+		{"user-uncertain", http.MethodPut, "/api/users/", integrationtest.LoseResponse},
+		{"user-stalled", http.MethodPut, "/api/users/", integrationtest.HoldRequest},
+		{"permissions-rejected", http.MethodPut, "/api/permissions/", integrationtest.RejectRequest},
+		{"permissions-uncertain", http.MethodPut, "/api/permissions/", integrationtest.LoseResponse},
+		{"verification-lost", http.MethodGet, "/api/users/", integrationtest.LoseResponse},
+		{"permission-check-rejected", http.MethodGet, "/api/permissions/", integrationtest.RejectRequest},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			var mutex sync.Mutex
-			seen := 0
-			fixture.management.SetFault(func(method, path string) integrationtest.Fault {
-				mutex.Lock()
-				defer mutex.Unlock()
-				if method != test.method || !strings.HasPrefix(path, test.path) {
-					return integrationtest.NoFault
-				}
-				seen++
-				if seen <= test.skip {
-					return integrationtest.NoFault
-				}
-				return test.fault
-			})
+			others := len(fixture.management.Users())
+			fixture.management.SetFault(faultFor(test.method, test.path, test.fault))
 			id := fixture.createFails(t, test.name, http.StatusServiceUnavailable, "broker_unavailable")
 			path := adminTenantsPath + "/" + string(id)
 			if stored := fixture.readTenant(t, id); stored.Status != tenant.StatusProvisioning || !stored.Broker.ChangePending ||
@@ -258,7 +261,6 @@ func TestTenantCreationResumesAfterBrokerFailures(t *testing.T) {
 					t.Fatalf("%s %s returned %q", route.method, route.path, refused.Error.Code)
 				}
 			}
-			unfinished := fixture.management.Users()["wfe-tenant-"+string(id)]
 
 			fixture.management.SetFault(nil)
 			created := fixture.create(t, test.name, http.StatusCreated)
@@ -266,8 +268,8 @@ func TestTenantCreationResumesAfterBrokerFailures(t *testing.T) {
 				t.Fatalf("retry returned %+v, want tenant %s", created.Tenant, id)
 			}
 			fixture.requireBrokerPassword(t, created.BrokerCredentials.URL)
-			if _, password := brokerIdentity(t, created.BrokerCredentials.URL); unfinished.Password != "" && unfinished.Password != password {
-				t.Fatal("attempts at one creation used different passwords")
+			if users := len(fixture.management.Users()); users != others+1 {
+				t.Fatalf("creation left %d broker users", users-others)
 			}
 			if keys := fixture.count(t, "SELECT count(*) FROM api_keys WHERE tenant_id = ?", id); keys != 1 {
 				t.Fatalf("tenant has %d API keys", keys)
@@ -282,26 +284,6 @@ func TestTenantCreationRequiresTheQueuePolicy(t *testing.T) {
 	id := fixture.createFails(t, "policy", http.StatusServiceUnavailable, "broker_policy_missing")
 	if len(fixture.management.Users()) != 0 || fixture.readTenant(t, id).Status != tenant.StatusProvisioning {
 		t.Fatal("tenant changed the broker without the queue policy")
-	}
-}
-
-func TestTenantCreationNeverTakesOverAnUnrelatedBrokerUser(t *testing.T) {
-	fixture := newProvisioningFixture(t)
-	fixture.management.SetFault(func(_, path string) integrationtest.Fault {
-		if strings.HasPrefix(path, "/api/users/") {
-			return integrationtest.RejectRequest
-		}
-		return integrationtest.NoFault
-	})
-	id := fixture.createFails(t, "occupied", http.StatusServiceUnavailable, "broker_unavailable")
-	fixture.management.SetFault(nil)
-	username := "wfe-tenant-" + string(id)
-	fixture.management.AddUser(username, integrationtest.BrokerUser{Password: "unrelated", Tags: "administrator"})
-	for range 2 {
-		fixture.createFails(t, "occupied", http.StatusConflict, "broker_user_conflict")
-	}
-	if user := fixture.management.Users()[username]; user.Password != "unrelated" || user.Tags != "administrator" || user.Permissions != nil {
-		t.Fatal("unrelated broker user was changed")
 	}
 }
 
@@ -353,15 +335,15 @@ func TestTenantActivationCommitsTogether(t *testing.T) {
 	var failure provisioningError
 	fixture.send(t, http.MethodPost, adminTenantsPath, "atomic", `{"name":"atomic"}`, http.StatusInternalServerError, &failure)
 	stored := fixture.readTenant(t, failure.TenantID)
-	applied := fixture.management.Users()[stored.Broker.Username]
-	if stored.Status != tenant.StatusProvisioning || stored.Broker.CredentialsIssuedAt != nil || applied.Password == "" {
+	if stored.Status != tenant.StatusProvisioning || stored.Broker.CredentialsIssuedAt != nil || len(fixture.management.Users()) != 1 {
 		t.Fatalf("activation was partly committed: %+v", stored)
 	}
 	integrationtest.ExecSQL(t, fixture.database, "DROP TRIGGER reject_key ON api_keys")
 	created := fixture.create(t, "atomic", http.StatusCreated)
-	if _, password := brokerIdentity(t, created.BrokerCredentials.URL); created.Tenant.ID != failure.TenantID || password != applied.Password {
-		t.Fatal("retry did not continue the applied broker change")
+	if created.Tenant.ID != failure.TenantID || len(fixture.management.Users()) != 1 {
+		t.Fatal("retry did not replace the unfinished broker user")
 	}
+	fixture.requireBrokerPassword(t, created.BrokerCredentials.URL)
 }
 
 func TestConcurrentTenantCreationOnTwoInstances(t *testing.T) {
@@ -435,78 +417,117 @@ func TestConcurrentTenantCreationOnTwoInstances(t *testing.T) {
 	}
 }
 
+func (fixture provisioningFixture) rotate(t *testing.T, id tenant.TenantID) rotatedCredentials {
+	t.Helper()
+	var rotated rotatedCredentials
+	fixture.send(t, http.MethodPost, adminTenantsPath+"/"+string(id)+"/broker-credentials/rotate", "", "", http.StatusOK, &rotated)
+	return rotated
+}
+
+func (fixture provisioningFixture) rotationFails(t *testing.T, id tenant.TenantID) {
+	t.Helper()
+	var failure provisioningError
+	fixture.send(t, http.MethodPost, adminTenantsPath+"/"+string(id)+"/broker-credentials/rotate", "", "",
+		http.StatusServiceUnavailable, &failure)
+	if failure.Error.Code != "broker_unavailable" || failure.TenantID != id || !fixture.readTenant(t, id).Broker.ChangePending {
+		t.Fatalf("unfinished rotation = %+v", failure)
+	}
+}
+
 func TestBrokerCredentialRotation(t *testing.T) {
 	fixture := newProvisioningFixture(t)
 	created := fixture.create(t, "rotated", http.StatusCreated)
-	username, original := brokerIdentity(t, created.BrokerCredentials.URL)
+	id := created.Tenant.ID
+	username, _ := brokerIdentity(t, created.BrokerCredentials.URL)
 	before := fixture.management.Users()[username]
-	path := adminTenantsPath + "/" + string(created.Tenant.ID)
-	rotate := func(status int, target any) {
-		t.Helper()
-		fixture.send(t, http.MethodPost, path+"/broker-credentials/rotate", "", "", status, target)
-	}
-
 	fixture.management.OpenConnections(username, 2)
-	var rotated rotatedCredentials
-	rotate(http.StatusOK, &rotated)
-	_, replaced := brokerIdentity(t, rotated.BrokerCredentials.URL)
+	rotated := fixture.rotate(t, id)
 	fixture.requireBrokerPassword(t, rotated.BrokerCredentials.URL)
-	after := fixture.management.Users()[username]
-	if rotated.TenantID != created.Tenant.ID || replaced == original || after.Permissions["read"] != before.Permissions["read"] {
-		t.Fatal("rotation changed more than the password")
+	current, _ := brokerIdentity(t, rotated.BrokerCredentials.URL)
+	users := fixture.management.Users()
+	if rotated.TenantID != id || current == username || len(users) != 1 || !maps.Equal(users[current].Permissions, before.Permissions) ||
+		currentUsername(fixture.readTenant(t, id)) != current {
+		t.Fatal("rotation did not replace the broker user")
 	}
 	requests := strings.Join(fixture.management.Requests(), "\n")
-	if strings.LastIndex(requests, "PUT /api/users/") > strings.LastIndex(requests, "DELETE /api/connections/") {
-		t.Fatal("connections were closed before the password changed")
+	if strings.LastIndex(requests, "DELETE /api/users/") > strings.LastIndex(requests, "DELETE /api/connections/") {
+		t.Fatal("connections were closed before the user was deleted")
 	}
 	registryHTTP(t, fixture.server.URL, http.MethodGet, "/v1/tenants/me", created.APIKey.Key, "", "", http.StatusOK)
 
-	// Old connections may still be open, so the rotation is not complete.
-	fixture.management.OpenConnections(username, 1)
-	fixture.management.SetFault(func(method, _ string) integrationtest.Fault {
-		if method == http.MethodDelete {
-			return integrationtest.RejectRequest
-		}
-		return integrationtest.NoFault
-	})
-	var failure provisioningError
-	rotate(http.StatusServiceUnavailable, &failure)
-	if failure.Error.Code != "broker_unavailable" || failure.TenantID != created.Tenant.ID || !fixture.readTenant(t, created.Tenant.ID).Broker.ChangePending {
-		t.Fatalf("unfinished rotation = %+v", failure)
+	// Until the new user is ready, a failed rotation keeps the current one.
+	fixture.management.SetFault(faultFor(http.MethodPut, "/api/permissions/", integrationtest.LoseResponse))
+	fixture.rotationFails(t, id)
+	fixture.requireBrokerPassword(t, rotated.BrokerCredentials.URL)
+
+	// Old connections may still be open, so this rotation is not complete.
+	fixture.management.OpenConnections(current, 1)
+	fixture.management.SetFault(faultFor(http.MethodDelete, "/api/connections/", integrationtest.RejectRequest))
+	fixture.rotationFails(t, id)
+	if _, exists := fixture.management.Users()[current]; exists {
+		t.Fatal("connections were closed while their user still existed")
 	}
-	pending := fixture.management.Users()[username].Password
-	fixture.management.SetFault(nil)
 
 	// Rotation does not depend on the tenant's status.
-	fixture.send(t, http.MethodPatch, path, "", `{"status":"suspended"}`, http.StatusOK, nil)
-	rotate(http.StatusOK, &rotated)
-	if _, password := brokerIdentity(t, rotated.BrokerCredentials.URL); password != pending {
-		t.Fatal("retry replaced a password that was already applied")
-	}
-	if stored := fixture.readTenant(t, created.Tenant.ID); stored.Broker.ChangePending || stored.Status != tenant.StatusSuspended {
+	fixture.management.SetFault(nil)
+	fixture.send(t, http.MethodPatch, adminTenantsPath+"/"+string(id), "", `{"status":"suspended"}`, http.StatusOK, nil)
+	fixture.requireBrokerPassword(t, fixture.rotate(t, id).BrokerCredentials.URL)
+	if stored := fixture.readTenant(t, id); stored.Broker.ChangePending || stored.Status != tenant.StatusSuspended ||
+		len(fixture.management.Users()) != 1 {
 		t.Fatalf("tenant after rotation = %+v", stored)
 	}
 	fixture.send(t, http.MethodPost, adminTenantsPath+"/missing/broker-credentials/rotate", "", "", http.StatusNotFound, nil)
 	fixture.send(t, http.MethodPost, adminTenantsPath+"/system/broker-credentials/rotate", "", "", http.StatusBadRequest, nil)
 }
 
-func TestUnfinishedChangeSurvivesAnEncryptionKeyChange(t *testing.T) {
+// A management request that failed here can still take effect in RabbitMQ after
+// later attempts, and even later rotations, have completed.
+func TestDelayedBrokerWritesNeverReachIssuedCredentials(t *testing.T) {
 	fixture := newProvisioningFixture(t)
-	fixture.management.SetFault(func(method, _ string) integrationtest.Fault {
-		if method == http.MethodPut {
-			return integrationtest.LoseResponse
-		}
-		return integrationtest.NoFault
-	})
-	id := fixture.createFails(t, "rekeyed", http.StatusServiceUnavailable, "broker_unavailable")
-	fixture.management.SetFault(nil)
-	t.Setenv("BROKER_CREDENTIAL_KEY", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("n"), 32)))
-	fixture.server = registryTestServer(t, fixture.database)
-	created := fixture.create(t, "rekeyed", http.StatusCreated)
-	if created.Tenant.ID != id {
-		t.Fatal("key change created another tenant")
+	delay := func(path string) {
+		fixture.management.SetFault(faultFor(http.MethodPut, path, integrationtest.DelayRequest))
 	}
-	fixture.requireBrokerPassword(t, created.BrokerCredentials.URL)
+	issued := make(map[string]string)
+	record := func(workerURL string) {
+		username, password := brokerIdentity(t, workerURL)
+		if _, reused := issued[username]; reused {
+			t.Fatal("a broker username was issued twice")
+		}
+		issued[username] = password
+	}
+	delay("/api/users/")
+	id := fixture.createFails(t, "delayed", http.StatusServiceUnavailable, "broker_unavailable")
+	delay("/api/permissions/")
+	fixture.createFails(t, "delayed", http.StatusServiceUnavailable, "broker_unavailable")
+	fixture.management.SetFault(nil)
+	created := fixture.create(t, "delayed", http.StatusCreated)
+	record(created.BrokerCredentials.URL)
+
+	delay("/api/users/")
+	fixture.rotationFails(t, id)
+	delay("/api/permissions/")
+	fixture.rotationFails(t, id)
+	fixture.management.SetFault(nil)
+	record(fixture.rotate(t, id).BrokerCredentials.URL)
+	latest := fixture.rotate(t, id).BrokerCredentials.URL
+	record(latest)
+
+	if applied := fixture.management.ApplyDelayed(); applied != 4 {
+		t.Fatalf("%d writes were delayed", applied)
+	}
+	fixture.requireBrokerPassword(t, latest)
+	current, _ := brokerIdentity(t, latest)
+	for username, user := range fixture.management.Users() {
+		if username == current {
+			continue
+		}
+		if _, wasIssued := issued[username]; wasIssued || slices.Contains(slices.Collect(maps.Values(issued)), user.Password) {
+			t.Fatal("a delayed write restored revoked credentials")
+		}
+		if user.Permissions != nil {
+			t.Fatal("a delayed write granted permissions to an abandoned user")
+		}
+	}
 }
 
 func TestRotationAdoptsATenantWithAManualBrokerUser(t *testing.T) {
@@ -519,11 +540,38 @@ func TestRotationAdoptsATenantWithAManualBrokerUser(t *testing.T) {
 	var rotated rotatedCredentials
 	fixture.send(t, http.MethodPost, adminTenantsPath+"/legacy/broker-credentials/rotate", "", "", http.StatusOK, &rotated)
 	fixture.requireBrokerPassword(t, rotated.BrokerCredentials.URL)
-	if stored := fixture.readTenant(t, "legacy"); stored.Broker == nil || stored.Broker.Username != "wfe-tenant-legacy" {
+	if stored := fixture.readTenant(t, "legacy"); !strings.HasPrefix(currentUsername(stored), "wfe-tenant-legacy.") {
 		t.Fatalf("adopted tenant = %+v", stored)
 	}
 	if fixture.management.Users()["manual-worker"].Password != "manual" {
 		t.Fatal("adoption changed the operator's broker user")
+	}
+}
+
+func TestTenantCreationResumesAfterAManagementOutage(t *testing.T) {
+	fixture := newProvisioningFixture(t)
+	reachable := fixture.server
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unreachable := listener.Addr().String()
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BROKER_MANAGEMENT_URL", "http://management:unused@"+unreachable)
+	fixture.server = registryTestServer(t, fixture.database)
+	id := fixture.createFails(t, "outage", http.StatusServiceUnavailable, "broker_unavailable")
+	if again := fixture.createFails(t, "outage", http.StatusServiceUnavailable, "broker_unavailable"); id == "" || again != id {
+		t.Fatalf("outage reserved %q, then %q", id, again)
+	}
+	if stored := fixture.readTenant(t, id); stored.Status != tenant.StatusProvisioning || !stored.Broker.ChangePending ||
+		currentUsername(stored) != "" || fixture.count(t, "SELECT count(*) FROM api_keys WHERE tenant_id = ?", id) != 0 {
+		t.Fatalf("tenant during the outage = %+v", stored)
+	}
+	fixture.server = reachable
+	if created := fixture.create(t, "outage", http.StatusCreated); created.Tenant.ID != id {
+		t.Fatal("recovery created another tenant")
 	}
 }
 

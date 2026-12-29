@@ -26,7 +26,7 @@ type Actor struct {
 // NewActor provisions an active tenant without a real broker user.
 func NewActor(t *testing.T, database *postgres.Database, name string) Actor {
 	t.Helper()
-	service, err := provisioningServiceFactory.NewPostgresServiceWithBroker(database, acceptingBroker{}, make([]byte, 32), 5*time.Second)
+	service, err := provisioningServiceFactory.NewPostgresServiceWithBroker(database, acceptingBroker{}, 5*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}

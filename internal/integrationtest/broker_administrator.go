@@ -15,10 +15,10 @@ type acceptingBroker struct{}
 
 func (acceptingBroker) CheckWorkerQueuePolicy(context.Context, tenant.TenantID) error { return nil }
 
-func (acceptingBroker) UserExists(context.Context, string) (bool, error) { return false, nil }
+func (acceptingBroker) CreateUser(context.Context, provisioning.BrokerUser) error { return nil }
 
-func (acceptingBroker) ApplyUser(context.Context, provisioning.BrokerUser) error { return nil }
+func (acceptingBroker) DeleteUser(context.Context, string) error { return nil }
 
-func (acceptingBroker) CloseConnections(context.Context, string) error { return nil }
+func (acceptingBroker) RevokeUser(context.Context, string) error { return nil }
 
 func (acceptingBroker) WorkerURL(string, string) string { return "" }

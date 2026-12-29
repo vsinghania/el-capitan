@@ -355,6 +355,21 @@ func verifyInstalledSHA256Contract(t *testing.T, installed workflow.TaskDefiniti
 }
 
 func TestServerStartsDuringBrokerOutage(t *testing.T) {
+	t.Run("provisioning is not configured", func(t *testing.T) {
+		clearProvisioningSettings(t)
+		testServerDuringBrokerOutage(t, http.StatusServiceUnavailable, 2)
+	})
+	// Provisioning uses the management API only.
+	t.Run("management is reachable", func(t *testing.T) {
+		useManagementServer(t)
+		testServerDuringBrokerOutage(t, http.StatusCreated, 3)
+	})
+}
+
+// testServerDuringBrokerOutage serves without an AMQP connection. The number of
+// tenants includes the two reserved ones.
+func testServerDuringBrokerOutage(t *testing.T, creationStatus, tenants int) {
+	t.Helper()
 	const (
 		requestTimeout  = 5 * time.Second
 		shutdownTimeout = 2 * time.Second
@@ -374,7 +389,6 @@ func TestServerStartsDuringBrokerOutage(t *testing.T) {
 	broker := integrationtest.NewTCPPartition(t, "amqp://127.0.0.1:5672/", "5672")
 	broker.SetOnline(false)
 	t.Setenv("BROKER_URL", broker.URL)
-	clearProvisioningSettings(t)
 	configuration := registryCLIConfig(database)
 	// All probes share one test-owned connection pool so an unused dial
 	// cannot outlive the client and keep the server waiting for headers.
@@ -423,9 +437,9 @@ func TestServerStartsDuringBrokerOutage(t *testing.T) {
 	registryHTTPWithClient(t, client, endpoint, http.MethodPost, "/v1/workers/register", "", "", "{}", http.StatusUnauthorized)
 	operator := runRegistryCLI[cliIssuedKey](t, database, "operator-key", "create", "--name", "default-owner")
 	registryHTTPWithClient(t, client, endpoint, http.MethodPost, "/v1/admin/tenants",
-		operator.APIKey, "default-tenant", `{"name":"default-tenant"}`, http.StatusServiceUnavailable)
-	if page := runRegistryCLI[cliPage[cliTenant]](t, database, "tenant", "list"); len(page.Items) != 2 {
-		t.Fatal("a server without broker provisioning reserved a tenant")
+		operator.APIKey, "default-tenant", `{"name":"default-tenant"}`, creationStatus)
+	if page := runRegistryCLI[cliPage[cliTenant]](t, database, "tenant", "list"); len(page.Items) != tenants {
+		t.Fatalf("creation with HTTP %d left %d tenants", creationStatus, len(page.Items))
 	}
 }
 
@@ -488,7 +502,7 @@ func useManagementServer(t *testing.T) *integrationtest.ManagementServer {
 // make exports from .env.
 func clearProvisioningSettings(t *testing.T) {
 	t.Helper()
-	for _, name := range []string{"BROKER_MANAGEMENT_URL", "BROKER_CREDENTIAL_KEY", "WORKER_BROKER_URL"} {
+	for _, name := range []string{"BROKER_MANAGEMENT_URL", "WORKER_BROKER_URL"} {
 		t.Setenv(name, "")
 	}
 }

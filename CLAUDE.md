@@ -80,8 +80,11 @@ commit that requirement to the root `go.mod`.
 - New work requires an active tenant. Check it with `internal/tenant/admission` in
   the admitting transaction. Execution, recovery and orchestration never check it,
   so accepted work of a suspended tenant finishes.
+  Schedule triggers check it before they evaluate an occurrence.
 - Hold no transaction during a broker management call. Never log or return a tenant
   secret after its first response.
+- Never reuse or rewrite a tenant's broker user. Every attempt creates a new one,
+  because a failed management request can still take effect later.
 - Registered versions are immutable. A run snapshots its exact version, schemas
   and policies at admission.
 - Admission writes the run, nodes, tasks and outbox records in one transaction.

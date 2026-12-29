@@ -32,10 +32,8 @@ type creationRecord struct {
 }
 
 type accountRecord struct {
-	Username        string
-	Claimed         bool
-	PendingPassword []byte
-	Leased          bool
+	Username *string
+	Leased   bool
 }
 
 type repository struct {
@@ -211,10 +209,10 @@ func (repository *repository) BeginRotation(ctx context.Context, reservation pro
 
 func insertAccount(tx *gorm.DB, attempt provisioning.Attempt) error {
 	return tx.Exec(`
-		INSERT INTO tenant_broker_accounts (tenant_id, username)
-		VALUES (?, ?)
+		INSERT INTO tenant_broker_accounts (tenant_id)
+		VALUES (?)
 		ON CONFLICT (tenant_id) DO NOTHING
-	`, attempt.TenantID, attempt.Username).Error
+	`, attempt.TenantID).Error
 }
 
 // lockAccount reads the lease against PostgreSQL's clock after waiting for the
@@ -227,8 +225,7 @@ func lockAccount(tx *gorm.DB, owner tenant.TenantID) (accountRecord, error) {
 	}
 	var account accountRecord
 	err = tx.Raw(`
-		SELECT username, claimed_at IS NOT NULL AS claimed, pending_password,
-		    COALESCE(attempt_expires_at > clock_timestamp(), false) AS leased
+		SELECT username, COALESCE(attempt_expires_at > clock_timestamp(), false) AS leased
 		FROM tenant_broker_accounts
 		WHERE tenant_id = ?
 	`, owner).Scan(&account).Error
@@ -239,9 +236,13 @@ func acquireLease(tx *gorm.DB, account accountRecord, attempt provisioning.Attem
 	if account.Leased {
 		return provisioning.Attempt{}, provisioning.ErrInProgress
 	}
-	attempt.Username, attempt.Claimed = account.Username, account.Claimed
-	if len(account.PendingPassword) != 0 {
-		attempt.SealedPassword = account.PendingPassword
+	if account.Username != nil {
+		attempt.CurrentUsername = *account.Username
+	}
+	err := tx.Raw("SELECT username FROM tenant_broker_users WHERE tenant_id = ? AND username <> ? ORDER BY username",
+		attempt.TenantID, attempt.CurrentUsername).Scan(&attempt.AbandonedUsernames).Error
+	if err != nil {
+		return provisioning.Attempt{}, err
 	}
 	return attempt, startLease(tx, attempt, lease)
 }
@@ -250,31 +251,36 @@ func startLease(tx *gorm.DB, attempt provisioning.Attempt, lease time.Duration) 
 	return tx.Exec(`
 		UPDATE tenant_broker_accounts
 		SET attempt_id = ?, attempt_expires_at = clock_timestamp() + (? * interval '1 millisecond'),
-		    pending_password = ?
+		    change_pending = true
 		WHERE tenant_id = ?
-	`, attempt.ID, lease.Milliseconds(), attempt.SealedPassword, attempt.TenantID).Error
+	`, attempt.ID, lease.Milliseconds(), attempt.TenantID).Error
 }
 
-func (repository *repository) ClaimUsername(ctx context.Context, attempt provisioning.Attempt) error {
-	return repository.updateOwnedAccount(ctx, "claim broker username", attempt, "claimed_at = clock_timestamp()")
+func (repository *repository) RecordUser(ctx context.Context, attempt provisioning.Attempt) error {
+	return repository.withLease(ctx, "record broker user", attempt, func(tx *gorm.DB) error {
+		return tx.Exec("INSERT INTO tenant_broker_users (username, tenant_id) VALUES (?, ?)",
+			attempt.Username(), attempt.TenantID).Error
+	})
 }
 
-func (repository *repository) ReplacePassword(ctx context.Context, attempt provisioning.Attempt) error {
-	return repository.updateOwnedAccount(ctx, "replace pending broker password", attempt, "pending_password = ?", attempt.SealedPassword)
+func (repository *repository) ForgetUser(ctx context.Context, attempt provisioning.Attempt, username string) error {
+	return repository.withLease(ctx, "forget broker user", attempt, func(tx *gorm.DB) error {
+		return tx.Exec("DELETE FROM tenant_broker_users WHERE tenant_id = ? AND username = ?", attempt.TenantID, username).Error
+	})
 }
 
 func (repository *repository) CompleteRotation(ctx context.Context, attempt provisioning.Attempt) error {
-	return repository.updateOwnedAccount(ctx, "complete broker credential rotation", attempt, issuedCredentials)
+	return repository.withLease(ctx, "complete broker credential rotation", attempt, func(tx *gorm.DB) error {
+		return issueCredentials(tx, attempt)
+	})
 }
 
-const issuedCredentials = `
-	credentials_issued_at = clock_timestamp(), pending_password = NULL,
-	attempt_id = NULL, attempt_expires_at = NULL
-`
-
-func (repository *repository) updateOwnedAccount(ctx context.Context, operation string, attempt provisioning.Attempt, changes string, values ...any) error {
+func (repository *repository) withLease(ctx context.Context, operation string, attempt provisioning.Attempt, change func(*gorm.DB) error) error {
 	err := repository.inTransaction(ctx, func(tx *gorm.DB) error {
-		return changeOwnedAccount(tx, attempt, changes, values...)
+		if err := requireLease(tx, attempt); err != nil {
+			return err
+		}
+		return change(tx)
 	})
 	if err != nil {
 		return persistenceError(operation, err)
@@ -282,26 +288,48 @@ func (repository *repository) updateOwnedAccount(ctx context.Context, operation 
 	return nil
 }
 
-// changeOwnedAccount rejects an attempt whose lease ended, even if no other
-// attempt has started since.
-func changeOwnedAccount(tx *gorm.DB, attempt provisioning.Attempt, changes string, values ...any) error {
+// requireLease rejects an attempt whose lease ended, even if no other attempt
+// has started since. The row lock keeps the lease until the transaction ends.
+func requireLease(tx *gorm.DB, attempt provisioning.Attempt) error {
 	if _, err := lockAccount(tx, attempt.TenantID); err != nil {
 		return err
 	}
-	changed := tx.Exec(`UPDATE tenant_broker_accounts SET `+changes+`
-		WHERE tenant_id = ? AND attempt_id = ? AND attempt_expires_at > clock_timestamp()
-	`, append(values, attempt.TenantID, attempt.ID)...)
-	if changed.Error == nil && changed.RowsAffected == 0 {
+	var owned bool
+	err := tx.Raw(`
+		SELECT COALESCE(attempt_id = ? AND attempt_expires_at > clock_timestamp(), false)
+		FROM tenant_broker_accounts
+		WHERE tenant_id = ?
+	`, attempt.ID, attempt.TenantID).Row().Scan(&owned)
+	if err == nil && !owned {
 		return provisioning.ErrAttemptLost
 	}
-	return changed.Error
+	return err
+}
+
+// issueCredentials makes the attempt's user current. The caller has already
+// deleted every other user of the tenant.
+func issueCredentials(tx *gorm.DB, attempt provisioning.Attempt) error {
+	err := tx.Exec("DELETE FROM tenant_broker_users WHERE tenant_id = ? AND username <> ?",
+		attempt.TenantID, attempt.Username()).Error
+	if err != nil {
+		return err
+	}
+	return tx.Exec(`
+		UPDATE tenant_broker_accounts
+		SET username = ?, credentials_issued_at = clock_timestamp(), change_pending = false,
+		    attempt_id = NULL, attempt_expires_at = NULL
+		WHERE tenant_id = ?
+	`, attempt.Username(), attempt.TenantID).Error
 }
 
 func (repository *repository) CompleteCreation(ctx context.Context, attempt provisioning.Attempt, initialKeyName string) (tenant.Tenant, authentication.IssuedKey, error) {
 	var activated tenant.Tenant
 	var issued authentication.IssuedKey
 	err := repository.inTransaction(ctx, func(tx *gorm.DB) error {
-		if err := changeOwnedAccount(tx, attempt, issuedCredentials); err != nil {
+		if err := requireLease(tx, attempt); err != nil {
+			return err
+		}
+		if err := issueCredentials(tx, attempt); err != nil {
 			return err
 		}
 		changed := tx.Exec("UPDATE tenants SET status = 'active' WHERE id = ? AND status = 'provisioning'", attempt.TenantID)

@@ -214,7 +214,7 @@ func safeAdministrationError(err error) error {
 		tenant.ErrInvalid, tenant.ErrNotFound, tenant.ErrNameTaken, tenant.ErrUnavailable, tenant.ErrProvisioning,
 		provisioning.ErrInvalid, provisioning.ErrIdempotencyConflict, provisioning.ErrUnavailable, provisioning.ErrInProgress,
 		provisioning.ErrAttemptLost, provisioning.ErrBrokerNotConfigured, provisioning.ErrBrokerUnavailable,
-		provisioning.ErrBrokerUserConflict, provisioning.ErrWorkerQueuePolicy,
+		provisioning.ErrWorkerQueuePolicy,
 		authentication.ErrInvalid, authentication.ErrNotFound, authentication.ErrUnavailable,
 		taskdefinition.ErrInvalidRequest, taskdefinition.ErrInvalidSchema, taskdefinition.ErrSchemaTooLarge,
 		taskdefinition.ErrNotFound, taskdefinition.ErrRegistrationConflict, taskdefinition.ErrUnexpectedVersion, taskdefinition.ErrUnavailable,

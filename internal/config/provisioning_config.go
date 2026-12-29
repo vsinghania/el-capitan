@@ -1,7 +1,6 @@
 package config
 
 import (
-	"encoding/base64"
 	"errors"
 	"net"
 	"net/url"
@@ -11,7 +10,9 @@ import (
 	"time"
 )
 
-const credentialKeyBytes = 32
+// minimumManagementTimeout leaves room for a rotation, which watches for
+// connections of the old user for at least a second.
+const minimumManagementTimeout = 2 * time.Second
 
 // Provisioning configures the RabbitMQ management access that creates tenant
 // users. The URLs carry no credentials.
@@ -21,7 +22,6 @@ type Provisioning struct {
 	ManagementPassword string
 	WorkerBrokerURL    *url.URL
 	VirtualHost        string
-	CredentialKey      []byte
 	Timeout            time.Duration
 }
 
@@ -29,10 +29,9 @@ type Provisioning struct {
 // The server and the tenant commands share it.
 func LoadProvisioning() (*Provisioning, error) {
 	management, workerURL := os.Getenv("BROKER_MANAGEMENT_URL"), os.Getenv("WORKER_BROKER_URL")
-	encodedKey := os.Getenv("BROKER_CREDENTIAL_KEY")
 	if management == "" {
-		if workerURL != "" || encodedKey != "" {
-			return nil, errors.New("WORKER_BROKER_URL and BROKER_CREDENTIAL_KEY require BROKER_MANAGEMENT_URL")
+		if workerURL != "" {
+			return nil, errors.New("WORKER_BROKER_URL requires BROKER_MANAGEMENT_URL")
 		}
 		return nil, nil
 	}
@@ -51,14 +50,10 @@ func LoadProvisioning() (*Provisioning, error) {
 	if err := configuration.loadWorkerAddress(workerURL, publisher); err != nil {
 		return nil, err
 	}
-	configuration.CredentialKey, err = base64.StdEncoding.DecodeString(encodedKey)
-	if err != nil || len(configuration.CredentialKey) != credentialKeyBytes {
-		return nil, errors.New("BROKER_CREDENTIAL_KEY must be 32 random bytes in standard base64")
-	}
 	if value := os.Getenv("BROKER_MANAGEMENT_TIMEOUT"); value != "" {
 		configuration.Timeout, err = time.ParseDuration(value)
-		if err != nil || configuration.Timeout < 100*time.Millisecond || configuration.Timeout > time.Minute {
-			return nil, errors.New("BROKER_MANAGEMENT_TIMEOUT must be between 100ms and 1m")
+		if err != nil || configuration.Timeout < minimumManagementTimeout || configuration.Timeout > time.Minute {
+			return nil, errors.New("BROKER_MANAGEMENT_TIMEOUT must be between 2s and 1m")
 		}
 	}
 	return configuration, nil

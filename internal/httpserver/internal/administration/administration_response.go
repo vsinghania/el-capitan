@@ -25,7 +25,7 @@ type tenantResponse struct {
 
 // brokerIdentityResponse never contains credentials.
 type brokerIdentityResponse struct {
-	Username            string     `json:"username"`
+	Username            *string    `json:"username"`
 	CredentialsIssuedAt *time.Time `json:"credentials_issued_at"`
 	ChangePending       bool       `json:"change_pending"`
 }
@@ -116,8 +116,6 @@ func administrationError(err error) (int, string, string) {
 		return http.StatusConflict, "idempotency_conflict", "key already has different content"
 	case errors.Is(err, tenant.ErrProvisioning):
 		return http.StatusConflict, "tenant_provisioning", "tenant provisioning is incomplete"
-	case errors.Is(err, provisioning.ErrBrokerUserConflict):
-		return http.StatusConflict, "broker_user_conflict", "the tenant's broker username belongs to an unrelated user"
 	case errors.Is(err, provisioning.ErrInProgress), errors.Is(err, provisioning.ErrAttemptLost):
 		return http.StatusServiceUnavailable, "provisioning_in_progress", "another attempt is in progress; repeat the request"
 	case errors.Is(err, provisioning.ErrBrokerNotConfigured):

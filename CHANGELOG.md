@@ -10,7 +10,7 @@ and [Semantic Versioning](https://semver.org/).
 - `POST /v1/admin/tenants` and `tenant create` provision the tenant, its RabbitMQ
   user and its first API key in one resumable operation.
 - `POST /v1/admin/tenants/{id}/broker-credentials/rotate` replaces a tenant's
-  RabbitMQ password and closes its connections.
+  RabbitMQ user and closes the old user's connections.
 - `PATCH /v1/admin/tenants/{id}` suspends and reactivates a tenant. Accepted work
   of a suspended tenant finishes.
 - `GET /v1/tenants/me`, Go `GetCurrentTenant` and TypeScript `tenants.current()`

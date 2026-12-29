@@ -50,7 +50,12 @@ investigating, then use the error code.
   with `change_pending`. Nothing finishes them in the background. Repeat the
   creation with its original `Idempotency-Key`, or the rotation.
 - Logs name the tenant and the failed management operation with its status, for
-  example `write user: status 401`. They contain no credentials.
+  example `create user: status 401`. They contain no credentials.
+- An interrupted attempt can leave a RabbitMQ user behind. The next attempt
+  deletes it. RabbitMQ can also apply a request late and create such a user
+  again. Its password was never returned or stored, so it gives no access. To
+  find leftovers, compare `rabbitmqctl list_users` with the `broker.username` of
+  each tenant, and delete the others that start with `wfe-tenant-`.
 - `workflow_administration_total` counts operations by outcome.
 - If the original `Idempotency-Key` is lost, read it from
   `tenant_creations.idempotency_key` in PostgreSQL. It is not a secret.

@@ -383,6 +383,6 @@ func TestFixedDelayScheduleThroughWorkers(t *testing.T) {
 
 func removeTenantProvisioningSchema(t *testing.T, database *postgres.Database) {
 	t.Helper()
-	integrationtest.ExecSQL(t, database, "DROP TABLE tenant_creations, tenant_broker_accounts")
+	integrationtest.ExecSQL(t, database, "DROP TABLE tenant_creations, tenant_broker_users, tenant_broker_accounts")
 	integrationtest.ExecSQL(t, database, "ALTER TABLE tenants DROP COLUMN status")
 }

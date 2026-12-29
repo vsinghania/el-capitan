@@ -12,7 +12,6 @@ import (
 	"github.com/vsinghania/el-capitan/internal/platform/identity"
 	platformpostgres "github.com/vsinghania/el-capitan/internal/platform/postgres"
 	"github.com/vsinghania/el-capitan/internal/provisioning"
-	"github.com/vsinghania/el-capitan/internal/provisioning/internal/credentialcipher"
 	"github.com/vsinghania/el-capitan/internal/provisioning/internal/postgres"
 	"github.com/vsinghania/el-capitan/internal/provisioning/internal/rabbitmq"
 	tenantServiceFactory "github.com/vsinghania/el-capitan/internal/tenant/factory"
@@ -26,7 +25,6 @@ type BrokerOptions struct {
 	ManagementPassword string
 	WorkerURL          *url.URL
 	VirtualHost        string
-	CredentialKey      []byte
 	Timeout            time.Duration
 	MinimumAckTimeout  time.Duration
 }
@@ -48,17 +46,13 @@ func NewPostgresService(database *platformpostgres.Database, broker *BrokerOptio
 	if err != nil {
 		return nil, err
 	}
-	return NewPostgresServiceWithBroker(database, administrator, broker.CredentialKey, broker.Timeout)
+	return NewPostgresServiceWithBroker(database, administrator, broker.Timeout)
 }
 
 // NewPostgresServiceWithBroker accepts another broker administrator.
-func NewPostgresServiceWithBroker(database *platformpostgres.Database, broker provisioning.IBrokerAdministrator, credentialKey []byte, timeout time.Duration) (provisioning.IService, error) {
-	cipher, err := credentialcipher.New(credentialKey)
-	if err != nil {
-		return nil, err
-	}
+func NewPostgresServiceWithBroker(database *platformpostgres.Database, broker provisioning.IBrokerAdministrator, timeout time.Duration) (provisioning.IService, error) {
 	resolved := dependencies(database)
-	resolved.Broker, resolved.Cipher = broker, cipher
+	resolved.Broker = broker
 	return provisioning.NewService(resolved, provisioning.Options{BrokerTimeout: timeout})
 }
 

@@ -28,16 +28,9 @@ var (
 
 	ErrBrokerNotConfigured = errors.New("broker provisioning is not configured")
 	ErrBrokerUnavailable   = errors.New("broker management is unavailable")
-	// ErrBrokerUserConflict means the broker already has an unrelated user with
-	// the tenant's username.
-	ErrBrokerUserConflict = errors.New("broker username belongs to an unrelated user")
 	// ErrWorkerQueuePolicy means new ready queues would use an acknowledgement
 	// timeout that is too short for the longest attempt.
 	ErrWorkerQueuePolicy = errors.New("broker policy for worker ready queues is missing or too short")
-
-	// ErrUnreadableCredential means the pending password was encrypted with
-	// another key.
-	ErrUnreadableCredential = errors.New("pending broker credential cannot be decrypted")
 )
 
 // IncompleteError reports a failed attempt on a reserved tenant. Repeating the
@@ -80,19 +73,27 @@ type CreatedTenant struct {
 }
 
 // Attempt is the right to change one tenant's broker user until its lease ends.
+//
+// RabbitMQ cannot reject an outdated write, and a request that failed here may
+// still take effect there. So each attempt creates its own user, and only an
+// attempt whose writes were all confirmed returns credentials. A late write from
+// any other attempt reaches a user whose password nobody received.
 type Attempt struct {
 	ID       string
 	TenantID tenant.TenantID
-	Username string
-	// Claimed means an earlier attempt already owned the username.
-	Claimed bool
-	// SealedPassword is shared by every attempt at the same change, so a late
-	// write from a lost attempt cannot invalidate the returned password.
-	SealedPassword []byte
+	// CurrentUsername is the user issued last, or empty.
+	CurrentUsername string
+	// AbandonedUsernames belong to earlier attempts that did not finish.
+	AbandonedUsernames []string
 }
 
-// Reservation proposes an attempt. Storage keeps the username and password of
-// an unfinished change instead of the proposed ones.
+// Username is unique to the attempt and never used again. RabbitMQ checks a
+// login's permissions by name when it opens the connection, so a login that
+// started before its user was deleted cannot finish.
+func (attempt Attempt) Username() string {
+	return brokerUsernamePrefix + string(attempt.TenantID) + "." + attempt.ID
+}
+
 type Reservation struct {
 	Attempt Attempt
 	Lease   time.Duration
@@ -105,13 +106,9 @@ type CreationReservation struct {
 	Name           string
 }
 
-// BrokerUser is the complete desired state of a tenant's broker user.
+// BrokerUser is a broker user to create for a tenant.
 type BrokerUser struct {
 	TenantID tenant.TenantID
 	Username string
 	Password string
-}
-
-func brokerUsername(id tenant.TenantID) string {
-	return brokerUsernamePrefix + string(id)
 }

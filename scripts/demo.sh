@@ -11,7 +11,7 @@ export WORKFLOW_HTTP_PORT="${DEMO_HTTP_PORT:-8089}"
 # these inputs even when the caller has exported the regular project's .env.
 unset POSTGRES_PASSWORD RABBITMQ_PASSWORD COMPOSE_DATABASE_URL COMPOSE_BROKER_URL
 unset COMPOSE_FILE WORKFLOW_COMPOSE_IMAGE
-unset RABBITMQ_MANAGEMENT_PASSWORD BROKER_CREDENTIAL_KEY COMPOSE_BROKER_MANAGEMENT_URL
+unset RABBITMQ_MANAGEMENT_PASSWORD COMPOSE_BROKER_MANAGEMENT_URL
 
 if [ "$1" = stop ]; then
     if [ -f .env.demo ]; then
@@ -30,8 +30,7 @@ if [ ! -f .env.demo ]; then
     )
 fi
 if ! grep -q '^RABBITMQ_MANAGEMENT_PASSWORD=' .env.demo; then
-    printf "RABBITMQ_MANAGEMENT_PASSWORD='%s'\nBROKER_CREDENTIAL_KEY='%s'\n" \
-        "$(openssl rand -hex 24)" "$(openssl rand -base64 32)" >> .env.demo
+    printf "RABBITMQ_MANAGEMENT_PASSWORD='%s'\n" "$(openssl rand -hex 24)" >> .env.demo
 fi
 
 printf '%s\n' 'Starting the development demo (PostgreSQL, RabbitMQ, migrations and engine)...'

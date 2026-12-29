@@ -25,6 +25,7 @@ import (
 func TestTenantProvisioningAgainstRabbitMQ(t *testing.T) {
 	requireDisposableBroker(t)
 	broker := integrationtest.StartManagedBroker(t)
+	clearProvisioningSettings(t)
 	t.Setenv("BROKER_URL", broker.OperatorURL)
 	t.Setenv("TEST_BROKER_URL", broker.OperatorURL)
 	t.Setenv("BROKER_MANAGEMENT_URL", broker.ManagementURL)

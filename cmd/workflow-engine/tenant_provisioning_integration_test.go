@@ -530,9 +530,7 @@ func TestRotationAdoptsATenantWithAManualBrokerUser(t *testing.T) {
 func TestProvisioningWithoutBrokerManagement(t *testing.T) {
 	fixture := newProvisioningFixture(t)
 	created := fixture.create(t, "before", http.StatusCreated)
-	for _, name := range []string{"BROKER_MANAGEMENT_URL", "BROKER_CREDENTIAL_KEY"} {
-		t.Setenv(name, "")
-	}
+	clearProvisioningSettings(t)
 	fixture.server = registryTestServer(t, fixture.database)
 	if replay := fixture.create(t, "before", http.StatusOK); replay.Tenant.ID != created.Tenant.ID {
 		t.Fatal("completed creation did not replay")

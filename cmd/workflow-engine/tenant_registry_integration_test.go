@@ -374,6 +374,7 @@ func TestServerStartsDuringBrokerOutage(t *testing.T) {
 	broker := integrationtest.NewTCPPartition(t, "amqp://127.0.0.1:5672/", "5672")
 	broker.SetOnline(false)
 	t.Setenv("BROKER_URL", broker.URL)
+	clearProvisioningSettings(t)
 	configuration := registryCLIConfig(database)
 	// All probes share one test-owned connection pool so an unused dial
 	// cannot outlive the client and keep the server waiting for headers.
@@ -475,11 +476,21 @@ func createTestTenant(t *testing.T, endpoint, operator, name string) cliTenant {
 // useManagementServer configures servers and commands started later in the test.
 func useManagementServer(t *testing.T) *integrationtest.ManagementServer {
 	t.Helper()
+	clearProvisioningSettings(t)
 	management := integrationtest.NewManagementServer(t)
 	for name, value := range management.Environment() {
 		t.Setenv(name, value)
 	}
 	return management
+}
+
+// clearProvisioningSettings hides the settings of the development broker, which
+// make exports from .env.
+func clearProvisioningSettings(t *testing.T) {
+	t.Helper()
+	for _, name := range []string{"BROKER_MANAGEMENT_URL", "BROKER_CREDENTIAL_KEY", "WORKER_BROKER_URL"} {
+		t.Setenv(name, "")
+	}
 }
 
 func issueTestTenantKey(t *testing.T, endpoint, operator string, owner tenant.TenantID) cliIssuedKey {

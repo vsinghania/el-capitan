@@ -85,16 +85,16 @@ assertions.
 | Scenario | Test files |
 | --- | --- |
 | Workflow execution and replica recovery | [Composite workflows](../test/integration/workflow_composite_reliability_test.go), [engine lifecycle](../test/integration/engine_lifecycle_reliability_test.go) |
-| Transaction and delivery boundaries | [Worker transactions](../cmd/workflow-engine/worker_transaction_reliability_test.go), [suspension and resume](../test/integration/task_suspension_reliability_test.go), [PostgreSQL and AMQP acknowledgements](../test/integration/protocol_acknowledgement_reliability_test.go) |
+| Transaction and delivery boundaries | [Worker transactions](../cmd/el-capitan/worker_transaction_reliability_test.go), [suspension and resume](../test/integration/task_suspension_reliability_test.go), [PostgreSQL and AMQP acknowledgements](../test/integration/protocol_acknowledgement_reliability_test.go) |
 | Access, payloads and load | [Tenant access](../test/integration/tenant_access_reliability_test.go), [SDK payloads](../test/integration/sdk_payload_reliability_test.go), [performance workloads](../test/integration/workflow_performance_reliability_test.go) |
 
-The worker transaction suite stays in `cmd/workflow-engine` with the
+The worker transaction suite stays in `cmd/el-capitan` with the
 command package's in-process fixtures. Both packages use the shared
 [integration fixtures](../internal/integrationtest). Phase 6 uses the
 `integration,reliability` build tags. The earlier
-[orchestration recovery](../cmd/workflow-engine/orchestration_recovery_integration_test.go),
-[worker delivery](../cmd/workflow-engine/worker_integration_test.go) and
-[task suspension](../cmd/workflow-engine/task_suspension_integration_test.go)
+[orchestration recovery](../cmd/el-capitan/orchestration_recovery_integration_test.go),
+[worker delivery](../cmd/el-capitan/worker_integration_test.go) and
+[task suspension](../cmd/el-capitan/task_suspension_integration_test.go)
 suites use the `integration` tag.
 
 ## Infrastructure and operational evidence

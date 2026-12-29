@@ -7,6 +7,12 @@ and [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **Breaking:** the server executable is `el-capitan` instead of `workflow-engine`,
+  built from `./cmd/el-capitan`. In the container image it is
+  `/usr/local/bin/el-capitan`, still the entrypoint with `serve` as the default
+  command. Update scripts that call the old name or path, because there is no alias.
+  Subcommands, flags, configuration, and the Compose project, service and volume
+  names are unchanged.
 - Schema 16 stores at most one unfinished broker user per tenant, in the tenant's
   broker account. Provisioning behaves as before. See the
   [upgrade steps](docs/configuration.md#upgrade-to-schema-16).

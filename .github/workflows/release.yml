@@ -52,11 +52,11 @@ jobs:
           scripts/check-go-sdk-release.sh local
           mkdir "$RUNNER_TEMP/release"
           for arch in amd64 arm64; do
-            name="workflow-engine-$RELEASE_VERSION-linux-$arch"
+            name="el-capitan-$RELEASE_VERSION-linux-$arch"
             stage="$RUNNER_TEMP/$name"
             mkdir "$stage"
             CGO_ENABLED=0 GOWORK=off GOOS=linux GOARCH="$arch" go build -mod=readonly -trimpath \
-              -o "$stage/workflow-engine" ./cmd/workflow-engine
+              -o "$stage/el-capitan" ./cmd/el-capitan
             GOOS=linux GOARCH="$arch" scripts/collect-go-licenses.sh "$stage/licenses" engine
             tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/release/$name.tar.gz" "$name"
           done
@@ -115,5 +115,5 @@ jobs:
           "$GITHUB_WORKSPACE/scripts/check-release-tags.sh" "$RELEASE_VERSION" "$GITHUB_SHA"
           gh release create "v$RELEASE_VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "El Capitan v$RELEASE_VERSION" --notes-file notes.md --latest=false \
-            "workflow-engine-$RELEASE_VERSION-linux-amd64.tar.gz" \
-            "workflow-engine-$RELEASE_VERSION-linux-arm64.tar.gz" SHA256SUMS
+            "el-capitan-$RELEASE_VERSION-linux-amd64.tar.gz" \
+            "el-capitan-$RELEASE_VERSION-linux-arm64.tar.gz" SHA256SUMS

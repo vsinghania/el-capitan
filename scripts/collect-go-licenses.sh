@@ -53,7 +53,7 @@ if [ -d "$go_root/src/vendor" ]; then
         done
     )
 fi
-collect_modules "$output/engine" ./cmd/workflow-engine
+collect_modules "$output/engine" ./cmd/el-capitan
 if [ "${2:-all}" = all ]; then
     (
         cd sdk/go

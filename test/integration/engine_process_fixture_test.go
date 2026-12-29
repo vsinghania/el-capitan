@@ -28,8 +28,8 @@ type reliabilityEngineProcess struct {
 
 func buildReliabilityEngine(t *testing.T) string {
 	t.Helper()
-	binary := filepath.Join(t.TempDir(), "workflow-engine")
-	command := exec.CommandContext(t.Context(), "go", "build", "-o", binary, "../../cmd/workflow-engine")
+	binary := filepath.Join(t.TempDir(), "el-capitan")
+	command := exec.CommandContext(t.Context(), "go", "build", "-o", binary, "../../cmd/el-capitan")
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("build engine subprocess: %v\n%s", err, output)
 	}

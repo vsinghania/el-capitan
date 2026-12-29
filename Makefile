@@ -80,15 +80,15 @@ infra-stop:
 
 migrate:
 	@if [ -f .env ]; then set -a; . ./.env; set +a; fi; \
-		go run ./cmd/workflow-engine migrate
+		go run ./cmd/el-capitan migrate
 
 startup-check:
 	@if [ -f .env ]; then set -a; . ./.env; set +a; fi; \
-		go run ./cmd/workflow-engine check
+		go run ./cmd/el-capitan check
 
 serve:
 	@if [ -f .env ]; then set -a; . ./.env; set +a; fi; \
-		go run ./cmd/workflow-engine serve
+		go run ./cmd/el-capitan serve
 
 .PHONY: demo demo-stop
 demo:
@@ -109,9 +109,9 @@ test-integration:
 			-skip '$(integration_subprocess_tests)' \
 			./internal/taskdefinition/internal/postgres ./internal/schedule/internal/postgres \
 			./internal/platform/postgres ./internal/execution/internal/postgres \
-			./internal/dispatch/internal/rabbitmq ./internal/integrationtest ./cmd/workflow-engine && \
+			./internal/dispatch/internal/rabbitmq ./internal/integrationtest ./cmd/el-capitan && \
 		go test -race -tags=integration -count=1 -timeout=120s \
-			-run '$(integration_subprocess_tests)' ./cmd/workflow-engine
+			-run '$(integration_subprocess_tests)' ./cmd/el-capitan
 
 # Restart only a PostgreSQL container created by this test. The configured
 # integration broker remains available and sees only generated test queues.
@@ -119,14 +119,14 @@ test-phase4-restart:
 	@if [ -f .env ]; then set -a; . ./.env; set +a; fi; \
 		TEST_BROKER_URL="$${TEST_BROKER_URL:-$$BROKER_URL}" PHASE4_TEST_DATABASE_RESTART=1 \
 		go test -race -tags=integration -count=1 -timeout=60s \
-		-run '^TestRetrySurvivesIsolatedPostgresServiceAndWorkerRestart$$' ./cmd/workflow-engine
+		-run '^TestRetrySurvivesIsolatedPostgresServiceAndWorkerRestart$$' ./cmd/el-capitan
 
 # Use an isolated RabbitMQ container for permission checks and broker restart.
 test-phase2-broker:
 	@if [ -f .env ]; then set -a; . ./.env; set +a; fi; \
 		TEST_DATABASE_URL="$${TEST_DATABASE_URL:-$$DATABASE_URL}" PHASE2_TEST_BROKER_RESTART=1 \
 		go test -race -tags=integration -count=1 -timeout=120s \
-		-run '^Test(RestrictedWorkerCredentialsAndRabbitMQRestart|AssignmentOutlivesBrokerAcknowledgementTimeout|DevelopmentBrokerUpgradeKeepsUsersAndQueues|BrokerStartsOnlyAStoredNode|AcknowledgementTimeoutPolicyKeepsOtherSettings|TenantProvisioningAgainstRabbitMQ)$$' ./cmd/workflow-engine
+		-run '^Test(RestrictedWorkerCredentialsAndRabbitMQRestart|AssignmentOutlivesBrokerAcknowledgementTimeout|DevelopmentBrokerUpgradeKeepsUsersAndQueues|BrokerStartsOnlyAStoredNode|AcknowledgementTimeoutPolicyKeepsOtherSettings|TenantProvisioningAgainstRabbitMQ)$$' ./cmd/el-capitan
 
 # Additional Phase 6 coverage uses owned schemas, queue names and subprocesses.
 .PHONY: test-workflow-reliability test-workflow-fault-injection benchmark-workflow
@@ -135,7 +135,7 @@ test-workflow-reliability:
 		TEST_DATABASE_URL="$${TEST_DATABASE_URL:-$$DATABASE_URL}" \
 		TEST_BROKER_URL="$${TEST_BROKER_URL:-$$BROKER_URL}" \
 		go test -race -tags=integration,reliability -count=1 -timeout=100s \
-		-run '^TestReliability' ./cmd/workflow-engine ./test/integration
+		-run '^TestReliability' ./cmd/el-capitan ./test/integration
 
 # The RabbitMQ stop/start scenario starts and removes its own broker container.
 test-workflow-fault-injection:

@@ -57,8 +57,8 @@ and review results before deciding to publish.
 | --- | --- |
 | Go SDK | `scripts/check-go-sdk-release.sh local` runs tests with `GOWORK=off` and builds a separate external consumer using a temporary local replacement. Compiled examples and consumers use only public SDK packages. |
 | TypeScript SDK | Run `npm test --prefix sdk/typescript` and `scripts/check-npm-release.sh /path/to/existing/artifact-directory`. It builds, inventories and packs the tarball, then installs it in an independent ESM project and compiles and runs client and worker examples. Run both TypeScript integration targets for live execution. |
-| Binaries | Build with Go 1.27.5 using `GOWORK=off` and `CGO_ENABLED=0` for linux/amd64 and linux/arm64. Inspect the packaged attribution and check `SHA256SUMS`. |
-| Containers | Build for linux/amd64 and linux/arm64. Run `scripts/smoke-release-image.sh IMAGE` for each local image. It verifies migration completion, both operational endpoints, the non-root UID, and bundled license material. Use separate `SMOKE_HTTP_PORT`, `SMOKE_POSTGRES_PORT` and `SMOKE_RABBITMQ_PORT` values when needed. |
+| Binaries | Build `./cmd/el-capitan` as `el-capitan` with Go 1.27.5 using `GOWORK=off` and `CGO_ENABLED=0` for linux/amd64 and linux/arm64. Inspect the packaged attribution and check `SHA256SUMS`. |
+| Containers | Build for linux/amd64 and linux/arm64. Run `scripts/smoke-release-image.sh IMAGE` for each local image. It verifies migration completion, both operational endpoints, administrative commands, the non-root UID, and bundled license material. Use separate `SMOKE_HTTP_PORT`, `SMOKE_POSTGRES_PORT` and `SMOKE_RABBITMQ_PORT` values when needed. |
 | Security and licensing | Check each image's vulnerability results, CycloneDX SBOM and APK version/license metadata. Review the exact release image's required notices and corresponding-source materials before publication. See [distribution licenses](distribution-licenses.md). |
 | Documentation | Check local links, compare public API examples with the current SDKs and check installation links after publication. |
 

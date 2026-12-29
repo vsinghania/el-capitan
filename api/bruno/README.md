@@ -20,9 +20,9 @@ tests. Use a disposable local service. The requests create durable rows.
 
    ```sh
    set -a; . ./.env; set +a
-   go run ./cmd/workflow-engine builtin install
-   go run ./cmd/workflow-engine operator-key create --name bruno
-   go run ./cmd/workflow-engine tenant create --name bruno --idempotency-key bruno
+   go run ./cmd/el-capitan builtin install
+   go run ./cmd/el-capitan operator-key create --name bruno
+   go run ./cmd/el-capitan tenant create --name bruno --idempotency-key bruno
    ```
 
 3. Open this directory in Bruno, select **Local** and set `tenantApiKey` and

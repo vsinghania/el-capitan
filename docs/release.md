@@ -1,15 +1,15 @@
 # Releasing El Capitan
 
-Release 0.5.0 publishes the Go SDK at `v0.5.0` and the TypeScript SDK at `0.5.0`.
+Release 0.6.0 publishes the Go SDK at `v0.6.0` and the TypeScript SDK at `0.6.0`.
 The engine source has changed since 0.3.0, but this release includes no binaries
-or container image. Build the engine from the `v0.5.0` tag. The canonical
+or container image. Build the engine from the `v0.6.0` tag. The canonical
 repository is `vsinghania/el-capitan` and the TypeScript package is
 `el-capitan-sdk`. The HTTP API and worker protocol each stay at `v1`.
 
-The approved release commit receives three tags. The root tag `v0.5.0` and the Go
-module tag `sdk/go/v0.5.0` are both required by the release workflows. The
+The approved release commit receives three tags. The root tag `v0.6.0` and the Go
+module tag `sdk/go/v0.6.0` are both required by the release workflows. The
 TypeScript tarball is attached to a GitHub prerelease tagged
-`typescript-sdk-v0.5.0`. Earlier tags remain unchanged.
+`typescript-sdk-v0.6.0`. Earlier tags remain unchanged.
 Follow Semantic Versioning for artifacts. Before 1.0,
 minor releases can make breaking changes with an explicit migration path.
 Patch releases are for compatible fixes. Internal D0.x milestones are
@@ -32,7 +32,7 @@ the new revision. Task-wide timeouts require schema 12 or later. The previous
 but does not expose schedule management.
 
 Both SDKs keep the existing v1 contracts, and workers from earlier releases can
-share queues with 0.5.0 workers. Schedule operations need SDK 0.3.0 or later and a
+share queues with 0.6.0 workers. Schedule operations need SDK 0.3.0 or later and a
 schema 14 engine. See the [schedule API](../api/schedules-v1.md) for creation
 replay and deletion semantics.
 
@@ -41,10 +41,15 @@ unacknowledged while tasks run. Deployments must raise the RabbitMQ
 acknowledgement timeout before the new workers connect.
 [Upgrade steps](operations.md#upgrade-workers-to-per-subscription-capacity)
 
-Release 0.5.0 adds `GetCurrentTenant` and `tenants.current()`, which need a
+Release 0.5.0 added `GetCurrentTenant` and `tenants.current()`, which need a
 [schema 15](configuration.md#upgrade-to-schema-15) engine. The other operations
-of both SDKs work with schema 14 and 15. Tenant administration has no SDK client,
+of both SDKs work with schema 14 and later. Tenant administration has no SDK client,
 so its breaking change affects only direct HTTP and CLI callers.
+
+Release 0.6.0 adds an option to both SDKs that permits plain HTTP to one exact origin
+outside loopback. It needs no engine change. The engine source at this version uses
+[schema 16](configuration.md#upgrade-to-schema-16) and names its executable
+`el-capitan`. Neither affects SDK users.
 
 ## Rehearse the release
 
@@ -189,19 +194,19 @@ reviewed identities before creating the versioned index.
    preparation PR passes verification and is merged.
 2. Confirm public repository visibility and security controls. Clone anonymously
    from a clean environment and confirm the expected revision and SDK identities.
-3. At the approved `main` revision, create and push `v0.5.0` and
-   `sdk/go/v0.5.0` at that same commit. The Go SDK is public once its tag is
+3. At the approved `main` revision, create and push `v0.6.0` and
+   `sdk/go/v0.6.0` at that same commit. The Go SDK is public once its tag is
    pushed, and the Go proxy keeps it permanently.
-4. Run the **npm release** workflow in `prepare` mode with version `0.5.0` and
+4. Run the **npm release** workflow in `prepare` mode with version `0.6.0` and
    review its candidate as described above.
 5. Attach the reviewed tarball to a GitHub prerelease, without rebuilding it.
    `NOTES_FILE` holds the changelog section, install command, source commit,
    preparation run and tarball SHA-256.
 
    ```sh
-   gh release create typescript-sdk-v0.5.0 el-capitan-sdk-0.5.0.tgz \
+   gh release create typescript-sdk-v0.6.0 el-capitan-sdk-0.6.0.tgz \
      --repo vsinghania/el-capitan --target REVIEWED_COMMIT --prerelease \
-     --title "El Capitan TypeScript SDK 0.5.0" --notes-file NOTES_FILE
+     --title "El Capitan TypeScript SDK 0.6.0" --notes-file NOTES_FILE
    ```
 
    If the package moves to the npm registry, publish the same candidate through
@@ -216,7 +221,7 @@ reviewed identities before creating the versioned index.
 ## Verify after publication
 
 - In a fresh environment, run
-  `scripts/check-go-sdk-release.sh v0.5.0` with the normal Go proxy.
+  `scripts/check-go-sdk-release.sh v0.6.0` with the normal Go proxy.
   Confirm the module's license and public import path from a clean module cache.
 - Install the TypeScript SDK from its release URL in an external Node.js ESM
   project. Compare the tarball with the reviewed SHA-256. Compile the two

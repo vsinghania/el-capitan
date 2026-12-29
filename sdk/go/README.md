@@ -15,11 +15,11 @@ go mod edit -replace=github.com/vsinghania/el-capitan/sdk/go=/absolute/path/to/w
 GOWORK=off go mod tidy
 ```
 
-Use the replacement only in the local consumer. After the 0.5.0
+Use the replacement only in the local consumer. After the 0.6.0
 release is published, install the tagged nested module through normal Go tooling.
 
 ```sh
-go get github.com/vsinghania/el-capitan/sdk/go@v0.5.0
+go get github.com/vsinghania/el-capitan/sdk/go@v0.6.0
 ```
 
 ## HTTP client

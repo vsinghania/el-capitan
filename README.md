@@ -63,16 +63,17 @@ For a development server without the sample workflow, run `make env up`. Contain
 Both SDKs implement the same public contracts. The guides cover installation
 from a checkout and from a release.
 
-SDK 0.5.0 adds a lookup of the tenant that owns an API key. It needs an engine
-built from the `v0.5.0` source or later, with
-[schema 15](docs/configuration.md#upgrade-to-schema-15). The other operations also
-work with engine 0.3.0. When upgrading workers from SDK 0.3.0 or earlier, first
+SDK 0.6.0 can use plain HTTP for one exact origin outside loopback, such as an engine
+on a private container network. The option is off by default and works with every engine
+that the SDK supports. The lookup of the tenant that owns an API key needs an engine
+built from the `v0.5.0` source or later. The other operations also work with engine
+0.3.0. When upgrading workers from SDK 0.3.0 or earlier, first
 follow the [0.4.0 upgrade steps](docs/operations.md#upgrade-workers-to-per-subscription-capacity).
 After the release is published, install the SDKs with:
 
 ```sh
-go get github.com/vsinghania/el-capitan/sdk/go@v0.5.0
-npm install https://github.com/vsinghania/el-capitan/releases/download/typescript-sdk-v0.5.0/el-capitan-sdk-0.5.0.tgz
+go get github.com/vsinghania/el-capitan/sdk/go@v0.6.0
+npm install https://github.com/vsinghania/el-capitan/releases/download/typescript-sdk-v0.6.0/el-capitan-sdk-0.6.0.tgz
 ```
 
 See the [release guide](docs/release.md) and [schema 16 upgrade](docs/configuration.md#upgrade-to-schema-16).

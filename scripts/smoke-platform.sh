@@ -114,11 +114,11 @@ case "$broker_url" in
     *) fail 'the tenant did not receive restricted credentials for el-capitan-rabbitmq:5672' ;;
 esac
 
-# The SDKs accept plain HTTP only on loopback, so a relay inside the worker's
-# container forwards to the engine. AMQP needs no relay.
+# The SDK refuses plain HTTP outside loopback unless the worker names the exact origin.
 WORKFLOW_API_KEY="$tenant_key" BROKER_URL="$broker_url" docker run --detach --name "$worker" --network "$network" \
     --volume "$scratch/worker:/worker:ro" --env WORKFLOW_API_KEY --env BROKER_URL --env WORKER_ID=platform-smoke \
-    --entrypoint sh "$WORKFLOW_COMPOSE_IMAGE" -c 'nc -lk -s 127.0.0.1 -p 8080 -e nc el-capitan 8080 & exec /worker' > /dev/null
+    --env WORKFLOW_SERVICE_URL=http://el-capitan:8080 --env WORKFLOW_INSECURE_HTTP_ORIGIN=http://el-capitan:8080 \
+    --entrypoint /worker "$WORKFLOW_COMPOSE_IMAGE" > /dev/null
 
 # Sends a tenant request from the neighbor container.
 request() {

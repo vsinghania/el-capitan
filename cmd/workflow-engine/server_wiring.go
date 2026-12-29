@@ -12,6 +12,8 @@ import (
 	httpHandlerFactory "github.com/vsinghania/el-capitan/internal/httpserver/factory"
 	"github.com/vsinghania/el-capitan/internal/platform/postgres"
 	"github.com/vsinghania/el-capitan/internal/platform/telemetry"
+	"github.com/vsinghania/el-capitan/internal/provisioning"
+	provisioningServiceFactory "github.com/vsinghania/el-capitan/internal/provisioning/factory"
 	scheduleServiceFactory "github.com/vsinghania/el-capitan/internal/schedule/factory"
 	taskServiceFactory "github.com/vsinghania/el-capitan/internal/task/factory"
 	"github.com/vsinghania/el-capitan/internal/task/taskpolicy"
@@ -56,6 +58,25 @@ func buildWorkflowServices(database *postgres.Database, options serverOptions) (
 	return workflowServices{taskDefinitions: taskDefinitions, definitions: definitions, runs: runs}, nil
 }
 
+// buildProvisioningService requires ready queues to allow more than two of the
+// longest attempts. A notification received during a reconnect can wait for one
+// attempt before its own starts.
+func buildProvisioningService(database *postgres.Database, configuration *config.Provisioning, limits taskpolicy.PolicyLimits) (provisioning.IService, error) {
+	if configuration == nil {
+		return provisioningServiceFactory.NewPostgresService(database, nil)
+	}
+	return provisioningServiceFactory.NewPostgresService(database, &provisioningServiceFactory.BrokerOptions{
+		ManagementURL:      configuration.ManagementURL,
+		ManagementUsername: configuration.ManagementUsername,
+		ManagementPassword: configuration.ManagementPassword,
+		WorkerURL:          configuration.WorkerBrokerURL,
+		VirtualHost:        configuration.VirtualHost,
+		CredentialKey:      configuration.CredentialKey,
+		Timeout:            configuration.Timeout,
+		MinimumAckTimeout:  2 * limits.MaxAttemptTimeout,
+	})
+}
+
 func buildHandler(database *postgres.Database, options serverOptions, metrics *telemetry.Metrics) (http.Handler, error) {
 	workflows, err := buildWorkflowServices(database, options)
 	if err != nil {
@@ -70,6 +91,10 @@ func buildHandler(database *postgres.Database, options serverOptions, metrics *t
 		return nil, err
 	}
 	tenants, err := tenantServiceFactory.NewPostgresService(database)
+	if err != nil {
+		return nil, err
+	}
+	provisioningService, err := buildProvisioningService(database, options.Runtime.Provisioning, options.PolicyLimits)
 	if err != nil {
 		return nil, err
 	}
@@ -95,7 +120,7 @@ func buildHandler(database *postgres.Database, options serverOptions, metrics *t
 		WorkflowRuns:        httpHandlerFactory.WorkflowRunHandlerDependencies{Service: workflows.runs},
 		Schedules:           httpHandlerFactory.ScheduleHandlerDependencies{Service: scheduleService},
 		Administration: httpHandlerFactory.AdministrationHandlerDependencies{
-			TenantService: tenants, KeyService: credentials, Observer: metrics,
+			TenantService: tenants, ProvisioningService: provisioningService, KeyService: credentials, Observer: metrics,
 		},
 		Authentication: httpHandlerFactory.AuthenticationDependencies{Service: credentials, Observer: metrics},
 		Readiness:      readiness,

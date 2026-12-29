@@ -31,6 +31,8 @@ export type { SuspensionClientInterface } from './suspension/suspension_client_i
 export type * from './suspension/types/suspension.types.js';
 export type { ScheduleClientInterface } from './schedule/schedule_client_interface.js';
 export type * from './schedule/types/schedule.types.js';
+export type { TenantClientInterface } from './tenant/tenant_client_interface.js';
+export type * from './tenant/types/tenant.types.js';
 
 export { WorkflowWorker } from './worker/workflow_worker.js';
 export { WorkerOutcome } from './worker/worker_outcome.js';

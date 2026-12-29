@@ -133,7 +133,7 @@ func matchesOpenAPIPath(template, path string) bool {
 // VerifyProtocolResponse checks the status and payload of a live SDK API response.
 func VerifyProtocolResponse(t *testing.T, request *http.Request, status int, raw []byte) {
 	t.Helper()
-	if !strings.HasPrefix(request.URL.Path, "/v1/") || strings.HasPrefix(request.URL.Path, "/v1/admin/") {
+	if !strings.HasPrefix(request.URL.Path, "/v1/") {
 		return
 	}
 	contract, err := loadProtocolContract()

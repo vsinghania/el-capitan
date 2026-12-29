@@ -169,6 +169,9 @@ func publicResponseOperation(t *testing.T, ctx context.Context, client *Client, 
 	case "getSchedule":
 		_, err := client.GetSchedule(ctx, "schedule-1")
 		return err
+	case "getCurrentTenant":
+		_, err := client.GetCurrentTenant(ctx)
+		return err
 	case "listSchedules":
 		_, err := client.ListSchedules(ctx, ListSchedulesOptions{})
 		return err

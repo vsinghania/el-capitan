@@ -1,7 +1,7 @@
 info:
   name: Register global definition
   type: http
-  seq: 6
+  seq: 11
 
 http:
   method: POST

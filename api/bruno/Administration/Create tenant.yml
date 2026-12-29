@@ -11,6 +11,8 @@ http:
       value: "Bearer {{operatorApiKey}}"
     - name: Content-Type
       value: application/json
+    - name: Idempotency-Key
+      value: "{{adminTenantName}}"
   body:
     type: json
     data: |-
@@ -26,13 +28,17 @@ runtime:
     - type: after-response
       code: |-
         if (res.getStatus() === 201) {
-          bru.setVar("adminTenantId", res.getBody().id);
+          const id = res.getBody().tenant.id;
+          bru.setVar("adminTenantId", id);
           // A prefix sorts just before the full ID, so the next page starts at this tenant.
-          bru.setVar("adminTenantCursor", res.getBody().id.slice(0, -1));
+          bru.setVar("adminTenantCursor", id.slice(0, -1));
         }
     - type: tests
       code: |-
-        test("The operator created a tenant", function () {
+        test("The operator provisioned an active tenant", function () {
           expect(res.getStatus()).to.equal(201);
-          expect(res.getBody().name).to.equal(bru.getVar("adminTenantName"));
+          expect(res.getBody().tenant.name).to.equal(bru.getVar("adminTenantName"));
+          expect(res.getBody().tenant.status).to.equal("active");
+          expect(res.getBody().api_key.key).to.match(/^wfe_tnt_/);
+          expect(res.getBody().broker_credentials.url).to.match(/^amqps?:/);
         });

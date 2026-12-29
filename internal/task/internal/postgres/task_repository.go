@@ -8,6 +8,7 @@ import (
 	platformpostgres "github.com/vsinghania/el-capitan/internal/platform/postgres"
 	"github.com/vsinghania/el-capitan/internal/task"
 	"github.com/vsinghania/el-capitan/internal/tenant"
+	"github.com/vsinghania/el-capitan/internal/tenant/admission"
 	"gorm.io/gorm"
 )
 
@@ -23,6 +24,9 @@ func (repository *repository) Create(ctx context.Context, scope tenant.TenantCon
 	accepted := submission.Task
 	var created bool
 	err := repository.database.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
+		if err := admission.RequireActive(transaction, scope.TenantID); err != nil {
+			return err
+		}
 		result := transaction.Exec(`
 			INSERT INTO tasks (id, tenant_id, definition_owner_id, definition_version_id, submission_key,
 				submission_fingerprint, correlation_id, input, status, max_attempts, max_suspensions, attempt_timeout_ms, task_timeout_ms,

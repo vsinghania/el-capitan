@@ -25,7 +25,7 @@ func NewHandler(executionService execution.IService, auth *httpauth.Middleware) 
 }
 
 func (handler *Handler) RegisterRoutes(router chi.Router) {
-	router = router.With(handler.auth.Tenant)
+	router = router.With(handler.auth.TenantOfAnyStatus)
 	router.Post(workerwire.RegisterPath, handler.registerWorker)
 	router.Post(workerwire.ClaimPath, handler.claimDispatch)
 	router.Post(workerwire.HeartbeatPath, handler.renewLease)

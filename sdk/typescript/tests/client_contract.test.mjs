@@ -8,7 +8,7 @@ import {
 import { assertCanonicalExchange, assertCompleteCoverage, canonicalOperations } from './canonical_http.mjs';
 
 const endpoint = 'https://example.invalid/engine';
-const operations = canonicalOperations(/^\/v1\/(?:tasks|task-definitions|workflow-definitions|workflow-runs|schedules)(?:\/|$)/);
+const operations = canonicalOperations(/^\/v1\/(?:tasks|task-definitions|workflow-definitions|workflow-runs|schedules|tenants)(?:\/|$)/);
 const api_key = 'tenant-private-key';
 const date = '2026-12-12T01:00:00.123456789Z';
 const max_int64 = 9223372036854775807n;
@@ -82,7 +82,8 @@ test('public client rejects the shared malformed success responses without retry
     pauseSchedule: client => client.schedules.pause('schedule-1'),
     resumeSchedule: client => client.schedules.resume('schedule-1'),
     getSchedule: client => client.schedules.get('schedule-1'),
-    listSchedules: client => client.schedules.list()
+    listSchedules: client => client.schedules.list(),
+    getCurrentTenant: client => client.tenants.current()
   };
   for (const fixture of fixtures) {
     await t.test(fixture.name, async t => {
@@ -218,6 +219,8 @@ test('every public operation uses its canonical route, payload and response cont
       c => c.schedules.create({ ...interval_creation, idempotency_key: key }),
       { schedule: { ...interval_schedule, input: false }, created: false }, { status: 200, body: interval_creation }),
     call('/v1/schedules/daily', { ...cron_schedule, input: null }, c => c.schedules.get('daily'), { ...cron_schedule, input: null }),
+    call('/v1/tenants/me', { id: 'tenant', status: 'suspended', future: true }, c => c.tenants.current(),
+      { id: 'tenant', status: 'suspended' }),
     call('/v1/schedules?limit=2&after_id=first', { items: [cron_schedule, interval_schedule], next_after_id: 'sync' },
       c => c.schedules.list({ limit: 2, after_id: 'first' }), { items: [cron_schedule, interval_schedule], next_after_id: 'sync' }),
     call('/v1/schedules/sync', { ...interval_schedule, input: null }, c => c.schedules.update('sync', schedule_update),

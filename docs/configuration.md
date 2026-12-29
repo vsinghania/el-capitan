@@ -9,7 +9,12 @@ ignored `.env`. See [the template](../.env.example) for defaults and units.
 | --- | --- |
 | `DATABASE_URL` | PostgreSQL 18 URL for all engine commands. |
 | `DATABASE_TIMEOUT`, `MIGRATION_TIMEOUT`, `DATABASE_MAX_OPEN_CONNS`, `DATABASE_MAX_IDLE_CONNS` | Connection, migration and pool bounds. |
-| `BROKER_URL` | Trusted AMQP or AMQPS publisher credentials for `serve`. Required as configuration. A reachable broker is unnecessary for startup, tenant provisioning or admission. The publisher reconnects in the background. |
+| `BROKER_URL` | Trusted AMQP or AMQPS publisher credentials for `serve`. Required as configuration. A reachable broker is unnecessary for startup or admission. The publisher reconnects in the background. |
+| `BROKER_MANAGEMENT_URL` | RabbitMQ Management API with the username and password of a management user. Enables [tenant provisioning](#automatic-tenant-provisioning). |
+| `BROKER_MANAGEMENT_ALLOW_INSECURE` | Permits plain HTTP to a management host other than loopback. Defaults to false. |
+| `BROKER_MANAGEMENT_TIMEOUT` | Limit for all broker requests of one creation or rotation. Default 3s, from 100ms to 1m, and shorter than `HTTP_REQUEST_TIMEOUT`. |
+| `BROKER_CREDENTIAL_KEY` | 32 random bytes in standard base64. Encrypts the password of an unfinished change. |
+| `WORKER_BROKER_URL` | AMQP or AMQPS address returned to workers, without credentials. Defaults to the address of `BROKER_URL` and must use its virtual host. |
 | `HTTP_ADDRESS`, `HTTP_TLS_CERT_FILE`, `HTTP_TLS_KEY_FILE` | HTTP listener and direct TLS. Non-loopback addresses require a certificate and key by default. |
 | `HTTP_ALLOW_INSECURE` | Explicit opt-in for plain HTTP on a non-loopback address. Defaults to false. The development Compose service enables it and publishes the port on host loopback. |
 | `HTTP_REQUEST_TIMEOUT`, `HTTP_SHUTDOWN_TIMEOUT` | HTTP request and server drain bounds. |
@@ -50,10 +55,39 @@ later discovery. The processor logs deadline failures as `operation_timeout`.
 Service shutdown cancels in-flight operations and leaves unacknowledged
 events available for recovery.
 
+## Automatic tenant provisioning
+
+`serve` and `tenant create` need the RabbitMQ
+[management plugin](https://www.rabbitmq.com/docs/management) and a user for it.
+Without `BROKER_MANAGEMENT_URL` the server starts and serves existing tenants,
+but creating a tenant or rotating its credentials returns 503
+`broker_not_configured`. An incomplete or invalid configuration stops startup.
+
+Prepare a shared broker once, with administrator access:
+
+```sh
+rabbitmq-plugins enable rabbitmq_management
+rabbitmqctl add_user provisioner
+rabbitmqctl set_user_tags provisioner administrator
+sh scripts/worker-ack-timeout.sh / 10800000
+openssl rand -base64 32   # BROKER_CREDENTIAL_KEY
+```
+
+- RabbitMQ requires the `administrator` tag to manage users. Use a separate user
+  from `BROKER_URL`, which startup enforces, and give it no queue permissions.
+- Use HTTPS for the management URL. Certificates are verified against the system
+  trust store, and redirects are not followed.
+- Every replica needs the same values. Changing `BROKER_CREDENTIAL_KEY` is safe:
+  a change that was unfinished gets a new password when it is repeated.
+- The engine only reads broker policies. It refuses to activate a tenant unless
+  the policy for its future ready queues sets `consumer-timeout` above twice
+  `MAX_ATTEMPT_TIMEOUT`. A policy pattern that Go's RE2 syntax cannot compile
+  counts as not matching.
+
 ## Run the server in Docker Compose
 
 Run `make env infra-up`, then `docker compose up -d --build --wait`. The first
-command also sets the [RabbitMQ acknowledgement timeout](operations.md#rabbitmq-acknowledgement-timeout)
+command also enables RabbitMQ management for tenant provisioning and sets the [RabbitMQ acknowledgement timeout](operations.md#rabbitmq-acknowledgement-timeout)
 that workers need. The migration container exits after applying migrations to
 PostgreSQL. The server starts after that command succeeds, and Compose checks its
 `/readyz` endpoint.
@@ -63,7 +97,8 @@ The containers reach PostgreSQL and RabbitMQ at `postgres:5432` and
 `rabbitmq:5672`. Host commands and workers use their existing host URLs.
 Set `COMPOSE_DATABASE_URL` or `COMPOSE_BROKER_URL` in `.env` to override the
 container URLs, for example if the database has a different name or credentials
-need percent-encoding. `WORKFLOW_HTTP_PORT` changes the host port from 8080.
+need percent-encoding. With another broker, set `COMPOSE_BROKER_MANAGEMENT_URL`
+too. `WORKFLOW_HTTP_PORT` changes the host port from 8080.
 See [ADR 0029](decisions/0029-development-compose-server.md) for the listener
 and migration setup.
 
@@ -71,6 +106,25 @@ The optional `task_timeout_ms` policy has no default. `MAX_TASK_TIMEOUT` bounds
 new definitions and admissions in whole milliseconds from 1ms through 24h.
 The default ceiling is 24h. Lowering it preserves accepted tasks and matching
 replays. See [overall task timeout](../api/tasks-v1.md#overall-task-timeout).
+
+## Upgrade to schema 15
+
+Migration 15 adds the tenant status, broker accounts and creation records.
+Existing tenants become `active` and keep their IDs, API keys and manual broker
+users. Reserved tenants are unchanged. The worker protocol does not change.
+
+1. Back up PostgreSQL and stop all engine replicas. A schema 14 server does not
+   start against schema 15. Workers can keep running and reconnect.
+2. Run `make migrate startup-check`, or the `migrate` and `check` commands.
+3. Add the [provisioning settings](#automatic-tenant-provisioning), for a local
+   stack with `make env infra-up`, and start the new revision.
+4. Update callers of `POST /v1/admin/tenants` and `tenant create`. Both now
+   require an idempotency key and return a different response.
+5. Optionally [adopt existing tenants](../api/administration-v1.md#adopt-a-tenant-with-a-manual-broker-user).
+
+The migration rewrites no large table. The down migration refuses to run because
+it would discard tenant states and broker ownership. Restore the backup to
+return to schema 14.
 
 ## Upgrade to schema 14
 

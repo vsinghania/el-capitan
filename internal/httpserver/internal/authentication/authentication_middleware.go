@@ -13,6 +13,12 @@ import (
 	"github.com/vsinghania/el-capitan/internal/tenant"
 )
 
+// Handlers report a suspension found in their transaction with this error too.
+const (
+	TenantSuspendedCode    = "tenant_suspended"
+	TenantSuspendedMessage = "tenant is suspended"
+)
+
 type IObserver interface {
 	ObserveAuthentication(credentialClass, outcome string)
 }
@@ -36,9 +42,24 @@ func NewMiddleware(authenticator authentication.IAuthenticator, observer IObserv
 	return &Middleware{authenticator: authenticator, observer: observer}, nil
 }
 
+// Tenant admits requests of active tenants. Handlers that change work check the
+// status again in their transaction.
 func (middleware *Middleware) Tenant(next http.Handler) http.Handler {
+	return middleware.authenticateTenant(next, tenant.Status.RequireActive)
+}
+
+// TenantOfAnyStatus also admits suspended tenants. It serves the worker
+// protocol, which must settle accepted work, and tenant introspection.
+func (middleware *Middleware) TenantOfAnyStatus(next http.Handler) http.Handler {
+	return middleware.authenticateTenant(next, func(tenant.Status) error { return nil })
+}
+
+func (middleware *Middleware) authenticateTenant(next http.Handler, admit func(tenant.Status) error) http.Handler {
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		principal, err := middleware.authenticator.AuthenticateTenant(request.Context(), bearerToken(request))
+		if err == nil {
+			err = admit(principal.Status)
+		}
 		if err != nil {
 			middleware.reject(writer, request, "tenant", err)
 			return
@@ -72,7 +93,11 @@ func forwardAuthenticated(next http.Handler, writer http.ResponseWriter, request
 }
 
 func TenantFrom(ctx context.Context) tenant.TenantContext {
-	principal, _ := ctx.Value(tenantKey).(tenant.TenantContext)
+	return TenantIdentityFrom(ctx).TenantContext
+}
+
+func TenantIdentityFrom(ctx context.Context) authentication.TenantIdentity {
+	principal, _ := ctx.Value(tenantKey).(authentication.TenantIdentity)
 	return principal
 }
 
@@ -97,11 +122,16 @@ func (middleware *Middleware) reject(writer http.ResponseWriter, request *http.R
 	writer.Header().Set("Cache-Control", "no-store")
 	writer.Header().Set("Content-Type", "application/json")
 	status, code, message := http.StatusUnauthorized, "unauthorized", "valid credentials are required"
-	if errors.Is(err, authentication.ErrUnauthorized) {
+	switch {
+	case errors.Is(err, authentication.ErrUnauthorized):
 		writer.Header().Set("WWW-Authenticate", "Bearer")
 		middleware.observer.ObserveAuthentication(class, "rejected")
 		slog.DebugContext(request.Context(), "API authentication rejected", "credential_class", class)
-	} else {
+	case errors.Is(err, tenant.ErrSuspended):
+		status, code, message = http.StatusForbidden, TenantSuspendedCode, TenantSuspendedMessage
+		middleware.observer.ObserveAuthentication(class, "suspended")
+		slog.DebugContext(request.Context(), "request of suspended tenant rejected", "credential_class", class)
+	default:
 		status, code, message = http.StatusServiceUnavailable, "temporarily_unavailable", "service temporarily unavailable"
 		middleware.observer.ObserveAuthentication(class, "unavailable")
 		slog.WarnContext(request.Context(), "API authentication unavailable", "credential_class", class, "error", "credential validation unavailable")

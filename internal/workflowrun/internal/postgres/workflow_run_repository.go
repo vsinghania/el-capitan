@@ -8,6 +8,7 @@ import (
 
 	platformpostgres "github.com/vsinghania/el-capitan/internal/platform/postgres"
 	"github.com/vsinghania/el-capitan/internal/tenant"
+	tenantAdmission "github.com/vsinghania/el-capitan/internal/tenant/admission"
 	"github.com/vsinghania/el-capitan/internal/workflowrun"
 	"gorm.io/gorm"
 )
@@ -24,6 +25,9 @@ func (repository *repository) Admit(ctx context.Context, owner tenant.TenantCont
 	run := admission.Run.Summary
 	var persisted runRecord
 	err := repository.database.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tenantAdmission.RequireActive(tx, owner.TenantID); err != nil {
+			return err
+		}
 		var inserted bool
 		var err error
 		persisted, inserted, err = insertRunSnapshot(tx, owner.TenantID, admission)

@@ -134,6 +134,8 @@ func writeError(writer http.ResponseWriter, request *http.Request, err error) {
 	switch {
 	case errors.Is(err, errMediaType):
 		status, code, message = http.StatusUnsupportedMediaType, "unsupported_media_type", "use application/json"
+	case errors.Is(err, tenant.ErrSuspended):
+		status, code, message = http.StatusForbidden, httpauth.TenantSuspendedCode, httpauth.TenantSuspendedMessage
 	case errors.Is(err, task.ErrPayloadTooLarge):
 		status, code, message = http.StatusRequestEntityTooLarge, "payload_too_large", "task input exceeded size limit"
 	case errors.Is(err, task.ErrNotFound), errors.Is(err, taskdefinition.ErrNotFound):

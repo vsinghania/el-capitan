@@ -14,6 +14,7 @@ import (
 	"github.com/vsinghania/el-capitan/internal/task"
 	"github.com/vsinghania/el-capitan/internal/taskdefinition"
 	"github.com/vsinghania/el-capitan/internal/tenant"
+	"github.com/vsinghania/el-capitan/internal/tenant/admission"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -720,6 +721,9 @@ func (repository *repository) resolveSuspension(ctx context.Context, scope tenan
 	var result execution.SuspensionTransition
 	committed := false
 	err := repository.database.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := admission.RequireActive(tx, scope.TenantID); err != nil {
+			return err
+		}
 		var err error
 		result, committed, err = persistSuspensionResolution(tx, scope, resolution)
 		return err

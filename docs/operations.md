@@ -36,10 +36,27 @@ registered definition version and RabbitMQ queue authorization.
 
 API key revocation applies at the next authenticated HTTP request. The Go and TypeScript SDK workers
 stop on a definitive credential rejection. Claimed work may recover after
-its existing lease expires and consume one lost-attempt failure. Broker
-credentials remain separately managed in RabbitMQ. Coordinate broker
-permission changes or connection termination there when immediate broker
-access removal is required.
+its existing lease expires and consume one lost-attempt failure. Broker access is
+separate. [Rotate the broker credentials](../api/administration-v1.md#rotate-broker-credentials)
+to end it immediately.
+
+## Tenant provisioning failures
+
+Creation and rotation are safe to repeat. Repeat the request before
+investigating, then use the error code.
+[Response codes](../api/administration-v1.md#provision-a-tenant)
+
+- `GET /v1/admin/tenants` shows tenants left in `provisioning` and broker users
+  with `change_pending`. Nothing finishes them in the background. Repeat the
+  creation with its original `Idempotency-Key`, or the rotation.
+- Logs name the tenant and the failed management operation with its status, for
+  example `write user: status 401`. They contain no credentials.
+- `workflow_administration_total` counts operations by outcome.
+- If the original `Idempotency-Key` is lost, read it from
+  `tenant_creations.idempotency_key` in PostgreSQL. It is not a secret.
+
+During a RabbitMQ management outage existing tenants keep working. Only creation
+and rotation fail.
 
 ## RabbitMQ acknowledgement timeout
 
@@ -89,8 +106,8 @@ timeout when it subscribes. A connected worker keeps the old value until it
 reconnects, even though the queue shows the new policy. Restart workers that
 were already connected.
 
-The setting needs an administrator. Worker and publisher accounts do not, and
-the engine and SDKs neither set nor check it.
+The setting needs an administrator. The engine never sets it, but it refuses to
+create a tenant while the policy is missing or too short.
 [RabbitMQ acknowledgement timeout](https://www.rabbitmq.com/docs/consumers#acknowledgement-timeout)
 
 A draining worker stops receiving work at once, but RabbitMQ counts its consumer

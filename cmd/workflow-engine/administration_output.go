@@ -4,13 +4,56 @@ import (
 	"time"
 
 	"github.com/vsinghania/el-capitan/internal/authentication"
+	"github.com/vsinghania/el-capitan/internal/provisioning"
 	"github.com/vsinghania/el-capitan/internal/tenant"
 )
 
 type cliTenant struct {
-	ID        tenant.TenantID `json:"id"`
-	Name      string          `json:"name"`
-	CreatedAt time.Time       `json:"created_at"`
+	ID        tenant.TenantID    `json:"id"`
+	Name      string             `json:"name"`
+	Status    tenant.Status      `json:"status"`
+	CreatedAt time.Time          `json:"created_at"`
+	Broker    *cliBrokerIdentity `json:"broker"`
+}
+
+type cliBrokerIdentity struct {
+	Username            string     `json:"username"`
+	CredentialsIssuedAt *time.Time `json:"credentials_issued_at"`
+	ChangePending       bool       `json:"change_pending"`
+}
+
+func toCLITenant(value tenant.Tenant) cliTenant {
+	return cliTenant{
+		ID: value.ID, Name: value.Name, Status: value.Status, CreatedAt: value.CreatedAt,
+		Broker: (*cliBrokerIdentity)(value.Broker),
+	}
+}
+
+// cliCreatedTenant matches the HTTP response. A replay has no credentials.
+type cliCreatedTenant struct {
+	Tenant            cliTenant             `json:"tenant"`
+	APIKey            cliInitialKey         `json:"api_key"`
+	BrokerCredentials *cliBrokerCredentials `json:"broker_credentials,omitempty"`
+}
+
+type cliInitialKey struct {
+	ID  string `json:"id"`
+	Key string `json:"key,omitempty"`
+}
+
+type cliBrokerCredentials struct {
+	URL string `json:"url"`
+}
+
+func toCLICreatedTenant(created provisioning.CreatedTenant) cliCreatedTenant {
+	output := cliCreatedTenant{
+		Tenant: toCLITenant(created.Tenant),
+		APIKey: cliInitialKey{ID: created.InitialKeyID, Key: created.APIKey},
+	}
+	if created.Created {
+		output.BrokerCredentials = &cliBrokerCredentials{URL: created.BrokerURL}
+	}
+	return output
 }
 
 type cliKey struct {

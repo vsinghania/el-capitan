@@ -41,6 +41,16 @@ services:
       timeout: 5s
       retries: 30
 
+  # Publishes the management port for an engine that runs on the host. A separate
+  # service leaves an existing rabbitmq container, and its data, in place.
+  rabbitmq-management:
+    image: public.ecr.aws/docker/library/alpine:3.23
+    profiles: ["host-engine"]
+    init: true
+    command: ["nc", "-lk", "-p", "15672", "-e", "nc", "rabbitmq", "15672"]
+    ports:
+      - "127.0.0.1:${RABBITMQ_MANAGEMENT_PORT:-57729}:15672"
+
   migrate:
     <<: *engine-container
     command: ["migrate"]
@@ -53,6 +63,11 @@ services:
     environment:
       <<: *engine-environment
       BROKER_URL: "${COMPOSE_BROKER_URL:-amqp://workflow:${RABBITMQ_PASSWORD:?Run make env first}@rabbitmq:5672/}"
+      # Automatic tenant provisioning is off without a management password.
+      BROKER_MANAGEMENT_URL: "${COMPOSE_BROKER_MANAGEMENT_URL:-${RABBITMQ_MANAGEMENT_PASSWORD:+http://provisioner:${RABBITMQ_MANAGEMENT_PASSWORD}@rabbitmq:15672}}"
+      BROKER_MANAGEMENT_ALLOW_INSECURE: "true"
+      WORKER_BROKER_URL: "${RABBITMQ_MANAGEMENT_PASSWORD:+amqp://127.0.0.1:${RABBITMQ_PORT:-56729}/}"
+      BROKER_CREDENTIAL_KEY: "${RABBITMQ_MANAGEMENT_PASSWORD:+${BROKER_CREDENTIAL_KEY:-}}"
       HTTP_ADDRESS: "0.0.0.0:8080"
       HTTP_ALLOW_INSECURE: "true"
       HTTP_TLS_CERT_FILE: ""

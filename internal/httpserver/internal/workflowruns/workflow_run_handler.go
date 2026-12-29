@@ -11,6 +11,7 @@ import (
 	httpauth "github.com/vsinghania/el-capitan/internal/httpserver/internal/authentication"
 	"github.com/vsinghania/el-capitan/internal/task/taskpolicy"
 	"github.com/vsinghania/el-capitan/internal/taskdefinition"
+	"github.com/vsinghania/el-capitan/internal/tenant"
 	"github.com/vsinghania/el-capitan/internal/workflowdefinition"
 	"github.com/vsinghania/el-capitan/internal/workflowrun"
 )
@@ -150,6 +151,8 @@ func workflowRunError(err error) (int, errorDetail) {
 	switch {
 	case errors.Is(err, errMediaType):
 		return http.StatusUnsupportedMediaType, errorDetail{"unsupported_media_type", "Content-Type must be application/json"}
+	case errors.Is(err, tenant.ErrSuspended):
+		return http.StatusForbidden, errorDetail{httpauth.TenantSuspendedCode, httpauth.TenantSuspendedMessage}
 	case errors.Is(err, workflowrun.ErrTooLarge), errors.Is(err, workflowdefinition.ErrTooLarge):
 		return http.StatusRequestEntityTooLarge, errorDetail{"payload_too_large", "workflow submission exceeded a size limit"}
 	case errors.Is(err, workflowrun.ErrInvalidRequest), errors.Is(err, workflowdefinition.ErrInvalidRequest):

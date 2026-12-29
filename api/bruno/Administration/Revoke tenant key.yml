@@ -1,7 +1,7 @@
 info:
   name: Revoke tenant key
   type: http
-  seq: 11
+  seq: 16
 
 http:
   method: DELETE

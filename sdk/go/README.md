@@ -35,6 +35,7 @@ APIKey: apiKey})`. Use a context with a deadline for calls.
 | Start and inspect a workflow | `SubmitWorkflow` accepts a registered version or inline definition. Poll `GetWorkflowRun` for a terminal status. See [workflow execution](examples/workflow-runs/). |
 | Inspect and resume suspended work | `ListTaskSuspensions`, `GetTaskSuspension`, and `ResumeTask`. See the [planning worker example](examples/planning-worker/). |
 | Run a workflow on a schedule | `CreateSchedule`, `GetSchedule`, `ListSchedules`, `UpdateSchedule`, `PauseSchedule`, `ResumeSchedule` and `DeleteSchedule`. See [schedules](#schedules). |
+| Read the tenant that owns the API key | `GetCurrentTenant`. It also works while the tenant is suspended. |
 
 Set `TaskTimeoutMS` on `TaskDefinitionPolicyOverrides` for an overall
 [task timeout](../../api/tasks-v1.md#overall-task-timeout). A nil field inherits

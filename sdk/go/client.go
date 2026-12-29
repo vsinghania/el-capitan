@@ -20,6 +20,7 @@ import (
 const (
 	taskDefinitionsPath          = "/v1/task-definitions"
 	workflowDefinitionsPath      = "/v1/workflow-definitions"
+	currentTenantPath            = "/v1/tenants/me"
 	defaultResponseLimit         = 1 << 20
 	workflowVersionResponseLimit = defaultResponseLimit + 256<<10
 )
@@ -51,6 +52,14 @@ func NewClient(options ClientOptions) (*Client, error) {
 	}
 	transport.httpClient.Timeout = retry.attemptTimeout
 	return &Client{engineHTTP: transport, retry: retry}, nil
+}
+
+// GetCurrentTenant identifies the tenant that owns the client's API key. A
+// suspended tenant can still call it.
+func (client *Client) GetCurrentTenant(ctx context.Context) (CurrentTenant, error) {
+	var current CurrentTenant
+	err := client.get(ctx, currentTenantPath, nil, &current, defaultResponseLimit)
+	return current, err
 }
 
 // RegisterTaskDefinition returns created=false when the engine replays a key.

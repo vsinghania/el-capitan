@@ -64,9 +64,10 @@ db-stop:
 infra-up:
 	docker compose up -d --wait postgres rabbitmq
 	docker compose exec -T rabbitmq sh -s < scripts/worker-ack-timeout.sh
+	@sh scripts/dev-broker-management.sh
 
 infra-stop:
-	docker compose stop postgres rabbitmq
+	docker compose stop postgres rabbitmq rabbitmq-management
 
 migrate:
 	@if [ -f .env ]; then set -a; . ./.env; set +a; fi; \
@@ -116,7 +117,7 @@ test-phase2-broker:
 	@if [ -f .env ]; then set -a; . ./.env; set +a; fi; \
 		TEST_DATABASE_URL="$${TEST_DATABASE_URL:-$$DATABASE_URL}" PHASE2_TEST_BROKER_RESTART=1 \
 		go test -race -tags=integration -count=1 -timeout=120s \
-		-run '^Test(RestrictedWorkerCredentialsAndRabbitMQRestart|AssignmentOutlivesBrokerAcknowledgementTimeout|DevelopmentBrokerUpgradeKeepsUsersAndQueues|AcknowledgementTimeoutPolicyKeepsOtherSettings)$$' ./cmd/workflow-engine
+		-run '^Test(RestrictedWorkerCredentialsAndRabbitMQRestart|AssignmentOutlivesBrokerAcknowledgementTimeout|DevelopmentBrokerUpgradeKeepsUsersAndQueues|AcknowledgementTimeoutPolicyKeepsOtherSettings|TenantProvisioningAgainstRabbitMQ)$$' ./cmd/workflow-engine
 
 # Additional Phase 6 coverage uses owned schemas, queue names and subprocesses.
 .PHONY: test-workflow-reliability test-workflow-fault-injection benchmark-workflow

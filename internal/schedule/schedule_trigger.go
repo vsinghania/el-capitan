@@ -99,6 +99,10 @@ func (loop *triggerLoop) trigger(ctx context.Context, key Key) {
 	switch {
 	case err != nil && ctx.Err() != nil:
 		return
+	case errors.Is(err, tenant.ErrSuspended):
+		// The occurrence stays due and records no backoff. Discovery finds it
+		// again once the tenant is active.
+		slog.DebugContext(ctx, "schedule trigger skipped for suspended tenant", "tenant_id", key.TenantID, "schedule_id", key.ID)
 	case err != nil:
 		loop.deferTrigger(ctx, attempted, err)
 	case committed:

@@ -4,6 +4,7 @@ import type { TaskClientInterface } from '../task/task_client_interface.js';
 import type { WorkflowRunClientInterface } from '../workflow_run/workflow_run_client_interface.js';
 import type { SuspensionClientInterface } from '../suspension/suspension_client_interface.js';
 import type { ScheduleClientInterface } from '../schedule/schedule_client_interface.js';
+import type { TenantClientInterface } from '../tenant/tenant_client_interface.js';
 
 export interface WorkflowClientInterface {
   readonly task_definitions: TaskDefinitionClientInterface;
@@ -12,4 +13,5 @@ export interface WorkflowClientInterface {
   readonly workflow_runs: WorkflowRunClientInterface;
   readonly suspensions: SuspensionClientInterface;
   readonly schedules: ScheduleClientInterface;
+  readonly tenants: TenantClientInterface;
 }

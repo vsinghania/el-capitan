@@ -171,6 +171,8 @@ func scheduleError(err error) (int, errorDetail) {
 	switch {
 	case errors.Is(err, errMediaType):
 		return http.StatusUnsupportedMediaType, errorDetail{"unsupported_media_type", "Content-Type must be application/json"}
+	case errors.Is(err, tenant.ErrSuspended):
+		return http.StatusForbidden, errorDetail{httpauth.TenantSuspendedCode, httpauth.TenantSuspendedMessage}
 	case errors.Is(err, errTooLarge), errors.Is(err, workflowrun.ErrTooLarge):
 		return http.StatusRequestEntityTooLarge, errorDetail{"payload_too_large", "schedule request exceeded a size limit"}
 	case errors.Is(err, errInvalidDuration):

@@ -24,6 +24,10 @@ var publicResponseShapes = map[string]responseShape{
 		"finished_at":       {types: []string{"string"}},
 		"error_code":        {values: []string{"handler_failed", "retryable_failure", "permanent_failure", "invalid_result", "handler_panicked", "lease_expired", "timed_out"}},
 	}},
+	"CurrentTenant": {types: []string{"object"}, required: []string{"id", "status"}, fields: map[string]responseShape{
+		"id":     {reference: "ID"},
+		"status": {types: []string{"string"}, values: []string{"active", "suspended"}},
+	}},
 	"DefinitionReference": {types: []string{"object"}, required: []string{"name", "version"}, fields: map[string]responseShape{
 		"scope":   {reference: "TaskDefinitionScope"},
 		"name":    {reference: "TaskDefinitionName"},
@@ -269,6 +273,8 @@ var publicResponseShapes = map[string]responseShape{
 
 func publicResponseName(destination any) string {
 	switch destination.(type) {
+	case *CurrentTenant:
+		return "CurrentTenant"
 	case *Schedule:
 		return "Schedule"
 	case *SchedulePage:

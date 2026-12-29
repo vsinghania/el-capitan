@@ -15,6 +15,13 @@ type OperatorIdentity struct {
 	APIKeyID OperatorKeyID
 }
 
+// TenantIdentity is an authenticated tenant with its status at that moment.
+// A key of a suspended tenant stays valid so accepted work can settle.
+type TenantIdentity struct {
+	tenant.TenantContext
+	Status tenant.Status
+}
+
 type KeyClass string
 
 const (
@@ -46,8 +53,9 @@ type IssuedKey struct {
 
 type StoredKey struct {
 	KeyMetadata
-	SecretHash [sha256.Size]byte
-	Active     bool
+	SecretHash   [sha256.Size]byte
+	Active       bool
+	TenantStatus tenant.Status
 }
 
 type CreateKeyRequest struct {

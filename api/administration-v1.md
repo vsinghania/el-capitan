@@ -12,7 +12,7 @@ The CLI uses trusted PostgreSQL access. With `DATABASE_URL` configured, build
 ```sh
 ./workflow-engine operator-key create --name platform-admin
 ./workflow-engine operator-key list --limit 25
-./workflow-engine tenant create --name agentic-sdlc
+./workflow-engine tenant create --name agentic-sdlc --idempotency-key agentic-sdlc
 ./workflow-engine tenant list --limit 25
 ./workflow-engine tenant get --tenant-id phase1a
 ./workflow-engine api-key create --tenant-id phase1a --name migrated-client
@@ -30,6 +30,11 @@ A global definition can be registered using
 `global-definition register --file contract.json --idempotency-key KEY`.
 The file uses the [registry registration body](task-definitions-v1.md).
 
+`tenant create` provisions a tenant exactly as the HTTP operation does and
+prints the same response. It needs the
+[RabbitMQ management settings](../docs/configuration.md#automatic-tenant-provisioning).
+`--initial-api-key-name` is optional.
+
 The CLI emits a new `api_key` only in the creation response on stdout.
 Transfer it to the credential store used by that client and protect the
 response from shell history, logs and shared files. The same principle
@@ -41,27 +46,69 @@ access, then run `api-key revoke --key-id ID` or
 metadata, revoke the uncertain key, and issue a replacement. If every
 operator credential is lost, trusted database CLI access can create another.
 
-## Provision RabbitMQ workers
+## Provision a tenant
 
-Create an untagged user per execution tenant on the broker and grant its
-permissions on the shared virtual host. A different broker account is used by
-the trusted engine publisher. The database API key authenticates the worker to
-the engine. Broker users authenticate with AMQP and receive no management tags.
-
-For the local Compose broker and the default virtual host, create the user
-with a password prompt, then pipe the provisioning script to the broker node.
+One request creates the tenant, its RabbitMQ user and its first API key.
+`Idempotency-Key` is required. Choose it once per tenant and store it before
+sending the request.
 
 ```sh
-docker compose exec rabbitmq rabbitmqctl add_user worker-a
-docker compose exec -T rabbitmq sh -s -- / worker-a '<tenant-a-id>' \
-  < scripts/tenant-broker-permissions.sh
+curl --fail-with-body -X POST "$ENGINE_URL/v1/admin/tenants" \
+  -H "Authorization: Bearer $OPERATOR_API_KEY" \
+  -H 'Idempotency-Key: onboard-acme' -H 'Content-Type: application/json' \
+  -d '{"name":"acme","initial_api_key_name":"backend"}'
 ```
 
-Repeat with a unique username and password for every tenant. Compose exposes
-AMQP at `127.0.0.1:56729`. The worker broker URL uses the new user, not the
-engine publisher credentials. Percent-encode the username, password and
-virtual-host name where needed. For a non-default virtual host, pass that
-name to both the permission script and the AMQP URL.
+`initial_api_key_name` defaults to `initial`. The response is 201 when this
+request activated the tenant:
+
+```json
+{
+  "tenant": {
+    "id": "GTP6FCSTQB2GN2AO47ADLEBH3E",
+    "name": "acme",
+    "status": "active",
+    "created_at": "2026-12-29T12:10:56.73117Z",
+    "broker": {
+      "username": "wfe-tenant-GTP6FCSTQB2GN2AO47ADLEBH3E",
+      "credentials_issued_at": "2026-12-29T12:10:56.752101Z",
+      "change_pending": false
+    }
+  },
+  "api_key": {"id": "R256RQY3EZI6NWBXD3RVCEW7UG", "key": "<shown once>"},
+  "broker_credentials": {"url": "<AMQP URL with credentials, shown once>"}
+}
+```
+
+Store `api_key.key` and `broker_credentials.url` at once. The engine keeps only
+a hash of the key and no copy of the password. Give both to the tenant's workers
+as `WORKFLOW_API_KEY` and `BROKER_URL`.
+
+Repeat the request with the same key and body after an error or a lost response:
+
+| Result | Meaning |
+| --- | --- |
+| 201 | This request finished the creation. |
+| 200 | It had already finished. `api_key.key` and `broker_credentials` are absent. |
+| 409 `idempotency_conflict` | The key belongs to a request with another name or key name. |
+| 409 `tenant_name_conflict` | Another tenant has the name. |
+| 409 `broker_user_conflict` | RabbitMQ has a user with the tenant's username that the engine did not create. Remove or rename that user, then repeat. |
+| 503 `provisioning_in_progress` | Another attempt is running, or one crashed. Its lease ends within the management timeout plus 10 seconds. |
+| 503 `broker_unavailable` | A management request failed or its outcome is unknown. |
+| 503 `broker_policy_missing` | New ready queues would not get a long enough [acknowledgement timeout](../docs/operations.md#rabbitmq-acknowledgement-timeout). |
+| 503 `broker_not_configured` | The engine has no management settings. Nothing was reserved. |
+
+A 5xx response includes `tenant_id` once the tenant is reserved. The tenant stays
+`provisioning` and cannot get API keys, be suspended or rotate credentials until
+a repeated request succeeds. If the 201 response was lost, the repeat returns
+200. Then issue another API key, revoke `api_key.id` and rotate the broker
+credentials.
+
+### Broker access
+
+Each tenant has one RabbitMQ user without management tags, named
+`wfe-tenant-<tenant_id>`. The API key authenticates workers to the engine, and
+this user authenticates them to RabbitMQ.
 
 | Permission | Tenant namespace |
 | --- | --- |
@@ -69,28 +116,82 @@ name to both the permission script and the AMQP URL.
 | Write | Dead-letter exchange for queue declaration, quarantine queue for binding |
 | Read | Ready queues for consumption and DLX validation, dead-letter exchange for binding |
 
-Tenant IDs use a validated ASCII alphabet, and the script anchors and escapes
-the resource names. RabbitMQ maps the blank default-exchange name to
-`amq.default` for authorization. Worker write permissions exclude it. The
-trusted publisher needs write access to the default exchange and permissions
-to create, bind and use topology across all execution tenants.
+RabbitMQ maps the blank default-exchange name to `amq.default` for
+authorization. Worker write permissions exclude it. The trusted publisher needs
+write access to the default exchange and permissions to create, bind and use
+topology across all execution tenants.
 [RabbitMQ access control](https://www.rabbitmq.com/docs/access-control)
 [RabbitMQ dead-letter exchanges](https://www.rabbitmq.com/docs/dlx)
 
-Worker credentials allow workers to manage their tenant's topology, including
-deleting their own queues and dead-letter exchange and purging their own ready
-queues. These permissions isolate access to resource names. Broker CPU,
-memory, disk, and connection capacity remain shared across tenants.
+Workers manage their tenant's topology, so they can delete their own queues and
+dead-letter exchange and purge their own ready queues. These permissions isolate
+access to resource names. Broker CPU, memory, disk and connection capacity
+remain shared across tenants.
 
-Workers hold a notification until its attempt ends. Before starting them on a
-shared broker, a broker administrator must raise the ready queues'
-[acknowledgement timeout](../docs/operations.md#rabbitmq-acknowledgement-timeout).
-Worker accounts need no extra permission for it.
+### Rotate broker credentials
 
-Provisioning can be retried independently of the API. If RabbitMQ is offline,
-create the tenant and API key first. Pending tasks stay in PostgreSQL while
-worker access and dispatch recover. The Go worker closes its subscriptions
-when the API rejects its key. Manage RabbitMQ credential revocation separately.
+`POST /v1/admin/tenants/{id}/broker-credentials/rotate` takes no body and
+returns 200:
+
+```json
+{"tenant_id": "<tenant-id>", "broker_credentials": {"url": "<shown once>"}}
+```
+
+The engine changes the password, closes the tenant's broker connections and
+answers once none remain. The tenant ID, API keys and permissions stay. Rotation
+also works while a tenant is suspended.
+
+Connected workers lose their subscriptions. Running tasks keep their lease and
+finish over HTTP, and RabbitMQ redelivers their notifications. The workers retry
+the old password every second, so give them the new URL and restart them. Queued
+tasks wait in the meantime.
+
+After an error, rotate again. The old password may already have stopped working
+and `broker.change_pending` is true until a rotation succeeds. After a lost
+response, rotate again as well. Each success returns a new password.
+
+### Adopt a tenant with a manual broker user
+
+Tenants created before schema 15 have `"broker": null` and keep working with
+the user an operator made. To move one to the engine-managed user:
+
+1. Rotate its broker credentials. This creates `wfe-tenant-<tenant_id>` and
+   leaves the manual user alone.
+2. Restart the workers with the returned URL.
+3. Delete the manual user with `rabbitmqctl delete_user`, and close its
+   connections with `rabbitmqctl close_all_user_connections <user> "replaced"`.
+
+`scripts/tenant-broker-permissions.sh` still grants the same permissions to a
+manual user.
+
+## Suspend and reactivate a tenant
+
+`PATCH /v1/admin/tenants/{id}` accepts `{"status":"suspended"}` and
+`{"status":"active"}`. Requesting the current status returns 200 and changes
+nothing.
+
+| While suspended | Behavior |
+| --- | --- |
+| Tenant API | Every operation returns 403 `tenant_suspended`, reads included, except `GET /v1/tenants/me`. |
+| Accepted tasks and runs | Continue to their end, with retries, recovery and later workflow steps. |
+| Workers | Register, claim, renew, checkpoint, suspend and complete as before. |
+| Suspended tasks | Cannot be resumed or terminated by the tenant. Their own expiry still applies. |
+| Schedules | Create no runs and keep their due time. |
+| Credentials | API keys and the broker user stay valid. The operator can still issue and revoke keys and rotate broker credentials. |
+
+The status is checked again in the transaction that admits work, so nothing is
+admitted after the PATCH returns. On reactivation, schedules follow their
+[misfire policy](schedules-v1.md#timing).
+
+Suspension does not cut access. To do that, also revoke the API keys and rotate
+the broker credentials without handing out the new URL. Accepted tasks then wait
+until workers return or their timeouts pass.
+
+## Identify the tenant of an API key
+
+`GET /v1/tenants/me` takes a tenant API key and returns
+`{"id":"<tenant-id>","status":"active"}`. The status is `active` or
+`suspended`. The SDKs expose it as `GetCurrentTenant` and `tenants.current()`.
 
 ## Operator HTTP API
 
@@ -99,10 +200,12 @@ Bearer credentials are separate.
 
 | Method and path | Result |
 | --- | --- |
-| `POST /v1/admin/tenants` | Create a tenant from `{"name":"agentic-sdlc"}`, returning 201. |
+| `POST /v1/admin/tenants` | [Provision a tenant](#provision-a-tenant). Returns 201 with credentials, then 200 without them. |
 | `GET /v1/admin/tenants` | List tenants with `limit` and an exclusive `after` ID. |
-| `GET /v1/admin/tenants/{id}` | Read the tenant. |
-| `POST /v1/admin/tenants/{id}/api-keys` | Issue a key from `{"name":"api-client"}`. Add `expires_at` to set expiration. The 201 response includes `api_key` once and uses `Cache-Control: no-store`. |
+| `GET /v1/admin/tenants/{id}` | Read the tenant, its status and its broker user. |
+| `PATCH /v1/admin/tenants/{id}` | [Suspend or reactivate](#suspend-and-reactivate-a-tenant) the tenant. |
+| `POST /v1/admin/tenants/{id}/broker-credentials/rotate` | [Replace the RabbitMQ password](#rotate-broker-credentials). |
+| `POST /v1/admin/tenants/{id}/api-keys` | Issue a key from `{"name":"api-client"}`. A tenant that is still provisioning returns 409. Add `expires_at` to set expiration. The 201 response includes `api_key` once and uses `Cache-Control: no-store`. |
 | `GET /v1/admin/tenants/{id}/api-keys` | List key metadata with `limit` and `after`. |
 | `DELETE /v1/admin/tenants/{id}/api-keys/{key_id}` | Revoke the key, returning 204 for repeated calls under the owning tenant. A missing key or mismatched tenant returns 404. |
 | `POST /v1/admin/task-definitions` | Register a global definition with the registry body and an `Idempotency-Key`. |
@@ -125,6 +228,6 @@ non-loopback server address requires both by default. The local Compose
 service explicitly enables HTTP and publishes it on host loopback.
 For reverse proxy deployments, bind
 the engine to loopback and terminate HTTPS at the proxy. Keep raw tokens out of
-client logs and use HTTPS outside local development. Resource quotas, RLS,
-worker authentication and tenant-specific RabbitMQ permissions remain deferred.
+client logs and use HTTPS outside local development. Resource quotas and RLS
+remain deferred.
 [OpenAPI contract](openapi.json)

@@ -128,6 +128,7 @@ func isolatedComposeEnvironment(t *testing.T, project, brokerPassword, composeFi
 		"RABBITMQ_PASSWORD="+brokerPassword,
 		"POSTGRES_PORT=0",
 		"RABBITMQ_PORT=0",
+		"RABBITMQ_MANAGEMENT_PASSWORD=",
 	)
 }
 

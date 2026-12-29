@@ -124,6 +124,10 @@ first activation.
 An expired schedule can be read and deleted. Other changes return HTTP 409
 `schedule_expired`.
 
+While an operator suspends the tenant, due occurrences stay pending and create no
+runs. After reactivation a late cron occurrence follows the misfire policy, and
+an interval schedule starts one run if it is due.
+
 ## Failures
 
 A failed workflow run does not pause its schedule. The schedule pauses itself

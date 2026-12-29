@@ -30,6 +30,8 @@ jobs:
         run: |
           make env infra-up migrate startup-check
           make test-workflow-reliability test-phase4-restart test-phase2-broker
+      - name: Check the platform deployment with a worker in another container
+        run: make smoke-platform
       - name: Run the cross-language demo from a clean checkout
         run: |
           test ! -e .env.demo

@@ -9,7 +9,7 @@ Install Go 1.27.5 or later, Node.js 22 or later, npm, Docker with Compose v2,
 make, and OpenSSL. Run `npm ci --prefix sdk/typescript`, then
 `make check`. Use `make demo` to exercise an end-to-end workflow.
 
-The server runs from `cmd/workflow-engine`. Business capabilities and their
+The server runs from `cmd/el-capitan`. Business capabilities and their
 private persistence adapters live under `internal/`. The Go and TypeScript SDKs
 live under `sdk/` and depend on the contracts in `api/`. See the
 [architecture guide](docs/architecture.md), the root [Go guidelines](AGENTS.md)
@@ -46,12 +46,14 @@ Use PRs for changes to `main`. A direct push does not start verification.
 
 Run **Extended verification** on changes to execution, recovery, broker
 permissions or the demo, and before release. It runs the reliability and
-restart tests, then checks the clean and repeat demo and retained volumes.
+restart tests and the platform smoke test, then checks the clean and repeat demo
+and retained volumes.
 For the local equivalent, run the following on isolated infrastructure.
 
 ```sh
 make env infra-up migrate startup-check
 make test-workflow-reliability test-phase4-restart test-phase2-broker
+make smoke-platform
 make demo
 make demo
 make demo-stop infra-stop

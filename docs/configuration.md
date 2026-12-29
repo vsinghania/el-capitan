@@ -85,31 +85,83 @@ MAX_ATTEMPT_TIMEOUT=1h sh scripts/worker-ack-timeout.sh /
 
 ## Run the server in Docker Compose
 
-| Mode | Start | Broker access |
-| --- | --- | --- |
-| Platform, for workers in containers of other products | `make env up` | `el-capitan-rabbitmq:5672` on the Docker network `dark-platform`. No broker port on the host. |
-| Host, for an engine, workers or tests on the host | `make env infra-up`, then `make migrate serve` | `127.0.0.1` at `RABBITMQ_PORT` for AMQP and `RABBITMQ_MANAGEMENT_PORT` for management. |
+| Mode | Start | Reachable from the host | On `dark-platform` |
+| --- | --- | --- | --- |
+| Platform, for other products in containers | `make env up` | The HTTP API at `127.0.0.1:8080` | `el-capitan:8080` and `el-capitan-rabbitmq:5672` |
+| Host, for an engine, workers or tests on the host | `make env infra-up`, then `make migrate serve` | PostgreSQL at `POSTGRES_PORT`, AMQP at `RABBITMQ_PORT` and management at `RABBITMQ_MANAGEMENT_PORT`, all on `127.0.0.1` | Nothing |
+
+`make env` generates the credentials in `.env` once and keeps existing values. The
+generated passwords are hexadecimal. Others may need percent-encoding in the URLs,
+including `COMPOSE_DATABASE_URL` and `COMPOSE_BROKER_URL` for the containers.
+
+| Command | Effect |
+| --- | --- |
+| `make up` | Creates `dark-platform` if needed, builds the image, applies migrations and waits until the engine is ready. Fails with the container states otherwise. Safe to repeat. |
+| `make ps`, `make logs` | Show the containers, or follow their logs. |
+| `make down` | Removes the containers and the private network. Keeps the volumes and `dark-platform`. |
+| `make reset` | Also deletes the PostgreSQL and RabbitMQ volumes. Asks for the project name and refuses to run without a terminal. |
 
 To run the engine container with workers on the host, use
 `docker compose -f compose.yaml -f compose.host.yaml up -d --build --wait`.
-Both modes share the project and its volumes. Changing the mode recreates the
-broker container and keeps its data.
+Both modes share the project and its volumes. Run `make down` before changing the
+mode. The data stays.
 
 `make up` creates `dark-platform` if it is missing. If Docker has no free address
 range for it, create it first with `docker network create --subnet <range> dark-platform`.
-`tenant create` returns a broker URL that fits the mode. Restricted tenant
-credentials are the only ones to give to workers. The management identity stays in
-the engine's settings.
 
-The one-shot `broker-init` container creates that identity and sets the
+### Connect another product
+
+Provision the tenant with the CLI in the engine's container. It needs no Go
+toolchain on the host.
+
+```sh
+docker compose exec workflow-engine el-capitan operator-key create --name platform-admin
+docker compose exec workflow-engine el-capitan builtin install
+docker compose exec workflow-engine el-capitan tenant create \
+  --name agentic-verse --idempotency-key agentic-verse
+```
+
+`tenant create` prints `api_key.key` and `broker_credentials.url` once. The
+[HTTP operation](../api/administration-v1.md#provision-a-tenant) with the operator
+key does the same. The built-in definitions are optional.
+
+| Caller | Engine | Broker |
+| --- | --- | --- |
+| Operator, Bruno or a script on the host | `http://127.0.0.1:8080` | None |
+| Container on `dark-platform`, and any address that another product stores | `http://el-capitan:8080` | `broker_credentials.url`, which has the address `el-capitan-rabbitmq:5672` and is already percent-encoded |
+
+Give workers only these restricted credentials. The publisher and management
+identities stay in the engine's settings. The other product declares
+`dark-platform` as an external network in its own Compose file. It should address its
+own services on that network by unique names, because Docker also resolves the
+service names of other products there.
+
+The Go and TypeScript SDKs up to 0.5.0 accept plain HTTP only for loopback
+addresses, so a client or worker that uses them rejects `http://el-capitan:8080`.
+With this stack they need a relay on the loopback interface of their own container.
+Plain HTTP requests without the SDKs work.
+
+### Startup and upgrades
+
+The one-shot `broker-init` container creates the management identity and sets the
 [RabbitMQ acknowledgement timeout](operations.md#rabbitmq-acknowledgement-timeout)
 from `MAX_ATTEMPT_TIMEOUT` in `.env`. The migration container applies migrations to
 PostgreSQL. The server starts after both succeed, and Compose checks its `/readyz`
 endpoint. Use `docker compose logs broker-init migrate workflow-engine` to inspect
 startup.
 
-The containers reach PostgreSQL and RabbitMQ at `postgres:5432` and
-`rabbitmq:5672`, and RabbitMQ management at `rabbitmq:15672`.
+If one of them fails, the engine does not start and `make up` fails. PostgreSQL,
+RabbitMQ and the engine restart after a crash or a Docker restart. The one-shot
+containers do not, but every `make up` runs them again with the current image.
+
+`make up` migrates the database while an earlier engine container is still running.
+If the [upgrade notes](#upgrade-to-schema-16) require stopped replicas, run
+`docker compose stop workflow-engine` first. Migrations do not promise an upgrade
+without downtime.
+
+The engine reaches PostgreSQL at `el-capitan-private-postgres:5432`, and RabbitMQ at
+`el-capitan-private-rabbitmq:5672` and `:15672`. These names exist only on the
+project's own network.
 Set `COMPOSE_DATABASE_URL` or `COMPOSE_BROKER_URL` in `.env` to override the
 container URLs, for example if the database has a different name or credentials
 need percent-encoding. `WORKFLOW_HTTP_PORT` changes the host port from 8080.
@@ -130,8 +182,9 @@ Compose stops with an error if `COMPOSE_BROKER_MANAGEMENT_URL` is set without
 `COMPOSE_WORKER_BROKER_URL` also if the local broker uses another virtual host than `/`.
 
 See [ADR 0029](decisions/0029-development-compose-server.md) for the listener
-and migration setup and [ADR 0037](decisions/0037-local-broker-deployment.md) for
-the broker.
+and migration setup, [ADR 0037](decisions/0037-local-broker-deployment.md) for
+the broker and [ADR 0038](decisions/0038-shared-platform-network.md) for the shared
+network. `make smoke-platform` checks this mode in an isolated project.
 
 ### Upgrade a broker from release 0.5.0 or earlier
 

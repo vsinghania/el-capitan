@@ -25,7 +25,7 @@ function compose(args, description) {
 }
 
 function admin(...args) {
-  return compose(['exec', '-T', 'workflow-engine', 'workflow-engine', ...args], args.slice(0, 2).join(' '));
+  return compose(['exec', '-T', 'workflow-engine', 'el-capitan', ...args], args.slice(0, 2).join(' '));
 }
 
 function broker(...args) {

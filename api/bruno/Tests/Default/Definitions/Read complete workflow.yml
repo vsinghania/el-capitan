@@ -1,0 +1,27 @@
+info:
+  name: Read complete workflow
+  type: http
+  seq: 7
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/workflow-definitions/{{definitionsName}}/versions/1"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The version returns its graph", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().name).to.equal(bru.getVar("definitionsName"));
+          expect(res.getBody().input_schema.required[0]).to.equal("value");
+          expect(res.getBody().output_schema.required[0]).to.equal("sha256");
+          const nodes = Object.fromEntries(res.getBody().nodes.map((node) => [node.key, node]));
+          expect(nodes.dependent.depends_on).to.deep.equal(["digest"]);
+          expect(nodes.digest.execution_policy.max_attempts).to.equal(2);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

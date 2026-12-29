@@ -1,0 +1,24 @@
+info:
+  name: Read tenant with new key
+  type: http
+  seq: 14
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/tenants/me"
+  auth:
+    type: bearer
+    token: "{{administrationTenantKey}}"
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The key identifies its own tenant", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody()).to.deep.equal({ id: bru.getVar("administrationTenantId"), status: "active" });
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

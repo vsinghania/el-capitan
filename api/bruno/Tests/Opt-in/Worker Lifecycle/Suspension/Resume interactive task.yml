@@ -1,0 +1,42 @@
+info:
+  name: Resume interactive task
+  type: http
+  seq: 12
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/tasks/{{suspensionTaskId}}/suspensions/{{suspensionId}}/resume"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{suspensionTaskId}}-resume"
+  body:
+    type: json
+    data: |-
+      {
+        "input": true
+      }
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        // Hold the suspension open so the next claim can show that the budget paused.
+        await bru.sleep(3000);
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 200) bru.setVar("suspensionDispatchId", res.getBody().dispatch_id);
+    - type: tests
+      code: |-
+        test("The task was queued with a new dispatch", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().suspension_id).to.equal(bru.getVar("suspensionId"));
+          expect(res.getBody().status).to.equal("resumed");
+          expect(res.getBody().dispatch_id).to.be.a("string");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

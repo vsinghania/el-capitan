@@ -1,0 +1,36 @@
+info:
+  name: Change cron timing only
+  type: http
+  seq: 9
+
+http:
+  method: PATCH
+  url: "{{baseUrl}}/v1/schedules/{{schedulesCronId}}"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "cron_expression": "30 9 * * 1",
+        "misfire_policy": "fire_once"
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Only the supplied members changed", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().cron_expression).to.equal("30 9 * * 1");
+          expect(res.getBody().misfire_policy).to.equal("fire_once");
+          expect(new Date(res.getBody().next_run_at).getUTCMinutes()).to.equal(30);
+          expect(res.getBody().name).to.equal("bruno-cron");
+          expect(res.getBody().input.value).to.equal("scheduled checksum");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

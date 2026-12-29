@@ -1,0 +1,47 @@
+info:
+  name: Change every interval member
+  type: http
+  seq: 11
+
+http:
+  method: PATCH
+  url: "{{baseUrl}}/v1/schedules/{{schedulesIntervalId}}"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "bruno-interval-changed",
+        "definition": {
+          "name": "{{schedulesName}}",
+          "version": 1
+        },
+        "interval": "48h",
+        "initial_delay": "36h",
+        "starts_at": "2098-01-01T00:00:00Z",
+        "ends_at": "2099-01-01T00:00:00Z",
+        "input": {
+          "value": "changed"
+        }
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Every member changed", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().name).to.equal("bruno-interval-changed");
+          expect(res.getBody().definition.version).to.equal(1);
+          expect(res.getBody().interval).to.equal("48h");
+          expect(res.getBody().initial_delay).to.equal("36h");
+          expect(res.getBody().input.value).to.equal("changed");
+          expect(Date.parse(res.getBody().next_run_at)).to.equal(Date.parse("2098-01-02T12:00:00Z"));
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

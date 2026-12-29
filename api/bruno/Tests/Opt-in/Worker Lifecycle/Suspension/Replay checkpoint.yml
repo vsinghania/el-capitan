@@ -1,0 +1,39 @@
+info:
+  name: Replay checkpoint
+  type: http
+  seq: 6
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workers/checkpoint"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "worker_id": "bruno-lifecycle",
+        "task_id": "{{suspensionTaskId}}",
+        "attempt_id": "{{suspensionAttemptId}}",
+        "fencing_token": {{suspensionFencingToken}},
+        "expected_checkpoint_revision": 0,
+        "operation_id": "{{suspensionTaskId}}-checkpoint",
+        "state": {
+          "stage": "prepared"
+        }
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The replay returned the committed revision", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().checkpoint_revision).to.equal(bru.getVar("suspensionRevision"));
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

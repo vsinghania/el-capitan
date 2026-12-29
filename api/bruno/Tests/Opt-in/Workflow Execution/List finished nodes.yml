@@ -1,0 +1,27 @@
+info:
+  name: List finished nodes
+  type: http
+  seq: 3
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/workflow-runs/{{executionRunId}}/nodes?limit=25"
+  auth: inherit
+  params:
+    - name: limit
+      value: "25"
+      type: query
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Both nodes succeeded", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().items).to.have.lengthOf(2);
+          for (const node of res.getBody().items) expect(node.status).to.equal("succeeded");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

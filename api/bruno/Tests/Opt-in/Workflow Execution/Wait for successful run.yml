@@ -1,0 +1,41 @@
+info:
+  name: Wait for successful run
+  type: http
+  seq: 2
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/workflow-runs/{{executionRunId}}"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        const finished = res.getStatus() !== 200 || res.getBody().status !== "running";
+        const polls = Number(bru.getVar("executionPolls") || 0) + 1;
+        const pending = !finished && polls < 40;
+        bru.setVar("executionPolls", pending ? polls : 0);
+        if (pending) {
+          await bru.sleep(500);
+          bru.runner.setNextRequest("Wait for successful run");
+        }
+    - type: tests
+      code: |-
+        // Assert once polling has stopped, on success or on its limit.
+        if (!bru.getVar("executionPolls")) {
+          test("The run succeeded", function () {
+            expect(res.getStatus()).to.equal(200);
+            expect(res.getBody().status, "is the SHA-256 worker running?").to.equal("succeeded");
+            expect(res.getBody().finished_at).to.be.a("string");
+            expect(res.getBody().result.sha256).to.match(/^[0-9a-f]{64}$/);
+          });
+        }
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false
+
+docs: |-
+  A folder run repeats this request until the run ends. Repeat it by hand when sending
+  requests individually.

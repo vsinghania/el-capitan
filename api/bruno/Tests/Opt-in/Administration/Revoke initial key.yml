@@ -1,0 +1,21 @@
+info:
+  name: Revoke initial key
+  type: http
+  seq: 13
+
+http:
+  method: DELETE
+  url: "{{baseUrl}}/v1/admin/tenants/{{administrationTenantId}}/api-keys/{{administrationInitialKeyId}}"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The lost initial key is revoked", function () {
+          expect(res.getStatus()).to.equal(204);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

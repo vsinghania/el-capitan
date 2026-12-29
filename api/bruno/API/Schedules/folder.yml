@@ -1,0 +1,16 @@
+info:
+  name: Schedules
+  type: folder
+  seq: 9
+
+request:
+  auth: inherit
+  variables:
+    - name: scheduleId
+      value: "{{lastScheduleId}}"
+
+docs:
+  content: |-
+    The example schedules start in 2099 or are deleted before their first run, so they
+    create no runs unless you change them. Needs Register workflow definition.
+  type: text/markdown

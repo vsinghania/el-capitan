@@ -1,0 +1,21 @@
+info:
+  name: Revoke issued key
+  type: http
+  seq: 33
+
+http:
+  method: DELETE
+  url: "{{baseUrl}}/v1/admin/tenants/{{administrationTenantId}}/api-keys/{{administrationKeyId}}"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The operator revoked the key under its owner", function () {
+          expect(res.getStatus()).to.equal(204);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

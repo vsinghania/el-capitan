@@ -1,0 +1,50 @@
+info:
+  name: Change every cron member
+  type: http
+  seq: 10
+
+http:
+  method: PATCH
+  url: "{{baseUrl}}/v1/schedules/{{schedulesCronId}}"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "bruno-cron-changed",
+        "definition": {
+          "name": "{{schedulesName}}",
+          "version": 2
+        },
+        "cron_expression": "15 6 * * *",
+        "timezone": "Europe/Berlin",
+        "overlap_policy": "allow",
+        "misfire_policy": "skip",
+        "starts_at": "2098-01-01T00:00:00Z",
+        "ends_at": null,
+        "input": {
+          "value": "changed"
+        }
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Every member changed", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().name).to.equal("bruno-cron-changed");
+          expect(res.getBody().definition.version).to.equal(2);
+          expect(res.getBody().timezone).to.equal("Europe/Berlin");
+          expect(res.getBody().overlap_policy).to.equal("allow");
+          expect(res.getBody().input.value).to.equal("changed");
+          expect(Date.parse(res.getBody().starts_at)).to.equal(Date.parse("2098-01-01T00:00:00Z"));
+          expect(res.getBody().ends_at == null).to.equal(true);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

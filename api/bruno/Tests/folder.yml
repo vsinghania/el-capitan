@@ -1,0 +1,18 @@
+info:
+  name: Tests
+  type: folder
+  seq: 2
+
+request:
+  auth:
+    type: bearer
+    token: "{{tenantApiKey}}"
+
+docs:
+  content: |-
+    Scenarios with assertions. Each folder prepares its own data with new names and keys, so
+    run a whole folder. Use a disposable local service, because most rows stay.
+
+    Bruno has no folder scope for captured values. They are runtime variables, prefixed with
+    the scenario name and reset by its first request.
+  type: text/markdown

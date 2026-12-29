@@ -2,15 +2,7 @@ name: Local
 variables:
   - name: baseUrl
     value: http://127.0.0.1:8080
-  - secret: true
-    name: tenantApiKey
-  - secret: true
-    name: operatorApiKey
-  - secret: true
-    name: secondTenantApiKey
-  - name: dispatchId
-    value: ""
-  - name: manualTaskId
-    value: ""
-  - name: manualDefinitionVersionId
-    value: ""
+  - name: tenantApiKey
+    value: "{{process.env.TENANT_API_KEY}}"
+  - name: operatorApiKey
+    value: "{{process.env.OPERATOR_API_KEY}}"

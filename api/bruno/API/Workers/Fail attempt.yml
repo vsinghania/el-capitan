@@ -1,0 +1,32 @@
+info:
+  name: Fail attempt
+  type: http
+  seq: 8
+  tags:
+    - destructive
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workers/complete"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "worker_id": "{{workerId}}",
+        "task_id": "{{taskId}}",
+        "attempt_id": "{{attemptId}}",
+        "fencing_token": {{fencingToken}},
+        "error_code": "retryable_failure"
+      }
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false
+
+docs: |-
+  error_code is retryable_failure, permanent_failure, handler_failed, handler_panicked or
+  invalid_result. Only retryable_failure can lead to another attempt.

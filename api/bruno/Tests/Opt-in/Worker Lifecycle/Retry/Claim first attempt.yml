@@ -1,0 +1,49 @@
+info:
+  name: Claim first attempt
+  type: http
+  seq: 4
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workers/claim"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "worker_id": "bruno-lifecycle",
+        "request_id": "{{retryRequestId}}",
+        "dispatch_id": "{{retryDispatchId}}",
+        "task_id": "{{retryTaskId}}",
+        "definition_version_id": "{{retryVersionId}}"
+      }
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        const { takeDispatch } = require("./lib/dispatch.js");
+        bru.setVar("retryDispatchId", await takeDispatch(bru, bru.getVar("retryQueue"), bru.getVar("retryTaskId")));
+        bru.setVar("retryRequestId", "bruno-claim-" + Date.now().toString(36) + Math.random().toString(36).slice(2));
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 200) {
+          bru.setVar("retryAttemptId", res.getBody().attempt_id);
+          bru.setVar("retryFencingToken", res.getBody().fencing_token);
+        }
+    - type: tests
+      code: |-
+        test("The dispatch was claimed", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().task_id).to.equal(bru.getVar("retryTaskId"));
+          expect(res.getBody().lease_remaining_ms).to.be.greaterThan(0);
+          expect(res.getBody().failure_count).to.equal(0);
+          expect(res.getBody().max_attempts).to.equal(2);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

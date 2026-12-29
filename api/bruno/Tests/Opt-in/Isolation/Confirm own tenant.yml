@@ -1,0 +1,23 @@
+info:
+  name: Confirm own tenant
+  type: http
+  seq: 2
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/tenants/me"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The keys belong to different tenants", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(bru.getVar("isolationOtherTenantId")).to.be.a("string");
+          expect(res.getBody().id).to.not.equal(bru.getVar("isolationOtherTenantId"));
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

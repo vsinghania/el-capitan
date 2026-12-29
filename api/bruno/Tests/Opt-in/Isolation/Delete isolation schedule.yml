@@ -1,0 +1,21 @@
+info:
+  name: Delete isolation schedule
+  type: http
+  seq: 16
+
+http:
+  method: DELETE
+  url: "{{baseUrl}}/v1/schedules/{{isolationScheduleId}}"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The schedule survived and its owner deletes it", function () {
+          expect(res.getStatus()).to.equal(204);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

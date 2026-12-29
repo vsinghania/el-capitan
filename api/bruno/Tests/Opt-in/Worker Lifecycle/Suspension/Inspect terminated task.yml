@@ -1,0 +1,25 @@
+info:
+  name: Inspect terminated task
+  type: http
+  seq: 20
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/tasks/{{suspensionTaskId}}"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Termination failed the task", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().status).to.equal("failed");
+          expect(res.getBody().error_code).to.equal("suspension_terminated");
+          expect(res.getBody().suspension_count).to.equal(2);
+          expect(res.getBody().failure_count).to.equal(0);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

@@ -1,0 +1,26 @@
+info:
+  name: Resume cron schedule
+  type: http
+  seq: 15
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/schedules/{{schedulesCronId}}/resume"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 200) bru.setVar("schedulesUpdatedAt", res.getBody().updated_at);
+    - type: tests
+      code: |-
+        test("The schedule is active", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().status).to.equal("active");
+          expect(res.getBody().next_run_at).to.be.a("string");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

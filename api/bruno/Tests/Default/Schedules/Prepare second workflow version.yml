@@ -1,0 +1,51 @@
+info:
+  name: Prepare second workflow version
+  type: http
+  seq: 2
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workflow-definitions"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{schedulesName}}.2"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "{{schedulesName}}",
+        "nodes": [
+          {
+            "key": "digest",
+            "kind": "task",
+            "definition": {
+              "scope": "global",
+              "name": "data.sha256",
+              "version": 1
+            },
+            "input": {
+              "$ref": {
+                "source": "workflow_input",
+                "pointer": ""
+              }
+            }
+          }
+        ],
+        "output": null
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The second version is registered", function () {
+          expect(res.getStatus()).to.equal(201);
+          expect(res.getBody().version).to.equal(2);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

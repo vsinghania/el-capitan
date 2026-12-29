@@ -1,0 +1,31 @@
+info:
+  name: Reactivate new tenant
+  type: http
+  seq: 18
+
+http:
+  method: PATCH
+  url: "{{baseUrl}}/v1/admin/tenants/{{administrationTenantId}}"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "status": "active"
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The tenant is active", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().status).to.equal("active");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

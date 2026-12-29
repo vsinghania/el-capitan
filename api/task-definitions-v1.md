@@ -143,8 +143,8 @@ idempotency key with a fresh context. The client returns the current request
 error to the caller.
 
 The [OpenAPI contract](openapi.json) describes the schemas and status codes.
-The [Bruno collection](bruno/README.md) runs registration, replay, conflict,
-listing and exact retrieval in sequence.
+The [Bruno collection](bruno/README.md) has a request for each operation and tests
+registration, replay, conflict, listing and exact retrieval.
 
 ## Checkpoint and interaction contracts
 

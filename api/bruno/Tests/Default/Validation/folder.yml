@@ -1,0 +1,12 @@
+info:
+  name: Validation
+  type: folder
+  seq: 2
+
+request:
+  auth: inherit
+
+docs:
+  content: |-
+    Every request is rejected, so the fixed idempotency keys stay unused.
+  type: text/markdown

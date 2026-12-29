@@ -1,0 +1,42 @@
+info:
+  name: Submit registered run
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workflow-runs"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "bruno-registered-run-1"
+    - name: X-Correlation-ID
+      value: "bruno-correlation-3"
+      disabled: true
+  body:
+    type: json
+    data: |-
+      {
+        "definition": {
+          "name": "{{workflowName}}",
+          "version": 1
+        },
+        "input": {
+          "value": "workflow run"
+        }
+      }
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if ([200, 202].includes(res.getStatus())) bru.setVar("lastRunId", res.getBody().id);
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false
+
+docs: |-
+  Needs Register workflow definition. 200 returns the original run for the same key and body.

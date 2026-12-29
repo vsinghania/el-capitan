@@ -1,0 +1,30 @@
+info:
+  name: List key metadata
+  type: http
+  seq: 12
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/admin/tenants/{{administrationTenantId}}/api-keys?limit=25"
+  auth: inherit
+  params:
+    - name: limit
+      value: "25"
+      type: query
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Metadata excludes the token and hash", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().items.map((key) => key.id).sort()).to.deep.equal(bru.getVar("administrationKeyIds"));
+          for (const key of res.getBody().items) {
+            expect(Object.hasOwn(key, "api_key")).to.equal(false);
+            expect(Object.hasOwn(key, "secret_hash")).to.equal(false);
+          }
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

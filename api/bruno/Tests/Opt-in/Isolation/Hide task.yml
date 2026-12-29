@@ -1,0 +1,24 @@
+info:
+  name: Hide task
+  type: http
+  seq: 9
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/tasks/{{isolationTaskId}}"
+  auth:
+    type: bearer
+    token: "{{secondTenantApiKey}}"
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Another tenant gets not found", function () {
+          expect(res.getStatus()).to.equal(404);
+          expect(res.getBody().error.code).to.equal("not_found");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

@@ -1,0 +1,13 @@
+info:
+  name: Head global task definition version
+  type: http
+  seq: 7
+
+http:
+  method: HEAD
+  url: "{{baseUrl}}/v1/admin/task-definitions/{{definitionName}}/versions/{{definitionVersion}}"
+  auth: inherit
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

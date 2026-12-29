@@ -1,0 +1,90 @@
+info:
+  name: Submit executable run
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workflow-runs"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{executionKey}}"
+  body:
+    type: json
+    data: |-
+      {
+        "inline_definition": {
+          "nodes": [
+            {
+              "key": "digest",
+              "kind": "task",
+              "definition": {
+                "scope": "global",
+                "name": "data.sha256",
+                "version": 1
+              },
+              "input": {
+                "$ref": {
+                  "source": "workflow_input",
+                  "pointer": ""
+                }
+              }
+            },
+            {
+              "key": "dependent",
+              "kind": "task",
+              "definition": {
+                "scope": "global",
+                "name": "data.sha256",
+                "version": 1
+              },
+              "depends_on": [
+                "digest"
+              ],
+              "input": {
+                "value": {
+                  "$ref": {
+                    "source": "node_output",
+                    "node": "digest",
+                    "pointer": "/sha256"
+                  }
+                }
+              }
+            }
+          ],
+          "output": {
+            "$ref": {
+              "source": "node_output",
+              "node": "dependent",
+              "pointer": ""
+            }
+          }
+        },
+        "input": {
+          "value": "anonymous workflow run"
+        }
+      }
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        const suffix = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
+        bru.setVar("executionKey", "bruno-execution-" + suffix);
+        for (const name of ["executionRunId", "executionTaskId", "executionPolls"]) bru.deleteVar(name);
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 202) bru.setVar("executionRunId", res.getBody().id);
+    - type: tests
+      code: |-
+        test("The run is admitted", function () {
+          expect(res.getStatus()).to.equal(202);
+          expect(res.getBody().status).to.equal("running");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

@@ -1,0 +1,35 @@
+info:
+  name: Terminate second suspension
+  type: http
+  seq: 17
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/tasks/{{suspensionTaskId}}/suspensions/{{suspensionId}}/terminate"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{suspensionTaskId}}-terminate"
+  body:
+    type: json
+    data: |-
+      {
+        "reason": "consumer abandoned the interaction"
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The suspension was terminated", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().suspension_id).to.equal(bru.getVar("suspensionId"));
+          expect(res.getBody().status).to.equal("terminated");
+          expect(res.getBody()).to.not.have.property("dispatch_id");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

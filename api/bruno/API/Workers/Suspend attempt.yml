@@ -1,0 +1,49 @@
+info:
+  name: Suspend attempt
+  type: http
+  seq: 5
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workers/suspend"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "worker_id": "{{workerId}}",
+        "task_id": "{{taskId}}",
+        "attempt_id": "{{attemptId}}",
+        "fencing_token": {{fencingToken}},
+        "expected_checkpoint_revision": {{checkpointRevision}},
+        "operation_id": "bruno-suspension-1",
+        "consume_resume_input": false,
+        "checkpoint": {
+          "stage": "waiting_for_approval"
+        },
+        "request": {
+          "question": "Continue?"
+        },
+        "resume_input_schema": {
+          "const": true
+        },
+        "timeout_ms": 600000
+      }
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 200 && res.getBody().suspension_id) bru.setVar("lastSuspensionId", res.getBody().suspension_id);
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false
+
+docs: |-
+  200 carries either suspension_id or a committed terminal error_code of
+  invalid_suspension or suspension_budget_exhausted. Without timeout_ms the suspension
+  waits indefinitely. Set consume_resume_input to true if the attempt received resume input.

@@ -1,0 +1,12 @@
+info:
+  name: Head metrics
+  type: http
+  seq: 6
+
+http:
+  method: HEAD
+  url: "{{baseUrl}}/metrics"
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

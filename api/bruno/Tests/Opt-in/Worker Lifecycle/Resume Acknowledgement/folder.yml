@@ -1,0 +1,13 @@
+info:
+  name: Resume Acknowledgement
+  type: folder
+  seq: 5
+
+request:
+  auth: inherit
+
+docs:
+  content: |-
+    A suspension narrows the resume input with its own schema. The next attempt acknowledges
+    the input with a checkpoint and completes.
+  type: text/markdown

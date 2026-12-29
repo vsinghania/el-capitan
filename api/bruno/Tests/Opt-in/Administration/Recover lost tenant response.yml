@@ -1,0 +1,37 @@
+info:
+  name: Recover lost tenant response
+  type: http
+  seq: 2
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/admin/tenants"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{administrationName}}"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "{{administrationName}}",
+        "initial_api_key_name": "setup"
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The replay identifies the tenant and key without credentials", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().tenant.id).to.equal(bru.getVar("administrationTenantId"));
+          expect(res.getBody().api_key.id).to.equal(bru.getVar("administrationInitialKeyId"));
+          expect(Object.hasOwn(res.getBody().api_key, "key")).to.equal(false);
+          expect(Object.hasOwn(res.getBody(), "broker_credentials")).to.equal(false);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

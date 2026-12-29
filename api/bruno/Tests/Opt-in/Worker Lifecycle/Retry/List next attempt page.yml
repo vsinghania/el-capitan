@@ -1,0 +1,34 @@
+info:
+  name: List next attempt page
+  type: http
+  seq: 12
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/tasks/{{retryTaskId}}/attempts?limit=1&after_number={{retryCursor}}"
+  auth: inherit
+  params:
+    - name: limit
+      value: "1"
+      type: query
+    - name: after_number
+      value: "{{retryCursor}}"
+      type: query
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The next page continues without a duplicate", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().items).to.have.lengthOf(1);
+          const [attempt] = res.getBody().items;
+          expect(attempt.number).to.equal(2);
+          expect(attempt.status).to.equal("failed");
+          expect(attempt.error_code).to.equal("retryable_failure");
+          expect(res.getBody()).to.not.have.property("next_after_number");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

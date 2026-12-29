@@ -1,0 +1,22 @@
+info:
+  name: Confirm schedule is gone
+  type: http
+  seq: 6
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/schedules/{{intervalScheduleId}}"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The deleted schedule is not found", function () {
+          expect(res.getStatus()).to.equal(404);
+          expect(res.getBody().error.code).to.equal("not_found");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

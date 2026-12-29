@@ -1,0 +1,13 @@
+info:
+  name: Retry
+  type: folder
+  seq: 2
+
+request:
+  auth: inherit
+
+docs:
+  content: |-
+    A retryable failure leads to a second attempt. The first attempt cannot report an outcome
+    any more, and a second failure exhausts the task.
+  type: text/markdown

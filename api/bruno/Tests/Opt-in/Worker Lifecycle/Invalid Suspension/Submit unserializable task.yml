@@ -1,0 +1,42 @@
+info:
+  name: Submit unserializable task
+  type: http
+  seq: 3
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/tasks"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{invalidSuspensionName}}"
+  body:
+    type: json
+    data: |-
+      {
+        "definition": {
+          "name": "{{invalidSuspensionName}}",
+          "version": 1
+        },
+        "input": {
+          "document": "example"
+        }
+      }
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 202) bru.setVar("invalidSuspensionTaskId", res.getBody().id);
+    - type: tests
+      code: |-
+        test("The task was accepted", function () {
+          expect(res.getStatus()).to.equal(202);
+          expect(res.getBody().definition_version_id).to.equal(bru.getVar("invalidSuspensionVersionId"));
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

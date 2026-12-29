@@ -1,0 +1,25 @@
+info:
+  name: Inspect skipped task
+  type: http
+  seq: 6
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/tasks/{{branchDependentTaskId}}"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The skipped task never ran", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().status).to.equal("skipped");
+          expect(res.getBody().error_code).to.equal("dependency_failed");
+          expect(res.getBody().attempt_count).to.equal(0);
+          expect(res.getBody().workflow_run_id).to.equal(bru.getVar("branchRunId"));
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

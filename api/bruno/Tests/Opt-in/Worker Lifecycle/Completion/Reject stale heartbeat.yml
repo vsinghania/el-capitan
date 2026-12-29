@@ -1,0 +1,34 @@
+info:
+  name: Reject stale heartbeat
+  type: http
+  seq: 12
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workers/heartbeat"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "worker_id": "bruno-lifecycle",
+        "task_id": "{{completionTaskId}}",
+        "attempt_id": "{{completionAttemptId}}",
+        "fencing_token": {{completionFencingToken}}
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("A finished attempt no longer owns the task", function () {
+          expect(res.getStatus()).to.equal(409);
+          expect(res.getBody().error.code).to.equal("stale_owner");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

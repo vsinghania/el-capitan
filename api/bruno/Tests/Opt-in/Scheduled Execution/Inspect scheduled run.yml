@@ -1,0 +1,24 @@
+info:
+  name: Inspect scheduled run
+  type: http
+  seq: 4
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/workflow-runs/{{intervalRunId}}"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The run records its schedule and intended time", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().schedule_id).to.equal(bru.getVar("intervalScheduleId"));
+          expect(res.getBody().scheduled_at).to.be.a("string");
+          expect(res.getBody().input.value).to.equal("scheduled checksum");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

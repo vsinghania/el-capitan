@@ -1,0 +1,37 @@
+info:
+  name: Reject fenced completion
+  type: http
+  seq: 8
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workers/complete"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "worker_id": "bruno-lifecycle",
+        "task_id": "{{retryTaskId}}",
+        "attempt_id": "{{retryStaleAttemptId}}",
+        "fencing_token": {{retryStaleFencingToken}},
+        "result": {
+          "status": "late"
+        }
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The first attempt cannot complete the task", function () {
+          expect(res.getStatus()).to.equal(409);
+          expect(res.getBody().error.code).to.equal("stale_owner");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

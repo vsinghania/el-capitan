@@ -1,0 +1,49 @@
+info:
+  name: Create future interval schedule
+  type: http
+  seq: 5
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/schedules"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{schedulesName}}.interval"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "bruno-interval",
+        "definition": {
+          "name": "{{schedulesName}}"
+        },
+        "type": "interval",
+        "interval": "24h",
+        "initial_delay": "12h",
+        "starts_at": "2099-01-01T00:00:00Z",
+        "input": {
+          "value": "scheduled checksum"
+        }
+      }
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 201) bru.setVar("schedulesIntervalId", res.getBody().id);
+    - type: tests
+      code: |-
+        test("Created an interval schedule for the latest version", function () {
+          expect(res.getStatus()).to.equal(201);
+          expect(res.getBody().interval).to.equal("24h");
+          expect(res.getBody().initial_delay).to.equal("12h");
+          expect(res.getBody().definition).to.not.have.property("version");
+          expect(res.getBody()).to.not.have.property("cron_expression");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

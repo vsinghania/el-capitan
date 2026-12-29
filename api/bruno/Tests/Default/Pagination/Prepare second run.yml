@@ -1,0 +1,41 @@
+info:
+  name: Prepare second run
+  type: http
+  seq: 10
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workflow-runs"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{pagingPrefix}}.second"
+  body:
+    type: json
+    data: |-
+      {
+        "definition": {
+          "name": "{{pagingPrefix}}.a",
+          "version": 1
+        },
+        "input": {
+          "value": "paging"
+        }
+      }
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 202) bru.setVar("pagingRunIds", [bru.getVar("pagingRunIds"), res.getBody().id].sort());
+    - type: tests
+      code: |-
+        test("The run is created", function () {
+          expect(res.getStatus()).to.equal(202);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

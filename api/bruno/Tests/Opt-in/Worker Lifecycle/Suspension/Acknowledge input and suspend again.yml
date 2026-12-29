@@ -1,0 +1,57 @@
+info:
+  name: Acknowledge input and suspend again
+  type: http
+  seq: 16
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workers/suspend"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "worker_id": "bruno-lifecycle",
+        "task_id": "{{suspensionTaskId}}",
+        "attempt_id": "{{suspensionAttemptId}}",
+        "fencing_token": {{suspensionFencingToken}},
+        "expected_checkpoint_revision": {{suspensionRevision}},
+        "operation_id": "{{suspensionTaskId}}-suspend-again",
+        "consume_resume_input": true,
+        "checkpoint": {
+          "stage": "waiting_for_release"
+        },
+        "request": {
+          "question": "Release?"
+        },
+        "timeout_ms": 600000
+      }
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        bru.setVar("suspensionResumedId", bru.getVar("suspensionId"));
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 200 && res.getBody().suspension_id) bru.setVar("suspensionId", res.getBody().suspension_id);
+    - type: tests
+      code: |-
+        test("The task waits on a second suspension", function () {
+          expect(res.getStatus()).to.equal(200);
+          // HTTP 200 also reports a committed rejection, which fails the task.
+          expect(res.getBody().error_code, "terminal rejection").to.equal(undefined);
+          expect(res.getBody().suspension_id).to.be.a("string");
+          expect(res.getBody().suspension_id).to.not.equal(bru.getVar("suspensionResumedId"));
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false
+
+docs: |-
+  A task with pending resume input must consume it when it suspends again. timeout_ms
+  expires this suspension on its own clock, apart from the attempt and task timeouts.

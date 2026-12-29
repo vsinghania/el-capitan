@@ -1,0 +1,34 @@
+info:
+  name: List first workflow version page
+  type: http
+  seq: 19
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/workflow-definitions/{{pagingPrefix}}.a/versions?limit=1"
+  auth: inherit
+  params:
+    - name: limit
+      value: "1"
+      type: query
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        bru.deleteVar("pagingCursor");
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 200) bru.setVar("pagingCursor", res.getBody().next_after_version);
+    - type: tests
+      code: |-
+        test("The first page ends at its cursor", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().items).to.have.lengthOf(1);
+          expect(res.getBody().items[0].version).to.equal(1);
+          expect(res.getBody().next_after_version).to.equal(res.getBody().items[0].version);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

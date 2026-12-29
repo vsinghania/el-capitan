@@ -1,0 +1,33 @@
+info:
+  name: Read complete definition
+  type: http
+  seq: 2
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/task-definitions/{{definitionsName}}/versions/1"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The version returns its schemas and policy", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().id).to.equal(bru.getVar("definitionsVersionId"));
+          expect(res.getBody().input_schema.required[0]).to.equal("document");
+          expect(res.getBody().checkpoint_schema.required[0]).to.equal("stage");
+          expect(res.getBody().suspension.resume_input_schema.type).to.equal("boolean");
+          expect(res.getBody().default_execution_policy).to.deep.equal({
+            max_attempts: 4,
+            max_suspensions: 7,
+            attempt_timeout_ms: 20000,
+            task_timeout_ms: 90000,
+            retry_base_ms: 300,
+            retry_cap_ms: 4000,
+          });
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

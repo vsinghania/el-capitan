@@ -1,0 +1,31 @@
+info:
+  name: Reject unsupported media type
+  type: http
+  seq: 5
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/tasks"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "text/plain"
+    - name: Idempotency-Key
+      value: "bruno-validation"
+  body:
+    type: text
+    data: |-
+      wrong media type
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("A task must be JSON", function () {
+          expect(res.getStatus()).to.equal(415);
+          expect(res.getBody().error.code).to.equal("unsupported_media_type");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

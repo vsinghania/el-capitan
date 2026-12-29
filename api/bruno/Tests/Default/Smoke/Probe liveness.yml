@@ -1,0 +1,21 @@
+info:
+  name: Probe liveness
+  type: http
+  seq: 4
+
+http:
+  method: HEAD
+  url: "{{baseUrl}}/healthz"
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("HEAD returns the status without a body", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody()).to.equal("");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

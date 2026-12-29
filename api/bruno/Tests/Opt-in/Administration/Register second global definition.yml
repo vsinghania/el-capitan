@@ -1,0 +1,35 @@
+info:
+  name: Register second global definition
+  type: http
+  seq: 23
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/admin/task-definitions"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{administrationName}}.b1"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "{{administrationName}}.b",
+        "input_schema": true,
+        "output_schema": true
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The definition is registered", function () {
+          expect(res.getStatus()).to.equal(201);
+          expect(res.getBody().version).to.equal(1);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

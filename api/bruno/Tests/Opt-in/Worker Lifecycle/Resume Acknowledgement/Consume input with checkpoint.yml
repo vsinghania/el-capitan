@@ -1,0 +1,40 @@
+info:
+  name: Consume input with checkpoint
+  type: http
+  seq: 9
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workers/checkpoint"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "worker_id": "bruno-lifecycle",
+        "task_id": "{{acknowledgementTaskId}}",
+        "attempt_id": "{{acknowledgementAttemptId}}",
+        "fencing_token": {{acknowledgementFencingToken}},
+        "expected_checkpoint_revision": {{acknowledgementRevision}},
+        "operation_id": "{{acknowledgementTaskId}}-consume",
+        "consume_resume_input": true,
+        "state": {
+          "stage": "approved"
+        }
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The checkpoint acknowledged the input", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().checkpoint_revision).to.equal(bru.getVar("acknowledgementRevision") + 1);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

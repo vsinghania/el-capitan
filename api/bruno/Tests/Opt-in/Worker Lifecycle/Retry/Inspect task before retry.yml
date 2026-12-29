@@ -1,0 +1,26 @@
+info:
+  name: Inspect task before retry
+  type: http
+  seq: 6
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/tasks/{{retryTaskId}}"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("One failure left the task open", function () {
+          expect(res.getStatus()).to.equal(200);
+          // The random backoff can already have ended.
+          expect(["retry_wait", "queued"]).to.include(res.getBody().status);
+          expect(res.getBody().failure_count).to.equal(1);
+          expect(res.getBody().attempt_count).to.equal(1);
+          expect(res.getBody()).to.not.have.property("error_code");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

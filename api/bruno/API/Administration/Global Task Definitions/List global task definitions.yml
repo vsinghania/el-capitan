@@ -1,0 +1,24 @@
+info:
+  name: List global task definitions
+  type: http
+  seq: 2
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/admin/task-definitions?limit=25"
+  auth: inherit
+  params:
+    - name: limit
+      value: "25"
+      type: query
+    - name: after_name
+      value: "{{definitionName}}"
+      type: query
+      disabled: true
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false
+
+docs: |-
+  Enable the cursor and set it to the value the previous page returned.

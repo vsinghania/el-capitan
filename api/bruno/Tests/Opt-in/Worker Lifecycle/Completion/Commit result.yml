@@ -1,0 +1,36 @@
+info:
+  name: Commit result
+  type: http
+  seq: 9
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workers/complete"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "worker_id": "bruno-lifecycle",
+        "task_id": "{{completionTaskId}}",
+        "attempt_id": "{{completionAttemptId}}",
+        "fencing_token": {{completionFencingToken}},
+        "result": {
+          "status": "completed"
+        }
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The result was committed", function () {
+          expect(res.getStatus()).to.equal(204);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

@@ -1,0 +1,23 @@
+info:
+  name: Read dependent node
+  type: http
+  seq: 10
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/workflow-runs/{{definitionsRunId}}/nodes/dependent"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The node returns its dependencies and mapping", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().depends_on).to.deep.equal(["digest"]);
+          expect(res.getBody().input.value.$ref.node).to.equal("digest");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

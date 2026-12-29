@@ -1,0 +1,37 @@
+info:
+  name: List first workflow page
+  type: http
+  seq: 17
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/workflow-definitions?limit=1&after_name={{pagingPrefix}}"
+  auth: inherit
+  params:
+    - name: limit
+      value: "1"
+      type: query
+    - name: after_name
+      value: "{{pagingPrefix}}"
+      type: query
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        bru.deleteVar("pagingCursor");
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 200) bru.setVar("pagingCursor", res.getBody().next_after_name);
+    - type: tests
+      code: |-
+        test("The first page ends at its cursor", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().items).to.have.lengthOf(1);
+          expect(res.getBody().items[0].name).to.equal(bru.getVar("pagingPrefix") + ".a");
+          expect(res.getBody().next_after_name).to.equal(res.getBody().items[0].name);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

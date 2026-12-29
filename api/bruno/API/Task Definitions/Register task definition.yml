@@ -1,0 +1,80 @@
+info:
+  name: Register task definition
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/task-definitions"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "bruno-task-definition-1"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "{{definitionName}}",
+        "input_schema": {
+          "type": "object",
+          "required": [
+            "document"
+          ],
+          "properties": {
+            "document": {
+              "type": "string"
+            }
+          }
+        },
+        "output_schema": {
+          "type": "object",
+          "required": [
+            "status"
+          ],
+          "properties": {
+            "status": {
+              "type": "string"
+            }
+          }
+        },
+        "checkpoint_schema": {
+          "type": "object",
+          "required": [
+            "stage"
+          ],
+          "properties": {
+            "stage": {
+              "type": "string"
+            }
+          }
+        },
+        "suspension": {
+          "request_schema": {
+            "type": "object",
+            "required": [
+              "question"
+            ]
+          },
+          "resume_input_schema": {
+            "type": "boolean"
+          }
+        },
+        "default_execution_policy": {
+          "max_attempts": 3,
+          "max_suspensions": 5,
+          "attempt_timeout_ms": 1800000,
+          "task_timeout_ms": 3600000,
+          "retry_base_ms": 1000,
+          "retry_cap_ms": 30000
+        }
+      }
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false
+
+docs: |-
+  201 registers a version and 200 replays the same key and body. Change the key to
+  register the next version. A changed body with the same key returns 409.

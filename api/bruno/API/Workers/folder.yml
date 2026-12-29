@@ -1,0 +1,32 @@
+info:
+  name: Workers
+  type: folder
+  seq: 5
+
+request:
+  auth: inherit
+  variables:
+    - name: workerId
+      value: "bruno-worker"
+    - name: taskId
+      value: "{{lastTaskId}}"
+    - name: definitionVersionId
+      value: "{{lastTaskDefinitionVersionId}}"
+    - name: dispatchId
+      value: "{{lastDispatchId}}"
+    - name: attemptId
+      value: "{{lastAttemptId}}"
+    - name: fencingToken
+      value: "{{lastFencingToken}}"
+    - name: checkpointRevision
+      value: "{{lastCheckpointRevision}}"
+
+docs:
+  content: |-
+    Requests that a worker sends. Send Register task definition and Submit private task
+    first. The engine sends a dispatch ID only through RabbitMQ, so copy it from the ready
+    queue to the `dispatchId` folder variable. The collection README shows how.
+
+    A lease lasts 30 seconds by default. Send Renew lease, or raise EXECUTION_LEASE on the
+    server, to keep an attempt while you work.
+  type: text/markdown

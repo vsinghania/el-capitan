@@ -1,0 +1,23 @@
+info:
+  name: Read tenant
+  type: http
+  seq: 6
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/admin/tenants/{{administrationTenantId}}"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The tenant is retrievable by ID", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().id).to.equal(bru.getVar("administrationTenantId"));
+          expect(res.getBody().name).to.equal(bru.getVar("administrationName"));
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

@@ -1,0 +1,25 @@
+info:
+  name: Renew lease
+  type: http
+  seq: 3
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workers/heartbeat"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "worker_id": "{{workerId}}",
+        "task_id": "{{taskId}}",
+        "attempt_id": "{{attemptId}}",
+        "fencing_token": {{fencingToken}}
+      }
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

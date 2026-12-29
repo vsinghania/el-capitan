@@ -1,0 +1,13 @@
+info:
+  name: Pause schedule
+  type: http
+  seq: 9
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/schedules/{{scheduleId}}/pause"
+  auth: inherit
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

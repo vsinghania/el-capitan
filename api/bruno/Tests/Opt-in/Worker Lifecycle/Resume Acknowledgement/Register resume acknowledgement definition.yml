@@ -1,0 +1,77 @@
+info:
+  name: Register resume acknowledgement definition
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/task-definitions"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{acknowledgementName}}"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "{{acknowledgementName}}",
+        "input_schema": {
+          "type": "object"
+        },
+        "output_schema": {
+          "type": "object",
+          "required": [
+            "status"
+          ],
+          "properties": {
+            "status": {
+              "type": "string"
+            }
+          }
+        },
+        "checkpoint_schema": {
+          "type": "object",
+          "required": [
+            "stage"
+          ]
+        },
+        "suspension": {
+          "request_schema": {
+            "type": "object",
+            "required": [
+              "question"
+            ]
+          },
+          "resume_input_schema": {
+            "type": "boolean"
+          }
+        },
+        "default_execution_policy": {
+          "max_attempts": 3,
+          "attempt_timeout_ms": 1800000,
+          "task_timeout_ms": 1800000
+        }
+      }
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        const suffix = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
+        bru.setVar("acknowledgementName", "bruno.acknowledgement." + suffix);
+        for (const name of ["acknowledgementQueue", "acknowledgementVersionId", "acknowledgementTaskId", "acknowledgementDispatchId", "acknowledgementRequestId", "acknowledgementAttemptId", "acknowledgementFencingToken", "acknowledgementSuspensionId", "acknowledgementRevision"]) bru.deleteVar(name);
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 201) bru.setVar("acknowledgementVersionId", res.getBody().id);
+    - type: tests
+      code: |-
+        test("Registered a private definition", function () {
+          expect(res.getStatus()).to.equal(201);
+          expect(res.getBody().scope).to.equal("tenant");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

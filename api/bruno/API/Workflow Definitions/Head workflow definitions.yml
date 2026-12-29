@@ -1,0 +1,24 @@
+info:
+  name: Head workflow definitions
+  type: http
+  seq: 5
+
+http:
+  method: HEAD
+  url: "{{baseUrl}}/v1/workflow-definitions?limit=25"
+  auth: inherit
+  params:
+    - name: limit
+      value: "25"
+      type: query
+    - name: after_name
+      value: "{{workflowName}}"
+      type: query
+      disabled: true
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false
+
+docs: |-
+  Enable the cursor and set it to the value the previous page returned.

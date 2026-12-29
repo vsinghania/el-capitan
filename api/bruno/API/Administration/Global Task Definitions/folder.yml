@@ -1,0 +1,17 @@
+info:
+  name: Global Task Definitions
+  type: folder
+  seq: 3
+
+request:
+  auth: inherit
+  variables:
+    - name: definitionName
+      value: "bruno.example-global"
+    - name: definitionVersion
+      value: "1"
+
+docs:
+  content: |-
+    Every tenant can use a global definition, and there is no operation to delete one.
+  type: text/markdown

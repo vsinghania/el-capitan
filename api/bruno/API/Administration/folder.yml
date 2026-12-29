@@ -1,0 +1,17 @@
+info:
+  name: Administration
+  type: folder
+  seq: 10
+
+request:
+  auth:
+    type: bearer
+    token: "{{operatorApiKey}}"
+  variables:
+    - name: tenantId
+      value: "{{lastTenantId}}"
+
+docs:
+  content: |-
+    Needs the operator key.
+  type: text/markdown

@@ -1,0 +1,53 @@
+info:
+  name: Create future cron schedule
+  type: http
+  seq: 3
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/schedules"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{schedulesName}}.cron"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "bruno-cron",
+        "definition": {
+          "name": "{{schedulesName}}",
+          "version": 1
+        },
+        "type": "cron",
+        "cron_expression": "0 9 * * 1",
+        "timezone": "UTC",
+        "overlap_policy": "skip",
+        "misfire_policy": "skip",
+        "starts_at": "2099-01-01T00:00:00Z",
+        "ends_at": "2100-01-01T00:00:00Z",
+        "input": {
+          "value": "scheduled checksum"
+        }
+      }
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 201) bru.setVar("schedulesCronId", res.getBody().id);
+    - type: tests
+      code: |-
+        test("Created an active cron schedule", function () {
+          expect(res.getStatus()).to.equal(201);
+          expect(res.getBody().type).to.equal("cron");
+          expect(res.getBody().status).to.equal("active");
+          expect(res.getBody().definition.version).to.equal(1);
+          expect(Date.parse(res.getBody().next_run_at)).to.be.at.least(Date.parse("2099-01-01T00:00:00Z"));
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

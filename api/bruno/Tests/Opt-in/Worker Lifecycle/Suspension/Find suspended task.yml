@@ -1,0 +1,40 @@
+info:
+  name: Find suspended task
+  type: http
+  seq: 9
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/tasks?status=suspended&limit=1&after_id={{suspensionCursor}}"
+  auth: inherit
+  params:
+    - name: status
+      value: "suspended"
+      type: query
+    - name: limit
+      value: "1"
+      type: query
+    - name: after_id
+      value: "{{suspensionCursor}}"
+      type: query
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        // The cursor is exclusive and need not exist. A prefix sorts just before the full ID.
+        bru.setVar("suspensionCursor", bru.getVar("suspensionTaskId").slice(0, -1));
+    - type: tests
+      code: |-
+        test("The waiting task exposes its suspension", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().items).to.have.lengthOf(1);
+          const [task] = res.getBody().items;
+          expect(task.id).to.equal(bru.getVar("suspensionTaskId"));
+          expect(task.status).to.equal("suspended");
+          expect(task.suspension.id).to.equal(bru.getVar("suspensionId"));
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

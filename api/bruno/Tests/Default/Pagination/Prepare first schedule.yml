@@ -1,0 +1,44 @@
+info:
+  name: Prepare first schedule
+  type: http
+  seq: 11
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/schedules"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{pagingPrefix}}.first"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "bruno-paging",
+        "definition": {
+          "name": "{{pagingPrefix}}.a"
+        },
+        "type": "interval",
+        "interval": "24h",
+        "initial_delay": "24h",
+        "input": {
+          "value": "never scheduled"
+        }
+      }
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 201) bru.setVar("pagingScheduleIds", res.getBody().id);
+    - type: tests
+      code: |-
+        test("The schedule is created", function () {
+          expect(res.getStatus()).to.equal(201);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

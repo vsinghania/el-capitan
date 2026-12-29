@@ -1,0 +1,13 @@
+info:
+  name: Scheduled Execution
+  type: folder
+  seq: 4
+
+request:
+  auth: inherit
+
+docs:
+  content: |-
+    Needs the SHA-256 worker with the same tenant key. Creates a two-second interval schedule, waits for two
+    runs and deletes the schedule. The runs stay.
+  type: text/markdown

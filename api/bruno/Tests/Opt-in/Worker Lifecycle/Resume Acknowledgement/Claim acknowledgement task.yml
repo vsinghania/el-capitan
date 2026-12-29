@@ -1,0 +1,48 @@
+info:
+  name: Claim acknowledgement task
+  type: http
+  seq: 4
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workers/claim"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "worker_id": "bruno-lifecycle",
+        "request_id": "{{acknowledgementRequestId}}",
+        "dispatch_id": "{{acknowledgementDispatchId}}",
+        "task_id": "{{acknowledgementTaskId}}",
+        "definition_version_id": "{{acknowledgementVersionId}}"
+      }
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        const { takeDispatch } = require("./lib/dispatch.js");
+        bru.setVar("acknowledgementDispatchId", await takeDispatch(bru, bru.getVar("acknowledgementQueue"), bru.getVar("acknowledgementTaskId")));
+        bru.setVar("acknowledgementRequestId", "bruno-claim-" + Date.now().toString(36) + Math.random().toString(36).slice(2));
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 200) {
+          bru.setVar("acknowledgementAttemptId", res.getBody().attempt_id);
+          bru.setVar("acknowledgementFencingToken", res.getBody().fencing_token);
+          bru.setVar("acknowledgementRevision", res.getBody().checkpoint_revision);
+        }
+    - type: tests
+      code: |-
+        test("The dispatch was claimed", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().task_id).to.equal(bru.getVar("acknowledgementTaskId"));
+          expect(res.getBody().lease_remaining_ms).to.be.greaterThan(0);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

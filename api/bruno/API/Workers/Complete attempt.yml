@@ -1,0 +1,33 @@
+info:
+  name: Complete attempt
+  type: http
+  seq: 7
+  tags:
+    - destructive
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workers/complete"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "worker_id": "{{workerId}}",
+        "task_id": "{{taskId}}",
+        "attempt_id": "{{attemptId}}",
+        "fencing_token": {{fencingToken}},
+        "result": {
+          "status": "completed"
+        }
+      }
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false
+
+docs: |-
+  Ends the attempt and the task. An identical request is acknowledged again.

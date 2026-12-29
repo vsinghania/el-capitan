@@ -1,0 +1,29 @@
+info:
+  name: Inspect waiting suspension
+  type: http
+  seq: 10
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/tasks/{{suspensionTaskId}}/suspensions/{{suspensionId}}"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 200) bru.setVar("suspensionRevision", res.getBody().checkpoint_revision);
+    - type: tests
+      code: |-
+        test("The suspension holds its snapshot and request", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().checkpoint_revision).to.equal(2);
+          expect(res.getBody().checkpoint.stage).to.equal("waiting_for_approval");
+          expect(res.getBody().request.question).to.equal("Continue?");
+          expect(res.getBody().expires_at).to.equal(null);
+          expect(res.getBody().status).to.equal("waiting");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

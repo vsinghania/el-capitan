@@ -1,0 +1,21 @@
+info:
+  name: Opt-in
+  type: folder
+  seq: 2
+
+request:
+  auth: inherit
+  scripts:
+    - type: before-request
+      code: |-
+        if (bru.getProcessEnv("BRUNO_OPT_IN") !== "true") {
+          console.log("Skipped. Set BRUNO_OPT_IN=true in api/bruno/.env to run opt-in tests.");
+          bru.runner.skipRequest();
+        }
+
+docs:
+  content: |-
+    Privileged, cross-tenant and worker scenarios. They run only with `BRUNO_OPT_IN=true` in
+    `.env`, and every folder states what else it needs. Skipped requests prove nothing, so
+    check the summary. Never point these tests at a service that you want to keep.
+  type: text/markdown

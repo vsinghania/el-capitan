@@ -1,0 +1,34 @@
+info:
+  name: List next suspension page
+  type: http
+  seq: 22
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/tasks/{{suspensionTaskId}}/suspensions?limit=1&after_number={{suspensionCursor}}"
+  auth: inherit
+  params:
+    - name: limit
+      value: "1"
+      type: query
+    - name: after_number
+      value: "{{suspensionCursor}}"
+      type: query
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The next page continues without a duplicate", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().items).to.have.lengthOf(1);
+          const [suspension] = res.getBody().items;
+          expect(suspension.number).to.equal(2);
+          expect(suspension.id).to.equal(bru.getVar("suspensionId"));
+          expect(suspension.status).to.equal("terminated");
+          expect(res.getBody()).to.not.have.property("next_after_number");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

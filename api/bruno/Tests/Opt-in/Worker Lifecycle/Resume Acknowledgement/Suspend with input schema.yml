@@ -1,0 +1,50 @@
+info:
+  name: Suspend with input schema
+  type: http
+  seq: 5
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workers/suspend"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "worker_id": "bruno-lifecycle",
+        "task_id": "{{acknowledgementTaskId}}",
+        "attempt_id": "{{acknowledgementAttemptId}}",
+        "fencing_token": {{acknowledgementFencingToken}},
+        "expected_checkpoint_revision": {{acknowledgementRevision}},
+        "operation_id": "{{acknowledgementTaskId}}-suspend",
+        "checkpoint": {
+          "stage": "waiting"
+        },
+        "request": {
+          "question": "Approve?"
+        },
+        "resume_input_schema": {
+          "const": true
+        }
+      }
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 200 && res.getBody().suspension_id) bru.setVar("acknowledgementSuspensionId", res.getBody().suspension_id);
+    - type: tests
+      code: |-
+        test("The task waits", function () {
+          expect(res.getStatus()).to.equal(200);
+          // HTTP 200 also reports a committed rejection, which fails the task.
+          expect(res.getBody().error_code, "terminal rejection").to.equal(undefined);
+          expect(res.getBody().suspension_id).to.be.a("string");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

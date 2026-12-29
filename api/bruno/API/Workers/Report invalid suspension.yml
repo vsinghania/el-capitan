@@ -1,0 +1,36 @@
+info:
+  name: Report invalid suspension
+  type: http
+  seq: 6
+  tags:
+    - destructive
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workers/suspend"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "worker_id": "{{workerId}}",
+        "task_id": "{{taskId}}",
+        "attempt_id": "{{attemptId}}",
+        "fencing_token": {{fencingToken}},
+        "expected_checkpoint_revision": {{checkpointRevision}},
+        "operation_id": "bruno-invalid-suspension-1",
+        "checkpoint": null,
+        "request": null,
+        "invalid_payload": true
+      }
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false
+
+docs: |-
+  An SDK sends this when it cannot serialize a suspension. It fails the task with
+  invalid_suspension.

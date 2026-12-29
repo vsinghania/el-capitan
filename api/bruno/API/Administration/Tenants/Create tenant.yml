@@ -1,0 +1,39 @@
+info:
+  name: Create tenant
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/admin/tenants"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "bruno-example-tenant"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "bruno-example-tenant",
+        "initial_api_key_name": "initial"
+      }
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if ([200, 201].includes(res.getStatus())) bru.setVar("lastTenantId", res.getBody().tenant.id);
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false
+
+docs: |-
+  Choose the name and key once. Send the same request again after an error or a lost
+  response. The secrets appear only in the first 201 response, so store them at once.
+
+  200 means that the tenant already exists. The credentials are absent. Send Issue tenant
+  API key and Rotate broker credentials for new ones, then revoke the lost key, whose ID
+  is `api_key.id`.

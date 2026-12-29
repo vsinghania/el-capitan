@@ -1,0 +1,23 @@
+info:
+  name: Inspect consumed input
+  type: http
+  seq: 10
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/tasks/{{acknowledgementTaskId}}"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("No input is pending", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().status).to.equal("running");
+          expect(res.getBody().has_pending_resume).to.equal(false);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

@@ -1,0 +1,35 @@
+info:
+  name: Reject malformed JSON
+  type: http
+  seq: 8
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/tasks"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "bruno-validation"
+  body:
+    type: text
+    data: |-
+      {"definition":{"scope":"global","name":"data.sha256","version":1},"input":{"value":"hello"}
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("A truncated document is rejected", function () {
+          expect(res.getStatus()).to.equal(400);
+          expect(res.getBody().error.code).to.equal("invalid_request");
+          expect(req.getBody({ raw: true })).to.match(/"hello"\}$/);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false
+
+docs: |-
+  text keeps the bytes as written. A JSON body could be parsed and lose the defect.

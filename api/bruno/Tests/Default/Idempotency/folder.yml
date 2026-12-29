@@ -1,0 +1,12 @@
+info:
+  name: Idempotency
+  type: folder
+  seq: 3
+
+request:
+  auth: inherit
+
+docs:
+  content: |-
+    A replay sends the same key and content. A conflict sends the same key with other content.
+  type: text/markdown

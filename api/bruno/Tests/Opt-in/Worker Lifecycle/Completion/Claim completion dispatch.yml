@@ -1,0 +1,49 @@
+info:
+  name: Claim completion dispatch
+  type: http
+  seq: 4
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workers/claim"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "worker_id": "bruno-lifecycle",
+        "request_id": "{{completionRequestId}}",
+        "dispatch_id": "{{completionDispatchId}}",
+        "task_id": "{{completionTaskId}}",
+        "definition_version_id": "{{completionVersionId}}"
+      }
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        const { takeDispatch } = require("./lib/dispatch.js");
+        bru.setVar("completionDispatchId", await takeDispatch(bru, bru.getVar("completionQueue"), bru.getVar("completionTaskId")));
+        bru.setVar("completionRequestId", "bruno-claim-" + Date.now().toString(36) + Math.random().toString(36).slice(2));
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 200) {
+          bru.setVar("completionAttemptId", res.getBody().attempt_id);
+          bru.setVar("completionFencingToken", res.getBody().fencing_token);
+        }
+    - type: tests
+      code: |-
+        test("The dispatch was claimed", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().task_id).to.equal(bru.getVar("completionTaskId"));
+          expect(res.getBody().lease_remaining_ms).to.be.greaterThan(0);
+          expect(res.getBody().checkpoint_revision).to.equal(0);
+          expect(res.getBody()).to.not.have.property("checkpoint");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

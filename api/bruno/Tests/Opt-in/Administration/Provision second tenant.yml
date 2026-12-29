@@ -1,0 +1,38 @@
+info:
+  name: Provision second tenant
+  type: http
+  seq: 5
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/admin/tenants"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{administrationName}}.second"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "{{administrationName}}.second"
+      }
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 201) {
+          bru.setVar("administrationTenantIds", [bru.getVar("administrationTenantId"), res.getBody().tenant.id].sort());
+        }
+    - type: tests
+      code: |-
+        test("The second tenant is active", function () {
+          expect(res.getStatus()).to.equal(201);
+          expect(res.getBody().tenant.status).to.equal("active");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

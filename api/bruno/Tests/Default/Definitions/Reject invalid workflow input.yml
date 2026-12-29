@@ -1,0 +1,37 @@
+info:
+  name: Reject invalid workflow input
+  type: http
+  seq: 9
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workflow-runs"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{definitionsName}}.invalid"
+  body:
+    type: json
+    data: |-
+      {
+        "definition": {
+          "name": "{{definitionsName}}",
+          "version": 1
+        },
+        "input": {}
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Input must match the workflow schema", function () {
+          expect(res.getStatus()).to.equal(422);
+          expect(res.getBody().error.code).to.equal("invalid_workflow_input");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

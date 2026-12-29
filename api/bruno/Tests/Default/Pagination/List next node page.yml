@@ -1,0 +1,30 @@
+info:
+  name: List next node page
+  type: http
+  seq: 29
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/workflow-runs/{{pagingFirstRunId}}/nodes?limit=1&after_key={{pagingCursor}}"
+  auth: inherit
+  params:
+    - name: limit
+      value: "1"
+      type: query
+    - name: after_key
+      value: "{{pagingCursor}}"
+      type: query
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The next page continues without a duplicate", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().items).to.have.lengthOf(1);
+          expect(res.getBody().items[0].key).to.equal("digest");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

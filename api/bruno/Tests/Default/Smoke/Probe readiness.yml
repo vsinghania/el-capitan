@@ -1,0 +1,21 @@
+info:
+  name: Probe readiness
+  type: http
+  seq: 5
+
+http:
+  method: HEAD
+  url: "{{baseUrl}}/readyz"
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("HEAD returns the status without a body", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody()).to.equal("");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

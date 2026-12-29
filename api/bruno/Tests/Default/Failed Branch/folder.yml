@@ -1,0 +1,13 @@
+info:
+  name: Failed Branch
+  type: folder
+  seq: 7
+
+request:
+  auth: inherit
+
+docs:
+  content: |-
+    A root node whose input mapping fails skips the node that depends on it. The engine
+    decides this alone, so no worker is needed.
+  type: text/markdown

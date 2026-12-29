@@ -1,0 +1,35 @@
+info:
+  name: Prepare definition A version 2
+  type: http
+  seq: 2
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/task-definitions"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{pagingPrefix}}.a2"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "{{pagingPrefix}}.a",
+        "input_schema": true,
+        "output_schema": true
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The version is registered", function () {
+          expect(res.getStatus()).to.equal(201);
+          expect(res.getBody().version).to.equal(2);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

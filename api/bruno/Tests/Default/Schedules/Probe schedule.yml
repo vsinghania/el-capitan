@@ -1,0 +1,22 @@
+info:
+  name: Probe schedule
+  type: http
+  seq: 8
+
+http:
+  method: HEAD
+  url: "{{baseUrl}}/v1/schedules/{{schedulesCronId}}"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("HEAD returns the status without a body", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody()).to.equal("");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

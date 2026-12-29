@@ -1,0 +1,10 @@
+info:
+  name: Workflow Runs
+  type: folder
+  seq: 8
+
+request:
+  auth: inherit
+  variables:
+    - name: runId
+      value: "{{lastRunId}}"

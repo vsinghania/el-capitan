@@ -1,0 +1,20 @@
+info:
+  name: Revoke tenant API key
+  type: http
+  seq: 3
+  tags:
+    - destructive
+
+http:
+  method: DELETE
+  url: "{{baseUrl}}/v1/admin/tenants/{{tenantId}}/api-keys/{{keyId}}"
+  auth: inherit
+
+runtime:
+  variables:
+    - name: keyId
+      value: "{{lastTenantKeyId}}"
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

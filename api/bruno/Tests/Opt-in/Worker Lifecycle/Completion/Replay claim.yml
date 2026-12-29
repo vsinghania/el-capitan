@@ -1,0 +1,36 @@
+info:
+  name: Replay claim
+  type: http
+  seq: 5
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workers/claim"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "worker_id": "bruno-lifecycle",
+        "request_id": "{{completionRequestId}}",
+        "dispatch_id": "{{completionDispatchId}}",
+        "task_id": "{{completionTaskId}}",
+        "definition_version_id": "{{completionVersionId}}"
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The same claim request returned the same attempt", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().attempt_id).to.equal(bru.getVar("completionAttemptId"));
+          expect(res.getBody().fencing_token).to.equal(bru.getVar("completionFencingToken"));
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

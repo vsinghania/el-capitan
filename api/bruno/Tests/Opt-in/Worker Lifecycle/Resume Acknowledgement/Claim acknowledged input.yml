@@ -1,0 +1,47 @@
+info:
+  name: Claim acknowledged input
+  type: http
+  seq: 8
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workers/claim"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "worker_id": "bruno-lifecycle",
+        "request_id": "{{acknowledgementRequestId}}",
+        "dispatch_id": "{{acknowledgementDispatchId}}",
+        "task_id": "{{acknowledgementTaskId}}",
+        "definition_version_id": "{{acknowledgementVersionId}}"
+      }
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        bru.setVar("acknowledgementRequestId", "bruno-claim-" + Date.now().toString(36) + Math.random().toString(36).slice(2));
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 200) {
+          bru.setVar("acknowledgementAttemptId", res.getBody().attempt_id);
+          bru.setVar("acknowledgementFencingToken", res.getBody().fencing_token);
+          bru.setVar("acknowledgementRevision", res.getBody().checkpoint_revision);
+        }
+    - type: tests
+      code: |-
+        test("The attempt received the input", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().task_id).to.equal(bru.getVar("acknowledgementTaskId"));
+          expect(res.getBody().lease_remaining_ms).to.be.greaterThan(0);
+          expect(res.getBody().pending_resume.input).to.equal(true);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

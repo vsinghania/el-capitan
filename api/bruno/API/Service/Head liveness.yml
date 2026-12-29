@@ -1,0 +1,12 @@
+info:
+  name: Head liveness
+  type: http
+  seq: 4
+
+http:
+  method: HEAD
+  url: "{{baseUrl}}/healthz"
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

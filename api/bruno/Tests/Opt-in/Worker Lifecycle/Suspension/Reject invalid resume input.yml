@@ -1,0 +1,33 @@
+info:
+  name: Reject invalid resume input
+  type: http
+  seq: 11
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/tasks/{{suspensionTaskId}}/suspensions/{{suspensionId}}/resume"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{suspensionTaskId}}-resume"
+  body:
+    type: json
+    data: |-
+      {
+        "input": "yes"
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Input outside the resume schema leaves the task waiting", function () {
+          expect(res.getStatus()).to.equal(422);
+          expect(res.getBody().error.code).to.equal("invalid_resume_input");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

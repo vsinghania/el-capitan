@@ -1,0 +1,40 @@
+info:
+  name: Claim dispatch
+  type: http
+  seq: 2
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workers/claim"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "worker_id": "{{workerId}}",
+        "request_id": "bruno-claim-1",
+        "dispatch_id": "{{dispatchId}}",
+        "task_id": "{{taskId}}",
+        "definition_version_id": "{{definitionVersionId}}"
+      }
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 200) {
+          bru.setVar("lastAttemptId", res.getBody().attempt_id);
+          bru.setVar("lastFencingToken", res.getBody().fencing_token);
+          bru.setVar("lastCheckpointRevision", res.getBody().checkpoint_revision);
+        }
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false
+
+docs: |-
+  Keep request_id to retry the same claim. 204 means that the dispatch is obsolete,
+  inaccessible or claimed by another request.

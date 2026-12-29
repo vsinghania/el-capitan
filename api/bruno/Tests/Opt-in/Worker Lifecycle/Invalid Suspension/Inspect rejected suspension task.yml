@@ -1,0 +1,23 @@
+info:
+  name: Inspect rejected suspension task
+  type: http
+  seq: 6
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/tasks/{{invalidSuspensionTaskId}}"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The task failed", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().status).to.equal("failed");
+          expect(res.getBody().error_code).to.equal("invalid_suspension");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

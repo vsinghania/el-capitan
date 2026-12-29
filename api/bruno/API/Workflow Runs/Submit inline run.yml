@@ -1,0 +1,107 @@
+info:
+  name: Submit inline run
+  type: http
+  seq: 2
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workflow-runs"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "bruno-inline-run-1"
+    - name: X-Correlation-ID
+      value: "bruno-correlation-4"
+      disabled: true
+  body:
+    type: json
+    data: |-
+      {
+        "inline_definition": {
+          "input_schema": {
+            "type": "object",
+            "required": [
+              "value"
+            ],
+            "properties": {
+              "value": {
+                "type": "string"
+              }
+            }
+          },
+          "output_schema": {
+            "type": "object",
+            "required": [
+              "sha256"
+            ]
+          },
+          "nodes": [
+            {
+              "key": "digest",
+              "kind": "task",
+              "definition": {
+                "scope": "global",
+                "name": "data.sha256",
+                "version": 1
+              },
+              "input": {
+                "$ref": {
+                  "source": "workflow_input",
+                  "pointer": ""
+                }
+              },
+              "execution_policy": {
+                "max_attempts": 3,
+                "max_suspensions": 5,
+                "attempt_timeout_ms": 60000,
+                "task_timeout_ms": 600000,
+                "retry_base_ms": 1000,
+                "retry_cap_ms": 30000
+              }
+            },
+            {
+              "key": "dependent",
+              "kind": "task",
+              "definition": {
+                "scope": "global",
+                "name": "data.sha256",
+                "version": 1
+              },
+              "depends_on": [
+                "digest"
+              ],
+              "input": {
+                "value": {
+                  "$ref": {
+                    "source": "node_output",
+                    "node": "digest",
+                    "pointer": "/sha256"
+                  }
+                }
+              }
+            }
+          ],
+          "output": {
+            "$ref": {
+              "source": "node_output",
+              "node": "dependent",
+              "pointer": ""
+            }
+          }
+        },
+        "input": {
+          "value": "inline workflow run"
+        }
+      }
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if ([200, 202].includes(res.getStatus())) bru.setVar("lastRunId", res.getBody().id);
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

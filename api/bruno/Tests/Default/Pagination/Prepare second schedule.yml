@@ -1,0 +1,44 @@
+info:
+  name: Prepare second schedule
+  type: http
+  seq: 12
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/schedules"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{pagingPrefix}}.second"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "bruno-paging",
+        "definition": {
+          "name": "{{pagingPrefix}}.a"
+        },
+        "type": "interval",
+        "interval": "24h",
+        "initial_delay": "24h",
+        "input": {
+          "value": "never scheduled"
+        }
+      }
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 201) bru.setVar("pagingScheduleIds", [bru.getVar("pagingScheduleIds"), res.getBody().id].sort());
+    - type: tests
+      code: |-
+        test("The schedule is created", function () {
+          expect(res.getStatus()).to.equal(201);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

@@ -8,15 +8,15 @@ consumer can use each independently, alongside workers using the
 ## Installation
 
 The package is distributed as a GitHub release tarball and is not on the npm
-registry. After the 0.4.0 release is published, install it with:
+registry. After the 0.5.0 release is published, install it with:
 
 ```sh
-npm install https://github.com/vsinghania/el-capitan/releases/download/typescript-sdk-v0.4.0/el-capitan-sdk-0.4.0.tgz
+npm install https://github.com/vsinghania/el-capitan/releases/download/typescript-sdk-v0.5.0/el-capitan-sdk-0.5.0.tgz
 ```
 
-Release 0.4.0 renames the worker's `concurrency` option and needs a longer
-RabbitMQ acknowledgement timeout. Follow the
-[upgrade steps](../../docs/operations.md#upgrade-workers-to-per-subscription-capacity).
+Release 0.4.0 renamed the worker's `concurrency` option and needs a longer
+RabbitMQ acknowledgement timeout. When upgrading from an earlier release, follow
+the [upgrade steps](../../docs/operations.md#upgrade-workers-to-per-subscription-capacity).
 
 To build from a checkout instead, run `npm ci`, `npm run build` and `npm pack` in
 this package directory.

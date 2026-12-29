@@ -63,14 +63,16 @@ For a separate development server without the sample workflow, run `make env inf
 Both SDKs implement the same public contracts. The guides cover installation
 from a checkout and from a release.
 
-SDK 0.4.0 changes how workers receive work and renames their concurrency option.
-Raise the RabbitMQ acknowledgement timeout before upgrading workers, as described
-in the [upgrade steps](docs/operations.md#upgrade-workers-to-per-subscription-capacity).
-Schedule management requires a schema 14 engine. After the release is published, install the SDKs with:
+SDK 0.5.0 adds a lookup of the tenant that owns an API key. It needs an engine
+built from the `v0.5.0` source or later, with
+[schema 15](docs/configuration.md#upgrade-to-schema-15). The other operations also
+work with engine 0.3.0. When upgrading workers from SDK 0.3.0 or earlier, first
+follow the [0.4.0 upgrade steps](docs/operations.md#upgrade-workers-to-per-subscription-capacity).
+After the release is published, install the SDKs with:
 
 ```sh
-go get github.com/vsinghania/el-capitan/sdk/go@v0.4.0
-npm install https://github.com/vsinghania/el-capitan/releases/download/typescript-sdk-v0.4.0/el-capitan-sdk-0.4.0.tgz
+go get github.com/vsinghania/el-capitan/sdk/go@v0.5.0
+npm install https://github.com/vsinghania/el-capitan/releases/download/typescript-sdk-v0.5.0/el-capitan-sdk-0.5.0.tgz
 ```
 
 See the [release guide](docs/release.md) and [schema 15 upgrade](docs/configuration.md#upgrade-to-schema-15).

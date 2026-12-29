@@ -5,6 +5,12 @@ and [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.5.0]
+
+Go and TypeScript SDK release. Both SDKs add one operation and change nothing
+else. The other entries describe the engine source at this version, which is
+released without binaries or a container image. The worker protocol is unchanged.
+
 ### Added
 
 - `POST /v1/admin/tenants` and `tenant create` provision the tenant, its RabbitMQ

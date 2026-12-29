@@ -141,8 +141,8 @@ service names of other products there.
 The SDKs accept plain HTTP only for loopback addresses by default. Permit this one
 address with `InsecureHTTPOrigin` in the [Go SDK](../sdk/go/README.md#http-client) or
 `insecure_http_origin` in the [TypeScript SDK](../sdk/typescript/README.md#http-client),
-set to `http://el-capitan:8080`. Releases up to 0.5.0 lack the option and need a relay
-on the loopback interface of their own container.
+set to `http://el-capitan:8080`. The option needs SDK 0.6.0 or later. Earlier releases
+need a relay on the loopback interface of their own container.
 
 ### Startup and upgrades
 

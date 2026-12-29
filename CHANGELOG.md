@@ -5,6 +5,12 @@ and [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.6.0]
+
+Go and TypeScript SDK release. Both SDKs add one option, described first, and change
+nothing else. The other entries describe the engine source at this version, which is
+released without binaries or a container image. The worker protocol is unchanged.
+
 ### Added
 
 - Both SDKs can use plain HTTP for one exact origin outside loopback, such as an engine
@@ -12,6 +18,10 @@ and [Semantic Versioning](https://semver.org/).
   [TypeScript](sdk/typescript/README.md#http-client) or `InsecureHTTPOrigin` in
   [Go](sdk/go/README.md#http-client), on the client and the worker. It is unset by
   default.
+- `make down`, `make logs`, `make ps` and `make reset` for the Compose stack.
+  `make reset` deletes its volumes after a confirmation in a terminal.
+- `make smoke-platform` checks the stack with a worker in another container, in an
+  isolated project.
 
 ### Changed
 
@@ -45,17 +55,16 @@ and [Semantic Versioning](https://semver.org/).
   engine uses another broker. See
   [Docker Compose](docs/configuration.md#run-the-server-in-docker-compose).
 
-### Added
-
-- `make down`, `make logs`, `make ps` and `make reset` for the Compose stack.
-  `make reset` deletes its volumes after a confirmation in a terminal.
-- `make smoke-platform` checks the stack with a worker in another container, in an
-  isolated project.
-
 ### Removed
 
 - The `rabbitmq-management` forwarder, `scripts/broker-management.sh` and
   `scripts/dev-broker-management.sh`. The `broker-init` service replaces them.
+
+### Upgrade
+
+- Stop all engine replicas and back up PostgreSQL before applying schema 16. See the
+  [upgrade steps](docs/configuration.md#upgrade-to-schema-16). Workers can keep
+  running.
 
 ## [0.5.0]
 

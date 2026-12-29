@@ -34,6 +34,11 @@ type Client struct {
 type ClientOptions struct {
 	Endpoint string
 	APIKey   string
+	// InsecureHTTPOrigin is the one origin outside loopback, such as
+	// http://engine:8080, that may receive the API key over plain HTTP. For a
+	// private network on one machine only. When it is empty, every endpoint
+	// outside loopback requires HTTPS.
+	InsecureHTTPOrigin string
 	// Retry uses the defaults when nil. Set MaxRetries to zero to disable SDK retries.
 	Retry *RetryOptions
 	// AttemptTimeout and OperationTimeout use the defaults when zero.
@@ -42,7 +47,11 @@ type ClientOptions struct {
 }
 
 func NewClient(options ClientOptions) (*Client, error) {
-	transport, err := newEngineHTTP(options.Endpoint, options.APIKey)
+	transport, err := newEngineHTTP(engineConnection{
+		endpoint:           options.Endpoint,
+		apiKey:             options.APIKey,
+		insecureHTTPOrigin: options.InsecureHTTPOrigin,
+	})
 	if err != nil {
 		return nil, err
 	}

@@ -39,9 +39,10 @@ them after the project name is typed in a terminal. Neither touches `dark-platfo
   or `make db-up`.
 - Traffic on `dark-platform` is not encrypted. Every container on it can reach the
   engine, AMQP and the Management API, and needs credentials for each.
-- The SDKs up to 0.5.0 reject plain HTTP to `el-capitan`, since it is not a loopback
-  address. Allowing it is a change to their public contract and is not part of this
-  decision.
+- The SDKs reject plain HTTP to `el-capitan`, since it is not a loopback address.
+  Releases after 0.5.0 have an option, off by default, that permits one exact origin.
+  Set it to `http://el-capitan:8080` in the [TypeScript](../../sdk/typescript/README.md#http-client)
+  or [Go](../../sdk/go/README.md#http-client) SDK.
 - The Compose service names `workflow-engine` and `rabbitmq` also resolve on
   `dark-platform`. Compose cannot turn that off. Only the two names above are a
   contract.

@@ -22,9 +22,12 @@ func main() {
 		endpoint = "http://127.0.0.1:8080"
 	}
 	worker, err := workflow.NewWorker(workflow.WorkerOptions{
-		ServiceURL: endpoint, APIKey: os.Getenv("WORKFLOW_API_KEY"),
-		BrokerURL: os.Getenv("BROKER_URL"), WorkerID: os.Getenv("WORKER_ID"),
-		Handlers: map[workflow.DefinitionReference]workflow.HandlerRegistration{reference: registration},
+		ServiceURL:         endpoint,
+		APIKey:             os.Getenv("WORKFLOW_API_KEY"),
+		InsecureHTTPOrigin: os.Getenv("WORKFLOW_INSECURE_HTTP_ORIGIN"),
+		BrokerURL:          os.Getenv("BROKER_URL"),
+		WorkerID:           os.Getenv("WORKER_ID"),
+		Handlers:           map[workflow.DefinitionReference]workflow.HandlerRegistration{reference: registration},
 	})
 	if err == nil {
 		err = worker.Run(ctx)

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -21,28 +20,55 @@ type engineHTTP struct {
 	httpClient *http.Client
 }
 
-func newEngineHTTP(endpoint, apiKey string) (engineHTTP, error) {
+type engineConnection struct {
+	endpoint           string
+	apiKey             string
+	insecureHTTPOrigin string
+}
+
+func newEngineHTTP(connection engineConnection) (engineHTTP, error) {
+	if connection.insecureHTTPOrigin != "" {
+		if err := validateInsecureHTTPOrigin(connection.insecureHTTPOrigin); err != nil {
+			return engineHTTP{}, err
+		}
+	}
+	endpoint := connection.endpoint
 	parsed, err := url.Parse(endpoint)
 	if err != nil || parsed.Hostname() == "" || parsed.User != nil ||
 		parsed.RawQuery != "" || parsed.ForceQuery || strings.Contains(endpoint, "#") ||
 		(parsed.Scheme != "http" && parsed.Scheme != "https") {
 		return engineHTTP{}, errors.New("service URL must be an HTTP or HTTPS base URL")
 	}
-	host := parsed.Hostname()
-	if parsed.Scheme == "http" && !strings.EqualFold(host, "localhost") && !net.ParseIP(host).IsLoopback() {
+	insecure := parsed.Scheme == "http" && !isLoopbackHost(parsed.Hostname())
+	if insecure && (connection.insecureHTTPOrigin == "" || canonicalHTTPOrigin(parsed) != connection.insecureHTTPOrigin) {
 		return engineHTTP{}, errors.New("a non-loopback engine endpoint requires HTTPS")
 	}
-	if !printableAPIKey(apiKey) {
+	if !printableAPIKey(connection.apiKey) {
 		return engineHTTP{}, errors.New("a valid API key is required")
 	}
+	httpClient := &http.Client{
+		Timeout:       defaultAttemptTimeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	if insecure {
+		httpClient.Transport = newDirectTransport()
+	}
 	return engineHTTP{
-		baseURL: strings.TrimRight(parsed.String(), "/"),
-		apiKey:  apiKey,
-		httpClient: &http.Client{
-			Timeout:       defaultAttemptTimeout,
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		},
+		baseURL:    strings.TrimRight(parsed.String(), "/"),
+		apiKey:     connection.apiKey,
+		httpClient: httpClient,
 	}, nil
+}
+
+// The default transport follows HTTP_PROXY, which would hand an unencrypted API
+// key to a host other than the permitted origin.
+func newDirectTransport() *http.Transport {
+	transport := &http.Transport{}
+	if defaultTransport, ok := http.DefaultTransport.(*http.Transport); ok {
+		transport = defaultTransport.Clone()
+	}
+	transport.Proxy = nil
+	return transport
 }
 
 func (transport engineHTTP) newRequest(ctx context.Context, method, path string, body []byte) (*http.Request, error) {

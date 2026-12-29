@@ -7,9 +7,11 @@ and [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- TypeScript SDK: `insecure_http_origin` lets a client or worker use plain HTTP for one
-  exact origin outside loopback, such as an engine on a private container network. It
-  is unset by default. See the [SDK guide](sdk/typescript/README.md#http-client).
+- Both SDKs can use plain HTTP for one exact origin outside loopback, such as an engine
+  on a private container network. Set `insecure_http_origin` in
+  [TypeScript](sdk/typescript/README.md#http-client) or `InsecureHTTPOrigin` in
+  [Go](sdk/go/README.md#http-client), on the client and the worker. It is unset by
+  default.
 
 ### Changed
 

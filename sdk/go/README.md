@@ -28,6 +28,23 @@ Import `github.com/vsinghania/el-capitan/sdk/go` as `workflow`.
 Initialize with `workflow.NewClient(workflow.ClientOptions{Endpoint: endpoint,
 APIKey: apiKey})`. Use a context with a deadline for calls.
 
+Use HTTPS unless the endpoint is loopback. Containers on one machine can reach the
+engine by name over a private network. To use plain HTTP there, set
+`InsecureHTTPOrigin` in `ClientOptions` and `WorkerOptions` to the exact origin of the
+endpoint:
+
+```go
+client, err := workflow.NewClient(workflow.ClientOptions{
+    Endpoint:           "http://el-capitan:8080",
+    InsecureHTTPOrigin: "http://el-capitan:8080",
+    APIKey:             apiKey,
+})
+```
+
+The API key is then sent unencrypted, so never set it for a remote engine. Other hosts
+and ports still require HTTPS, and requests to this origin ignore `HTTP_PROXY`. The
+option is empty by default and does not affect the broker URL.
+
 | Operation | Public API and example |
 | --- | --- |
 | Register a task version and submit a task | `RegisterTaskDefinition` and `SubmitTask`. See [sum client and worker](examples/sum-worker/). |
@@ -181,7 +198,8 @@ Run the examples from the repository root.
 
 Set `WORKFLOW_API_KEY`, `BROKER_URL` for workers, and optionally
 `WORKFLOW_SERVICE_URL` (defaults to `http://127.0.0.1:8080`). The SHA-256 and
-sum workers also need `WORKER_ID`. See the [quickstart](../../README.md) for
+sum workers also need `WORKER_ID`. The SHA-256 worker passes
+`WORKFLOW_INSECURE_HTTP_ORIGIN` on as `InsecureHTTPOrigin`. See the [quickstart](../../README.md) for
 service setup and [worker protocol](../../api/worker-v1.md) for execution semantics.
 
 ## Run a task and read its result

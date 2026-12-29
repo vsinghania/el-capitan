@@ -287,6 +287,23 @@
           "500": {"$ref": "#/components/responses/InternalError"},
           "503": {"$ref": "#/components/responses/Unavailable"}
         }
+      },
+      "head": {
+        "operationId": "headListWorkflowRuns",
+        "security": [{"TenantBearer": []}],
+        "parameters": [
+          {"$ref": "#/components/parameters/TaskDefinitionPageLimit"},
+          {"name": "after_id", "in": "query", "schema": {"$ref": "#/components/schemas/ID"}},
+          {"name": "schedule_id", "in": "query", "description": "Select runs created by one schedule, including a deleted schedule.", "schema": {"$ref": "#/components/schemas/ID"}}
+        ],
+        "responses": {
+          "200": {"$ref": "#/components/responses/HeadOK"},
+          "400": {"$ref": "#/components/responses/HeadError"},
+          "401": {"$ref": "#/components/responses/HeadError"},
+          "403": {"$ref": "#/components/responses/HeadError"},
+          "500": {"$ref": "#/components/responses/HeadError"},
+          "503": {"$ref": "#/components/responses/HeadError"}
+        }
       }
     },
     "/v1/workflow-runs/{run_id}": {
@@ -305,6 +322,19 @@
           "404": {"$ref": "#/components/responses/WorkflowRunNotFound"},
           "500": {"$ref": "#/components/responses/InternalError"},
           "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      },
+      "head": {
+        "operationId": "headGetWorkflowRun",
+        "security": [{"TenantBearer": []}],
+        "responses": {
+          "200": {"$ref": "#/components/responses/HeadOK"},
+          "400": {"$ref": "#/components/responses/HeadError"},
+          "401": {"$ref": "#/components/responses/HeadError"},
+          "403": {"$ref": "#/components/responses/HeadError"},
+          "404": {"$ref": "#/components/responses/HeadError"},
+          "500": {"$ref": "#/components/responses/HeadError"},
+          "503": {"$ref": "#/components/responses/HeadError"}
         }
       }
     },
@@ -329,6 +359,23 @@
           "500": {"$ref": "#/components/responses/InternalError"},
           "503": {"$ref": "#/components/responses/Unavailable"}
         }
+      },
+      "head": {
+        "operationId": "headListWorkflowNodes",
+        "security": [{"TenantBearer": []}],
+        "parameters": [
+          {"$ref": "#/components/parameters/TaskDefinitionPageLimit"},
+          {"name": "after_key", "in": "query", "schema": {"$ref": "#/components/schemas/ID"}}
+        ],
+        "responses": {
+          "200": {"$ref": "#/components/responses/HeadOK"},
+          "400": {"$ref": "#/components/responses/HeadError"},
+          "401": {"$ref": "#/components/responses/HeadError"},
+          "403": {"$ref": "#/components/responses/HeadError"},
+          "404": {"$ref": "#/components/responses/HeadError"},
+          "500": {"$ref": "#/components/responses/HeadError"},
+          "503": {"$ref": "#/components/responses/HeadError"}
+        }
       }
     },
     "/v1/workflow-runs/{run_id}/nodes/{node_key}": {
@@ -350,6 +397,19 @@
           "404": {"$ref": "#/components/responses/WorkflowRunNotFound"},
           "500": {"$ref": "#/components/responses/InternalError"},
           "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      },
+      "head": {
+        "operationId": "headGetWorkflowNode",
+        "security": [{"TenantBearer": []}],
+        "responses": {
+          "200": {"$ref": "#/components/responses/HeadOK"},
+          "400": {"$ref": "#/components/responses/HeadError"},
+          "401": {"$ref": "#/components/responses/HeadError"},
+          "403": {"$ref": "#/components/responses/HeadError"},
+          "404": {"$ref": "#/components/responses/HeadError"},
+          "500": {"$ref": "#/components/responses/HeadError"},
+          "503": {"$ref": "#/components/responses/HeadError"}
         }
       }
     },
@@ -405,6 +465,22 @@
           "500": {"$ref": "#/components/responses/InternalError"},
           "503": {"$ref": "#/components/responses/Unavailable"}
         }
+      },
+      "head": {
+        "operationId": "headListSchedules",
+        "security": [{"TenantBearer": []}],
+        "parameters": [
+          {"$ref": "#/components/parameters/TaskDefinitionPageLimit"},
+          {"name": "after_id", "in": "query", "schema": {"$ref": "#/components/schemas/ID"}}
+        ],
+        "responses": {
+          "200": {"$ref": "#/components/responses/HeadOK"},
+          "400": {"$ref": "#/components/responses/HeadError"},
+          "401": {"$ref": "#/components/responses/HeadError"},
+          "403": {"$ref": "#/components/responses/HeadError"},
+          "500": {"$ref": "#/components/responses/HeadError"},
+          "503": {"$ref": "#/components/responses/HeadError"}
+        }
       }
     },
     "/v1/schedules/{schedule_id}": {
@@ -423,6 +499,19 @@
           "404": {"$ref": "#/components/responses/ScheduleNotFound"},
           "500": {"$ref": "#/components/responses/InternalError"},
           "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      },
+      "head": {
+        "operationId": "headGetSchedule",
+        "security": [{"TenantBearer": []}],
+        "responses": {
+          "200": {"$ref": "#/components/responses/HeadOK"},
+          "400": {"$ref": "#/components/responses/HeadError"},
+          "401": {"$ref": "#/components/responses/HeadError"},
+          "403": {"$ref": "#/components/responses/HeadError"},
+          "404": {"$ref": "#/components/responses/HeadError"},
+          "500": {"$ref": "#/components/responses/HeadError"},
+          "503": {"$ref": "#/components/responses/HeadError"}
         }
       },
       "patch": {
@@ -573,6 +662,22 @@
             "schema": {"$ref": "#/components/schemas/TaskDefinitionName"}
           }
         ]
+      },
+      "head": {
+        "operationId": "headListWorkflowDefinitions",
+        "security": [{"TenantBearer": []}],
+        "parameters": [
+          {"$ref": "#/components/parameters/TaskDefinitionPageLimit"},
+          {"in": "query", "name": "after_name", "description": "Exclusive name cursor.", "schema": {"$ref": "#/components/schemas/TaskDefinitionName"}}
+        ],
+        "responses": {
+          "200": {"$ref": "#/components/responses/HeadOK"},
+          "400": {"$ref": "#/components/responses/HeadError"},
+          "401": {"$ref": "#/components/responses/HeadError"},
+          "403": {"$ref": "#/components/responses/HeadError"},
+          "500": {"$ref": "#/components/responses/HeadError"},
+          "503": {"$ref": "#/components/responses/HeadError"}
+        }
       }
     },
     "/v1/workflow-definitions/{name}/versions": {
@@ -611,6 +716,23 @@
             "schema": {"$ref": "#/components/schemas/TaskDefinitionVersionNumber"}
           }
         ]
+      },
+      "head": {
+        "operationId": "headListWorkflowDefinitionVersions",
+        "security": [{"TenantBearer": []}],
+        "parameters": [
+          {"$ref": "#/components/parameters/TaskDefinitionPageLimit"},
+          {"in": "query", "name": "after_version", "description": "Exclusive version cursor.", "schema": {"$ref": "#/components/schemas/TaskDefinitionVersionNumber"}}
+        ],
+        "responses": {
+          "200": {"$ref": "#/components/responses/HeadOK"},
+          "400": {"$ref": "#/components/responses/HeadError"},
+          "401": {"$ref": "#/components/responses/HeadError"},
+          "403": {"$ref": "#/components/responses/HeadError"},
+          "404": {"$ref": "#/components/responses/HeadError"},
+          "500": {"$ref": "#/components/responses/HeadError"},
+          "503": {"$ref": "#/components/responses/HeadError"}
+        }
       }
     },
     "/v1/workflow-definitions/{name}/versions/{version}": {
@@ -645,6 +767,19 @@
           "404": {"$ref": "#/components/responses/WorkflowDefinitionNotFound"},
           "503": {"$ref": "#/components/responses/WorkflowDefinitionUnavailable"},
           "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      },
+      "head": {
+        "operationId": "headGetWorkflowDefinitionVersion",
+        "security": [{"TenantBearer": []}],
+        "responses": {
+          "200": {"$ref": "#/components/responses/HeadOK"},
+          "400": {"$ref": "#/components/responses/HeadError"},
+          "401": {"$ref": "#/components/responses/HeadError"},
+          "403": {"$ref": "#/components/responses/HeadError"},
+          "404": {"$ref": "#/components/responses/HeadError"},
+          "500": {"$ref": "#/components/responses/HeadError"},
+          "503": {"$ref": "#/components/responses/HeadError"}
         }
       }
     },
@@ -700,6 +835,23 @@
           "403": {"$ref": "#/components/responses/TenantSuspended"}
         },
         "security": [{"TenantBearer": []}]
+      },
+      "head": {
+        "operationId": "headListTaskDefinitions",
+        "security": [{"TenantBearer": []}],
+        "parameters": [
+          {"$ref": "#/components/parameters/TaskDefinitionPageLimit"},
+          {"name": "after_name", "in": "query", "description": "Exclusive cursor. Use next_after_name from the previous page.", "schema": {"$ref": "#/components/schemas/TaskDefinitionName"}},
+          {"$ref": "#/components/parameters/TaskDefinitionScope"}
+        ],
+        "responses": {
+          "200": {"$ref": "#/components/responses/HeadOK"},
+          "400": {"$ref": "#/components/responses/HeadError"},
+          "401": {"$ref": "#/components/responses/HeadError"},
+          "403": {"$ref": "#/components/responses/HeadError"},
+          "500": {"$ref": "#/components/responses/HeadError"},
+          "503": {"$ref": "#/components/responses/HeadError"}
+        }
       }
     },
     "/v1/task-definitions/{name}/versions": {
@@ -730,6 +882,24 @@
           "403": {"$ref": "#/components/responses/TenantSuspended"}
         },
         "security": [{"TenantBearer": []}]
+      },
+      "head": {
+        "operationId": "headListTaskDefinitionVersions",
+        "security": [{"TenantBearer": []}],
+        "parameters": [
+          {"$ref": "#/components/parameters/TaskDefinitionPageLimit"},
+          {"name": "after_version", "in": "query", "description": "Exclusive cursor. Use next_after_version from the previous page.", "schema": {"$ref": "#/components/schemas/TaskDefinitionVersionNumber"}},
+          {"$ref": "#/components/parameters/TaskDefinitionScope"}
+        ],
+        "responses": {
+          "200": {"$ref": "#/components/responses/HeadOK"},
+          "400": {"$ref": "#/components/responses/HeadError"},
+          "401": {"$ref": "#/components/responses/HeadError"},
+          "403": {"$ref": "#/components/responses/HeadError"},
+          "404": {"$ref": "#/components/responses/HeadError"},
+          "500": {"$ref": "#/components/responses/HeadError"},
+          "503": {"$ref": "#/components/responses/HeadError"}
+        }
       }
     },
     "/v1/task-definitions/{name}/versions/{version}": {
@@ -759,6 +929,22 @@
         },
         "security": [{"TenantBearer": []}],
         "parameters": [{"$ref": "#/components/parameters/TaskDefinitionScope"}]
+      },
+      "head": {
+        "operationId": "headGetTaskDefinitionVersion",
+        "security": [{"TenantBearer": []}],
+        "parameters": [
+          {"$ref": "#/components/parameters/TaskDefinitionScope"}
+        ],
+        "responses": {
+          "200": {"$ref": "#/components/responses/HeadOK"},
+          "400": {"$ref": "#/components/responses/HeadError"},
+          "401": {"$ref": "#/components/responses/HeadError"},
+          "403": {"$ref": "#/components/responses/HeadError"},
+          "404": {"$ref": "#/components/responses/HeadError"},
+          "500": {"$ref": "#/components/responses/HeadError"},
+          "503": {"$ref": "#/components/responses/HeadError"}
+        }
       }
     },
     "/v1/admin/task-definitions": {
@@ -810,6 +996,21 @@
           "401": {"$ref": "#/components/responses/Unauthorized"}
         },
         "security": [{"OperatorBearer": []}]
+      },
+      "head": {
+        "operationId": "headListGlobalTaskDefinitions",
+        "security": [{"OperatorBearer": []}],
+        "parameters": [
+          {"$ref": "#/components/parameters/TaskDefinitionPageLimit"},
+          {"name": "after_name", "in": "query", "description": "Exclusive cursor. Use next_after_name from the previous page.", "schema": {"$ref": "#/components/schemas/TaskDefinitionName"}}
+        ],
+        "responses": {
+          "200": {"$ref": "#/components/responses/HeadOK"},
+          "400": {"$ref": "#/components/responses/HeadError"},
+          "401": {"$ref": "#/components/responses/HeadError"},
+          "500": {"$ref": "#/components/responses/HeadError"},
+          "503": {"$ref": "#/components/responses/HeadError"}
+        }
       }
     },
     "/v1/admin/task-definitions/{name}/versions": {
@@ -838,6 +1039,22 @@
           "401": {"$ref": "#/components/responses/Unauthorized"}
         },
         "security": [{"OperatorBearer": []}]
+      },
+      "head": {
+        "operationId": "headListGlobalTaskDefinitionVersions",
+        "security": [{"OperatorBearer": []}],
+        "parameters": [
+          {"$ref": "#/components/parameters/TaskDefinitionPageLimit"},
+          {"name": "after_version", "in": "query", "description": "Exclusive cursor. Use next_after_version from the previous page.", "schema": {"$ref": "#/components/schemas/TaskDefinitionVersionNumber"}}
+        ],
+        "responses": {
+          "200": {"$ref": "#/components/responses/HeadOK"},
+          "400": {"$ref": "#/components/responses/HeadError"},
+          "401": {"$ref": "#/components/responses/HeadError"},
+          "404": {"$ref": "#/components/responses/HeadError"},
+          "500": {"$ref": "#/components/responses/HeadError"},
+          "503": {"$ref": "#/components/responses/HeadError"}
+        }
       }
     },
     "/v1/admin/task-definitions/{name}/versions/{version}": {
@@ -865,6 +1082,18 @@
           "401": {"$ref": "#/components/responses/Unauthorized"}
         },
         "security": [{"OperatorBearer": []}]
+      },
+      "head": {
+        "operationId": "headGetGlobalTaskDefinitionVersion",
+        "security": [{"OperatorBearer": []}],
+        "responses": {
+          "200": {"$ref": "#/components/responses/HeadOK"},
+          "400": {"$ref": "#/components/responses/HeadError"},
+          "401": {"$ref": "#/components/responses/HeadError"},
+          "404": {"$ref": "#/components/responses/HeadError"},
+          "500": {"$ref": "#/components/responses/HeadError"},
+          "503": {"$ref": "#/components/responses/HeadError"}
+        }
       }
     },
     "/v1/tenants/me": {
@@ -1362,6 +1591,12 @@
       "get": {
         "operationId": "liveness",
         "responses": {"200": {"description": "Process is serving HTTP.", "content": {"application/json": {"schema": {"type": "object", "properties": {"status": {"const": "ok"}}, "required": ["status"]}}}}}
+      },
+      "head": {
+        "operationId": "headLiveness",
+        "responses": {
+          "200": {"$ref": "#/components/responses/HeadOK"}
+        }
       }
     },
     "/readyz": {
@@ -1372,12 +1607,25 @@
           "200": {"description": "Ready for durable admission.", "content": {"application/json": {"schema": {"type": "object", "properties": {"status": {"const": "ready"}}, "required": ["status"]}}}},
           "503": {"$ref": "#/components/responses/Unavailable"}
         }
+      },
+      "head": {
+        "operationId": "headAdmissionReadiness",
+        "responses": {
+          "200": {"$ref": "#/components/responses/HeadOK"},
+          "503": {"$ref": "#/components/responses/HeadError"}
+        }
       }
     },
     "/metrics": {
       "get": {
         "operationId": "metrics",
         "responses": {"200": {"description": "Process-local Prometheus submission, execution, recovery, outbox and HTTP metrics. Includes publisher readiness and an unpublished outbox gauge.", "content": {"text/plain": {"schema": {"type": "string"}}, "application/openmetrics-text": {"schema": {"type": "string"}}}}}
+      },
+      "head": {
+        "operationId": "headMetrics",
+        "responses": {
+          "200": {"$ref": "#/components/responses/HeadOK"}
+        }
       }
     }
   },
@@ -2612,6 +2860,12 @@
       }
     },
     "responses": {
+      "HeadOK": {
+        "description": "Same status and headers as GET, without a body."
+      },
+      "HeadError": {
+        "description": "Same status as GET, without the error body."
+      },
       "InteractionConflict": {
         "description": "The suspension, ownership, checkpoint revision or replay conflicts with committed state.",
         "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}

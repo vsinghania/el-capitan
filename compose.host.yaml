@@ -14,7 +14,7 @@ services:
       - "127.0.0.1:${RABBITMQ_PORT:-56729}:5672"
       - "127.0.0.1:${RABBITMQ_MANAGEMENT_PORT:-0}:15672"
 
-  workflow-engine:
+  el-capitan:
     networks: !override
       default:
     environment:

@@ -43,13 +43,14 @@ them after the project name is typed in a terminal. Neither touches `dark-platfo
   Release 0.6.0 adds an option, off by default, that permits one exact origin.
   Set it to `http://el-capitan:8080` in the [TypeScript](../../sdk/typescript/README.md#http-client)
   or [Go](../../sdk/go/README.md#http-client) SDK.
-- The Compose service names `workflow-engine` and `rabbitmq` also resolve on
-  `dark-platform`. Compose cannot turn that off. Only the two names above are a
-  contract.
+- The Compose service names also resolve on `dark-platform`. The engine service is
+  now `el-capitan`; the broker's generic `rabbitmq` name also resolves there but
+  is not a cross-product contract.
 
 ## Alternatives
 
-- Renaming the services so that their names are unique: the engine's service name is
-  used by scripts and documentation, and existing containers would be orphaned.
+- The engine service initially retained its old name for compatibility. The later
+  rename to `el-capitan` updates the scripts and documentation and requires stopping
+  the previous Compose project before starting the renamed stack.
 - Joining the networks of the other projects: each product would need to know the
   others' projects.

@@ -32,6 +32,10 @@ type composeService struct {
 }
 
 type composeConfiguration struct {
+	Name    string `json:"name"`
+	Volumes map[string]struct {
+		Name string `json:"name"`
+	} `json:"volumes"`
 	Services map[string]composeService `json:"services"`
 	Networks map[string]struct {
 		Name     string `json:"name"`
@@ -80,16 +84,16 @@ func TestComposeExposure(t *testing.T) {
 		{
 			name:   "platform",
 			files:  []string{"compose.yaml"},
-			ports:  map[string][]string{"workflow-engine": {"8080:8080"}},
-			shared: map[string]string{"workflow-engine": "el-capitan", "rabbitmq": "el-capitan-rabbitmq"},
+			ports:  map[string][]string{"el-capitan": {"8080:8080"}},
+			shared: map[string]string{"el-capitan": "el-capitan", "rabbitmq": "el-capitan-rabbitmq"},
 		},
 		{
 			name:  "host",
 			files: []string{"compose.yaml", "compose.host.yaml"},
 			ports: map[string][]string{
-				"postgres":        {"54329:5432"},
-				"rabbitmq":        {"56729:5672", "0:15672"},
-				"workflow-engine": {"8080:8080"},
+				"postgres":   {"54329:5432"},
+				"rabbitmq":   {"56729:5672", "0:15672"},
+				"el-capitan": {"8080:8080"},
 			},
 			shared: map[string]string{},
 		},
@@ -139,7 +143,7 @@ func TestComposeRestartsOnlyLongRunningServices(t *testing.T) {
 		policies[name] = service.Restart
 	}
 	want := map[string]string{
-		"postgres": "unless-stopped", "rabbitmq": "unless-stopped", "workflow-engine": "unless-stopped",
+		"postgres": "unless-stopped", "rabbitmq": "unless-stopped", "el-capitan": "unless-stopped",
 		"migrate": "no", "broker-init": "no",
 	}
 	if !reflect.DeepEqual(policies, want) {
@@ -191,7 +195,7 @@ func TestComposeAdvertisesTheBrokerItProvisions(t *testing.T) {
 				t.Fatal(failure)
 			}
 			for _, name := range []string{"BROKER_URL", "BROKER_MANAGEMENT_URL", "BROKER_MANAGEMENT_ALLOW_INSECURE", "WORKER_BROKER_URL"} {
-				t.Setenv(name, resolved.Services["workflow-engine"].Environment[name])
+				t.Setenv(name, resolved.Services["el-capitan"].Environment[name])
 			}
 			provisioning, err := config.LoadProvisioning()
 			if err != nil {
@@ -211,6 +215,39 @@ func TestComposeAdvertisesTheBrokerItProvisions(t *testing.T) {
 	}
 }
 
+// Renaming the project also changes its default volume names. An explicit old
+// project name keeps access to the existing volumes without changing service identity.
+func TestComposeProjectIdentity(t *testing.T) {
+	for _, test := range []struct {
+		project  string
+		settings string
+	}{
+		{project: "el-capitan"},
+		{project: "workflow-engine", settings: "COMPOSE_PROJECT_NAME=workflow-engine\n"},
+	} {
+		t.Run(test.project, func(t *testing.T) {
+			resolved, failure := resolveComposeConfiguration(t, []string{"compose.yaml"}, test.settings)
+			if failure != "" {
+				t.Fatal(failure)
+			}
+			if resolved.Name != test.project {
+				t.Errorf("project name = %q, want %q", resolved.Name, test.project)
+			}
+			for _, volume := range []string{"postgres_data", "rabbitmq_data"} {
+				if got := resolved.Volumes[volume].Name; got != test.project+"_"+volume {
+					t.Errorf("volume %s = %q, want %q", volume, got, test.project+"_"+volume)
+				}
+			}
+			if engine, exists := resolved.Services["el-capitan"]; !exists || engine.Image != "el-capitan:dev" {
+				t.Errorf("engine service or image is incorrect: %+v", engine)
+			}
+			if _, exists := resolved.Services["workflow-engine"]; exists {
+				t.Error("legacy engine service name still exists")
+			}
+		})
+	}
+}
+
 // Migrations must come from the engine's image, and two builds of one tag would
 // give it alternating IDs.
 func TestComposeBuildsTheEngineImageOnce(t *testing.T) {
@@ -218,7 +255,7 @@ func TestComposeBuildsTheEngineImageOnce(t *testing.T) {
 	if failure != "" {
 		t.Fatal(failure)
 	}
-	if migrate, engine := resolved.Services["migrate"].Image, resolved.Services["workflow-engine"].Image; migrate != engine {
+	if migrate, engine := resolved.Services["migrate"].Image, resolved.Services["el-capitan"].Image; migrate != engine {
 		t.Errorf("migrate runs %s and the engine runs %s", migrate, engine)
 	}
 	var builders []string

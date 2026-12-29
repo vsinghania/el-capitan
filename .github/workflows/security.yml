@@ -69,11 +69,11 @@ jobs:
       - name: Build and archive the engine without pushing
         id: archive
         run: |
-          docker build --pull -t workflow-engine:security .
-          docker save -o "$RUNNER_TEMP/workflow-engine.tar" workflow-engine:security
+          docker build --pull -t el-capitan:security .
+          docker save -o "$RUNNER_TEMP/el-capitan.tar" el-capitan:security
       - name: Scan the runtime image
         run: |
-          docker run --rm -v "$RUNNER_TEMP/workflow-engine.tar:/scan/image.tar:ro" "$TRIVY_IMAGE" \
+          docker run --rm -v "$RUNNER_TEMP/el-capitan.tar:/scan/image.tar:ro" "$TRIVY_IMAGE" \
             image --input /scan/image.tar --scanners vuln --exit-code 1 \
             --severity HIGH,CRITICAL --ignore-unfixed
       - name: Summarize unfixed high and critical vulnerabilities
@@ -82,7 +82,7 @@ jobs:
         shell: bash
         run: |
           report="$RUNNER_TEMP/unfixed-image-vulnerabilities.json"
-          docker run --rm -v "$RUNNER_TEMP/workflow-engine.tar:/scan/image.tar:ro" "$TRIVY_IMAGE" \
+          docker run --rm -v "$RUNNER_TEMP/el-capitan.tar:/scan/image.tar:ro" "$TRIVY_IMAGE" \
             image --input /scan/image.tar --scanners vuln --exit-code 0 \
             --severity HIGH,CRITICAL --format json > "$report"
           printf '### Unfixed high and critical vulnerabilities\n\n' >> "$GITHUB_STEP_SUMMARY"

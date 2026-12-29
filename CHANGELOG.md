@@ -5,6 +5,15 @@ and [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- **Local deployment:** the default Compose project and engine service are
+  `el-capitan`, and the default local image is `el-capitan:dev`. Stop the older
+  project before updating; its volumes stay untouched. To reuse them set
+  `COMPOSE_PROJECT_NAME=workflow-engine` and preserve the existing passwords.
+  See the [upgrade notes](docs/configuration.md#upgrade-from-the-old-compose-project-name).
+  API endpoints, worker credentials and SDK contracts are unchanged.
+
 ## [0.6.0]
 
 Go and TypeScript SDK release. Both SDKs add one option, described first, and change

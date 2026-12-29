@@ -30,5 +30,8 @@ After release 0.5.0 the executable became `el-capitan`, built from
 later releases are named after it. There is no alias for the old name, because
 callers would keep depending on it. Released tags and assets stay as they are.
 
-The Compose project, its service `workflow-engine` and its volumes keep their names.
-Renaming them would detach existing local data.
+The Compose project, service and local image originally retained the old name
+for compatibility. After release 0.6.0 they were renamed to `el-capitan`
+(with local image tag `el-capitan:dev`). The shared network aliases and
+protocols are unchanged. The old data volumes remain available by choosing the
+previous project name explicitly; see the [upgrade notes](../configuration.md#upgrade-from-the-old-compose-project-name).

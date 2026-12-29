@@ -94,9 +94,9 @@ passed 'the stack is ready, with another product using the names postgres and ra
 
 published=$(compose ps --all --quiet | xargs docker inspect --format \
     '{{$name := index .Config.Labels "com.docker.compose.service"}}{{range $port, $bindings := .HostConfig.PortBindings}}{{range $bindings}}{{$name}} {{.HostIp}} {{$port}}{{"\n"}}{{end}}{{end}}' | sed '/^$/d')
-test "$published" = 'workflow-engine 127.0.0.1 8080/tcp' || fail "unexpected published ports: $published"
+test "$published" = 'el-capitan 127.0.0.1 8080/tcp' || fail "unexpected published ports: $published"
 members=$(docker network inspect --format '{{range .Containers}}{{.Name}}{{"\n"}}{{end}}' "$network" | sed '/^$/d' | sort | tr '\n' ' ')
-test "$members" = "$neighbor $project-rabbitmq-1 $project-workflow-engine-1 " || fail "unexpected members of the shared network: $members"
+test "$members" = "$project-el-capitan-1 $neighbor $project-rabbitmq-1 " || fail "unexpected members of the shared network: $members"
 docker exec "$neighbor" wget -q -T 5 -O /dev/null http://el-capitan:8080/readyz || fail 'el-capitan:8080 is unreachable'
 docker exec "$neighbor" nc -z -w 5 el-capitan-rabbitmq 5672 || fail 'el-capitan-rabbitmq:5672 is unreachable'
 if docker exec "$neighbor" nslookup el-capitan-private-postgres > /dev/null 2>&1; then
@@ -104,8 +104,8 @@ if docker exec "$neighbor" nslookup el-capitan-private-postgres > /dev/null 2>&1
 fi
 passed 'only the engine and the broker are on the shared network, and only HTTP is published, on loopback'
 
-compose exec -T workflow-engine el-capitan builtin install > /dev/null 2>&1
-created=$(compose exec -T workflow-engine el-capitan tenant create --name smoke --idempotency-key smoke 2> /dev/null)
+compose exec -T el-capitan el-capitan builtin install > /dev/null 2>&1
+created=$(compose exec -T el-capitan el-capitan tenant create --name smoke --idempotency-key smoke 2> /dev/null)
 tenant_key=$(printf '%s' "$created" | jq -er .api_key.key)
 broker_url=$(printf '%s' "$created" | jq -er .broker_credentials.url)
 unset created
@@ -153,7 +153,7 @@ compose exec -T rabbitmq rabbitmqctl -q list_queues --no-table-headers name poli
         END { if (!found) exit 1 }' || fail 'the new ready queue lacks the acknowledgement timeout policy'
 passed 'the new ready queue has the acknowledgement timeout policy'
 
-compose restart rabbitmq workflow-engine > /dev/null 2>&1
+compose restart rabbitmq el-capitan > /dev/null 2>&1
 start || fail 'the stack did not recover from a restart'
 run_task second
 passed 'the worker reconnected after a restart of the engine and the broker'
@@ -168,12 +168,12 @@ passed 'down and up kept the data, and the worker reconnected'
 
 # Expects the engine to stay down because of the given one-shot service.
 blocks_engine() {
-    compose stop workflow-engine > /dev/null 2>&1
+    compose stop el-capitan > /dev/null 2>&1
     if start 60; then
         fail "the engine started although $1 failed"
     fi
     test "$(docker inspect --format '{{.State.ExitCode}}' "$(compose ps --all --quiet "$1")")" != 0 || fail "$1 did not fail"
-    test -z "$(compose ps --quiet --status running workflow-engine)" || fail "the engine runs although $1 failed"
+    test -z "$(compose ps --quiet --status running el-capitan)" || fail "the engine runs although $1 failed"
     passed "a failure of $1 blocks the engine"
 }
 

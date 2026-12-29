@@ -41,8 +41,8 @@ migrate=$(compose ps -a -q migrate)
 test "$(docker inspect --format '{{.State.ExitCode}}' "$migrate")" = 0
 curl --fail --silent --show-error --max-time 5 "http://127.0.0.1:$WORKFLOW_HTTP_PORT/healthz"
 curl --fail --silent --show-error --max-time 5 "http://127.0.0.1:$WORKFLOW_HTTP_PORT/readyz"
-test "$(compose exec -T workflow-engine id -u)" = 65534
-compose exec -T workflow-engine test -f /usr/share/licenses/el-capitan/go/LICENSE
+test "$(compose exec -T el-capitan id -u)" = 65534
+compose exec -T el-capitan test -f /usr/share/licenses/el-capitan/go/LICENSE
 # Administrative commands override the default command and start no server.
 compose run --rm --no-deps -T migrate check
 compose run --rm --no-deps -T migrate operator-key create --name smoke > /dev/null

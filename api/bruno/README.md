@@ -26,7 +26,7 @@ tests. Use a disposable local service. The requests create durable rows.
    ```
 
    With the full stack from `make env up` instead of step 1, run them as
-   `docker compose exec workflow-engine el-capitan builtin install` and so on. Its
+   `docker compose exec el-capitan el-capitan builtin install` and so on. Its
    API has the same address. The worker broker URL then works only for containers on
    `dark-platform`.
 

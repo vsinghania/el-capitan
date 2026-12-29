@@ -1,4 +1,4 @@
-name: workflow-engine
+name: el-capitan
 
 # make up runs this file as it is. Only the engine's HTTP port is published, on
 # loopback. Other products on this host reach the engine and the broker by their
@@ -10,7 +10,7 @@ name: workflow-engine
 # project's own network.
 
 x-engine-container: &engine-container
-  image: ${WORKFLOW_COMPOSE_IMAGE:-workflow-engine:de}
+  image: ${WORKFLOW_COMPOSE_IMAGE:-el-capitan:dev}
   env_file:
     - path: ${WORKFLOW_COMPOSE_ENV_FILE:-.env}
       required: false
@@ -93,7 +93,7 @@ services:
       postgres:
         condition: service_healthy
 
-  workflow-engine:
+  el-capitan:
     <<: *engine-container
     environment:
       <<: *engine-environment

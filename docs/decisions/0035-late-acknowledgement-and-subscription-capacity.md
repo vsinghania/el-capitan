@@ -36,7 +36,8 @@ settlement is blocked, and lease recovery then owns any open attempt.
 
 The acknowledgement timeout is a broker policy, not part of the Compose service.
 Changing the service would recreate the container under a new node name and leave
-its users and queues behind.
+its users and queues behind. [ADR 0037](0037-local-broker-deployment.md) later made
+the node name stable.
 
 The option was renamed and has no alias, because the old name would silently
 multiply capacity for workers with several handlers.

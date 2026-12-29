@@ -95,8 +95,9 @@ are declared later. No other policy's pattern has to be examined.
 
 `scripts/worker-ack-timeout.sh` installs the policy or confirms it, and is safe to
 repeat. The broker keeps running, and its users, permissions, queues and
-messages stay in place. `make infra-up` and `make demo` run the script for their own
-brokers.
+messages stay in place. The Compose service `broker-init` runs it with
+`MAX_ATTEMPT_TIMEOUT` from `.env` before the engine starts, so `make up`,
+`make infra-up` and `make demo` need no extra step.
 
 On a shared broker, a broker administrator runs it where `rabbitmqctl` is
 available. The optional arguments are the virtual host, `/` by default, and the
@@ -160,9 +161,9 @@ replaced.
 To roll back, restore the previous SDK and option. The longer broker timeout can
 stay in place.
 
-For the development stack, run `make infra-up`. It raises the timeout on the
-existing broker without recreating its container, so tenant users, permissions
-and queued messages are kept. `docker compose up` alone does not set the timeout.
+For the development stack, run `make infra-up`. It raises the timeout and keeps
+tenant users, permissions and queued messages. A broker from release 0.5.0 or
+earlier is [replaced once](configuration.md#upgrade-a-broker-from-release-050-or-earlier).
 
 ## Metrics and storage
 

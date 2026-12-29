@@ -9,6 +9,13 @@ x-engine-container: &engine-container
   environment: &engine-environment
     DATABASE_URL: "${COMPOSE_DATABASE_URL:-postgres://workflow:${POSTGRES_PASSWORD:?Run make env first}@postgres:5432/workflow?sslmode=disable}"
 
+x-broker-container: &broker-container
+  image: public.ecr.aws/docker/library/rabbitmq:4.4.1-management
+  entrypoint: ["sh", "/scripts/broker-entrypoint.sh"]
+  volumes:
+    - rabbitmq_data:/var/lib/rabbitmq
+    - ./scripts:/scripts:ro
+
 services:
   postgres:
     image: public.ecr.aws/docker/library/postgres:18.7
@@ -26,30 +33,39 @@ services:
       timeout: 3s
       retries: 30
 
+  # Workers of other products reach AMQP on dark-platform. Nothing is published on
+  # the host unless compose.host.yaml is added.
   rabbitmq:
-    image: public.ecr.aws/docker/library/rabbitmq:4.4.1
+    <<: *broker-container
+    hostname: rabbitmq
+    command: ["rabbitmq-server"]
     environment:
+      BROKER_NODE_HOST: ${BROKER_NODE_HOST:-}
       RABBITMQ_DEFAULT_USER: workflow
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?Run make env first}
-    ports:
-      - "127.0.0.1:${RABBITMQ_PORT:-56729}:5672"
-    volumes:
-      - rabbitmq_data:/var/lib/rabbitmq
+    networks:
+      default:
+      platform:
+        aliases: ["el-capitan-rabbitmq"]
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 3s
       timeout: 5s
       retries: 30
 
-  # Publishes the management port for an engine that runs on the host. A separate
-  # service leaves an existing rabbitmq container, and its data, in place.
-  rabbitmq-management:
-    image: public.ecr.aws/docker/library/alpine:3.23
-    profiles: ["host-engine"]
-    init: true
-    command: ["nc", "-lk", "-p", "15672", "-e", "nc", "rabbitmq", "15672"]
-    ports:
-      - "127.0.0.1:${RABBITMQ_MANAGEMENT_PORT:-57729}:15672"
+  # Creates the management identity and the ready queue policy, then exits. It
+  # administers the broker's node through the shared hostname and volume.
+  broker-init:
+    <<: *broker-container
+    command: ["sh", "/scripts/broker-init.sh"]
+    environment:
+      BROKER_NODE_HOST: ${BROKER_NODE_HOST:-}
+      MAX_ATTEMPT_TIMEOUT: ${MAX_ATTEMPT_TIMEOUT:-}
+      RABBITMQ_MANAGEMENT_PASSWORD: ${RABBITMQ_MANAGEMENT_PASSWORD:-}
+    network_mode: "service:rabbitmq"
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
 
   migrate:
     <<: *engine-container
@@ -66,7 +82,7 @@ services:
       # Automatic tenant provisioning is off without a management password.
       BROKER_MANAGEMENT_URL: "${COMPOSE_BROKER_MANAGEMENT_URL:-${RABBITMQ_MANAGEMENT_PASSWORD:+http://provisioner:${RABBITMQ_MANAGEMENT_PASSWORD}@rabbitmq:15672}}"
       BROKER_MANAGEMENT_ALLOW_INSECURE: "true"
-      WORKER_BROKER_URL: "${RABBITMQ_MANAGEMENT_PASSWORD:+amqp://127.0.0.1:${RABBITMQ_PORT:-56729}/}"
+      WORKER_BROKER_URL: "${RABBITMQ_MANAGEMENT_PASSWORD:+amqp://el-capitan-rabbitmq:5672/}"
       HTTP_ADDRESS: "0.0.0.0:8080"
       HTTP_ALLOW_INSECURE: "true"
       HTTP_TLS_CERT_FILE: ""
@@ -74,8 +90,8 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
-      rabbitmq:
-        condition: service_started
+      broker-init:
+        condition: service_completed_successfully
     ports:
       - "127.0.0.1:${WORKFLOW_HTTP_PORT:-8080}:8080"
     healthcheck:
@@ -84,6 +100,12 @@ services:
       timeout: 3s
       retries: 15
     stop_grace_period: 5m10s
+
+networks:
+  # Shared with other products on this host. make up creates it.
+  platform:
+    name: dark-platform
+    external: true
 
 volumes:
   postgres_data:

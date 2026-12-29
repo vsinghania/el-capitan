@@ -1,0 +1,14 @@
+# Add this file to compose.yaml for workers, tests or an engine that run on the
+# host. The broker is then published on loopback and does not join dark-platform.
+# The Makefile, the demo and the image smoke test select it.
+services:
+  rabbitmq:
+    networks: !override
+      default:
+    ports:
+      - "127.0.0.1:${RABBITMQ_PORT:-56729}:5672"
+      - "127.0.0.1:${RABBITMQ_MANAGEMENT_PORT:-0}:15672"
+
+  workflow-engine:
+    environment:
+      WORKER_BROKER_URL: "${RABBITMQ_MANAGEMENT_PASSWORD:+amqp://127.0.0.1:${RABBITMQ_PORT:-56729}/}"

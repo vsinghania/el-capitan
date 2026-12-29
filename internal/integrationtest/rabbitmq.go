@@ -107,7 +107,7 @@ func StartBroker(t *testing.T) (string, string) {
 	return startBroker(t)
 }
 
-// ManagedBroker is a disposable RabbitMQ with its Management API enabled.
+// ManagedBroker is a disposable RabbitMQ with its Management API published.
 type ManagedBroker struct {
 	Container   string
 	OperatorURL string
@@ -121,7 +121,6 @@ func StartManagedBroker(t *testing.T) ManagedBroker {
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	defer cancel()
 	password := rand.Text()
-	BrokerCommand(t, ctx, nil, "exec", container, "rabbitmq-plugins", "enable", "rabbitmq_management")
 	BrokerCommand(t, ctx, nil, "exec", container, "rabbitmqctl", "add_user", "provisioner", password)
 	BrokerCommand(t, ctx, nil, "exec", container, "rabbitmqctl", "set_user_tags", "provisioner", "administrator")
 	management := url.URL{
@@ -141,7 +140,7 @@ func startBroker(t *testing.T, extraPorts ...string) (string, string) {
 		arguments = append(arguments, "--publish", "127.0.0.1::"+port)
 	}
 	arguments = append(arguments, "--env", "RABBITMQ_DEFAULT_USER=workflow", "--env", "RABBITMQ_DEFAULT_PASS="+password,
-		"public.ecr.aws/docker/library/rabbitmq:4.4.1")
+		"public.ecr.aws/docker/library/rabbitmq:4.4.1-management")
 	container := BrokerCommand(t, ctx, nil, arguments...)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)

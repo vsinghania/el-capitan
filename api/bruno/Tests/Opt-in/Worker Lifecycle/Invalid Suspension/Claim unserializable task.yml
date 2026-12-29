@@ -25,8 +25,8 @@ runtime:
   scripts:
     - type: before-request
       code: |-
-        const { takeDispatch } = require("./lib/dispatch.js");
-        bru.setVar("invalidSuspensionDispatchId", await takeDispatch(bru, bru.getVar("invalidSuspensionQueue"), bru.getVar("invalidSuspensionTaskId")));
+        const { readDispatch } = require("./lib/dispatch.js");
+        bru.setVar("invalidSuspensionDispatchId", await readDispatch(bru, bru.getVar("invalidSuspensionQueue"), bru.getVar("invalidSuspensionTaskId")));
         bru.setVar("invalidSuspensionRequestId", "bruno-claim-" + Date.now().toString(36) + Math.random().toString(36).slice(2));
     - type: after-response
       code: |-

@@ -115,6 +115,7 @@ run() {
 
 # API requests have no tests, so check their statuses. The second pass has a dispatch
 # ID, and its creation requests replay the first. Destructive requests are skipped.
+export BRUNO_OPT_IN=false
 run api-setup "API/Task Definitions" "API/Tasks"
 queue=
 polls=0
@@ -161,5 +162,5 @@ jq -es '[.[][].results[]] | map(select(.status == "skipped")) | length == 0' "$s
     printf 'The tests have skipped requests.\n' >&2
     exit 1
 }
-jq -r '[.[].results[]] | "API: \(map(select(.status != "skipped")) | length) requests accepted, \(map(select(.status == "skipped")) | length) destructive requests skipped"' "$scratch/api.json"
+jq -r '[.[].results[]] | "API: \(map(select(.status != "skipped")) | length) requests accepted, \(map(select(.status == "skipped")) | length) opt-in/dependent requests skipped"' "$scratch/api.json"
 jq -rs '[.[][].results[]] | "Tests: \(length) requests, \(map(.testResults[]?) | length) tests passed"' "$scratch"/tests-*.json

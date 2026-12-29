@@ -266,6 +266,10 @@ func TestBrunoScripts(t *testing.T) {
 	if output, err := command.CombinedOutput(); err != nil || len(output) > 0 {
 		t.Errorf("script syntax: %v\n%s", err, output)
 	}
+	dispatchTests := exec.CommandContext(t.Context(), node, "--test", filepath.Join(brunoCollection, "lib", "dispatch.test.js"))
+	if output, err := dispatchTests.CombinedOutput(); err != nil {
+		t.Errorf("dispatch helper tests: %v\n%s", err, output)
+	}
 }
 
 // Bruno orders by seq and displays info.name. Keep paths readable without

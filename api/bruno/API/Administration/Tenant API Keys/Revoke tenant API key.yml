@@ -13,8 +13,13 @@ http:
 runtime:
   variables:
     - name: keyId
-      value: "{{lastTenantKeyId}}"
+      value: "{{lastInitialTenantKeyId}}"
 
 settings:
   followRedirects: false
   forwardAuthorizationHeader: false
+
+docs: |-
+  Confirm `keyId` in the request variables before sending. The default targets the initial
+  key captured by Create tenant for lost-response recovery, not the replacement. To revoke
+  a different key, explicitly enter its ID (or `{{lastIssuedTenantKeyId}}` for the last issued key).

@@ -70,7 +70,7 @@ Two kinds of operation need more care after a lost response:
 
 - **Create tenant** and **Rotate broker credentials** return secrets once. A replay of
   Create tenant has no credentials. Issue a new key, rotate the broker credentials and
-  revoke the lost key.
+  revoke the lost initial key. The revoke request defaults to the captured initial key ID; confirm its `keyId` explicitly. Issuing a replacement does not overwrite that ID.
 - **Issue tenant API key**, **Rotate broker credentials** and every `PATCH` take no
   `Idempotency-Key`. Read the resource before you send them again.
 
@@ -94,9 +94,10 @@ These requests acknowledge no messages. Remove the queue afterwards with
 
 ### Destructive requests
 
-Requests that end, delete, revoke or suspend something have the `destructive` tag. You
+Requests that end, delete, revoke, suspend, pause or resume execution have the `destructive` tag. You
 can send them one by one. A folder or CLI run skips them unless `.env` has
-`BRUNO_OPT_IN=true`.
+`BRUNO_OPT_IN=true`. The individual suspension read is skipped in an unattended default run
+if no suspension ID was supplied or captured, because suspension creation is opt-in.
 
 ## Run the tests
 
@@ -135,8 +136,10 @@ proves nothing, so check the summary.
 | Scheduled Execution | SHA-256 worker | Two runs of a two-second interval and the history after deletion |
 | Worker Lifecycle | `BROKER_API_URL`, `BROKER_API_USER` and `BROKER_API_PASSWORD` | Completion, retries, fencing, failures, checkpoints and suspensions |
 
-Worker Lifecycle acts as the worker and reads dispatch IDs through the RabbitMQ
-management API. With `make infra-up` its port is `RABBITMQ_MANAGEMENT_PORT` in the
+Worker Lifecycle exercises HTTP claim and lifecycle operations and inspects dispatch IDs through the
+RabbitMQ management API without acknowledging messages. The scenarios register private fixture
+queues; unexpected task notifications fail the test, and a retry ignores the previous dispatch ID.
+The real SDK integration tests cover broker acknowledgement. With `make infra-up` its port is `RABBITMQ_MANAGEMENT_PORT` in the
 repository's `.env`, the user is `workflow` and the password is `RABBITMQ_PASSWORD`. The
 `provisioner` user cannot read queues. `make up` does not publish this API.
 

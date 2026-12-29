@@ -24,7 +24,10 @@ runtime:
   scripts:
     - type: after-response
       code: |-
-        if ([200, 201].includes(res.getStatus())) bru.setVar("lastTenantId", res.getBody().tenant.id);
+        if ([200, 201].includes(res.getStatus())) {
+          bru.setVar("lastTenantId", res.getBody().tenant.id);
+          bru.setVar("lastInitialTenantKeyId", res.getBody().api_key.id);
+        }
 
 settings:
   followRedirects: false
@@ -35,5 +38,5 @@ docs: |-
   response. The secrets appear only in the first 201 response, so store them at once.
 
   200 means that the tenant already exists. The credentials are absent. Send Issue tenant
-  API key and Rotate broker credentials for new ones, then revoke the lost key, whose ID
-  is `api_key.id`.
+  API key and Rotate broker credentials for new ones, then revoke the lost initial key.
+  This request captures its ID separately from the replacement key's ID.

@@ -1,7 +1,7 @@
 info:
   name: List key metadata
   type: http
-  seq: 12
+  seq: 13
 
 http:
   method: GET
@@ -16,9 +16,13 @@ runtime:
   scripts:
     - type: tests
       code: |-
-        test("Metadata excludes the token and hash", function () {
+        test("The lost initial key is revoked and the replacement remains active", function () {
           expect(res.getStatus()).to.equal(200);
           expect(res.getBody().items.map((key) => key.id).sort()).to.deep.equal(bru.getVar("administrationKeyIds"));
+          const initial = res.getBody().items.find((key) => key.id === bru.getVar("administrationInitialKeyId"));
+          const replacement = res.getBody().items.find((key) => key.id === bru.getVar("administrationKeyId"));
+          expect(initial.revoked_at).to.be.a("string");
+          expect(replacement.revoked_at).to.equal(null);
           for (const key of res.getBody().items) {
             expect(Object.hasOwn(key, "api_key")).to.equal(false);
             expect(Object.hasOwn(key, "secret_hash")).to.equal(false);

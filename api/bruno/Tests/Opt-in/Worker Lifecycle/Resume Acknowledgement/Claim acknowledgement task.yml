@@ -25,8 +25,8 @@ runtime:
   scripts:
     - type: before-request
       code: |-
-        const { takeDispatch } = require("./lib/dispatch.js");
-        bru.setVar("acknowledgementDispatchId", await takeDispatch(bru, bru.getVar("acknowledgementQueue"), bru.getVar("acknowledgementTaskId")));
+        const { readDispatch } = require("./lib/dispatch.js");
+        bru.setVar("acknowledgementDispatchId", await readDispatch(bru, bru.getVar("acknowledgementQueue"), bru.getVar("acknowledgementTaskId")));
         bru.setVar("acknowledgementRequestId", "bruno-claim-" + Date.now().toString(36) + Math.random().toString(36).slice(2));
     - type: after-response
       code: |-

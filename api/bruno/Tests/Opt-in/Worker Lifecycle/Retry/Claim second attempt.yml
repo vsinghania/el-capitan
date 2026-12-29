@@ -27,8 +27,8 @@ runtime:
       code: |-
         bru.setVar("retryStaleAttemptId", bru.getVar("retryAttemptId"));
         bru.setVar("retryStaleFencingToken", bru.getVar("retryFencingToken"));
-        const { takeDispatch } = require("./lib/dispatch.js");
-        bru.setVar("retryDispatchId", await takeDispatch(bru, bru.getVar("retryQueue"), bru.getVar("retryTaskId")));
+        const { readDispatch } = require("./lib/dispatch.js");
+        bru.setVar("retryDispatchId", await readDispatch(bru, bru.getVar("retryQueue"), bru.getVar("retryTaskId"), bru.getVar("retryDispatchId")));
         bru.setVar("retryRequestId", "bruno-claim-" + Date.now().toString(36) + Math.random().toString(36).slice(2));
     - type: after-response
       code: |-

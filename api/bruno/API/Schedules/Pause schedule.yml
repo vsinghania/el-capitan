@@ -2,6 +2,8 @@ info:
   name: Pause schedule
   type: http
   seq: 9
+  tags:
+    - destructive
 
 http:
   method: POST

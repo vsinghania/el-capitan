@@ -21,6 +21,9 @@ and [Semantic Versioning](https://semver.org/).
   full stack with the broker at `el-capitan-rabbitmq:5672` on the `dark-platform`
   network. Existing volumes keep their data. See the
   [upgrade notes](docs/configuration.md#upgrade-a-broker-from-release-050-or-earlier).
+- `COMPOSE_WORKER_BROKER_URL` sets the address that workers receive when the Compose
+  engine uses another broker. See
+  [Docker Compose](docs/configuration.md#run-the-server-in-docker-compose).
 
 ### Removed
 

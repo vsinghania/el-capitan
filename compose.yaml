@@ -82,7 +82,8 @@ services:
       # Automatic tenant provisioning is off without a management password.
       BROKER_MANAGEMENT_URL: "${COMPOSE_BROKER_MANAGEMENT_URL:-${RABBITMQ_MANAGEMENT_PASSWORD:+http://provisioner:${RABBITMQ_MANAGEMENT_PASSWORD}@rabbitmq:15672}}"
       BROKER_MANAGEMENT_ALLOW_INSECURE: "true"
-      WORKER_BROKER_URL: "${RABBITMQ_MANAGEMENT_PASSWORD:+amqp://el-capitan-rabbitmq:5672/}"
+      # The default is the local broker. Another one needs its own worker address.
+      WORKER_BROKER_URL: "${COMPOSE_WORKER_BROKER_URL:-${COMPOSE_BROKER_MANAGEMENT_URL:+${RABBITMQ_MANAGEMENT_PASSWORD:+${COMPOSE_WORKER_BROKER_URL:?Set it to the address that workers use for the other broker}}}${RABBITMQ_MANAGEMENT_PASSWORD:+amqp://el-capitan-rabbitmq:5672/}}"
       HTTP_ADDRESS: "0.0.0.0:8080"
       HTTP_ALLOW_INSECURE: "true"
       HTTP_TLS_CERT_FILE: ""

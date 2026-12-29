@@ -146,6 +146,10 @@ func TestDeploymentScriptDerivesTheTimeout(t *testing.T) {
 		{"2h30m0.5s", "", "27001500"},
 		{"2h", "14400001", "14400001"},
 		{"2h", "14400000", ""},
+		{"", "60000", ""},
+		{"", "7200000", ""},
+		{"", "7200001", "7200001"},
+		{"500ms", "1500", "1500"},
 		{"2 hours", "", ""},
 		{"", "0", ""},
 	} {
@@ -184,6 +188,12 @@ func TestDeploymentScriptKeepsOtherPolicies(t *testing.T) {
 		{"rival for exchanges", other("exchanges", "101"), installedPolicy("10800000", "100"), ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			// The longer existing timeout must win over a valid explicit one too.
+			if test.name == "already deployed" {
+				if output, err := runPolicyScript(t, test.policies, "", "/", "7200001"); err != nil || output != "" {
+					t.Fatalf("script shortened a longer timeout: %v: %s", err, output)
+				}
+			}
 			output, err := runPolicyScript(t, test.policies, "")
 			if test.failure != "" {
 				if err == nil || !strings.Contains(output, test.failure) {

@@ -23,7 +23,9 @@ version. The engine calls the Management API over the private project network.
 **A stable node name.** The service has a fixed hostname. Its entrypoint keeps the
 node name of a volume that an earlier release wrote, so users, queues and messages
 survive the one-time replacement of the container. It refuses to start if the volume
-holds several nodes, because starting either would hide the data of the other.
+holds several nodes, because starting either would hide the data of the other. The
+operator then selects one with `BROKER_NODE_HOST`. A name that a used volume does not
+contain is rejected for the same reason.
 
 **Initialization is a service.** `broker-init` runs once per start, creates the
 management identity and installs the

@@ -53,16 +53,14 @@ duration_ms() {
 
 # A notification received during a reconnect can wait for one attempt before its
 # own starts. The timeout must exceed two attempts, and the default adds a third
-# as margin.
-if [ -n "${MAX_ATTEMPT_TIMEOUT:-}" ]; then
-    attempt_ms=$(duration_ms "$MAX_ATTEMPT_TIMEOUT") ||
-        fail "MAX_ATTEMPT_TIMEOUT must be a duration in h, m, s or ms, such as 90m"
-    if [ -n "$timeout_ms" ] && [ "$timeout_ms" -le "$((2 * attempt_ms))" ]; then
-        fail "The timeout must be longer than twice MAX_ATTEMPT_TIMEOUT, $((2 * attempt_ms)) ms"
-    fi
-    if [ "$((3 * attempt_ms))" -gt "$default_timeout_ms" ]; then
-        default_timeout_ms=$((3 * attempt_ms))
-    fi
+# as margin. Without MAX_ATTEMPT_TIMEOUT the engine allows one hour.
+attempt_ms=$(duration_ms "${MAX_ATTEMPT_TIMEOUT:-1h}") ||
+    fail "MAX_ATTEMPT_TIMEOUT must be a duration in h, m, s or ms, such as 90m"
+if [ -n "$timeout_ms" ] && [ "$timeout_ms" -le "$((2 * attempt_ms))" ]; then
+    fail "The timeout must be longer than twice MAX_ATTEMPT_TIMEOUT (${MAX_ATTEMPT_TIMEOUT:-1h}), $((2 * attempt_ms)) ms"
+fi
+if [ "$((3 * attempt_ms))" -gt "$default_timeout_ms" ]; then
+    default_timeout_ms=$((3 * attempt_ms))
 fi
 timeout_ms=${timeout_ms:-$default_timeout_ms}
 

@@ -102,8 +102,9 @@ messages stay in place. The Compose service `broker-init` runs it with
 On a shared broker, a broker administrator runs it where `rabbitmqctl` is
 available. The optional arguments are the virtual host, `/` by default, and the
 timeout in milliseconds. Without a timeout the script uses three times
-`MAX_ATTEMPT_TIMEOUT`, but at least three hours. Pass the engine's value if it
-differs from one hour.
+`MAX_ATTEMPT_TIMEOUT`, but at least three hours. It rejects a timeout that is not
+longer than twice `MAX_ATTEMPT_TIMEOUT`. Pass the engine's value if it differs from
+the default of one hour.
 
 ```sh
 MAX_ATTEMPT_TIMEOUT=90m sh scripts/worker-ack-timeout.sh /

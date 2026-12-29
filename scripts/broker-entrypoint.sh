@@ -8,19 +8,33 @@ set -eu
 data=${RABBITMQ_DATA_DIR:-/var/lib/rabbitmq}/mnesia
 host=${BROKER_NODE_HOST:-}
 
+stored=
+count=0
+selected=
+for directory in "$data"/rabbit@*; do
+    case "$directory" in *-plugins-expand) continue ;; esac
+    if [ -d "$directory" ]; then
+        node=${directory##*/rabbit@}
+        stored="$stored $node"
+        count=$((count + 1))
+        if [ "$node" = "$host" ]; then
+            selected=yes
+        fi
+    fi
+done
+
+# Starting a node that the volume does not hold would hide the stored data. An
+# empty volume accepts any name.
 if [ -z "$host" ]; then
-    for directory in "$data"/rabbit@*; do
-        case "$directory" in *-plugins-expand) continue ;; esac
-        if [ ! -d "$directory" ]; then
-            continue
-        fi
-        if [ -n "$host" ]; then
-            printf 'The broker volume holds data of the nodes %s and %s.\n' "$host" "${directory##*/rabbit@}" >&2
-            printf '%s\n' 'Set BROKER_NODE_HOST to the one to use. The other stays in the volume.' >&2
-            exit 1
-        fi
-        host=${directory##*/rabbit@}
-    done
+    if [ "$count" -gt 1 ]; then
+        printf 'The broker volume holds data of several nodes:%s\n' "$stored" >&2
+        printf '%s\n' 'Set BROKER_NODE_HOST to the one to use. The others stay in the volume.' >&2
+        exit 1
+    fi
+    host=${node:-}
+elif [ "$count" -gt 0 ] && [ -z "$selected" ]; then
+    printf 'BROKER_NODE_HOST is %s, but the broker volume only holds data of:%s\n' "$host" "$stored" >&2
+    exit 1
 fi
 
 if [ -n "$host" ] && [ "$host" != "$(hostname)" ]; then

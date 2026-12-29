@@ -88,27 +88,47 @@ func TestDevelopmentBrokerUpgradeKeepsUsersAndQueues(t *testing.T) {
 	}
 }
 
-// Starting either node would hide the data of the other one.
-func TestBrokerRefusesAVolumeWithSeveralNodes(t *testing.T) {
+// Starting a node that the volume does not hold would hide the stored data.
+func TestBrokerStartsOnlyAStoredNode(t *testing.T) {
 	requireDisposableBroker(t)
 	scripts, err := filepath.Abs("../../scripts")
 	if err != nil {
 		t.Fatal(err)
 	}
-	start := func(selected string) (string, error) {
-		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-		defer cancel()
-		output, err := exec.CommandContext(ctx, "docker", "run", "--rm", "--volume", scripts+":/scripts:ro",
-			"--env", "BROKER_NODE_HOST="+selected, "--entrypoint", "sh", "public.ecr.aws/docker/library/rabbitmq:4.4.1-management", "-c",
-			"cd /var/lib/rabbitmq && mkdir -p mnesia/rabbit@first mnesia/rabbit@first-plugins-expand mnesia/rabbit@second && "+
-				"exec sh /scripts/broker-entrypoint.sh cat /etc/rabbitmq/rabbitmq-env.conf").CombinedOutput()
-		return string(output), err
-	}
-	if output, err := start(""); err == nil || !strings.Contains(output, "nodes first and second") {
-		t.Fatalf("broker chose a node by itself: %v: %s", err, output)
-	}
-	if output, err := start("second"); err != nil || strings.TrimSpace(output) != "NODENAME=rabbit@second" {
-		t.Fatalf("broker ignored the selected node: %v: %s", err, output)
+	for _, test := range []struct{ name, stored, selected, node, failure string }{
+		{"new volume", "", "", "", ""},
+		{"new volume with a chosen name", "", "chosen", "chosen", ""},
+		{"one node", "first", "", "first", ""},
+		{"one node, selected", "first", "first", "first", ""},
+		{"one node, mistyped", "first", "firs", "", "only holds data of: first"},
+		{"several nodes", "first second", "", "", "several nodes: first second"},
+		{"several nodes, selected", "first second", "second", "second", ""},
+		{"several nodes, mistyped", "first second", "first second", "", "only holds data of: first second"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
+			output, err := exec.CommandContext(ctx, "docker", "run", "--rm", "--volume", scripts+":/scripts:ro",
+				"--env", "BROKER_NODE_HOST="+test.selected, "--env", "STORED="+test.stored, "--entrypoint", "sh",
+				"public.ecr.aws/docker/library/rabbitmq:4.4.1-management", "-c", `
+				mkdir -p /var/lib/rabbitmq/mnesia && cd /var/lib/rabbitmq/mnesia
+				for node in $STORED; do mkdir "rabbit@$node" "rabbit@$node-plugins-expand"; done
+				exec sh /scripts/broker-entrypoint.sh sh -c 'cat /etc/rabbitmq/rabbitmq-env.conf 2> /dev/null || true'`).CombinedOutput()
+			if test.failure != "" {
+				if err == nil || !strings.Contains(string(output), test.failure) {
+					t.Fatalf("broker accepted the selection: %v: %s", err, output)
+				}
+				return
+			}
+			wanted := ""
+			if test.node != "" {
+				wanted = "NODENAME=rabbit@" + test.node
+			}
+			if err != nil || strings.TrimSpace(string(output)) != wanted {
+				t.Fatalf("broker uses %q, want %q: %v", output, wanted, err)
+			}
+		})
 	}
 }
 

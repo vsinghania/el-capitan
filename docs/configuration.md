@@ -112,8 +112,23 @@ The containers reach PostgreSQL and RabbitMQ at `postgres:5432` and
 `rabbitmq:5672`, and RabbitMQ management at `rabbitmq:15672`.
 Set `COMPOSE_DATABASE_URL` or `COMPOSE_BROKER_URL` in `.env` to override the
 container URLs, for example if the database has a different name or credentials
-need percent-encoding. With another broker, set `COMPOSE_BROKER_MANAGEMENT_URL`
-too. `WORKFLOW_HTTP_PORT` changes the host port from 8080.
+need percent-encoding. `WORKFLOW_HTTP_PORT` changes the host port from 8080.
+
+To use another broker, set all three addresses:
+
+| Variable | Address |
+| --- | --- |
+| `COMPOSE_BROKER_URL` | AMQP for the engine, with the publisher's credentials and the virtual host. |
+| `COMPOSE_BROKER_MANAGEMENT_URL` | Management API of the same broker, with the management identity. |
+| `COMPOSE_WORKER_BROKER_URL` | AMQP address that workers receive, without credentials. It needs the virtual host of `COMPOSE_BROKER_URL`, which startup checks. |
+
+Compose stops with an error if `COMPOSE_BROKER_MANAGEMENT_URL` is set without
+`COMPOSE_WORKER_BROKER_URL` while `.env` still has the local broker's
+`RABBITMQ_MANAGEMENT_PASSWORD`. Without that password workers receive the address in
+`COMPOSE_BROKER_URL`. `broker-init` prepares only the local broker, so
+[prepare the other one](#automatic-tenant-provisioning) yourself. Set
+`COMPOSE_WORKER_BROKER_URL` also if the local broker uses another virtual host than `/`.
+
 See [ADR 0029](decisions/0029-development-compose-server.md) for the listener
 and migration setup and [ADR 0037](decisions/0037-local-broker-deployment.md) for
 the broker.
@@ -135,10 +150,11 @@ docker run --rm -v workflow-engine_rabbitmq_data:/data:ro -v "$PWD":/backup alpi
 ```
 
 A volume can hold several nodes if its container was recreated before. The broker
-then refuses to start and names two of them. Only the most recently used node has
+then refuses to start and names them. Only the most recently used node has
 current data, usually the one with the newest files in
 `/var/lib/rabbitmq/mnesia`. Set `BROKER_NODE_HOST` in `.env` to the part of its name
-after `rabbit@`. The data of the other nodes stays in the volume.
+after `rabbit@`. The data of the other nodes stays in the volume. A name that the
+volume does not contain is rejected, unless the volume is empty.
 
 To return to an earlier release, restore its files and set the `hostname` of its
 `rabbitmq` service to the same value. Otherwise it starts an empty node.

@@ -27,9 +27,22 @@ and [Semantic Versioning](https://semver.org/).
   full stack with the broker at `el-capitan-rabbitmq:5672` on the `dark-platform`
   network. Existing volumes keep their data. See the
   [upgrade notes](docs/configuration.md#upgrade-a-broker-from-release-050-or-earlier).
+- The Compose engine joins `dark-platform` as `el-capitan:8080`. PostgreSQL publishes
+  a host port only with `compose.host.yaml`, which `make infra-up` and `make db-up`
+  select. After `docker compose up` alone, `127.0.0.1:54329` is closed. See
+  [Docker Compose](docs/configuration.md#run-the-server-in-docker-compose).
+- PostgreSQL, RabbitMQ and the engine restart after a crash in Compose. A repeated
+  `make up` keeps an unchanged engine container.
 - `COMPOSE_WORKER_BROKER_URL` sets the address that workers receive when the Compose
   engine uses another broker. See
   [Docker Compose](docs/configuration.md#run-the-server-in-docker-compose).
+
+### Added
+
+- `make down`, `make logs`, `make ps` and `make reset` for the Compose stack.
+  `make reset` deletes its volumes after a confirmation in a terminal.
+- `make smoke-platform` checks the stack with a worker in another container, in an
+  isolated project.
 
 ### Removed
 

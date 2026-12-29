@@ -25,6 +25,11 @@ tests. Use a disposable local service. The requests create durable rows.
    go run ./cmd/el-capitan tenant create --name bruno --idempotency-key bruno
    ```
 
+   With the full stack from `make env up` instead of step 1, run them as
+   `docker compose exec workflow-engine el-capitan builtin install` and so on. Its
+   API has the same address. The worker broker URL then works only for containers on
+   `dark-platform`.
+
 3. Open this directory in Bruno, select **Local** and set `tenantApiKey` and
    `operatorApiKey`. They are secret variables, so Bruno keeps their values out
    of `Local.yml`. Set `secondTenantApiKey` to a key of another local tenant to

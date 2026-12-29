@@ -46,12 +46,14 @@ Use PRs for changes to `main`. A direct push does not start verification.
 
 Run **Extended verification** on changes to execution, recovery, broker
 permissions or the demo, and before release. It runs the reliability and
-restart tests, then checks the clean and repeat demo and retained volumes.
+restart tests and the platform smoke test, then checks the clean and repeat demo
+and retained volumes.
 For the local equivalent, run the following on isolated infrastructure.
 
 ```sh
 make env infra-up migrate startup-check
 make test-workflow-reliability test-phase4-restart test-phase2-broker
+make smoke-platform
 make demo
 make demo
 make demo-stop infra-stop

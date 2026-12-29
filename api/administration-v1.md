@@ -22,6 +22,9 @@ The CLI uses trusted PostgreSQL access. With `DATABASE_URL` configured, build
 ./el-capitan global-definition get --name data.sha256 --version 1
 ```
 
+For the Compose stack, run the same commands in the engine's container, for
+example `docker compose exec workflow-engine el-capitan tenant list`.
+
 Provide `--expires-at` with a future RFC3339 timestamp to expire a credential.
 Collections are ordered by their cursor. CLI tenant and key collections
 accept `--after`, global definitions accept `--after-name`, and

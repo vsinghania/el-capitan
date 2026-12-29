@@ -49,7 +49,9 @@ each independent loop in its own file, as `internal/execution` and
 | `make check` | Formatting, vet, unit tests and builds for both Go modules, TypeScript checks and generated code. Needs `npm ci --prefix sdk/typescript` once. |
 | `make test-race` | Unit tests with the race detector. |
 | `make env infra-up` | Create a local `.env` and start PostgreSQL and RabbitMQ with loopback ports. |
-| `make env up` | Run the full stack in containers, with the broker on the `dark-platform` network only. |
+| `make env up` | Run the full stack in containers, with the engine and broker on the `dark-platform` network. |
+| `make ps`, `make logs`, `make down` | Inspect or remove that stack. The volumes stay. `make reset` deletes them after a prompt. |
+| `make smoke-platform` | Check that stack with a worker in another container, in an isolated project. |
 | `make migrate startup-check` | Apply and verify migrations on the configured database. |
 | `make test-integration` | Integration tests in isolated schemas. Needs the containers. |
 | `go vet -tags=integration,reliability ./...` | Vet tagged tests in the workspace. |

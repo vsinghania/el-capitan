@@ -107,11 +107,10 @@ export class WorkflowWorker {
   static create(options: WorkerOptions): WorkflowWorker {
     const settings = WorkerConfig.fromOptions(options);
     const clock = new Clock();
-    const { endpoint, api_key, broker_url } = options;
     const registry = WorkerRegistry.create(settings.worker_id, options.handlers);
     WorkerConfig.validateExecutionSlots(settings, registry.capabilities().length);
-    const api = WorkerApiClient.create(endpoint, api_key, clock);
-    const broker = RabbitBroker.create(broker_url);
+    const api = WorkerApiClient.create(options, clock);
+    const broker = RabbitBroker.create(options.broker_url);
     const diagnostics = new WorkerDiagnostics(settings.worker_id, options.logger);
     return new WorkflowWorker(settings, registry, api, broker, clock, diagnostics);
   }

@@ -35,7 +35,11 @@ type Worker struct {
 // NewWorker validates options and copies the handler registry without opening a
 // connection. Configure handlers before constructing the worker.
 func NewWorker(options WorkerOptions) (*Worker, error) {
-	transport, err := newEngineHTTP(options.ServiceURL, options.APIKey)
+	transport, err := newEngineHTTP(engineConnection{
+		endpoint:           options.ServiceURL,
+		apiKey:             options.APIKey,
+		insecureHTTPOrigin: options.InsecureHTTPOrigin,
+	})
 	if err != nil {
 		return nil, err
 	}

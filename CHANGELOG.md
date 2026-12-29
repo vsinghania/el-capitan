@@ -5,6 +5,14 @@ and [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Both SDKs can use plain HTTP for one exact origin outside loopback, such as an engine
+  on a private container network. Set `insecure_http_origin` in
+  [TypeScript](sdk/typescript/README.md#http-client) or `InsecureHTTPOrigin` in
+  [Go](sdk/go/README.md#http-client), on the client and the worker. It is unset by
+  default.
+
 ### Changed
 
 - **Breaking:** the server executable is `el-capitan` instead of `workflow-engine`,

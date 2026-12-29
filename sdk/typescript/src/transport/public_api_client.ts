@@ -61,7 +61,7 @@ export class PublicApiClient {
     if (options === null || typeof options !== 'object') {
       throw new ConfigurationError('Client options are required');
     }
-    const transport = HttpTransport.create(options.endpoint, options.api_key, clock, send_http);
+    const transport = HttpTransport.create(options, clock, send_http);
     if (options.logger !== undefined && typeof options.logger?.debug !== 'function') {
       throw new ConfigurationError('The logger must expose a debug method');
     }

@@ -46,7 +46,7 @@ const assignment = {
 };
 const endpoint = 'https://engine.invalid';
 const key = 'test-api-key';
-const validatingApi = WorkerApiClient.create(endpoint, key, new Clock(), () => assert.fail('unexpected fetch'));
+const validatingApi = WorkerApiClient.create({ endpoint, api_key: key }, new Clock(), () => assert.fail('unexpected fetch'));
 const settings = {
   endpoint, api_key: key, broker_url: 'amqps://worker:secret@broker.invalid/%2F',
   worker_id: owner.worker_id, handlers: [registration]
@@ -151,7 +151,7 @@ test('typed worker methods cover every canonical worker operation and success st
   };
   const clock = new Clock();
   let exchange;
-  const api = WorkerApiClient.create(endpoint, key, clock, async (url, init) => {
+  const api = WorkerApiClient.create({ endpoint, api_key: key }, clock, async (url, init) => {
     assert.equal(init.headers.get('authorization'), 'Bearer ' + key);
     assert.equal(init.headers.get('content-type'), 'application/json');
     assert.equal(init.redirect, 'manual');
@@ -204,7 +204,7 @@ test('suspension reconciles an invalid acknowledgement without rebuilding the re
     ...owner, operation_id: 'suspend-stable', expected_checkpoint_revision: 9007199254740993n,
     checkpoint: { progress: true }, request: null
   };
-  const api = WorkerApiClient.create(endpoint, key, clock, async (_url, init) => {
+  const api = WorkerApiClient.create({ endpoint, api_key: key }, clock, async (_url, init) => {
     requests.push(init.body);
     request.checkpoint.progress = false;
     if (requests.length === 1) return json({ suspension_id: 'suspension-1', error_code: 'invalid_suspension' });
@@ -230,7 +230,7 @@ test('worker HTTP preserves exact request bytes and reconciles malformed acknowl
   clock.pause = async delay_ms => { pauses.push(delay_ms); };
   const calls = [];
   const body = { ...owner, operation_id: 'checkpoint-op', expected_checkpoint_revision: 9007199254740993n, state: { progress: true } };
-  const api = WorkerApiClient.create(endpoint, key, clock, async (url, init) => {
+  const api = WorkerApiClient.create({ endpoint, api_key: key }, clock, async (url, init) => {
     calls.push({ url, init });
     if (calls.length === 1) {
       body.state.progress = false;
@@ -269,7 +269,7 @@ test('worker claim cancels oversized bodies and reconciles interrupted streams w
   }, { highWaterMark: 0 });
   const reply_headers = { 'content-type': 'application/json' };
   const requests = [];
-  const api = WorkerApiClient.create(endpoint, key, clock, async (url, init) => {
+  const api = WorkerApiClient.create({ endpoint, api_key: key }, clock, async (url, init) => {
     requests.push({ url, body: init.body, authorization: init.headers.get('authorization'), redirect: init.redirect });
     now_ms += 100;
     if (requests.length === 1) return new Response(oversized, { headers: reply_headers });
@@ -300,11 +300,11 @@ test('worker claim cancels oversized bodies and reconciles interrupted streams w
 test('registration rejects a complete incompatible body, and 401 stops every worker operation', async () => {
   const clock = new Clock();
   const budget = new OperationBudget(clock, new AbortController().signal);
-  const api = WorkerApiClient.create(endpoint, key, clock, async () => json({ subscriptions: null }));
+  const api = WorkerApiClient.create({ endpoint, api_key: key }, clock, async () => json({ subscriptions: null }));
   const request = { worker_id: owner.worker_id, capabilities: [definition] };
   await assert.rejects(api.registerWorker(request, budget), WorkerProtocolError);
   let attempts = 0;
-  const auth = WorkerApiClient.create(endpoint, key, new Clock(), async () => {
+  const auth = WorkerApiClient.create({ endpoint, api_key: key }, new Clock(), async () => {
     attempts++;
     return new Response(null, { status: 401 });
   });
@@ -332,7 +332,7 @@ test('worker client validates the same canonical claim and interaction fixtures 
   const claim = fixtures.find(example => example.name === 'claim-with-checkpoint-and-resume').body;
   const source = WireJson.stringify(claim);
   const clock = new Clock();
-  const api = WorkerApiClient.create(endpoint, key, clock, async () => new Response(source, {
+  const api = WorkerApiClient.create({ endpoint, api_key: key }, clock, async () => new Response(source, {
     headers: { 'content-type': 'application/json' }
   }));
   const reply = await api.claimAssignment({
@@ -855,7 +855,7 @@ test('worker HTTP discards a completion that arrives after its attempt budget be
   const clock = new Clock(() => now_ms);
   const operation_controller = new AbortController();
   clock.pause = async () => { operation_controller.abort(); };
-  const api = WorkerApiClient.create(endpoint, key, clock, async (_url, request) => {
+  const api = WorkerApiClient.create({ endpoint, api_key: key }, clock, async (_url, request) => {
     now_ms += 5001;
     assert.equal(request.signal.aborted, false);
     return new Response(null, { status: 204 });
@@ -874,7 +874,7 @@ test('worker HTTP retains its send time and checks the attempt budget after resp
       const operation_controller = new AbortController();
       clock.pause = async () => { operation_controller.abort(); };
       const budget = new OperationBudget(clock, operation_controller.signal);
-      const api = WorkerApiClient.create(endpoint, key, clock, async () => {
+      const api = WorkerApiClient.create({ endpoint, api_key: key }, clock, async () => {
         now_ms = 1100;
         return json({ checkpoint_revision: 1n });
       });
@@ -918,7 +918,7 @@ test('an event-loop stall during backoff cannot start another worker HTTP attemp
     assert.equal(operation_signal.aborted, false, 'the timer callback cannot run during the stall');
   };
   let requests = 0;
-  const api = WorkerApiClient.create(endpoint, key, clock, async () => {
+  const api = WorkerApiClient.create({ endpoint, api_key: key }, clock, async () => {
     requests++;
     return new Response(null, { status: 503 });
   });
@@ -938,7 +938,7 @@ test('ownership loss blocks checkpoint retries without waiting for a lease timer
   clock.pause = async () => { owned = false; };
   const budget = new OperationBudget(clock, new AbortController().signal, 5000, () => owned);
   let requests = 0;
-  const api = WorkerApiClient.create(endpoint, key, clock, async () => {
+  const api = WorkerApiClient.create({ endpoint, api_key: key }, clock, async () => {
     requests++;
     return new Response(null, { status: 503 });
   });

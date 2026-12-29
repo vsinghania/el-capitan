@@ -35,7 +35,9 @@ ignored `.env`. See [the template](../.env.example) for defaults and units.
 
 Each worker uses the tenant's API key and restricted AMQP credentials.
 The examples read `WORKFLOW_API_KEY`, `BROKER_URL`, `WORKFLOW_SERVICE_URL`
-and `WORKER_ID`. Set worker credentials separately from the engine's
+and `WORKER_ID`. The Go SHA-256 worker also reads `WORKFLOW_INSECURE_HTTP_ORIGIN`,
+the [only plaintext origin](../sdk/go/README.md#http-client) it accepts outside
+loopback. Set worker credentials separately from the engine's
 `.env`. Use HTTPS for remote clients and workers, AMQPS with certificate verification
 for broker connections, and PostgreSQL TLS with server identity verification
 (`sslmode=verify-full`) over untrusted networks. Keep separate database,
@@ -136,10 +138,11 @@ identities stay in the engine's settings. The other product declares
 own services on that network by unique names, because Docker also resolves the
 service names of other products there.
 
-The Go and TypeScript SDKs up to 0.5.0 accept plain HTTP only for loopback
-addresses, so a client or worker that uses them rejects `http://el-capitan:8080`.
-With this stack they need a relay on the loopback interface of their own container.
-Plain HTTP requests without the SDKs work.
+The SDKs accept plain HTTP only for loopback addresses by default. Permit this one
+address with `InsecureHTTPOrigin` in the [Go SDK](../sdk/go/README.md#http-client) or
+`insecure_http_origin` in the [TypeScript SDK](../sdk/typescript/README.md#http-client),
+set to `http://el-capitan:8080`. Releases up to 0.5.0 lack the option and need a relay
+on the loopback interface of their own container.
 
 ### Startup and upgrades
 

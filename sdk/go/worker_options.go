@@ -64,8 +64,13 @@ func (task Task) Checkpoint(ctx context.Context, request CheckpointRequest) erro
 type WorkerOptions struct {
 	ServiceURL string
 	APIKey     string
-	BrokerURL  string
-	WorkerID   string
+	// InsecureHTTPOrigin is the one origin outside loopback, such as
+	// http://engine:8080, that may receive the API key over plain HTTP. For a
+	// private network on one machine only. When it is empty, every endpoint
+	// outside loopback requires HTTPS.
+	InsecureHTTPOrigin string
+	BrokerURL          string
+	WorkerID           string
 	// ConcurrencyPerSubscription is the number of execution slots dedicated to
 	// each registered definition version. Subscriptions never share slots. It
 	// defaults to one, and slots across all handlers are limited to 64.

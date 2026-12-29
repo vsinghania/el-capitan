@@ -111,15 +111,34 @@ mode. The data stays.
 `make up` creates `dark-platform` if it is missing. If Docker has no free address
 range for it, create it first with `docker network create --subnet <range> dark-platform`.
 
+### Upgrade from the old Compose project name
+
+The default Compose project and engine service are now `el-capitan` and the
+local image is `el-capitan:dev`. Older checkouts used `workflow-engine`.
+Stop the old project before starting the renamed stack, preferably with
+`make down` before updating the checkout. If already updated, run
+`docker compose -p workflow-engine down --remove-orphans` from this checkout
+(with `compose.host.yaml` as well if that was the mode in use).
+Neither command deletes volumes.
+
+The new project uses `el-capitan_postgres_data` and
+`el-capitan_rabbitmq_data`. It starts with fresh data by default; the old
+volumes are not deleted or automatically migrated. To reuse the old data,
+set `COMPOSE_PROJECT_NAME=workflow-engine` in `.env` before running
+`make up` and keep the existing database and broker credentials. The service
+is still named `el-capitan`. Keep that project setting for subsequent Make
+commands. Do not run both projects together under the same network aliases
+or host ports.
+
 ### Connect another product
 
 Provision the tenant with the CLI in the engine's container. It needs no Go
 toolchain on the host.
 
 ```sh
-docker compose exec workflow-engine el-capitan operator-key create --name platform-admin
-docker compose exec workflow-engine el-capitan builtin install
-docker compose exec workflow-engine el-capitan tenant create \
+docker compose exec el-capitan el-capitan operator-key create --name platform-admin
+docker compose exec el-capitan el-capitan builtin install
+docker compose exec el-capitan el-capitan tenant create \
   --name agentic-verse --idempotency-key agentic-verse
 ```
 
@@ -150,7 +169,7 @@ The one-shot `broker-init` container creates the management identity and sets th
 [RabbitMQ acknowledgement timeout](operations.md#rabbitmq-acknowledgement-timeout)
 from `MAX_ATTEMPT_TIMEOUT` in `.env`. The migration container applies migrations to
 PostgreSQL. The server starts after both succeed, and Compose checks its `/readyz`
-endpoint. Use `docker compose logs broker-init migrate workflow-engine` to inspect
+endpoint. Use `docker compose logs broker-init migrate el-capitan` to inspect
 startup.
 
 If one of them fails, the engine does not start and `make up` fails. PostgreSQL,
@@ -159,7 +178,7 @@ containers do not, but every `make up` runs them again with the current image.
 
 `make up` migrates the database while an earlier engine container is still running.
 If the [upgrade notes](#upgrade-to-schema-16) require stopped replicas, run
-`docker compose stop workflow-engine` first. Migrations do not promise an upgrade
+`docker compose stop el-capitan` first. Migrations do not promise an upgrade
 without downtime.
 
 The engine reaches PostgreSQL at `el-capitan-private-postgres:5432`, and RabbitMQ at
@@ -201,7 +220,8 @@ consistent:
 
 ```sh
 docker compose stop rabbitmq
-docker run --rm -v workflow-engine_rabbitmq_data:/data:ro -v "$PWD":/backup alpine \
+rabbitmq_volume=$(docker compose config --format json | jq -r '.volumes.rabbitmq_data.name')
+docker run --rm -v "$rabbitmq_volume:/data:ro" -v "$PWD":/backup alpine \
   tar czf /backup/rabbitmq-data.tgz -C /data .
 ```
 
@@ -281,7 +301,7 @@ provenance. Existing API requests and the worker protocol are unchanged.
 Stop all engine replicas before migrating, then start the new revision. The
 schema 13 server does not start against schema 14. Workers can keep running and
 reconnect. For a host server, run `make migrate startup-check` before
-restarting. For a Compose server, run `docker compose stop workflow-engine` and
+restarting. For a Compose server, run `docker compose stop el-capitan` and
 then `make up`.
 
 The migration holds an exclusive lock on `workflow_runs` while it scans the
@@ -299,7 +319,7 @@ Stop all engine replicas and workers before applying migrations. Run a single
 engine revision across the deployment because schema 12 and 13 apply different
 expiry rules to suspended tasks. For a host server, run
 `make migrate startup-check` before restarting. For a Compose server, run
-`docker compose stop workflow-engine` and then
+`docker compose stop el-capitan` and then
 `make up`. Migration 11 extends schema 10 in place.
 It retains admitted runs, snapshots, task histories, dispatches and pending
 events. The processor can act on pending Phase 4 events as soon as the new

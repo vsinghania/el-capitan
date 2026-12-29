@@ -55,13 +55,13 @@ jobs:
         run: |
           scripts/check-release-ref.sh "$RELEASE_VERSION" "$RELEASE_MODE"
           docker build --pull --provenance=false --platform "linux/$ARCH" --build-arg "VERSION=$RELEASE_VERSION" \
-            --build-arg "REVISION=$GITHUB_SHA" -t "workflow-engine:release-$ARCH" .
-          test "$(docker image inspect --format '{{.Architecture}}' "workflow-engine:release-$ARCH")" = "$ARCH"
+            --build-arg "REVISION=$GITHUB_SHA" -t "el-capitan:release-$ARCH" .
+          test "$(docker image inspect --format '{{.Architecture}}' "el-capitan:release-$ARCH")" = "$ARCH"
       - name: Archive and reload the release image
         shell: bash
         run: |
           mkdir "$RUNNER_TEMP/image" "$RUNNER_TEMP/trivy"
-          image="workflow-engine:release-$ARCH"
+          image="el-capitan:release-$ARCH"
           archive="$RUNNER_TEMP/image/image-$ARCH.tar"
           identity="$RUNNER_TEMP/image/identity-$ARCH.json"
           roundtrip="$RUNNER_TEMP/roundtrip-$ARCH.tar"
@@ -73,7 +73,7 @@ jobs:
           scripts/release-image-config.sh "$roundtrip" | diff "$identity" -
           rm "$roundtrip"
       - name: Check migrations, health, readiness and runtime user
-        run: scripts/smoke-release-image.sh "workflow-engine:release-$ARCH"
+        run: scripts/smoke-release-image.sh "el-capitan:release-$ARCH"
       - name: Scan and inventory the exact image
         run: |
           docker run --rm -v "$RUNNER_TEMP/image:/scan:ro" -v "$RUNNER_TEMP/trivy:/cache" "$TRIVY_IMAGE" \
@@ -84,9 +84,9 @@ jobs:
           docker run --rm -v "$RUNNER_TEMP/image:/scan:ro" -v "$RUNNER_TEMP/trivy:/cache" "$TRIVY_IMAGE" \
             image --cache-dir /cache --input "/scan/image-$ARCH.tar" --scanners vuln \
             --severity HIGH,CRITICAL --format json > "$RUNNER_TEMP/image/vulnerabilities-$ARCH.json"
-          docker run --rm --entrypoint tar "workflow-engine:release-$ARCH" \
+          docker run --rm --entrypoint tar "el-capitan:release-$ARCH" \
             -C /usr/share/licenses/el-capitan -cf - . > "$RUNNER_TEMP/image/attribution-$ARCH.tar"
-          docker run --rm --entrypoint cat "workflow-engine:release-$ARCH" /lib/apk/db/installed \
+          docker run --rm --entrypoint cat "el-capitan:release-$ARCH" /lib/apk/db/installed \
             > "$RUNNER_TEMP/image/alpine-$ARCH.txt"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
@@ -174,7 +174,7 @@ jobs:
           fi
           for arch in amd64 arm64; do
             candidate="$RUNNER_TEMP/candidate/$arch"
-            image="workflow-engine:release-$arch"
+            image="el-capitan:release-$arch"
             docker load -i "$candidate/image-$arch.tar"
             config_id=$(jq -er --arg platform "linux/$arch" --arg revision "$GITHUB_SHA" \
               --arg version "$RELEASE_VERSION" \

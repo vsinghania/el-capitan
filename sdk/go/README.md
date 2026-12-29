@@ -11,7 +11,7 @@ separate temporary consumer module, add the SDK from your local checkout:
 
 ```sh
 go mod edit -require=github.com/vsinghania/el-capitan/sdk/go@v0.0.0
-go mod edit -replace=github.com/vsinghania/el-capitan/sdk/go=/absolute/path/to/workflow-engine/sdk/go
+go mod edit -replace=github.com/vsinghania/el-capitan/sdk/go=/absolute/path/to/el-capitan/sdk/go
 GOWORK=off go mod tidy
 ```
 

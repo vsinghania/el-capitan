@@ -64,6 +64,22 @@ Use HTTPS unless the endpoint is loopback. List operations return a bounded
 page and the corresponding `next_after_*` field when another page is
 available. Pass the cursor and the original filters to advance.
 
+Containers on one machine can reach the engine by name over a private network.
+To use plain HTTP there, set `insecure_http_origin` on the client and the worker
+to the exact origin of the endpoint:
+
+```typescript
+const client = WorkflowClient.create({
+  endpoint: 'http://el-capitan:8080',
+  insecure_http_origin: 'http://el-capitan:8080',
+  api_key: process.env.WORKFLOW_API_KEY!
+});
+```
+
+The API key is then sent unencrypted, so never set it for a remote engine. Other
+hosts and ports still require HTTPS. The option is unset by default and does not
+affect the broker URL.
+
 | Capability | Methods |
 | --- | --- |
 | `task_definitions` | `register`, `list`, `listVersions`, `getVersion` |

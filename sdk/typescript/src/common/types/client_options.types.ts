@@ -1,3 +1,4 @@
+import type { EngineConnection } from './engine_connection.types.js';
 import type { RetryOptions } from './retry_options.types.js';
 
 export interface RetryLogger {
@@ -11,9 +12,7 @@ export interface RetryLogger {
   ): void;
 }
 
-export interface ClientOptions {
-  readonly endpoint: string;
-  readonly api_key: string;
+export interface ClientOptions extends EngineConnection {
   readonly retry?: RetryOptions;
   readonly attempt_timeout_ms?: number;
   readonly operation_timeout_ms?: number;

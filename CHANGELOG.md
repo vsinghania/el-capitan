@@ -5,6 +5,12 @@ and [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- TypeScript SDK: `insecure_http_origin` lets a client or worker use plain HTTP for one
+  exact origin outside loopback, such as an engine on a private container network. It
+  is unset by default. See the [SDK guide](sdk/typescript/README.md#http-client).
+
 ### Changed
 
 - Schema 16 stores at most one unfinished broker user per tenant, in the tenant's

@@ -1,5 +1,6 @@
 import type { Clock } from '../common/clock.js';
 import { OperationBudget } from '../common/operation_budget.js';
+import type { EngineConnection } from '../common/types/engine_connection.types.js';
 import { MAX_PROTOCOL_DURATION_MS, ProtocolFields as Fields } from '../protocol/protocol_fields.js';
 import { WireJson } from '../protocol/wire_json.js';
 import type { JSONValue } from '../protocol/wire_json.js';
@@ -57,12 +58,11 @@ export class WorkerApiClient implements WorkerApiInterface {
   ) {}
 
   static create(
-    endpoint: string,
-    api_key: string,
+    connection: EngineConnection,
     clock: Clock,
     send_http = globalThis.fetch
   ): WorkerApiClient {
-    return new WorkerApiClient(HttpTransport.create(endpoint, api_key, clock, send_http), clock);
+    return new WorkerApiClient(HttpTransport.create(connection, clock, send_http), clock);
   }
 
   registerWorker(request: WorkerRegistration, budget: OperationBudget): Promise<WorkerReply<RegistrationResult>> {

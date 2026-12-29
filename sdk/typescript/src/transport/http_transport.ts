@@ -1,6 +1,7 @@
 import type { Clock } from '../common/clock.js';
 import { RequestValidationError } from '../common/errors.js';
 import type { OperationBudget } from '../common/operation_budget.js';
+import type { EngineConnection } from '../common/types/engine_connection.types.js';
 import { EngineCredentials } from './engine_credentials.js';
 import { HttpResponse } from './http_response_body.js';
 
@@ -24,9 +25,11 @@ export class HttpTransport {
     this.#api_key = api_key;
   }
 
-  static create(endpoint: string, api_key: string, clock: Clock, send_http = globalThis.fetch): HttpTransport {
+  static create(connection: EngineConnection, clock: Clock, send_http = globalThis.fetch): HttpTransport {
+    const { endpoint, api_key, insecure_http_origin } = connection;
     EngineCredentials.validateKey(api_key);
-    return new HttpTransport(EngineCredentials.validate(endpoint), api_key, clock, send_http);
+    const base_url = EngineCredentials.validate(endpoint, insecure_http_origin);
+    return new HttpTransport(base_url, api_key, clock, send_http);
   }
 
   async send(request: HttpRequest, attempt_budget: OperationBudget): Promise<HttpResponse | undefined> {

@@ -1,3 +1,4 @@
+import type { EngineConnection } from '../../common/types/engine_connection.types.js';
 import type { JsonSchema, JsonValue } from '../../common/types/json.types.js';
 import type { DefinitionReference } from '../../task_definition/types/task_definition.types.js';
 
@@ -69,9 +70,7 @@ export interface WorkerLogger {
   ): void;
 }
 
-export interface WorkerOptions {
-  readonly endpoint: string;
-  readonly api_key: string;
+export interface WorkerOptions extends EngineConnection {
   readonly broker_url: string;
   readonly worker_id: string;
   readonly handlers: readonly WorkerHandlerRegistration[];

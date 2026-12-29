@@ -7,20 +7,23 @@ definitions. [Initialization and carryover](../docs/configuration.md)
 ## Provision through the CLI
 
 The CLI uses trusted PostgreSQL access. With `DATABASE_URL` configured, build
-`go build -o workflow-engine ./cmd/workflow-engine`, then run:
+`go build -o el-capitan ./cmd/el-capitan`, then run:
 
 ```sh
-./workflow-engine operator-key create --name platform-admin
-./workflow-engine operator-key list --limit 25
-./workflow-engine tenant create --name agentic-sdlc --idempotency-key agentic-sdlc
-./workflow-engine tenant list --limit 25
-./workflow-engine tenant get --tenant-id phase1a
-./workflow-engine api-key create --tenant-id phase1a --name migrated-client
-./workflow-engine api-key list --tenant-id phase1a --limit 25
-./workflow-engine builtin install
-./workflow-engine global-definition list
-./workflow-engine global-definition get --name data.sha256 --version 1
+./el-capitan operator-key create --name platform-admin
+./el-capitan operator-key list --limit 25
+./el-capitan tenant create --name agentic-sdlc --idempotency-key agentic-sdlc
+./el-capitan tenant list --limit 25
+./el-capitan tenant get --tenant-id phase1a
+./el-capitan api-key create --tenant-id phase1a --name migrated-client
+./el-capitan api-key list --tenant-id phase1a --limit 25
+./el-capitan builtin install
+./el-capitan global-definition list
+./el-capitan global-definition get --name data.sha256 --version 1
 ```
+
+For the Compose stack, run the same commands in the engine's container, for
+example `docker compose exec workflow-engine el-capitan tenant list`.
 
 Provide `--expires-at` with a future RFC3339 timestamp to expire a credential.
 Collections are ordered by their cursor. CLI tenant and key collections

@@ -1,13 +1,21 @@
 name: workflow-engine
 
+# make up runs this file as it is. Only the engine's HTTP port is published, on
+# loopback. Other products on this host reach the engine and the broker by their
+# aliases on dark-platform. compose.host.yaml changes both for work on the host.
+#
+# Every container also answers to its service name on its networks, so another
+# product on dark-platform can own the names postgres or rabbitmq. The engine
+# therefore uses the el-capitan-private-* aliases, which exist only on the
+# project's own network.
+
 x-engine-container: &engine-container
   image: ${WORKFLOW_COMPOSE_IMAGE:-workflow-engine:de}
-  build: .
   env_file:
     - path: ${WORKFLOW_COMPOSE_ENV_FILE:-.env}
       required: false
   environment: &engine-environment
-    DATABASE_URL: "${COMPOSE_DATABASE_URL:-postgres://workflow:${POSTGRES_PASSWORD:?Run make env first}@postgres:5432/workflow?sslmode=disable}"
+    DATABASE_URL: "${COMPOSE_DATABASE_URL:-postgres://workflow:${POSTGRES_PASSWORD:?Run make env first}@el-capitan-private-postgres:5432/workflow?sslmode=disable}"
 
 x-broker-container: &broker-container
   image: public.ecr.aws/docker/library/rabbitmq:4.4.1-management
@@ -23,18 +31,21 @@ services:
       POSTGRES_USER: workflow
       POSTGRES_DB: workflow
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run make env first}
-    ports:
-      - "127.0.0.1:${POSTGRES_PORT:-54329}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql
+    networks:
+      default:
+        aliases: ["el-capitan-private-postgres"]
     healthcheck:
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "workflow", "-d", "workflow"]
       interval: 2s
       timeout: 3s
       retries: 30
+    restart: unless-stopped
+    stop_grace_period: 30s
 
-  # Workers of other products reach AMQP on dark-platform. Nothing is published on
-  # the host unless compose.host.yaml is added.
+  # Workers of other products connect to it directly, so it is the only backing
+  # service on dark-platform.
   rabbitmq:
     <<: *broker-container
     hostname: rabbitmq
@@ -45,6 +56,7 @@ services:
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?Run make env first}
     networks:
       default:
+        aliases: ["el-capitan-private-rabbitmq"]
       platform:
         aliases: ["el-capitan-rabbitmq"]
     healthcheck:
@@ -52,6 +64,8 @@ services:
       interval: 3s
       timeout: 5s
       retries: 30
+    restart: unless-stopped
+    stop_grace_period: 30s
 
   # Creates the management identity and the ready queue policy, then exits. It
   # administers the broker's node through the shared hostname and volume.
@@ -63,13 +77,18 @@ services:
       MAX_ATTEMPT_TIMEOUT: ${MAX_ATTEMPT_TIMEOUT:-}
       RABBITMQ_MANAGEMENT_PASSWORD: ${RABBITMQ_MANAGEMENT_PASSWORD:-}
     network_mode: "service:rabbitmq"
+    restart: "no"
     depends_on:
       rabbitmq:
         condition: service_healthy
 
+  # The only service that builds the image. A second build of the same tag would
+  # give it another ID, and the engine would be replaced on every start.
   migrate:
     <<: *engine-container
+    build: .
     command: ["migrate"]
+    restart: "no"
     depends_on:
       postgres:
         condition: service_healthy
@@ -78,9 +97,9 @@ services:
     <<: *engine-container
     environment:
       <<: *engine-environment
-      BROKER_URL: "${COMPOSE_BROKER_URL:-amqp://workflow:${RABBITMQ_PASSWORD:?Run make env first}@rabbitmq:5672/}"
+      BROKER_URL: "${COMPOSE_BROKER_URL:-amqp://workflow:${RABBITMQ_PASSWORD:?Run make env first}@el-capitan-private-rabbitmq:5672/}"
       # Automatic tenant provisioning is off without a management password.
-      BROKER_MANAGEMENT_URL: "${COMPOSE_BROKER_MANAGEMENT_URL:-${RABBITMQ_MANAGEMENT_PASSWORD:+http://provisioner:${RABBITMQ_MANAGEMENT_PASSWORD}@rabbitmq:15672}}"
+      BROKER_MANAGEMENT_URL: "${COMPOSE_BROKER_MANAGEMENT_URL:-${RABBITMQ_MANAGEMENT_PASSWORD:+http://provisioner:${RABBITMQ_MANAGEMENT_PASSWORD}@el-capitan-private-rabbitmq:15672}}"
       BROKER_MANAGEMENT_ALLOW_INSECURE: "true"
       # The default is the local broker. Another one needs its own worker address.
       WORKER_BROKER_URL: "${COMPOSE_WORKER_BROKER_URL:-${COMPOSE_BROKER_MANAGEMENT_URL:+${RABBITMQ_MANAGEMENT_PASSWORD:+${COMPOSE_WORKER_BROKER_URL:?Set it to the address that workers use for the other broker}}}${RABBITMQ_MANAGEMENT_PASSWORD:+amqp://el-capitan-rabbitmq:5672/}}"
@@ -93,6 +112,10 @@ services:
         condition: service_completed_successfully
       broker-init:
         condition: service_completed_successfully
+    networks:
+      default:
+      platform:
+        aliases: ["el-capitan"]
     ports:
       - "127.0.0.1:${WORKFLOW_HTTP_PORT:-8080}:8080"
     healthcheck:
@@ -100,6 +123,7 @@ services:
       interval: 2s
       timeout: 3s
       retries: 15
+    restart: unless-stopped
     stop_grace_period: 5m10s
 
 networks:

@@ -1,6 +1,6 @@
 .PHONY: fmt fmt-check vet test build check-server check-sdk-go check-sdk-typescript \
 	generate-sdk check-generated-sdk check test-race env db-up db-stop infra-up infra-stop \
-	up migrate startup-check serve test-integration test-phase4-restart test-phase2-broker
+	up down logs ps reset migrate startup-check serve test-integration test-phase4-restart test-phase2-broker
 
 go_format_paths := cmd internal sdk/go test/integration *.go
 
@@ -55,20 +55,39 @@ test-race:
 env:
 	@sh scripts/dev-env.sh
 
-# Runs the full stack for other products on the dark-platform network.
+# Runs the full stack for other products on the dark-platform network. Attestations
+# would give an unchanged image a new ID, and every run would replace the engine.
 up:
 	@docker network inspect dark-platform > /dev/null 2>&1 || \
 		docker network create dark-platform > /dev/null || \
 		docker network inspect dark-platform > /dev/null
-	docker compose up -d --build --wait --remove-orphans
+	@BUILDX_NO_DEFAULT_ATTESTATIONS=1 docker compose up -d --build --wait --wait-timeout 300 --remove-orphans || { \
+		docker compose ps --all; \
+		printf '%s\n' 'The stack did not become ready. Run make logs for the reason.' >&2; \
+		exit 1; \
+	}
+
+# Removes the containers and the private network. Volumes and dark-platform stay.
+down:
+	docker compose down --remove-orphans
+
+logs:
+	docker compose logs --follow
+
+ps:
+	docker compose ps --all
+
+# Asks before it also deletes the volumes.
+reset:
+	@sh scripts/reset.sh
 
 db-up:
-	docker compose up -d --wait postgres
+	$(host_compose) up -d --wait postgres
 
 db-stop:
 	docker compose stop postgres
 
-# Publishes the broker on loopback for an engine, workers and tests on the host.
+# Publishes PostgreSQL and the broker on loopback for work on the host.
 host_compose = COMPOSE_FILE="$${COMPOSE_FILE:-compose.yaml:compose.host.yaml}" docker compose
 
 infra-up:
@@ -80,15 +99,20 @@ infra-stop:
 
 migrate:
 	@if [ -f .env ]; then set -a; . ./.env; set +a; fi; \
-		go run ./cmd/workflow-engine migrate
+		go run ./cmd/el-capitan migrate
 
 startup-check:
 	@if [ -f .env ]; then set -a; . ./.env; set +a; fi; \
-		go run ./cmd/workflow-engine check
+		go run ./cmd/el-capitan check
 
 serve:
 	@if [ -f .env ]; then set -a; . ./.env; set +a; fi; \
-		go run ./cmd/workflow-engine serve
+		go run ./cmd/el-capitan serve
+
+# Runs the platform mode in an isolated project and network.
+.PHONY: smoke-platform
+smoke-platform:
+	sh scripts/smoke-platform.sh
 
 .PHONY: demo demo-stop
 demo:
@@ -109,9 +133,9 @@ test-integration:
 			-skip '$(integration_subprocess_tests)' \
 			./internal/taskdefinition/internal/postgres ./internal/schedule/internal/postgres \
 			./internal/platform/postgres ./internal/execution/internal/postgres \
-			./internal/dispatch/internal/rabbitmq ./internal/integrationtest ./cmd/workflow-engine && \
+			./internal/dispatch/internal/rabbitmq ./internal/integrationtest ./cmd/el-capitan && \
 		go test -race -tags=integration -count=1 -timeout=120s \
-			-run '$(integration_subprocess_tests)' ./cmd/workflow-engine
+			-run '$(integration_subprocess_tests)' ./cmd/el-capitan
 
 # Restart only a PostgreSQL container created by this test. The configured
 # integration broker remains available and sees only generated test queues.
@@ -119,14 +143,14 @@ test-phase4-restart:
 	@if [ -f .env ]; then set -a; . ./.env; set +a; fi; \
 		TEST_BROKER_URL="$${TEST_BROKER_URL:-$$BROKER_URL}" PHASE4_TEST_DATABASE_RESTART=1 \
 		go test -race -tags=integration -count=1 -timeout=60s \
-		-run '^TestRetrySurvivesIsolatedPostgresServiceAndWorkerRestart$$' ./cmd/workflow-engine
+		-run '^TestRetrySurvivesIsolatedPostgresServiceAndWorkerRestart$$' ./cmd/el-capitan
 
 # Use an isolated RabbitMQ container for permission checks and broker restart.
 test-phase2-broker:
 	@if [ -f .env ]; then set -a; . ./.env; set +a; fi; \
 		TEST_DATABASE_URL="$${TEST_DATABASE_URL:-$$DATABASE_URL}" PHASE2_TEST_BROKER_RESTART=1 \
 		go test -race -tags=integration -count=1 -timeout=120s \
-		-run '^Test(RestrictedWorkerCredentialsAndRabbitMQRestart|AssignmentOutlivesBrokerAcknowledgementTimeout|DevelopmentBrokerUpgradeKeepsUsersAndQueues|BrokerStartsOnlyAStoredNode|AcknowledgementTimeoutPolicyKeepsOtherSettings|TenantProvisioningAgainstRabbitMQ)$$' ./cmd/workflow-engine
+		-run '^Test(RestrictedWorkerCredentialsAndRabbitMQRestart|AssignmentOutlivesBrokerAcknowledgementTimeout|DevelopmentBrokerUpgradeKeepsUsersAndQueues|BrokerStartsOnlyAStoredNode|AcknowledgementTimeoutPolicyKeepsOtherSettings|TenantProvisioningAgainstRabbitMQ)$$' ./cmd/el-capitan
 
 # Additional Phase 6 coverage uses owned schemas, queue names and subprocesses.
 .PHONY: test-workflow-reliability test-workflow-fault-injection benchmark-workflow
@@ -135,7 +159,7 @@ test-workflow-reliability:
 		TEST_DATABASE_URL="$${TEST_DATABASE_URL:-$$DATABASE_URL}" \
 		TEST_BROKER_URL="$${TEST_BROKER_URL:-$$BROKER_URL}" \
 		go test -race -tags=integration,reliability -count=1 -timeout=100s \
-		-run '^TestReliability' ./cmd/workflow-engine ./test/integration
+		-run '^TestReliability' ./cmd/el-capitan ./test/integration
 
 # The RabbitMQ stop/start scenario starts and removes its own broker container.
 test-workflow-fault-injection:

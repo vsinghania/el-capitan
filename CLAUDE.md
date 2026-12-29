@@ -17,7 +17,7 @@ the Go or TypeScript SDK. PostgreSQL is authoritative. Broker messages are hints
 
 | Path | Owns |
 | --- | --- |
-| `cmd/workflow-engine` | Commands (`serve`, `migrate`, `check`, administration) and process assembly in `server_wiring.go` and `serve.go`. |
+| `cmd/el-capitan` | Commands (`serve`, `migrate`, `check`, administration) and process assembly in `server_wiring.go` and `serve.go`. |
 | `internal/taskdefinition`, `internal/workflowdefinition` | Immutable, versioned contracts and DAGs. |
 | `internal/task`, `internal/workflowrun` | Admission and inspection of tasks and runs. |
 | `internal/schedule` | Cron and fixed-delay schedules. `schedule_service.go` manages them and `schedule_timing.go` holds pure timing. `scheduler_service.go` runs the loops in `schedule_trigger.go` and `schedule_reconciliation.go`. |
@@ -49,7 +49,9 @@ each independent loop in its own file, as `internal/execution` and
 | `make check` | Formatting, vet, unit tests and builds for both Go modules, TypeScript checks and generated code. Needs `npm ci --prefix sdk/typescript` once. |
 | `make test-race` | Unit tests with the race detector. |
 | `make env infra-up` | Create a local `.env` and start PostgreSQL and RabbitMQ with loopback ports. |
-| `make env up` | Run the full stack in containers, with the broker on the `dark-platform` network only. |
+| `make env up` | Run the full stack in containers, with the engine and broker on the `dark-platform` network. |
+| `make ps`, `make logs`, `make down` | Inspect or remove that stack. The volumes stay. `make reset` deletes them after a prompt. |
+| `make smoke-platform` | Check that stack with a worker in another container, in an isolated project. |
 | `make migrate startup-check` | Apply and verify migrations on the configured database. |
 | `make test-integration` | Integration tests in isolated schemas. Needs the containers. |
 | `go vet -tags=integration,reliability ./...` | Vet tagged tests in the workspace. |

@@ -38,7 +38,7 @@ type adminCommand struct {
 	initialKeyName string
 }
 
-const usage = "usage: workflow-engine migrate|check|serve|tenant|api-key|operator-key|global-definition|builtin"
+const usage = "usage: el-capitan migrate|check|serve|tenant|api-key|operator-key|global-definition|builtin"
 
 func parseAdminCommand(arguments []string) (adminCommand, error) {
 	if len(arguments) < 2 {

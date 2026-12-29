@@ -14,10 +14,21 @@ package is `el-capitan-sdk`, and the container image is
 
 Consumers of the old Go SDK path must update their imports and module
 requirement together. TypeScript consumers of the prior package name must
-update the dependency and import specifiers. The executable is
-`workflow-engine`. The existing HTTP and worker protocols, configuration
-names and persisted identifiers carry forward.
+update the dependency and import specifiers. The executable was
+`workflow-engine` until it was [renamed](#executable-name) as well. The existing
+HTTP and worker protocols, configuration names and persisted identifiers carry
+forward.
 
 Renaming the repository preserves its GitHub identity and review history.
 The [release guide](../release.md#rename-and-verify-while-private) records
 the cutover and verification sequence.
+
+## Executable name
+
+After release 0.5.0 the executable became `el-capitan`, built from
+`cmd/el-capitan`, so that commands carry the product's name. The binary archives of
+later releases are named after it. There is no alias for the old name, because
+callers would keep depending on it. Released tags and assets stay as they are.
+
+The Compose project, its service `workflow-engine` and its volumes keep their names.
+Renaming them would detach existing local data.

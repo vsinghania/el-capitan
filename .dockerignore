@@ -5,7 +5,7 @@
 !scripts/
 !scripts/collect-go-licenses.sh
 !cmd/
-!cmd/workflow-engine/
-!cmd/workflow-engine/**
+!cmd/el-capitan/
+!cmd/el-capitan/**
 !internal/
 !internal/**

@@ -20,10 +20,15 @@ tests. Use a disposable local service. The requests create durable rows.
 
    ```sh
    set -a; . ./.env; set +a
-   go run ./cmd/workflow-engine builtin install
-   go run ./cmd/workflow-engine operator-key create --name bruno
-   go run ./cmd/workflow-engine tenant create --name bruno --idempotency-key bruno
+   go run ./cmd/el-capitan builtin install
+   go run ./cmd/el-capitan operator-key create --name bruno
+   go run ./cmd/el-capitan tenant create --name bruno --idempotency-key bruno
    ```
+
+   With the full stack from `make env up` instead of step 1, run them as
+   `docker compose exec workflow-engine el-capitan builtin install` and so on. Its
+   API has the same address. The worker broker URL then works only for containers on
+   `dark-platform`.
 
 3. Open this directory in Bruno, select **Local** and set `tenantApiKey` and
    `operatorApiKey`. They are secret variables, so Bruno keeps their values out

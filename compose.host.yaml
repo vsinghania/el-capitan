@@ -1,14 +1,21 @@
 # Add this file to compose.yaml for workers, tests or an engine that run on the
-# host. The broker is then published on loopback and does not join dark-platform.
-# The Makefile, the demo and the image smoke test select it.
+# host. PostgreSQL and the broker are then published on loopback, and nothing joins
+# dark-platform. make infra-up, the demo and the image smoke test select it.
 services:
+  postgres:
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-54329}:5432"
+
   rabbitmq:
     networks: !override
       default:
+        aliases: ["el-capitan-private-rabbitmq"]
     ports:
       - "127.0.0.1:${RABBITMQ_PORT:-56729}:5672"
       - "127.0.0.1:${RABBITMQ_MANAGEMENT_PORT:-0}:15672"
 
   workflow-engine:
+    networks: !override
+      default:
     environment:
       WORKER_BROKER_URL: "${COMPOSE_WORKER_BROKER_URL:-${COMPOSE_BROKER_MANAGEMENT_URL:+${RABBITMQ_MANAGEMENT_PASSWORD:+${COMPOSE_WORKER_BROKER_URL:?Set it to the address that workers use for the other broker}}}${RABBITMQ_MANAGEMENT_PASSWORD:+amqp://127.0.0.1:${RABBITMQ_PORT:-56729}/}}"

@@ -99,6 +99,10 @@ func (loop *triggerLoop) trigger(ctx context.Context, key Key) {
 	switch {
 	case err != nil && ctx.Err() != nil:
 		return
+	case errors.Is(err, tenant.ErrSuspended):
+		// The occurrence stays due and records no backoff. Discovery finds it
+		// again once the tenant is active.
+		slog.DebugContext(ctx, "schedule trigger skipped for suspended tenant", "tenant_id", key.TenantID, "schedule_id", key.ID)
 	case err != nil:
 		loop.deferTrigger(ctx, attempted, err)
 	case committed:
@@ -116,7 +120,7 @@ func (loop *triggerLoop) attemptTrigger(ctx context.Context, candidate Schedule)
 		workflowrun.PrepareRequest{Definition: candidate.Definition, Input: candidate.Input})
 	var result Trigger
 	attempted := candidate
-	committed, err := loop.dependencies.Repository.TryChange(ctx, candidate.Key,
+	committed, err := loop.dependencies.Repository.TryTrigger(ctx, candidate.Key,
 		func(ctx context.Context, tx ITransaction, current Schedule, now time.Time) (Schedule, bool, error) {
 			if !current.targets(candidate.Definition, candidate.Input) {
 				return current, false, nil

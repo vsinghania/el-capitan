@@ -3,7 +3,7 @@
 Each worker instance belongs to one authenticated tenant. Worker IDs are
 unique among live workers of that tenant. A process may run independent
 workers with different credentials. Worker API keys and RabbitMQ credentials
-are issued separately. [Provisioning](administration-v1.md#provision-rabbitmq-workers)
+are issued separately. [Provisioning](administration-v1.md#provision-a-tenant)
 
 ## Registration and HTTP ownership
 
@@ -150,6 +150,9 @@ owner able to report a definitive failure. Use one of these sanitized codes:
 | `invalid_result` | Terminal failure for malformed, oversized or schema-invalid output. |
 | `handler_panicked` | Terminal failure when the SDK recovers a panic. |
 | `handler_failed` | Terminal failure for existing protocol clients that classify errors generically. |
+
+Workers of a [suspended tenant](administration-v1.md#suspend-and-reactivate-a-tenant)
+keep using these operations to finish accepted work.
 
 Expired and revoked tenant API keys receive 401 on subsequent requests. A
 401 from registration, claim, heartbeat or completion ends the SDK worker

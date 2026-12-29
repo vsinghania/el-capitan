@@ -72,6 +72,7 @@ available. Pass the cursor and the original filters to advance.
 | `workflow_runs` | `submit`, `get`, `list`, `listNodes`, `getNode` |
 | `suspensions` | `list`, `get`, `resume`, `terminate` |
 | `schedules` | `create`, `get`, `list`, `update`, `pause`, `resume`, `delete` |
+| `tenants` | `current`, the ID and status of the tenant that owns the API key |
 
 Task definitions register in the authenticated tenant's scope. Use
 `scope: 'global'` for discovery and exact references to operator-installed

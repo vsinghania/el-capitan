@@ -14,6 +14,7 @@ import (
 	authenticationServiceFactory "github.com/vsinghania/el-capitan/internal/authentication/factory"
 	"github.com/vsinghania/el-capitan/internal/config"
 	"github.com/vsinghania/el-capitan/internal/platform/postgres"
+	"github.com/vsinghania/el-capitan/internal/provisioning"
 	"github.com/vsinghania/el-capitan/internal/task/taskpolicy"
 	"github.com/vsinghania/el-capitan/internal/taskdefinition"
 	taskDefinitionServiceFactory "github.com/vsinghania/el-capitan/internal/taskdefinition/factory"
@@ -34,6 +35,7 @@ type adminCommand struct {
 	version        int64
 	file           string
 	idempotencyKey string
+	initialKeyName string
 }
 
 const usage = "usage: workflow-engine migrate|check|serve|tenant|api-key|operator-key|global-definition|builtin"
@@ -48,11 +50,13 @@ func parseAdminCommand(arguments []string) (adminCommand, error) {
 	flags.SetOutput(io.Discard)
 	var expiration string
 	switch command.resource + " " + command.action {
-	case "tenant create", "operator-key create", "api-key create":
+	case "tenant create":
 		flags.StringVar(&command.name, "name", "", "")
-		if command.resource != "tenant" {
-			flags.StringVar(&expiration, "expires-at", "", "")
-		}
+		flags.StringVar(&command.initialKeyName, "initial-api-key-name", "", "")
+		flags.StringVar(&command.idempotencyKey, "idempotency-key", "", "")
+	case "operator-key create", "api-key create":
+		flags.StringVar(&command.name, "name", "", "")
+		flags.StringVar(&expiration, "expires-at", "", "")
 		if command.resource == "api-key" {
 			flags.StringVar(&command.id, "tenant-id", "", "")
 		}
@@ -97,14 +101,25 @@ func parseAdminCommand(arguments []string) (adminCommand, error) {
 }
 
 func runAdministration(ctx context.Context, configuration config.Config, command adminCommand, output io.Writer) error {
-	operation, cancel := context.WithTimeout(ctx, configuration.DatabaseTimeout)
+	var broker *config.Provisioning
+	timeout := configuration.DatabaseTimeout
+	if command.provisionsTenant() {
+		var err error
+		if broker, err = config.LoadProvisioning(); err != nil {
+			return &commandError{message: err.Error(), cause: err}
+		}
+		if broker != nil {
+			timeout += broker.Timeout
+		}
+	}
+	operation, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	database, err := openReadyDatabase(operation, databaseOptions(configuration))
 	if err != nil {
 		return err
 	}
 	defer database.Close()
-	result, err := command.execute(operation, database, configuration)
+	result, err := command.execute(operation, database, configuration, broker)
 	if err != nil {
 		return safeAdministrationError(err)
 	}
@@ -117,7 +132,21 @@ func runAdministration(ctx context.Context, configuration config.Config, command
 	return nil
 }
 
-func (command adminCommand) execute(ctx context.Context, database *postgres.Database, configuration config.Config) (any, error) {
+func (command adminCommand) provisionsTenant() bool {
+	return command.resource == "tenant" && command.action == "create"
+}
+
+func (command adminCommand) execute(ctx context.Context, database *postgres.Database, configuration config.Config, broker *config.Provisioning) (any, error) {
+	if command.provisionsTenant() {
+		service, err := buildProvisioningService(database, broker, configuration.PolicyLimits)
+		if err != nil {
+			return nil, err
+		}
+		created, err := service.CreateTenant(ctx, provisioning.CreateRequest{
+			IdempotencyKey: command.idempotencyKey, Name: command.name, InitialKeyName: command.initialKeyName,
+		})
+		return toCLICreatedTenant(created), err
+	}
 	switch command.resource {
 	case "tenant":
 		service, err := tenantServiceFactory.NewPostgresService(database)
@@ -144,17 +173,14 @@ func (command adminCommand) execute(ctx context.Context, database *postgres.Data
 
 func (command adminCommand) manageTenants(ctx context.Context, service tenant.IService) (any, error) {
 	switch command.action {
-	case "create":
-		value, err := service.Create(ctx, command.name)
-		return cliTenant(value), err
 	case "get":
 		value, err := service.Get(ctx, tenant.TenantID(command.id))
-		return cliTenant(value), err
+		return toCLITenant(value), err
 	default:
 		page, err := service.List(ctx, tenant.Query{After: tenant.TenantID(command.after), Limit: command.limit})
 		items := make([]cliTenant, 0, len(page.Items))
 		for _, item := range page.Items {
-			items = append(items, cliTenant(item))
+			items = append(items, toCLITenant(item))
 		}
 		return cliPage[cliTenant]{Items: items, NextAfter: string(page.NextAfter)}, err
 	}
@@ -185,7 +211,10 @@ func (command adminCommand) manageCredentials(ctx context.Context, service *auth
 
 func safeAdministrationError(err error) error {
 	for _, public := range []error{
-		tenant.ErrInvalid, tenant.ErrNotFound, tenant.ErrNameTaken, tenant.ErrUnavailable,
+		tenant.ErrInvalid, tenant.ErrNotFound, tenant.ErrNameTaken, tenant.ErrUnavailable, tenant.ErrProvisioning,
+		provisioning.ErrInvalid, provisioning.ErrIdempotencyConflict, provisioning.ErrUnavailable, provisioning.ErrInProgress,
+		provisioning.ErrAttemptLost, provisioning.ErrBrokerNotConfigured, provisioning.ErrBrokerUnavailable,
+		provisioning.ErrWorkerQueuePolicy,
 		authentication.ErrInvalid, authentication.ErrNotFound, authentication.ErrUnavailable,
 		taskdefinition.ErrInvalidRequest, taskdefinition.ErrInvalidSchema, taskdefinition.ErrSchemaTooLarge,
 		taskdefinition.ErrNotFound, taskdefinition.ErrRegistrationConflict, taskdefinition.ErrUnexpectedVersion, taskdefinition.ErrUnavailable,

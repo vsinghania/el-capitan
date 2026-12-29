@@ -1,6 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { ExactJson, Sha256Handler, WorkflowClient, WorkflowWorker } from 'el-capitan-sdk';
 
@@ -15,10 +14,10 @@ function objectSchema(properties) {
   return { type: 'object', properties, required: Object.keys(properties), additionalProperties: false };
 }
 
-function compose(args, description, input) {
+function compose(args, description) {
   try {
     return execFileSync('docker', ['compose', '-p', project, '--env-file', '.env.demo', ...args], {
-      encoding: 'utf8', timeout: 15000, input, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe']
+      encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'pipe']
     });
   } catch {
     throw new Error(description + ' failed. Inspect the isolated demo service with docker compose logs.');
@@ -114,27 +113,21 @@ async function runDemo() {
   const budget = AbortSignal.any([shutdown.signal, AbortSignal.timeout(45000)]);
 
   const suffix = randomBytes(8).toString('hex');
-  const { id: tenant_id } = JSON.parse(admin('tenant', 'create', '--name', 'demo-' + suffix));
-  const expires_at = new Date(Date.now() + 3600000).toISOString();
-  const credential = JSON.parse(admin('api-key', 'create', '--tenant-id', tenant_id, '--name', 'demo', '--expires-at', expires_at));
-  const user = 'demo-' + suffix;
-  const password = randomBytes(24).toString('hex');
-  let broker_user_created = false;
+  const name = 'demo-' + suffix;
+  const { tenant, api_key: credential, broker_credentials } = JSON.parse(
+    admin('tenant', 'create', '--name', name, '--idempotency-key', name));
+  const api_key = credential.key;
+  const broker_url = broker_credentials.url;
   let go_worker;
   let node_worker;
   try {
-    broker('add_user', user, password);
-    broker_user_created = true;
-    compose(['exec', '-T', 'rabbitmq', 'sh', '-s', '--', '/', user, tenant_id],
-      'Scope the demo broker user', readFileSync('scripts/tenant-broker-permissions.sh', 'utf8'));
     admin('builtin', 'install');
-    const client = WorkflowClient.create({ endpoint, api_key: credential.api_key });
+    const client = WorkflowClient.create({ endpoint, api_key });
     const definition = await registerWorkflow(client, budget);
-    const broker_url = 'amqp://' + user + ':' + password + '@127.0.0.1:' + process.env.RABBITMQ_PORT + '/';
 
-    go_worker = startGoWorker(credential.api_key, broker_url);
+    go_worker = startGoWorker(api_key, broker_url);
     const worker = WorkflowWorker.create({
-      endpoint, api_key: credential.api_key, broker_url, worker_id: 'demo-typescript',
+      endpoint, api_key, broker_url, worker_id: 'demo-typescript',
       handlers: [Sha256Handler.registration()]
     });
     node_worker = worker.run(shutdown.signal);
@@ -153,7 +146,7 @@ async function runDemo() {
     }
     await node_worker?.catch(() => {});
     try {
-      if (broker_user_created) broker('delete_user', user);
+      broker('delete_user', tenant.broker.username);
     } finally {
       admin('api-key', 'revoke', '--key-id', credential.id);
     }

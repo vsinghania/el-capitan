@@ -9,14 +9,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/vsinghania/el-capitan/internal/authentication"
-	authenticationServiceFactory "github.com/vsinghania/el-capitan/internal/authentication/factory"
 	"github.com/vsinghania/el-capitan/internal/platform/postgres"
+	"github.com/vsinghania/el-capitan/internal/provisioning"
+	provisioningServiceFactory "github.com/vsinghania/el-capitan/internal/provisioning/factory"
 	"github.com/vsinghania/el-capitan/internal/task/taskpolicy"
 	"github.com/vsinghania/el-capitan/internal/taskdefinition"
 	taskDefinitionServiceFactory "github.com/vsinghania/el-capitan/internal/taskdefinition/factory"
 	"github.com/vsinghania/el-capitan/internal/tenant"
-	tenantServiceFactory "github.com/vsinghania/el-capitan/internal/tenant/factory"
 )
 
 type Actor struct {
@@ -24,25 +23,20 @@ type Actor struct {
 	Key   string
 }
 
+// NewActor provisions an active tenant without a real broker user.
 func NewActor(t *testing.T, database *postgres.Database, name string) Actor {
 	t.Helper()
-	service, err := tenantServiceFactory.NewPostgresService(database)
+	service, err := provisioningServiceFactory.NewPostgresServiceWithBroker(database, acceptingBroker{}, 5*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
-	owner, err := service.Create(t.Context(), name)
+	created, err := service.CreateTenant(t.Context(), provisioning.CreateRequest{
+		IdempotencyKey: rand.Text(), Name: name, InitialKeyName: name,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	credentials, err := authenticationServiceFactory.NewPostgresService(database)
-	if err != nil {
-		t.Fatal(err)
-	}
-	issued, err := credentials.CreateTenantKey(t.Context(), owner.ID, authentication.CreateKeyRequest{Name: name})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return Actor{Scope: tenant.TenantContext{TenantID: owner.ID}, Key: issued.Token}
+	return Actor{Scope: tenant.TenantContext{TenantID: created.Tenant.ID}, Key: created.APIKey}
 }
 
 type Contract struct {

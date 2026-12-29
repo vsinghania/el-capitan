@@ -5,6 +5,35 @@ and [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `POST /v1/admin/tenants` and `tenant create` provision the tenant, its RabbitMQ
+  user and its first API key in one resumable operation.
+- `POST /v1/admin/tenants/{id}/broker-credentials/rotate` replaces a tenant's
+  RabbitMQ user and closes the old user's connections.
+- `PATCH /v1/admin/tenants/{id}` suspends and reactivates a tenant. Accepted work
+  of a suspended tenant finishes.
+- `GET /v1/tenants/me`, Go `GetCurrentTenant` and TypeScript `tenants.current()`
+  return the ID and status of the tenant that owns an API key.
+- `make env` and `make infra-up` configure RabbitMQ management for local
+  development without recreating the broker.
+
+### Changed
+
+- **Breaking:** creating a tenant requires an `Idempotency-Key` header, or
+  `--idempotency-key` in the CLI. The response nests the tenant under `tenant`
+  and adds `api_key` and `broker_credentials`.
+- **Breaking:** creating a tenant requires the RabbitMQ management settings and a
+  reachable broker. It returns 503 otherwise.
+- Tenant responses add `status` and `broker`.
+- Operations of a suspended tenant return 403 `tenant_suspended`.
+
+### Upgrade
+
+- Stop all engine replicas and back up PostgreSQL before applying schema 15. See
+  the [upgrade steps](docs/configuration.md#upgrade-to-schema-15). Existing
+  tenants stay active and keep their API keys and broker users.
+
 ## [0.4.0]
 
 Go and TypeScript SDK release. Both worker SDKs change how they receive work.

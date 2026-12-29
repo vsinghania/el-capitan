@@ -24,7 +24,8 @@ the Go or TypeScript SDK. PostgreSQL is authoritative. Broker messages are hints
 | `internal/orchestration` | Terminal task events, DAG progress and run completion. |
 | `internal/execution` | Claims, leases, fencing, retries, suspension and the lifecycle loops. |
 | `internal/dispatch` | Outbox publishing to RabbitMQ. |
-| `internal/tenant`, `internal/authentication` | Tenants and API keys. |
+| `internal/tenant`, `internal/authentication` | Tenants, their status and API keys. |
+| `internal/provisioning` | Tenant creation and broker credential rotation through the RabbitMQ Management API. |
 | `internal/httpserver/internal/<feature>` | Controllers, DTOs and error mapping. |
 | `internal/platform` | PostgreSQL, migrations, telemetry, cron parsing and other narrow infrastructure. |
 | `api/` | OpenAPI and protocol documents. The canonical wire contracts. |
@@ -76,6 +77,14 @@ commit that requirement to the root `go.mod`.
 - Scope every query and foreign key by `tenant_id`. The `system` tenant owns
   global definitions and never owns runs, tasks or schedules. A resource of
   another tenant is reported as not found.
+- New work requires an active tenant. Check it with `internal/tenant/admission` in
+  the admitting transaction. Execution, recovery and orchestration never check it,
+  so accepted work of a suspended tenant finishes.
+  Schedule triggers check it before they evaluate an occurrence.
+- Hold no transaction during a broker management call. Never log or return a tenant
+  secret after its first response.
+- Never reuse or rewrite a tenant's broker user. Every attempt creates a new one,
+  because a failed management request can still take effect later.
 - Registered versions are immutable. A run snapshots its exact version, schemas
   and policies at admission.
 - Admission writes the run, nodes, tasks and outbox records in one transaction.

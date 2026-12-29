@@ -3,32 +3,17 @@ package tenant
 import (
 	"context"
 	"errors"
-	"regexp"
 )
-
-var tenantName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
 
 type tenantService struct {
 	repository ITenantRepository
-	newID      func() string
 }
 
-func NewService(repository ITenantRepository, newID func() string) (IService, error) {
-	if repository == nil || newID == nil {
-		return nil, errors.New("tenant service requires storage and an ID generator")
+func NewService(repository ITenantRepository) (IService, error) {
+	if repository == nil {
+		return nil, errors.New("tenant service requires storage")
 	}
-	return &tenantService{repository: repository, newID: newID}, nil
-}
-
-func (service *tenantService) Create(ctx context.Context, name string) (Tenant, error) {
-	if !tenantName.MatchString(name) || name == string(SystemID) || name == string(MigrationID) {
-		return Tenant{}, ErrInvalid
-	}
-	id := TenantID(service.newID())
-	if !id.Valid() || id == SystemID || id == MigrationID {
-		return Tenant{}, errors.New("tenant ID generator returned an invalid ID")
-	}
-	return service.repository.Create(ctx, Tenant{ID: id, Name: name})
+	return &tenantService{repository: repository}, nil
 }
 
 func (service *tenantService) Get(ctx context.Context, id TenantID) (Tenant, error) {
@@ -57,4 +42,11 @@ func (service *tenantService) List(ctx context.Context, query Query) (Page, erro
 		page.NextAfter = items[limit-1].ID
 	}
 	return page, nil
+}
+
+func (service *tenantService) ChangeStatus(ctx context.Context, id TenantID, status Status) (Tenant, error) {
+	if !id.Valid() || id == SystemID || status != StatusActive && status != StatusSuspended {
+		return Tenant{}, ErrInvalid
+	}
+	return service.repository.ChangeStatus(ctx, id, status)
 }

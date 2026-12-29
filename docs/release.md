@@ -41,6 +41,11 @@ unacknowledged while tasks run. Deployments must raise the RabbitMQ
 acknowledgement timeout before the new workers connect.
 [Upgrade steps](operations.md#upgrade-workers-to-per-subscription-capacity)
 
+The unreleased `GetCurrentTenant` and `tenants.current()` need a
+[schema 15](configuration.md#upgrade-to-schema-15) engine. The other operations
+of both SDKs work with schema 14 and 15. Tenant administration has no SDK client,
+so its breaking change affects only direct HTTP and CLI callers.
+
 ## Rehearse the release
 
 Run `npm ci --prefix sdk/typescript`, `make check test-race`, and the

@@ -10,6 +10,7 @@ import (
 	platformpostgres "github.com/vsinghania/el-capitan/internal/platform/postgres"
 	"github.com/vsinghania/el-capitan/internal/taskdefinition"
 	"github.com/vsinghania/el-capitan/internal/tenant"
+	"github.com/vsinghania/el-capitan/internal/tenant/admission"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -39,6 +40,9 @@ func (repository *repository) FindRegistration(ctx context.Context, owner tenant
 func (repository *repository) Register(ctx context.Context, owner tenant.TenantContext, registration taskdefinition.Registration) (taskdefinition.Version, error) {
 	record := newVersionRecord(owner.TenantID, registration)
 	err := repository.database.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
+		if err := admission.RequireActive(transaction, owner.TenantID); err != nil {
+			return err
+		}
 		if err := allocateVersion(transaction, registration, &record); err != nil {
 			return err
 		}

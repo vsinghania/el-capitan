@@ -1,6 +1,6 @@
 # Private, versioned sum worker
 
-Provision a tenant and its [broker credentials](../../../../api/administration-v1.md#provision-rabbitmq-workers).
+Provision a tenant and its [broker credentials](../../../../api/administration-v1.md#provision-a-tenant).
 Use that tenant's API key with the examples below. Register the two versions
 in order for a fresh `demo.sum` name.
 

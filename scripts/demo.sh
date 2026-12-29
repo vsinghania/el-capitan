@@ -11,6 +11,7 @@ export WORKFLOW_HTTP_PORT="${DEMO_HTTP_PORT:-8089}"
 # these inputs even when the caller has exported the regular project's .env.
 unset POSTGRES_PASSWORD RABBITMQ_PASSWORD COMPOSE_DATABASE_URL COMPOSE_BROKER_URL
 unset COMPOSE_FILE WORKFLOW_COMPOSE_IMAGE
+unset RABBITMQ_MANAGEMENT_PASSWORD COMPOSE_BROKER_MANAGEMENT_URL
 
 if [ "$1" = stop ]; then
     if [ -f .env.demo ]; then
@@ -28,11 +29,17 @@ if [ ! -f .env.demo ]; then
         printf "POSTGRES_PASSWORD='%s'\nRABBITMQ_PASSWORD='%s'\n" "$postgres_password" "$rabbitmq_password" > .env.demo
     )
 fi
+if ! grep -q '^RABBITMQ_MANAGEMENT_PASSWORD=' .env.demo; then
+    printf "RABBITMQ_MANAGEMENT_PASSWORD='%s'\n" "$(openssl rand -hex 24)" >> .env.demo
+fi
 
 printf '%s\n' 'Starting the development demo (PostgreSQL, RabbitMQ, migrations and engine)...'
 docker compose -p "$project" --env-file .env.demo up -d --build --wait --wait-timeout 90
 docker compose -p "$project" --env-file .env.demo up -d --wait --wait-timeout 90 rabbitmq
 docker compose -p "$project" --env-file .env.demo exec -T rabbitmq sh -s < scripts/worker-ack-timeout.sh
+RABBITMQ_MANAGEMENT_PASSWORD=$(. ./.env.demo; printf '%s' "$RABBITMQ_MANAGEMENT_PASSWORD") \
+    docker compose -p "$project" --env-file .env.demo exec -T -e RABBITMQ_MANAGEMENT_PASSWORD rabbitmq \
+    sh -s < scripts/broker-management.sh
 npm ci --prefix sdk/typescript
 npm run build --prefix sdk/typescript
 

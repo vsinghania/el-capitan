@@ -21,6 +21,7 @@ type Server struct {
 	BrokerURL       string
 	RequestTimeout  time.Duration
 	ShutdownTimeout time.Duration
+	Provisioning    *Provisioning
 	Lifecycle       execution.LifecycleOptions
 	Orchestration   orchestration.Options
 	Schedules       schedule.ServiceOptions
@@ -53,6 +54,13 @@ func LoadServer() (Server, error) {
 		return Server{}, err
 	}
 	var err error
+	configuration.Provisioning, err = LoadProvisioning()
+	if err != nil {
+		return Server{}, err
+	}
+	if configuration.Provisioning != nil && configuration.Provisioning.Timeout >= configuration.RequestTimeout {
+		return Server{}, errors.New("BROKER_MANAGEMENT_TIMEOUT must be shorter than HTTP_REQUEST_TIMEOUT")
+	}
 	configuration.Lifecycle, err = loadLifecycleOptions()
 	if err != nil {
 		return Server{}, err
@@ -80,10 +88,7 @@ func (configuration Server) validateTransport() error {
 	}
 
 	host, _, _ := net.SplitHostPort(configuration.Address)
-	loopback := net.ParseIP(host).IsLoopback()
-	if host == "localhost" {
-		loopback = true
-	}
+	loopback := loopbackHost(host)
 	if (configuration.TLSCertFile == "") != (configuration.TLSKeyFile == "") {
 		return errors.New("HTTP_TLS_CERT_FILE and HTTP_TLS_KEY_FILE must be configured together")
 	}

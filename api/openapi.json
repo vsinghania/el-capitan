@@ -84,6 +84,7 @@
           },
           "400": {"$ref": "#/components/responses/Invalid"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/TenantSuspended"},
           "503": {"$ref": "#/components/responses/Unavailable"},
           "500": {"$ref": "#/components/responses/InternalError"},
           "404": {"$ref": "#/components/responses/NotFound"}
@@ -125,6 +126,7 @@
           },
           "400": {"$ref": "#/components/responses/Invalid"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/TenantSuspended"},
           "503": {"$ref": "#/components/responses/Unavailable"},
           "500": {"$ref": "#/components/responses/InternalError"},
           "404": {"$ref": "#/components/responses/NotFound"}
@@ -157,6 +159,7 @@
           },
           "400": {"$ref": "#/components/responses/Invalid"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/TenantSuspended"},
           "503": {"$ref": "#/components/responses/Unavailable"},
           "500": {"$ref": "#/components/responses/InternalError"},
           "404": {"$ref": "#/components/responses/NotFound"},
@@ -199,6 +202,7 @@
           },
           "400": {"$ref": "#/components/responses/Invalid"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/TenantSuspended"},
           "503": {"$ref": "#/components/responses/Unavailable"},
           "500": {"$ref": "#/components/responses/InternalError"},
           "404": {"$ref": "#/components/responses/NotFound"},
@@ -249,6 +253,7 @@
           },
           "400": {"$ref": "#/components/responses/Invalid"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/TenantSuspended"},
           "404": {"$ref": "#/components/responses/WorkflowDefinitionNotFound"},
           "409": {"$ref": "#/components/responses/Conflict"},
           "413": {"$ref": "#/components/responses/TooLarge"},
@@ -278,6 +283,7 @@
           },
           "400": {"$ref": "#/components/responses/Invalid"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/TenantSuspended"},
           "500": {"$ref": "#/components/responses/InternalError"},
           "503": {"$ref": "#/components/responses/Unavailable"}
         }
@@ -295,6 +301,7 @@
           },
           "400": {"$ref": "#/components/responses/Invalid"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/TenantSuspended"},
           "404": {"$ref": "#/components/responses/WorkflowRunNotFound"},
           "500": {"$ref": "#/components/responses/InternalError"},
           "503": {"$ref": "#/components/responses/Unavailable"}
@@ -317,6 +324,7 @@
           },
           "400": {"$ref": "#/components/responses/Invalid"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/TenantSuspended"},
           "404": {"$ref": "#/components/responses/WorkflowRunNotFound"},
           "500": {"$ref": "#/components/responses/InternalError"},
           "503": {"$ref": "#/components/responses/Unavailable"}
@@ -338,6 +346,7 @@
           },
           "400": {"$ref": "#/components/responses/Invalid"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/TenantSuspended"},
           "404": {"$ref": "#/components/responses/WorkflowRunNotFound"},
           "500": {"$ref": "#/components/responses/InternalError"},
           "503": {"$ref": "#/components/responses/Unavailable"}
@@ -368,6 +377,7 @@
           },
           "400": {"$ref": "#/components/responses/Invalid"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/TenantSuspended"},
           "404": {"$ref": "#/components/responses/ScheduleNotFound"},
           "409": {"$ref": "#/components/responses/ScheduleConflict"},
           "413": {"$ref": "#/components/responses/TooLarge"},
@@ -391,6 +401,7 @@
           },
           "400": {"$ref": "#/components/responses/Invalid"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/TenantSuspended"},
           "500": {"$ref": "#/components/responses/InternalError"},
           "503": {"$ref": "#/components/responses/Unavailable"}
         }
@@ -408,6 +419,7 @@
           },
           "400": {"$ref": "#/components/responses/Invalid"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/TenantSuspended"},
           "404": {"$ref": "#/components/responses/ScheduleNotFound"},
           "500": {"$ref": "#/components/responses/InternalError"},
           "503": {"$ref": "#/components/responses/Unavailable"}
@@ -428,6 +440,7 @@
           },
           "400": {"$ref": "#/components/responses/Invalid"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/TenantSuspended"},
           "404": {"$ref": "#/components/responses/ScheduleNotFound"},
           "409": {"$ref": "#/components/responses/ScheduleConflict"},
           "413": {"$ref": "#/components/responses/TooLarge"},
@@ -445,6 +458,7 @@
           "204": {"description": "The schedule was removed."},
           "400": {"$ref": "#/components/responses/Invalid"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/TenantSuspended"},
           "404": {"$ref": "#/components/responses/ScheduleNotFound"},
           "500": {"$ref": "#/components/responses/InternalError"},
           "503": {"$ref": "#/components/responses/Unavailable"}
@@ -464,6 +478,7 @@
           },
           "400": {"$ref": "#/components/responses/Invalid"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/TenantSuspended"},
           "404": {"$ref": "#/components/responses/ScheduleNotFound"},
           "409": {"$ref": "#/components/responses/ScheduleConflict"},
           "500": {"$ref": "#/components/responses/InternalError"},
@@ -484,6 +499,7 @@
           },
           "400": {"$ref": "#/components/responses/Invalid"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/TenantSuspended"},
           "404": {"$ref": "#/components/responses/ScheduleNotFound"},
           "409": {"$ref": "#/components/responses/ScheduleConflict"},
           "500": {"$ref": "#/components/responses/InternalError"},
@@ -506,6 +522,7 @@
           },
           "400": {"$ref": "#/components/responses/InvalidWorkflowDefinition"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/TenantSuspended"},
           "404": {"$ref": "#/components/responses/WorkflowDefinitionNotFound"},
           "503": {"$ref": "#/components/responses/WorkflowDefinitionUnavailable"},
           "500": {"$ref": "#/components/responses/InternalError"},
@@ -543,6 +560,7 @@
           },
           "400": {"$ref": "#/components/responses/InvalidWorkflowDefinition"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/TenantSuspended"},
           "503": {"$ref": "#/components/responses/WorkflowDefinitionUnavailable"},
           "500": {"$ref": "#/components/responses/InternalError"}
         },
@@ -579,6 +597,7 @@
           },
           "400": {"$ref": "#/components/responses/InvalidWorkflowDefinition"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/TenantSuspended"},
           "404": {"$ref": "#/components/responses/WorkflowDefinitionNotFound"},
           "503": {"$ref": "#/components/responses/WorkflowDefinitionUnavailable"},
           "500": {"$ref": "#/components/responses/InternalError"}
@@ -622,6 +641,7 @@
           },
           "400": {"$ref": "#/components/responses/InvalidWorkflowDefinition"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/TenantSuspended"},
           "404": {"$ref": "#/components/responses/WorkflowDefinitionNotFound"},
           "503": {"$ref": "#/components/responses/WorkflowDefinitionUnavailable"},
           "500": {"$ref": "#/components/responses/InternalError"}
@@ -650,7 +670,8 @@
           "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
           "503": {"$ref": "#/components/responses/TaskDefinitionUnavailable"},
           "500": {"$ref": "#/components/responses/InternalError"},
-          "401": {"$ref": "#/components/responses/Unauthorized"}
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/TenantSuspended"}
         },
         "security": [{"TenantBearer": []}]
       },
@@ -675,7 +696,8 @@
           "400": {"$ref": "#/components/responses/InvalidTaskDefinition"},
           "503": {"$ref": "#/components/responses/TaskDefinitionUnavailable"},
           "500": {"$ref": "#/components/responses/InternalError"},
-          "401": {"$ref": "#/components/responses/Unauthorized"}
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/TenantSuspended"}
         },
         "security": [{"TenantBearer": []}]
       }
@@ -704,7 +726,8 @@
           "404": {"$ref": "#/components/responses/TaskDefinitionNotFound"},
           "503": {"$ref": "#/components/responses/TaskDefinitionUnavailable"},
           "500": {"$ref": "#/components/responses/InternalError"},
-          "401": {"$ref": "#/components/responses/Unauthorized"}
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/TenantSuspended"}
         },
         "security": [{"TenantBearer": []}]
       }
@@ -731,7 +754,8 @@
           "404": {"$ref": "#/components/responses/TaskDefinitionNotFound"},
           "503": {"$ref": "#/components/responses/TaskDefinitionUnavailable"},
           "500": {"$ref": "#/components/responses/InternalError"},
-          "401": {"$ref": "#/components/responses/Unauthorized"}
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/TenantSuspended"}
         },
         "security": [{"TenantBearer": []}],
         "parameters": [{"$ref": "#/components/parameters/TaskDefinitionScope"}]
@@ -843,24 +867,49 @@
         "security": [{"OperatorBearer": []}]
       }
     },
+    "/v1/tenants/me": {
+      "get": {
+        "operationId": "getCurrentTenant",
+        "description": "Return the tenant that owns the presented API key. A suspended tenant can still read it.",
+        "security": [{"TenantBearer": []}],
+        "responses": {
+          "200": {
+            "description": "The authenticated tenant.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CurrentTenant"}}}
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
     "/v1/admin/tenants": {
       "post": {
         "operationId": "createTenant",
-        "description": "Create a tenant. System and migration tenant names are reserved.",
+        "description": "Provision a tenant, its first API key and its RabbitMQ user. Repeat an uncertain or failed request with the same key and body. System and migration tenant names are reserved.",
         "security": [{"OperatorBearer": []}],
+        "parameters": [{"$ref": "#/components/parameters/TaskDefinitionRegistrationKey"}],
         "responses": {
+          "200": {
+            "description": "The creation already completed. Credentials are not returned again.",
+            "headers": {"Cache-Control": {"schema": {"type": "string", "const": "no-store"}}},
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ReplayedTenant"}}}
+          },
           "201": {
-            "description": "Create a tenant. System and migration tenant names are reserved.",
-            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Tenant"}}},
-            "headers": {"Location": {"schema": {"type": "string", "format": "uri-reference"}}}
+            "description": "The tenant is active. This is the only response that contains its credentials.",
+            "headers": {
+              "Cache-Control": {"schema": {"type": "string", "const": "no-store"}},
+              "Location": {"schema": {"type": "string", "format": "uri-reference"}}
+            },
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ProvisionedTenant"}}}
           },
           "400": {"$ref": "#/components/responses/InvalidAdministration"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
-          "503": {"$ref": "#/components/responses/TaskDefinitionUnavailable"},
-          "500": {"$ref": "#/components/responses/InternalError"},
-          "409": {"$ref": "#/components/responses/TenantNameConflict"},
+          "409": {"$ref": "#/components/responses/TenantCreationConflict"},
           "413": {"$ref": "#/components/responses/AdministrationTooLarge"},
-          "415": {"$ref": "#/components/responses/UnsupportedMediaType"}
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "500": {"$ref": "#/components/responses/ProvisioningFailed"},
+          "503": {"$ref": "#/components/responses/ProvisioningUnavailable"}
         },
         "requestBody": {
           "required": true,
@@ -913,6 +962,50 @@
           "500": {"$ref": "#/components/responses/InternalError"},
           "404": {"$ref": "#/components/responses/AdministrationNotFound"}
         }
+      },
+      "patch": {
+        "operationId": "changeTenantStatus",
+        "description": "Suspend or reactivate a tenant. Requesting the current status changes nothing. Accepted work of a suspended tenant continues.",
+        "security": [{"OperatorBearer": []}],
+        "responses": {
+          "200": {
+            "description": "The tenant after the operation.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Tenant"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidAdministration"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/AdministrationNotFound"},
+          "409": {"$ref": "#/components/responses/TenantProvisioning"},
+          "413": {"$ref": "#/components/responses/AdministrationTooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "503": {"$ref": "#/components/responses/TaskDefinitionUnavailable"}
+        },
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TenantStatusChange"}}}
+        }
+      }
+    },
+    "/v1/admin/tenants/{id}/broker-credentials/rotate": {
+      "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/ID"}}],
+      "post": {
+        "operationId": "rotateTenantBrokerCredentials",
+        "description": "Replace the tenant's RabbitMQ user and close the old user's connections. Creates the engine-managed RabbitMQ user of a tenant that has none. The request has no body. If the response is lost, rotate again.",
+        "security": [{"OperatorBearer": []}],
+        "responses": {
+          "200": {
+            "description": "The new credentials. No connection that used the previous password remains.",
+            "headers": {"Cache-Control": {"schema": {"type": "string", "const": "no-store"}}},
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RotatedBrokerCredentials"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidAdministration"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/AdministrationNotFound"},
+          "409": {"$ref": "#/components/responses/BrokerRotationConflict"},
+          "500": {"$ref": "#/components/responses/ProvisioningFailed"},
+          "503": {"$ref": "#/components/responses/ProvisioningUnavailable"}
+        }
       }
     },
     "/v1/admin/tenants/{id}/api-keys": {
@@ -932,6 +1025,7 @@
           "503": {"$ref": "#/components/responses/TaskDefinitionUnavailable"},
           "500": {"$ref": "#/components/responses/InternalError"},
           "404": {"$ref": "#/components/responses/AdministrationNotFound"},
+          "409": {"$ref": "#/components/responses/TenantProvisioning"},
           "413": {"$ref": "#/components/responses/AdministrationTooLarge"},
           "415": {"$ref": "#/components/responses/UnsupportedMediaType"}
         },
@@ -1031,6 +1125,7 @@
           },
           "400": {"$ref": "#/components/responses/Invalid"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/TenantSuspended"},
           "503": {"$ref": "#/components/responses/Unavailable"},
           "500": {"$ref": "#/components/responses/InternalError"},
           "404": {"$ref": "#/components/responses/TaskDefinitionNotFound"},
@@ -1069,6 +1164,7 @@
           },
           "400": {"$ref": "#/components/responses/Invalid"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/TenantSuspended"},
           "503": {"$ref": "#/components/responses/Unavailable"},
           "500": {"$ref": "#/components/responses/InternalError"}
         }
@@ -1096,6 +1192,7 @@
           },
           "400": {"$ref": "#/components/responses/Invalid"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/TenantSuspended"},
           "503": {"$ref": "#/components/responses/Unavailable"},
           "500": {"$ref": "#/components/responses/InternalError"},
           "404": {"$ref": "#/components/responses/NotFound"}
@@ -1128,6 +1225,7 @@
           },
           "400": {"$ref": "#/components/responses/Invalid"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/TenantSuspended"},
           "503": {"$ref": "#/components/responses/Unavailable"},
           "500": {"$ref": "#/components/responses/InternalError"},
           "404": {"$ref": "#/components/responses/NotFound"}
@@ -1921,22 +2019,140 @@
         "required": ["items"]
       },
       "TaskDefinitionScope": {"type": "string", "enum": ["tenant", "global"]},
+      "TenantStatus": {
+        "type": "string",
+        "enum": ["provisioning", "active", "suspended"],
+        "description": "A provisioning tenant has no usable credentials yet. Repeat its creation request to finish it."
+      },
+      "CurrentTenant": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "status"],
+        "properties": {
+          "id": {"$ref": "#/components/schemas/ID"},
+          "status": {"type": "string", "enum": ["active", "suspended"]}
+        }
+      },
       "TenantCreation": {
         "type": "object",
         "additionalProperties": false,
         "required": ["name"],
         "properties": {
-          "name": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$"}
+          "name": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$"},
+          "initial_api_key_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+            "default": "initial"
+          }
+        }
+      },
+      "TenantStatusChange": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["status"],
+        "properties": {
+          "status": {"type": "string", "enum": ["active", "suspended"]}
         }
       },
       "Tenant": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "name", "created_at"],
+        "required": ["id", "name", "status", "created_at", "broker"],
         "properties": {
           "id": {"$ref": "#/components/schemas/ID"},
           "name": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$"},
-          "created_at": {"type": "string", "format": "date-time"}
+          "status": {"$ref": "#/components/schemas/TenantStatus"},
+          "created_at": {"type": "string", "format": "date-time"},
+          "broker": {
+            "description": "The engine-managed RabbitMQ user. Null until one is provisioned, as for tenants created before schema 15.",
+            "oneOf": [{"$ref": "#/components/schemas/TenantBroker"}, {"type": "null"}]
+          }
+        }
+      },
+      "TenantBroker": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["username", "credentials_issued_at", "change_pending"],
+        "properties": {
+          "username": {
+            "type": ["string", "null"],
+            "description": "The current RabbitMQ user. Every rotation replaces it. Null until credentials are first issued."
+          },
+          "credentials_issued_at": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When the current credentials were issued. Null until the first ones are."
+          },
+          "change_pending": {
+            "type": "boolean",
+            "description": "A creation or rotation started and did not finish. Repeat it."
+          }
+        }
+      },
+      "ProvisionedTenant": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["tenant", "api_key", "broker_credentials"],
+        "properties": {
+          "tenant": {"$ref": "#/components/schemas/Tenant"},
+          "api_key": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "key"],
+            "properties": {
+              "id": {"$ref": "#/components/schemas/ID"},
+              "key": {"type": "string", "description": "Plaintext API key."}
+            }
+          },
+          "broker_credentials": {"$ref": "#/components/schemas/BrokerCredentials"}
+        }
+      },
+      "ReplayedTenant": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "The credentials of the original response are absent. Issue another API key or rotate the broker credentials if they were lost.",
+        "required": ["tenant", "api_key"],
+        "properties": {
+          "tenant": {"$ref": "#/components/schemas/Tenant"},
+          "api_key": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id"],
+            "properties": {"id": {"$ref": "#/components/schemas/ID"}}
+          }
+        }
+      },
+      "BrokerCredentials": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["url"],
+        "properties": {
+          "url": {"type": "string", "description": "AMQP URL for the tenant's workers, including the username and password."}
+        }
+      },
+      "RotatedBrokerCredentials": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["tenant_id", "broker_credentials"],
+        "properties": {
+          "tenant_id": {"$ref": "#/components/schemas/ID"},
+          "broker_credentials": {"$ref": "#/components/schemas/BrokerCredentials"}
+        }
+      },
+      "ProvisioningError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["error"],
+        "properties": {
+          "error": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["code", "message"],
+            "properties": {"code": {"type": "string"}, "message": {"type": "string"}}
+          },
+          "tenant_id": {"$ref": "#/components/schemas/ID"}
         }
       },
       "TenantPage": {
@@ -2461,9 +2677,30 @@
         "description": "The administrative request exceeded 4 KiB.",
         "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
       },
-      "TenantNameConflict": {
-        "description": "The tenant name is already registered.",
+      "TenantSuspended": {
+        "description": "The operator suspended the tenant (tenant_suspended). Accepted work continues.",
         "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+      },
+      "TenantProvisioning": {
+        "description": "The tenant's creation has not completed (tenant_provisioning).",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+      },
+      "TenantCreationConflict": {
+        "description": "The key was used with another request (idempotency_conflict) or the name is registered (tenant_name_conflict).",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ProvisioningError"}}}
+      },
+      "BrokerRotationConflict": {
+        "description": "The tenant's creation has not completed (tenant_provisioning).",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ProvisioningError"}}}
+      },
+      "ProvisioningFailed": {
+        "description": "An internal operation failed. tenant_id is present once the tenant is reserved.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ProvisioningError"}}}
+      },
+      "ProvisioningUnavailable": {
+        "description": "Repeat the request. The code is provisioning_in_progress, broker_not_configured, broker_policy_missing, broker_unavailable or temporarily_unavailable. tenant_id is present once the tenant is reserved.",
+        "headers": {"Retry-After": {"schema": {"type": "integer", "minimum": 1}}},
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ProvisioningError"}}}
       },
       "TaskDefinitionRegistered": {
         "description": "New immutable version created.",

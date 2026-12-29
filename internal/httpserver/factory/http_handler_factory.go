@@ -13,9 +13,11 @@ import (
 	"github.com/vsinghania/el-capitan/internal/httpserver/internal/schedules"
 	"github.com/vsinghania/el-capitan/internal/httpserver/internal/taskdefinitions"
 	"github.com/vsinghania/el-capitan/internal/httpserver/internal/tasks"
+	"github.com/vsinghania/el-capitan/internal/httpserver/internal/tenants"
 	"github.com/vsinghania/el-capitan/internal/httpserver/internal/workers"
 	"github.com/vsinghania/el-capitan/internal/httpserver/internal/workflowdefinitions"
 	"github.com/vsinghania/el-capitan/internal/httpserver/internal/workflowruns"
+	"github.com/vsinghania/el-capitan/internal/provisioning"
 	"github.com/vsinghania/el-capitan/internal/schedule"
 	"github.com/vsinghania/el-capitan/internal/task"
 	"github.com/vsinghania/el-capitan/internal/taskdefinition"
@@ -52,9 +54,10 @@ type ScheduleHandlerDependencies struct {
 }
 
 type AdministrationHandlerDependencies struct {
-	TenantService tenant.IService
-	KeyService    authentication.ITenantKeyService
-	Observer      administration.IObserver
+	TenantService       tenant.IService
+	ProvisioningService provisioning.IService
+	KeyService          authentication.ITenantKeyService
+	Observer            administration.IObserver
 }
 
 type AuthenticationDependencies struct {
@@ -90,7 +93,7 @@ func (factory HandlerFactory) buildProtectedRoutes() ([]httpserver.IRoutes, erro
 	if err != nil {
 		return nil, err
 	}
-	var routes []httpserver.IRoutes
+	routes := []httpserver.IRoutes{tenants.NewHandler(middleware)}
 	if factory.Tasks.TaskService != nil {
 		handler, err := tasks.NewHandler(factory.Tasks.TaskService, factory.Tasks.AttemptHistory, middleware)
 		if err != nil {
@@ -138,7 +141,11 @@ func (factory HandlerFactory) buildProtectedRoutes() ([]httpserver.IRoutes, erro
 		routes = append(routes, handler)
 	}
 	if factory.Administration.TenantService != nil {
-		admin, err := administration.NewHandler(factory.Administration.TenantService, factory.Administration.KeyService, middleware, factory.Administration.Observer)
+		admin, err := administration.NewHandler(administration.Services{
+			Tenants:      factory.Administration.TenantService,
+			Provisioning: factory.Administration.ProvisioningService,
+			Keys:         factory.Administration.KeyService,
+		}, middleware, factory.Administration.Observer)
 		if err != nil {
 			return nil, err
 		}

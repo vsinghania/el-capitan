@@ -31,16 +31,16 @@ func NewService(dependencies Dependencies) (*Service, error) {
 	return &Service{dependencies: dependencies}, nil
 }
 
-func (service *Service) AuthenticateTenant(ctx context.Context, token string) (tenant.TenantContext, error) {
+func (service *Service) AuthenticateTenant(ctx context.Context, token string) (TenantIdentity, error) {
 	key, err := service.authenticate(ctx, TenantKey, token)
 	if err != nil {
-		return tenant.TenantContext{}, err
+		return TenantIdentity{}, err
 	}
 	principal := tenant.TenantContext{TenantID: key.TenantID, APIKeyID: tenant.APIKeyID(key.ID)}
-	if !principal.Valid() {
-		return tenant.TenantContext{}, ErrUnauthorized
+	if !principal.Valid() || key.TenantStatus != tenant.StatusActive && key.TenantStatus != tenant.StatusSuspended {
+		return TenantIdentity{}, ErrUnauthorized
 	}
-	return principal, nil
+	return TenantIdentity{TenantContext: principal, Status: key.TenantStatus}, nil
 }
 
 func (service *Service) AuthenticateOperator(ctx context.Context, token string) (OperatorIdentity, error) {
@@ -93,7 +93,7 @@ func (service *Service) CreateOperatorKey(ctx context.Context, request CreateKey
 }
 
 func (service *Service) create(ctx context.Context, class KeyClass, owner tenant.TenantID, request CreateKeyRequest) (IssuedKey, error) {
-	if !validKeyName(request.Name) || request.ExpiresAt != nil && !request.ExpiresAt.After(service.dependencies.Now()) {
+	if !ValidKeyName(request.Name) || request.ExpiresAt != nil && !request.ExpiresAt.After(service.dependencies.Now()) {
 		return IssuedKey{}, ErrInvalid
 	}
 	id := service.dependencies.NewID()
@@ -114,7 +114,8 @@ func (service *Service) create(ctx context.Context, class KeyClass, owner tenant
 	return IssuedKey{Metadata: metadata, Token: string(class) + id + "." + base64.RawURLEncoding.EncodeToString(secret[:])}, nil
 }
 
-func validKeyName(name string) bool {
+// ValidKeyName reports whether a new credential can use the name.
+func ValidKeyName(name string) bool {
 	if len(name) == 0 || len(name) > 128 || strings.TrimSpace(name) != name || !utf8.ValidString(name) {
 		return false
 	}

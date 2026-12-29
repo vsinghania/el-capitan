@@ -70,6 +70,10 @@ type ISchedulerRepository interface {
 	// TryChange returns false if another transaction holds the schedule or the
 	// transition changed nothing.
 	TryChange(context.Context, Key, Transition) (bool, error)
+	// TryTrigger is TryChange for a due occurrence. It returns
+	// tenant.ErrSuspended without evaluating the transition unless the tenant is
+	// active, and the tenant stays active until the transition commits.
+	TryTrigger(context.Context, Key, Transition) (bool, error)
 	// GetDue returns ErrNotFound once a discovered schedule is no longer due,
 	// so a stale candidate costs no preparation.
 	GetDue(context.Context, Key) (Schedule, error)

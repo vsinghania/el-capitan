@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/vsinghania/el-capitan/internal/platform/jsondocument"
+	"github.com/vsinghania/el-capitan/internal/provisioning"
 	"github.com/vsinghania/el-capitan/internal/tenant"
 )
 
@@ -23,7 +24,24 @@ var (
 )
 
 type createTenantRequest struct {
-	Name string `json:"name"`
+	Name              string  `json:"name"`
+	InitialAPIKeyName *string `json:"initial_api_key_name"`
+}
+
+// initialKeyName is empty when the request omits the name. An explicit empty
+// name is invalid.
+func (request createTenantRequest) initialKeyName() (string, error) {
+	if request.InitialAPIKeyName == nil {
+		return "", nil
+	}
+	if *request.InitialAPIKeyName == "" {
+		return "", provisioning.ErrInvalid
+	}
+	return *request.InitialAPIKeyName, nil
+}
+
+type changeTenantRequest struct {
+	Status string `json:"status"`
 }
 
 type createKeyRequest struct {
@@ -58,6 +76,14 @@ func decodeBody(writer http.ResponseWriter, request *http.Request, target any, a
 		return tenant.ErrInvalid
 	}
 	return nil
+}
+
+func idempotencyKey(request *http.Request) (string, error) {
+	values := request.Header.Values("Idempotency-Key")
+	if len(values) != 1 {
+		return "", provisioning.ErrInvalid
+	}
+	return values[0], nil
 }
 
 func pageQuery(request *http.Request) (string, int, error) {

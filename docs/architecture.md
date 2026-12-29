@@ -89,7 +89,8 @@ reports that their original commit ended the attempt.
 | `internal/workflowrun` | Exact-version and inline admission, immutable runtime snapshots, eager graph persistence and tenant-scoped inspection. |
 | `internal/orchestration` | Durable terminal event processing, dependency eligibility and activation, branch failure and workflow finalization. |
 | `internal/schedule` | Tenant-scoped cron and fixed-delay schedules, durable due times, atomic scheduled admission and completion reconciliation. |
-| `internal/tenant` and `internal/authentication` | Tenant identity and current tenant/operator credentials. |
+| `internal/tenant` and `internal/authentication` | Tenant identity and status, and current tenant/operator credentials. `internal/tenant/admission` checks the status inside an admitting transaction. |
+| `internal/provisioning` | Resumable tenant creation and broker credential rotation across PostgreSQL and the RabbitMQ Management API. |
 | `internal/execution` | Worker capabilities, named claims, fenced attempt ownership, outcome validation, retry and recovery, checkpointing, suspensions and attempt history. |
 | `internal/dispatch` | Outbox reservation, confirmed notification publication and reconnect orchestration. |
 | `internal/httpserver` | Shared HTTP routing and operational endpoints. Feature handlers authenticate, validate, map DTOs and call domain services. |
@@ -117,6 +118,11 @@ allowing the execution tenant or `system`. The system tenant cannot own
 execution resources. Outbox and attempt foreign keys carry the execution tenant
 and task identity. The deferred current-dispatch constraint requires that the
 associated outbox entry belongs to the same tenant and task at commit.
+
+Admission also locks the tenant row and requires the `active` status. A
+suspension waits for admissions that already hold the lock, and later ones see
+it. Execution, recovery and orchestration do not check the status, so accepted
+work finishes. [ADR 0036](decisions/0036-tenant-provisioning.md)
 
 ## Execution and recovery
 
@@ -161,7 +167,8 @@ handler. Heartbeat and completion use tenant identity, worker ID, attempt ID,
 and fencing token. API key rotation or revocation applies at the next request.
 
 RabbitMQ workers use credentials scoped to the same tenant on a shared virtual
-host. Global definitions share a contract across tenants and each tenant gets its
+host, which the engine provisions through the RabbitMQ Management API with a
+separate identity. Global definitions share a contract across tenants and each tenant gets its
 own ready queue, dead-letter exchange and quarantine. Publisher and worker can
 declare compatible topology in either startup order. [Phase 2 ADR](decisions/0021-tenant-standalone-execution.md)
 

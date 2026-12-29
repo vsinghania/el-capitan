@@ -231,6 +231,9 @@ func writeOperationError(writer http.ResponseWriter, request *http.Request, err 
 	case errors.Is(err, errMediaType):
 		writeError(writer, http.StatusUnsupportedMediaType, "unsupported_media_type", "use application/json")
 		return "unsupported_media_type"
+	case errors.Is(err, tenant.ErrSuspended):
+		writeError(writer, http.StatusForbidden, httpauth.TenantSuspendedCode, httpauth.TenantSuspendedMessage)
+		return httpauth.TenantSuspendedCode
 	case errors.Is(err, errBodyTooLarge):
 		writeError(writer, http.StatusRequestEntityTooLarge, "payload_too_large", "request body exceeded 256 KiB")
 		return "body_too_large"

@@ -217,3 +217,8 @@ func runConcurrently(count int, operation func(index int)) {
 	close(start)
 	group.Wait()
 }
+
+func (fixture fixture) setOwnerStatus(t *testing.T, status tenant.Status) {
+	t.Helper()
+	integrationtest.ExecSQL(t, fixture.database, "UPDATE tenants SET status = ? WHERE id = ?", status, fixture.owner.TenantID)
+}

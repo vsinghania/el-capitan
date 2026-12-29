@@ -11,6 +11,7 @@ import (
 
 	platformpostgres "github.com/vsinghania/el-capitan/internal/platform/postgres"
 	"github.com/vsinghania/el-capitan/internal/tenant"
+	"github.com/vsinghania/el-capitan/internal/tenant/admission"
 	"github.com/vsinghania/el-capitan/internal/workflowdefinition"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -49,6 +50,9 @@ func (repository *repository) Register(ctx context.Context, owner tenant.TenantC
 		return workflowdefinition.VersionSummary{}, err
 	}
 	err = repository.database.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := admission.RequireActive(tx, owner.TenantID); err != nil {
+			return err
+		}
 		if err := allocateVersion(tx, registration, &record); err != nil {
 			return err
 		}

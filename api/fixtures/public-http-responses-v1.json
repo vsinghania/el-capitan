@@ -14,5 +14,7 @@
   {"name":"unknown paused schedule status","operation":"pauseSchedule","status":200,"body":{"id":"schedule-1","name":"daily","definition":{"name":"sum"},"type":"cron","status":"stopped","created_at":"2026-12-13T00:00:00Z","updated_at":"2026-12-13T00:00:00Z","input":null}},
   {"name":"null resumed schedule time","operation":"resumeSchedule","status":200,"body":{"id":"schedule-1","name":"daily","definition":{"name":"sum"},"type":"cron","status":"active","created_at":"2026-12-13T00:00:00Z","updated_at":"2026-12-13T00:00:00Z","input":null,"next_run_at":null}},
   {"name":"zero schedule definition version","operation":"getSchedule","status":200,"body":{"id":"schedule-1","name":"daily","definition":{"name":"sum","version":0},"type":"cron","status":"active","created_at":"2026-12-13T00:00:00Z","updated_at":"2026-12-13T00:00:00Z","input":null}},
-  {"name":"null schedule page entry","operation":"listSchedules","status":200,"body":{"items":[null]}}
+  {"name":"null schedule page entry","operation":"listSchedules","status":200,"body":{"items":[null]}},
+  {"name":"unknown tenant status","operation":"getCurrentTenant","status":200,"body":{"id":"tenant-1","status":"provisioning"}},
+  {"name":"missing tenant identity","operation":"getCurrentTenant","status":200,"body":{"status":"active"}}
 ]

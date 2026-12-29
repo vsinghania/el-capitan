@@ -30,7 +30,7 @@ default exchange with mandatory routing. Tenant worker permissions cover only
 their namespace and exclude default exchange publishing. Worker credentials
 can declare and consume their own ready queues and establish their own
 dead-letter topology. Provisioning is an operator action with broker tooling
-and does not participate in the database tenant transaction. [Provisioning](../../api/administration-v1.md#provision-rabbitmq-workers)
+and does not participate in the database tenant transaction. [Provisioning](../../api/administration-v1.md#provision-a-tenant)
 
 A definitive HTTP 401 ends a Go worker's API session. The SDK stops claims
 and cancels active handlers. With RabbitMQ available, it cancels its

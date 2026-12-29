@@ -36,6 +36,7 @@ import (
 )
 
 func TestTenantIsolationAndGlobalDiscovery(t *testing.T) {
+	useManagementServer(t)
 	database, options := postgrestest.New(t, true)
 	server := registryTestServer(t, database)
 	operator := runRegistryCLI[cliIssuedKey](t, options, "operator-key", "create", "--name", "bootstrap")
@@ -62,7 +63,7 @@ func TestTenantIsolationAndGlobalDiscovery(t *testing.T) {
 	registryHTTP(t, server.URL, http.MethodGet, definitions, wrongSecret, "", "", http.StatusUnauthorized)
 	registryHTTP(t, server.URL, http.MethodGet, tenantPath, leftKey.APIKey, "", "", http.StatusUnauthorized)
 	registryHTTP(t, server.URL, http.MethodPost, global, leftKey.APIKey, "shared", `{"name":"shared.parse","input_schema":true,"output_schema":true}`, http.StatusUnauthorized)
-	registryHTTP(t, server.URL, http.MethodPost, tenantPath, operator.APIKey, "", `{"name":"system"}`, http.StatusBadRequest)
+	registryHTTP(t, server.URL, http.MethodPost, tenantPath, operator.APIKey, "reserved", `{"name":"system"}`, http.StatusBadRequest)
 	registryHTTP(t, server.URL, http.MethodPost, tenantPath+"/system/api-keys", operator.APIKey, "", `{"name":"reserved"}`, http.StatusBadRequest)
 	registryHTTP(t, server.URL, http.MethodGet, "/v1/admin/operator-keys", operator.APIKey, "", "", http.StatusNotFound)
 
@@ -156,6 +157,7 @@ func TestTenantIsolationAndGlobalDiscovery(t *testing.T) {
 }
 
 func TestCredentialLifecycleAcrossEngineInstances(t *testing.T) {
+	useManagementServer(t)
 	database, options := postgrestest.New(t, true)
 	secondDatabase, err := postgres.Open(t.Context(), options)
 	if err != nil {
@@ -165,7 +167,7 @@ func TestCredentialLifecycleAcrossEngineInstances(t *testing.T) {
 	first := registryTestServer(t, database)
 	second := registryTestServer(t, secondDatabase)
 	operator := runRegistryCLI[cliIssuedKey](t, options, "operator-key", "create", "--name", "cli-admin")
-	left := runRegistryCLI[cliTenant](t, options, "tenant", "create", "--name", "cli-tenant")
+	left := runRegistryCLI[cliCreatedTenant](t, options, "tenant", "create", "--name", "cli-tenant", "--idempotency-key", "cli-tenant").Tenant
 	right := createTestTenant(t, first.URL, operator.APIKey, "http-tenant")
 	ownerPath := "/v1/admin/tenants/" + string(left.ID)
 	httpResponse, _ := registryHTTP(t, first.URL, http.MethodGet, ownerPath, operator.APIKey, "", "", http.StatusOK)
@@ -213,8 +215,8 @@ func TestCredentialLifecycleAcrossEngineInstances(t *testing.T) {
 		t.Fatal("credential listing leaked a secret or missed pagination")
 	}
 	keyPage := runRegistryCLI[cliPage[cliKey]](t, options, "api-key", "list", "--tenant-id", string(left.ID))
-	if len(keyPage.Items) != 2 {
-		t.Fatal("CLI key list did not return both tenant credentials")
+	if len(keyPage.Items) != 3 {
+		t.Fatal("CLI key list did not return the initial and both issued credentials")
 	}
 	operatorPage := runRegistryCLI[cliPage[cliKey]](t, options, "operator-key", "list")
 	if len(operatorPage.Items) != 1 || operatorPage.Items[0].ID != operator.ID {
@@ -257,6 +259,7 @@ func TestCredentialLifecycleAcrossEngineInstances(t *testing.T) {
 
 func TestBuiltinInstallationPinsVersionAndRejectsIncompatibleContract(t *testing.T) {
 	t.Run("idempotent install", func(t *testing.T) {
+		useManagementServer(t)
 		database, options := postgrestest.New(t, true)
 		first := runRegistryCLI[cliRegistration](t, options, "builtin", "install")
 		replay := runRegistryCLI[cliRegistration](t, options, "builtin", "install")
@@ -278,10 +281,9 @@ func TestBuiltinInstallationPinsVersionAndRejectsIncompatibleContract(t *testing
 			t.Fatal("global definition CLI did not register and discover the same contract")
 		}
 
-		owner := runRegistryCLI[cliTenant](t, options, "tenant", "create", "--name", "builtin-consumer")
-		key := runRegistryCLI[cliIssuedKey](t, options, "api-key", "create", "--tenant-id", string(owner.ID), "--name", "client")
+		owner := runRegistryCLI[cliCreatedTenant](t, options, "tenant", "create", "--name", "builtin-consumer", "--idempotency-key", "builtin-consumer")
 		server := registryTestServer(t, database)
-		contract, err := registryTestClient(t, server.URL, key.APIKey).GetTaskDefinitionVersion(t.Context(), first.Name, 1,
+		contract, err := registryTestClient(t, server.URL, owner.APIKey.Key).GetTaskDefinitionVersion(t.Context(), first.Name, 1,
 			workflow.GetTaskDefinitionVersionOptions{Scope: workflow.GlobalScope})
 		if err != nil || contract.ID != first.ID {
 			t.Fatalf("tenant could not discover the installed built-in: %+v, %v", contract, err)
@@ -353,6 +355,21 @@ func verifyInstalledSHA256Contract(t *testing.T, installed workflow.TaskDefiniti
 }
 
 func TestServerStartsDuringBrokerOutage(t *testing.T) {
+	t.Run("provisioning is not configured", func(t *testing.T) {
+		clearProvisioningSettings(t)
+		testServerDuringBrokerOutage(t, http.StatusServiceUnavailable, 2)
+	})
+	// Provisioning uses the management API only.
+	t.Run("management is reachable", func(t *testing.T) {
+		useManagementServer(t)
+		testServerDuringBrokerOutage(t, http.StatusCreated, 3)
+	})
+}
+
+// testServerDuringBrokerOutage serves without an AMQP connection. The number of
+// tenants includes the two reserved ones.
+func testServerDuringBrokerOutage(t *testing.T, creationStatus, tenants int) {
+	t.Helper()
 	const (
 		requestTimeout  = 5 * time.Second
 		shutdownTimeout = 2 * time.Second
@@ -420,13 +437,23 @@ func TestServerStartsDuringBrokerOutage(t *testing.T) {
 	registryHTTPWithClient(t, client, endpoint, http.MethodPost, "/v1/workers/register", "", "", "{}", http.StatusUnauthorized)
 	operator := runRegistryCLI[cliIssuedKey](t, database, "operator-key", "create", "--name", "default-owner")
 	registryHTTPWithClient(t, client, endpoint, http.MethodPost, "/v1/admin/tenants",
-		operator.APIKey, "", `{"name":"default-tenant"}`, http.StatusCreated)
+		operator.APIKey, "default-tenant", `{"name":"default-tenant"}`, creationStatus)
+	if page := runRegistryCLI[cliPage[cliTenant]](t, database, "tenant", "list"); len(page.Items) != tenants {
+		t.Fatalf("creation with HTTP %d left %d tenants", creationStatus, len(page.Items))
+	}
 }
 
 func registryTestServer(t *testing.T, database *postgres.Database) *httptest.Server {
 	t.Helper()
+	broker, err := config.LoadProvisioning()
+	if err != nil {
+		t.Fatal(err)
+	}
 	handler, err := buildHandler(database, serverOptions{
-		Runtime:                  config.Server{RequestTimeout: 2 * time.Second, Lifecycle: execution.DefaultLifecycleOptions(), Schedules: schedule.DefaultServiceOptions()},
+		Runtime: config.Server{
+			RequestTimeout: 5 * time.Second, Provisioning: broker,
+			Lifecycle: execution.DefaultLifecycleOptions(), Schedules: schedule.DefaultServiceOptions(),
+		},
 		DefinitionPolicyDefaults: taskpolicy.DefaultPolicy(), PolicyLimits: taskpolicy.DefaultPolicyLimits(),
 	}, telemetry.New())
 	if err != nil {
@@ -452,12 +479,32 @@ func createTestTenant(t *testing.T, endpoint, operator, name string) cliTenant {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body, _ := registryHTTP(t, endpoint, http.MethodPost, "/v1/admin/tenants", operator, "", string(payload), http.StatusCreated)
-	var owner cliTenant
-	if err := json.Unmarshal([]byte(body), &owner); err != nil || owner.ID == "" {
+	body, _ := registryHTTP(t, endpoint, http.MethodPost, "/v1/admin/tenants", operator, name, string(payload), http.StatusCreated)
+	var created cliCreatedTenant
+	if err := json.Unmarshal([]byte(body), &created); err != nil || created.Tenant.ID == "" {
 		t.Fatal("invalid tenant creation response")
 	}
-	return owner
+	return created.Tenant
+}
+
+// useManagementServer configures servers and commands started later in the test.
+func useManagementServer(t *testing.T) *integrationtest.ManagementServer {
+	t.Helper()
+	clearProvisioningSettings(t)
+	management := integrationtest.NewManagementServer(t)
+	for name, value := range management.Environment() {
+		t.Setenv(name, value)
+	}
+	return management
+}
+
+// clearProvisioningSettings hides the settings of the development broker, which
+// make exports from .env.
+func clearProvisioningSettings(t *testing.T) {
+	t.Helper()
+	for _, name := range []string{"BROKER_MANAGEMENT_URL", "WORKER_BROKER_URL"} {
+		t.Setenv(name, "")
+	}
 }
 
 func issueTestTenantKey(t *testing.T, endpoint, operator string, owner tenant.TenantID) cliIssuedKey {

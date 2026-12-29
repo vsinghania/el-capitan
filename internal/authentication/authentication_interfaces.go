@@ -7,7 +7,7 @@ import (
 )
 
 type IAuthenticator interface {
-	AuthenticateTenant(context.Context, string) (tenant.TenantContext, error)
+	AuthenticateTenant(context.Context, string) (TenantIdentity, error)
 	AuthenticateOperator(context.Context, string) (OperatorIdentity, error)
 }
 

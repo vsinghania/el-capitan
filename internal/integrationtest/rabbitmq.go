@@ -104,12 +104,45 @@ func RemoveQueues(t *testing.T, brokerURL, tenantID string, versionIDs ...string
 
 func StartBroker(t *testing.T) (string, string) {
 	t.Helper()
+	return startBroker(t)
+}
+
+// ManagedBroker is a disposable RabbitMQ with its Management API enabled.
+type ManagedBroker struct {
+	Container   string
+	OperatorURL string
+	// ManagementURL carries a management user that is not the publisher.
+	ManagementURL string
+}
+
+func StartManagedBroker(t *testing.T) ManagedBroker {
+	t.Helper()
+	container, operatorURL := startBroker(t, "15672")
+	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
+	defer cancel()
+	password := rand.Text()
+	BrokerCommand(t, ctx, nil, "exec", container, "rabbitmq-plugins", "enable", "rabbitmq_management")
+	BrokerCommand(t, ctx, nil, "exec", container, "rabbitmqctl", "add_user", "provisioner", password)
+	BrokerCommand(t, ctx, nil, "exec", container, "rabbitmqctl", "set_user_tags", "provisioner", "administrator")
+	management := url.URL{
+		Scheme: "http", User: url.UserPassword("provisioner", password),
+		Host: BrokerCommand(t, ctx, nil, "port", container, "15672/tcp"),
+	}
+	return ManagedBroker{Container: container, OperatorURL: operatorURL, ManagementURL: management.String()}
+}
+
+func startBroker(t *testing.T, extraPorts ...string) (string, string) {
+	t.Helper()
 	password := rand.Text()
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 	defer cancel()
-	container := BrokerCommand(t, ctx, nil, "run", "--detach", "--publish", "127.0.0.1::5672",
-		"--env", "RABBITMQ_DEFAULT_USER=workflow", "--env", "RABBITMQ_DEFAULT_PASS="+password,
+	arguments := []string{"run", "--detach", "--publish", "127.0.0.1::5672"}
+	for _, port := range extraPorts {
+		arguments = append(arguments, "--publish", "127.0.0.1::"+port)
+	}
+	arguments = append(arguments, "--env", "RABBITMQ_DEFAULT_USER=workflow", "--env", "RABBITMQ_DEFAULT_PASS="+password,
 		"public.ecr.aws/docker/library/rabbitmq:4.4.1")
+	container := BrokerCommand(t, ctx, nil, arguments...)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()

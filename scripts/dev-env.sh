@@ -36,3 +36,17 @@ BROKER_URL='amqp://workflow:$rabbitmq_password@127.0.0.1:$rabbitmq_port/'
 EOF
     printf '%s\n' 'Added missing broker configuration without changing database settings'
 fi
+
+# RABBITMQ_PASSWORD marks the Compose broker. Another broker needs its own
+# management identity.
+if ! grep -q '^BROKER_MANAGEMENT_URL=' .env && grep -q '^RABBITMQ_PASSWORD=' .env; then
+    management_password=$(openssl rand -hex 24)
+    broker_port=$(. ./.env; printf '%s' "${RABBITMQ_PORT:-56729}")
+    management_port=${RABBITMQ_MANAGEMENT_PORT:-$((broker_port + 1000))}
+    cat >> .env <<EOF
+RABBITMQ_MANAGEMENT_PASSWORD='$management_password'
+RABBITMQ_MANAGEMENT_PORT='$management_port'
+BROKER_MANAGEMENT_URL='http://provisioner:$management_password@127.0.0.1:$management_port'
+EOF
+    printf '%s\n' 'Added RabbitMQ management settings for tenant provisioning'
+fi

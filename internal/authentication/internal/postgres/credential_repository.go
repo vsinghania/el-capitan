@@ -3,11 +3,11 @@ package postgres
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/vsinghania/el-capitan/internal/authentication"
 	platformpostgres "github.com/vsinghania/el-capitan/internal/platform/postgres"
 	"github.com/vsinghania/el-capitan/internal/tenant"
@@ -23,6 +23,8 @@ type credentialRecord struct {
 	ExpiresAt  *time.Time
 	RevokedAt  *time.Time
 	Active     bool `gorm:"->;-:migration"`
+
+	TenantStatus string `gorm:"->;-:migration"`
 }
 
 func (record credentialRecord) metadata() authentication.KeyMetadata {
@@ -49,16 +51,20 @@ var _ authentication.ICredentialRepository = (*repository)(nil)
 
 func (repository *repository) FindForAuthentication(ctx context.Context, class authentication.KeyClass, id string) (authentication.StoredKey, error) {
 	var record credentialRecord
-	query := repository.table(ctx, class).Where("id = ?", id)
-	err := query.Select("*, revoked_at IS NULL AND (expires_at IS NULL OR expires_at > statement_timestamp()) AS active").
-		Take(&record).Error
+	columns := "*, revoked_at IS NULL AND (expires_at IS NULL OR expires_at > statement_timestamp()) AS active"
+	if class == authentication.TenantKey {
+		columns += ", (SELECT t.status FROM tenants t WHERE t.id = tenant_id) AS tenant_status"
+	}
+	err := repository.table(ctx, class).Where("id = ?", id).Select(columns).Take(&record).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return authentication.StoredKey{}, authentication.ErrNotFound
 	}
 	if err != nil {
 		return authentication.StoredKey{}, storageError("read credential", err)
 	}
-	key := authentication.StoredKey{KeyMetadata: record.metadata(), Active: record.Active}
+	key := authentication.StoredKey{
+		KeyMetadata: record.metadata(), Active: record.Active, TenantStatus: tenant.Status(record.TenantStatus),
+	}
 	if len(record.SecretHash) != len(key.SecretHash) {
 		return authentication.StoredKey{}, errors.New("stored credential has an invalid hash")
 	}
@@ -71,18 +77,36 @@ func (repository *repository) Create(ctx context.Context, class authentication.K
 		ID: key.ID, TenantID: string(key.TenantID), Name: key.Name,
 		SecretHash: key.SecretHash[:], ExpiresAt: key.ExpiresAt,
 	}
-	query := repository.table(ctx, class)
 	if class == authentication.OperatorKey {
-		query = query.Omit("TenantID")
-	}
-	if err := query.Create(&record).Error; err != nil {
-		var failure *pgconn.PgError
-		if errors.As(err, &failure) && failure.Code == "23503" {
-			return authentication.KeyMetadata{}, authentication.ErrNotFound
+		if err := repository.table(ctx, class).Omit("TenantID").Create(&record).Error; err != nil {
+			return authentication.KeyMetadata{}, storageError("create credential", err)
 		}
+		return record.metadata(), nil
+	}
+	if err := repository.requireProvisionedTenant(ctx, key.TenantID); err != nil {
+		return authentication.KeyMetadata{}, err
+	}
+	if err := repository.table(ctx, class).Create(&record).Error; err != nil {
 		return authentication.KeyMetadata{}, storageError("create credential", err)
 	}
 	return record.metadata(), nil
+}
+
+// requireProvisionedTenant needs no lock because a tenant never returns to
+// provisioning and is never deleted. Suspended tenants can receive keys.
+func (repository *repository) requireProvisionedTenant(ctx context.Context, owner tenant.TenantID) error {
+	var status tenant.Status
+	err := repository.database.WithContext(ctx).Raw("SELECT status FROM tenants WHERE id = ?", owner).Row().Scan(&status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return authentication.ErrNotFound
+	}
+	if err != nil {
+		return storageError("find credential owner", err)
+	}
+	if status == tenant.StatusProvisioning {
+		return tenant.ErrProvisioning
+	}
+	return nil
 }
 
 func (repository *repository) List(ctx context.Context, class authentication.KeyClass, owner tenant.TenantID, query authentication.KeyQuery) ([]authentication.KeyMetadata, error) {

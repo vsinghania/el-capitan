@@ -66,15 +66,15 @@ from a checkout and from a release.
 SDK 0.4.0 changes how workers receive work and renames their concurrency option.
 Raise the RabbitMQ acknowledgement timeout before upgrading workers, as described
 in the [upgrade steps](docs/operations.md#upgrade-workers-to-per-subscription-capacity).
-Schedule management requires a schema 14 engine. The engine has not changed since
-0.3.0. After the release is published, install the SDKs with:
+Schedule management requires a schema 14 engine. After the release is published, install the SDKs with:
 
 ```sh
 go get github.com/vsinghania/el-capitan/sdk/go@v0.4.0
 npm install https://github.com/vsinghania/el-capitan/releases/download/typescript-sdk-v0.4.0/el-capitan-sdk-0.4.0.tgz
 ```
 
-See the [release guide](docs/release.md) and [schema 14 upgrade](docs/configuration.md#upgrade-to-schema-14).
+See the [release guide](docs/release.md) and [schema 15 upgrade](docs/configuration.md#upgrade-to-schema-15).
+To onboard a tenant, see [tenant administration](api/administration-v1.md#provision-a-tenant).
 
 ## Execution guarantees
 

@@ -12,6 +12,7 @@ import (
 	platformpostgres "github.com/vsinghania/el-capitan/internal/platform/postgres"
 	"github.com/vsinghania/el-capitan/internal/schedule"
 	"github.com/vsinghania/el-capitan/internal/tenant"
+	"github.com/vsinghania/el-capitan/internal/tenant/admission"
 	"gorm.io/gorm"
 )
 
@@ -22,13 +23,15 @@ const scheduleColumns = `
 	s.retry_at, s.trigger_failure_count, s.created_at, s.updated_at
 `
 
-// duePredicate selects schedules whose due time and retry backoff have passed.
+// duePredicate selects schedules of active tenants whose due time and retry
+// backoff have passed. Run admission checks the tenant again under a lock.
 // GREATEST ignores NULL and matches the workflow_schedules_due index.
 const duePredicate = `
 	s.status = 'active'
 	AND s.next_run_at IS NOT NULL
 	AND GREATEST(s.next_run_at, s.retry_at) <= statement_timestamp()
 	AND (s.ends_at IS NULL OR s.ends_at > statement_timestamp())
+	AND EXISTS (SELECT 1 FROM tenants t WHERE t.id = s.tenant_id AND t.status = 'active')
 `
 
 type repository struct {
@@ -97,11 +100,14 @@ func (repository *repository) Create(ctx context.Context, owner tenant.TenantCon
 	return result, fingerprint, created, nil
 }
 
-// lockTenantSchedules serializes creation for one tenant. Its mode does not
-// conflict with the key-share locks taken by ordinary foreign-key checks.
+// lockTenantSchedules serializes creation for one active tenant. Its mode does
+// not conflict with the key-share locks taken by ordinary foreign-key checks.
 func lockTenantSchedules(tx *gorm.DB, owner tenant.TenantID) error {
-	var id string
-	return tx.Raw("SELECT id FROM tenants WHERE id = ? FOR NO KEY UPDATE", owner).Row().Scan(&id)
+	var status tenant.Status
+	if err := tx.Raw("SELECT status FROM tenants WHERE id = ? FOR NO KEY UPDATE", owner).Row().Scan(&status); err != nil {
+		return err
+	}
+	return status.RequireActive()
 }
 
 func checkTenantLimit(tx *gorm.DB, owner tenant.TenantID, limit int) error {
@@ -176,6 +182,9 @@ func (repository *repository) List(ctx context.Context, owner tenant.TenantConte
 func (repository *repository) Change(ctx context.Context, key schedule.Key, transition schedule.Transition) (schedule.Schedule, error) {
 	var result schedule.Schedule
 	err := repository.inTransaction(ctx, func(tx *gorm.DB) error {
+		if err := admission.RequireActive(tx, key.TenantID); err != nil {
+			return err
+		}
 		locked, err := lockSchedule(tx, key, "FOR UPDATE")
 		if err != nil {
 			return err
@@ -193,8 +202,23 @@ func (repository *repository) Change(ctx context.Context, key schedule.Key, tran
 }
 
 func (repository *repository) TryChange(ctx context.Context, key schedule.Key, transition schedule.Transition) (bool, error) {
+	return repository.tryChange(ctx, key, transition, nil)
+}
+
+// TryTrigger locks the tenant before the schedule, as the schedule API does.
+func (repository *repository) TryTrigger(ctx context.Context, key schedule.Key, transition schedule.Transition) (bool, error) {
+	return repository.tryChange(ctx, key, transition, admission.RequireActive)
+}
+
+// tryChange runs the optional tenant check before it locks the schedule.
+func (repository *repository) tryChange(ctx context.Context, key schedule.Key, transition schedule.Transition, checkTenant func(*gorm.DB, tenant.TenantID) error) (bool, error) {
 	var changed bool
 	err := repository.inTransaction(ctx, func(tx *gorm.DB) error {
+		if checkTenant != nil {
+			if err := checkTenant(tx, key.TenantID); err != nil {
+				return err
+			}
+		}
 		locked, err := lockSchedule(tx, key, "FOR UPDATE SKIP LOCKED")
 		if err != nil || !locked {
 			return err
@@ -244,13 +268,18 @@ func (repository *repository) applyTransition(ctx context.Context, tx *gorm.DB, 
 }
 
 func (repository *repository) Delete(ctx context.Context, key schedule.Key) error {
-	deleted := repository.database.WithContext(ctx).
-		Exec("DELETE FROM workflow_schedules WHERE tenant_id = ? AND id = ?", key.TenantID, key.ID)
-	if deleted.Error != nil {
-		return persistenceError("delete schedule", deleted.Error)
-	}
-	if deleted.RowsAffected == 0 {
-		return schedule.ErrNotFound
+	err := repository.inTransaction(ctx, func(tx *gorm.DB) error {
+		if err := admission.RequireActive(tx, key.TenantID); err != nil {
+			return err
+		}
+		deleted := tx.Exec("DELETE FROM workflow_schedules WHERE tenant_id = ? AND id = ?", key.TenantID, key.ID)
+		if deleted.Error == nil && deleted.RowsAffected == 0 {
+			return schedule.ErrNotFound
+		}
+		return deleted.Error
+	})
+	if err != nil {
+		return persistenceError("delete schedule", err)
 	}
 	return nil
 }

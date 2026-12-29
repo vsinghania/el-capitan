@@ -14,5 +14,6 @@ registers the DAG. The sample starts the SDK workers on the host with Go
 and Node.js already used for development. This avoids worker-specific images
 and engine runtime dependencies. The demo stops its worker processes and
 disposes of per-run credentials on normal completion or controlled failure.
-The API key also expires after one hour. Task and run history remain available
+Since [ADR 0036](0036-tenant-provisioning.md) one command provisions the tenant,
+API key and broker user, and the API key no longer expires by itself. Task and run history remain available
 in the retained demo database.

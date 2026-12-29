@@ -10,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	httpauth "github.com/vsinghania/el-capitan/internal/httpserver/internal/authentication"
 	"github.com/vsinghania/el-capitan/internal/task/taskpolicy"
+	"github.com/vsinghania/el-capitan/internal/tenant"
 	"github.com/vsinghania/el-capitan/internal/workflowdefinition"
 )
 
@@ -132,6 +133,8 @@ func handleError(writer http.ResponseWriter, request *http.Request, err error) {
 	switch {
 	case errors.Is(err, errMediaType):
 		writeError(writer, http.StatusUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json")
+	case errors.Is(err, tenant.ErrSuspended):
+		writeError(writer, http.StatusForbidden, httpauth.TenantSuspendedCode, httpauth.TenantSuspendedMessage)
 	case errors.Is(err, workflowdefinition.ErrTooLarge):
 		writeError(writer, http.StatusRequestEntityTooLarge, "definition_too_large", "workflow definition exceeded a size limit")
 	case errors.Is(err, workflowdefinition.ErrInvalidRequest):

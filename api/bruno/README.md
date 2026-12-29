@@ -5,9 +5,9 @@ tests. Use a disposable local service. The requests create durable rows.
 
 ## Setup
 
-1. Start a schema 14 server from the repository root. The
+1. Start a schema 15 server from the repository root. The
    [configuration guide](../../docs/configuration.md) covers settings and the
-   [schema 14 upgrade](../../docs/configuration.md#upgrade-to-schema-14).
+   [schema 15 upgrade](../../docs/configuration.md#upgrade-to-schema-15).
 
    ```sh
    make env infra-up migrate startup-check
@@ -15,15 +15,14 @@ tests. Use a disposable local service. The requests create durable rows.
    ```
 
 2. In another terminal, install the global SHA-256 definition and create local
-   credentials. The tenant ID comes from `tenant create`. The two key commands
-   print `api_key` once.
+   credentials. `tenant create` prints `api_key.key` and the worker's
+   `broker_credentials.url` once, and `operator-key create` prints `api_key` once.
 
    ```sh
    set -a; . ./.env; set +a
    go run ./cmd/workflow-engine builtin install
    go run ./cmd/workflow-engine operator-key create --name bruno
-   go run ./cmd/workflow-engine tenant create --name bruno
-   go run ./cmd/workflow-engine api-key create --tenant-id '<tenant-id>' --name bruno
+   go run ./cmd/workflow-engine tenant create --name bruno --idempotency-key bruno
    ```
 
 3. Open this directory in Bruno, select **Local** and set `tenantApiKey` and
@@ -35,7 +34,7 @@ tests. Use a disposable local service. The requests create durable rows.
 does not replace these steps.
 
 To see tasks finish, start the SHA-256 worker with the same tenant key and
-[broker credentials for that tenant](../administration-v1.md#provision-rabbitmq-workers).
+broker URL.
 
 ```sh
 WORKFLOW_API_KEY='<tenant-key>' BROKER_URL='<worker-broker-url>' WORKER_ID=bruno-sha256 \
@@ -53,7 +52,7 @@ Bruno uses each folder's and request's `info.seq` metadata for ordering.
 | Tasks | Tenant key, SHA-256 definition | Submission, replay, conflict, inspection, attempt and overall timeouts |
 | Validation | Same | Malformed and inaccessible submissions |
 | Task Definitions | Tenant key | Registration, replay, conflict, pages and exact versions |
-| Administration | Operator key | Tenants, temporary keys, global definitions and revocation |
+| Administration | Operator key, RabbitMQ management | Provisioning and replay, suspension, broker rotation, temporary keys, global definitions and revocation |
 | Workers | Tenant key, SHA-256 definition | Subscriptions and the claim authentication boundary |
 | Workflow Definitions | Same | Registration and discovery |
 | Workflow Runs | Workflow Definitions | Registered and inline runs, nodes and a failed branch |

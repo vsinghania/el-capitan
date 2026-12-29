@@ -1,0 +1,33 @@
+info:
+  name: Replay termination
+  type: http
+  seq: 18
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/tasks/{{suspensionTaskId}}/suspensions/{{suspensionId}}/terminate"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{suspensionTaskId}}-terminate"
+  body:
+    type: json
+    data: |-
+      {
+        "reason": "consumer abandoned the interaction"
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The replay returned the committed termination", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().status).to.equal("terminated");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

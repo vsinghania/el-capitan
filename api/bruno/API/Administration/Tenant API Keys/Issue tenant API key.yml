@@ -1,0 +1,35 @@
+info:
+  name: Issue tenant API key
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/admin/tenants/{{tenantId}}/api-keys"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "bruno-example-key",
+        "expires_at": "2099-01-01T00:00:00Z"
+      }
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 201) bru.setVar("lastIssuedTenantKeyId", res.getBody().id);
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false
+
+docs: |-
+  Every send issues another key, because the operation takes no Idempotency-Key. After an
+  uncertain response, list the keys and revoke the one you did not receive. Set expires_at
+  to null for a key without an expiry. Captures the issued ID separately from the initial
+  key ID; issuing a replacement does not change the default recovery revocation target.

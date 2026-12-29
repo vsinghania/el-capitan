@@ -1,0 +1,24 @@
+info:
+  name: Hide run
+  type: http
+  seq: 11
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/workflow-runs/{{isolationRunId}}"
+  auth:
+    type: bearer
+    token: "{{secondTenantApiKey}}"
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Another tenant gets not found", function () {
+          expect(res.getStatus()).to.equal(404);
+          expect(res.getBody().error.code).to.equal("not_found");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

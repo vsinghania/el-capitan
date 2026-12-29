@@ -1,0 +1,57 @@
+info:
+  name: Claim resumed task
+  type: http
+  seq: 14
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workers/claim"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "worker_id": "bruno-lifecycle",
+        "request_id": "{{suspensionRequestId}}",
+        "dispatch_id": "{{suspensionDispatchId}}",
+        "task_id": "{{suspensionTaskId}}",
+        "definition_version_id": "{{suspensionVersionId}}"
+      }
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        // Resume returned the dispatch ID, so this claim needs no broker lookup.
+        bru.setVar("suspensionStaleAttemptId", bru.getVar("suspensionAttemptId"));
+        bru.setVar("suspensionStaleFencingToken", bru.getVar("suspensionFencingToken"));
+        bru.setVar("suspensionRequestId", "bruno-claim-" + Date.now().toString(36) + Math.random().toString(36).slice(2));
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 200) {
+          bru.setVar("suspensionAttemptId", res.getBody().attempt_id);
+          bru.setVar("suspensionFencingToken", res.getBody().fencing_token);
+        }
+    - type: tests
+      code: |-
+        test("The new attempt received the checkpoint and input", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().task_id).to.equal(bru.getVar("suspensionTaskId"));
+          expect(res.getBody().lease_remaining_ms).to.be.greaterThan(0);
+          expect(res.getBody().fencing_token).to.be.greaterThan(bru.getVar("suspensionStaleFencingToken"));
+          expect(res.getBody().checkpoint_revision).to.equal(bru.getVar("suspensionRevision"));
+          expect(res.getBody().checkpoint.stage).to.equal("waiting_for_approval");
+          expect(res.getBody().pending_resume.suspension_id).to.equal(bru.getVar("suspensionId"));
+          expect(res.getBody().pending_resume.input).to.equal(true);
+          // The task waited at least three seconds. Allow one for request overhead.
+          const elapsed = Date.now() - bru.getVar("suspensionBudgetAt");
+          const consumed = bru.getVar("suspensionBudgetMs") - res.getBody().deadline_remaining_ms;
+          expect(elapsed - consumed, "suspended time must not consume the budget").to.be.at.least(2000);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

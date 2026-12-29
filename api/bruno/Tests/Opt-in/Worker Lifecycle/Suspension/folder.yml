@@ -1,0 +1,12 @@
+info:
+  name: Suspension
+  type: folder
+  seq: 4
+
+request:
+  auth: inherit
+
+docs:
+  content: |-
+    Resumes one suspension of a task and terminates a second one.
+  type: text/markdown

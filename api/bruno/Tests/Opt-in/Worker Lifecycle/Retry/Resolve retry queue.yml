@@ -1,0 +1,40 @@
+info:
+  name: Resolve retry queue
+  type: http
+  seq: 2
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workers/register"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "worker_id": "bruno-lifecycle",
+        "capabilities": [
+          {
+            "name": "{{retryName}}",
+            "version": 1
+          }
+        ]
+      }
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 200) bru.setVar("retryQueue", res.getBody().subscriptions[0].queue);
+    - type: tests
+      code: |-
+        test("Resolved the ready queue", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().subscriptions[0].definition_version_id).to.equal(bru.getVar("retryVersionId"));
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

@@ -1,0 +1,45 @@
+info:
+  name: Create short interval schedule
+  type: http
+  seq: 2
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/schedules"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{intervalName}}"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "bruno-execution",
+        "definition": {
+          "name": "{{intervalName}}"
+        },
+        "type": "interval",
+        "interval": "2s",
+        "input": {
+          "value": "scheduled checksum"
+        }
+      }
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 201) bru.setVar("intervalScheduleId", res.getBody().id);
+    - type: tests
+      code: |-
+        test("The schedule is due immediately", function () {
+          expect(res.getStatus()).to.equal(201);
+          expect(res.getBody().interval).to.equal("2s");
+          expect(res.getBody().initial_delay).to.equal("0s");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

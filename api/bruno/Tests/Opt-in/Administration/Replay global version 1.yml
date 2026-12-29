@@ -1,0 +1,54 @@
+info:
+  name: Replay global version 1
+  type: http
+  seq: 21
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/admin/task-definitions"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{administrationName}}.a1"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "{{administrationName}}.a",
+        "input_schema": true,
+        "output_schema": true,
+        "checkpoint_schema": {
+          "type": "object"
+        },
+        "suspension": {
+          "request_schema": {
+            "type": "object"
+          },
+          "resume_input_schema": {
+            "type": "boolean"
+          }
+        },
+        "default_execution_policy": {
+          "max_attempts": 4,
+          "max_suspensions": 7,
+          "attempt_timeout_ms": 20000,
+          "task_timeout_ms": 90000,
+          "retry_base_ms": 300,
+          "retry_cap_ms": 4000
+        }
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The replay returned the original version", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().id).to.equal(bru.getVar("administrationGlobalId"));
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

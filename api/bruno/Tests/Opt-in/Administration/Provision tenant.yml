@@ -1,0 +1,52 @@
+info:
+  name: Provision tenant
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/admin/tenants"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{administrationName}}"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "{{administrationName}}",
+        "initial_api_key_name": "setup"
+      }
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        const suffix = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
+        bru.setVar("administrationName", "bruno-" + suffix);
+        for (const name of ["administrationTenantId", "administrationInitialKeyId", "administrationKeyId", "administrationTenantKey", "administrationGlobalId", "administrationTenantIds", "administrationKeyIds", "administrationStart"]) bru.deleteVar(name);
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 201) {
+          bru.setVar("administrationTenantId", res.getBody().tenant.id);
+          bru.setVar("administrationInitialKeyId", res.getBody().api_key.id);
+        }
+    - type: tests
+      code: |-
+        test("The operator provisioned an active tenant", function () {
+          expect(res.getStatus()).to.equal(201);
+          expect(res.getBody().tenant.name).to.equal(bru.getVar("administrationName"));
+          expect(res.getBody().tenant.status).to.equal("active");
+        });
+        test("The secrets have the expected form", function () {
+          // Compare booleans, because a failed match would print the secret.
+          const { api_key, broker_credentials } = res.getBody();
+          expect(/^wfe_tnt_/.test(api_key.key)).to.equal(true);
+          expect(/^amqps?:/.test(broker_credentials.url)).to.equal(true);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

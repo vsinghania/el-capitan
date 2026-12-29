@@ -1,0 +1,12 @@
+info:
+  name: Get liveness
+  type: http
+  seq: 1
+
+http:
+  method: GET
+  url: "{{baseUrl}}/healthz"
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

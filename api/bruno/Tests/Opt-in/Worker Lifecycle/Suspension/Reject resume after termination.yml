@@ -1,0 +1,33 @@
+info:
+  name: Reject resume after termination
+  type: http
+  seq: 19
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/tasks/{{suspensionTaskId}}/suspensions/{{suspensionId}}/resume"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{suspensionTaskId}}-resume-late"
+  body:
+    type: json
+    data: |-
+      {
+        "input": true
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("A terminated suspension cannot be resumed", function () {
+          expect(res.getStatus()).to.equal(409);
+          expect(res.getBody().error.code).to.equal("interaction_conflict");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

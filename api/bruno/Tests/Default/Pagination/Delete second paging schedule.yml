@@ -1,0 +1,24 @@
+info:
+  name: Delete second paging schedule
+  type: http
+  seq: 31
+
+http:
+  method: DELETE
+  url: "{{baseUrl}}/v1/schedules/{{pagingScheduleId}}"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        bru.setVar("pagingScheduleId", bru.getVar("pagingScheduleIds")[1]);
+    - type: tests
+      code: |-
+        test("The schedule is deleted", function () {
+          expect(res.getStatus()).to.equal(204);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

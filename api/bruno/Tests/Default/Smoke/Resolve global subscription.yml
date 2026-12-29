@@ -1,0 +1,39 @@
+info:
+  name: Resolve global subscription
+  type: http
+  seq: 10
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workers/register"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "worker_id": "bruno-smoke",
+        "capabilities": [
+          {
+            "scope": "global",
+            "name": "data.sha256",
+            "version": 1
+          }
+        ]
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The queue belongs to the tenant", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().subscriptions).to.have.lengthOf(1);
+          expect(res.getBody().subscriptions[0].queue).to.include(res.getBody().tenant_id);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

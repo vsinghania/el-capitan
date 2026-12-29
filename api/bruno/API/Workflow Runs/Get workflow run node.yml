@@ -1,0 +1,13 @@
+info:
+  name: Get workflow run node
+  type: http
+  seq: 6
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/workflow-runs/{{runId}}/nodes/digest"
+  auth: inherit
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

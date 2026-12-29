@@ -1,0 +1,18 @@
+info:
+  name: Delete schedule
+  type: http
+  seq: 11
+  tags:
+    - destructive
+
+http:
+  method: DELETE
+  url: "{{baseUrl}}/v1/schedules/{{scheduleId}}"
+  auth: inherit
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false
+
+docs: |-
+  Its runs stay.

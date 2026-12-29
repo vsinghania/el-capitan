@@ -1,0 +1,21 @@
+info:
+  name: Delete interval schedule
+  type: http
+  seq: 19
+
+http:
+  method: DELETE
+  url: "{{baseUrl}}/v1/schedules/{{schedulesIntervalId}}"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The interval schedule is deleted", function () {
+          expect(res.getStatus()).to.equal(204);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

@@ -1,0 +1,58 @@
+info:
+  name: Replay workflow
+  type: http
+  seq: 8
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workflow-definitions"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{idempotencyKey}}"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "{{idempotencyName}}",
+        "nodes": [
+          {
+            "key": "digest",
+            "kind": "task",
+            "definition": {
+              "scope": "global",
+              "name": "data.sha256",
+              "version": 1
+            },
+            "input": {
+              "$ref": {
+                "source": "workflow_input",
+                "pointer": ""
+              }
+            }
+          }
+        ],
+        "output": {
+          "$ref": {
+            "source": "node_output",
+            "node": "digest",
+            "pointer": ""
+          }
+        }
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The replay returned the original version", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().id).to.equal(bru.getVar("idempotencyWorkflowId"));
+          expect(res.getBody().version).to.equal(1);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

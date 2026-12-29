@@ -1,0 +1,39 @@
+info:
+  name: Reject missing API key
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/tasks"
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "bruno-validation"
+  body:
+    type: json
+    data: |-
+      {
+        "definition": {
+          "scope": "global",
+          "name": "data.sha256",
+          "version": 1
+        },
+        "input": {
+          "value": "hello"
+        }
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("A task needs a tenant key", function () {
+          expect(res.getStatus()).to.equal(401);
+          expect(res.getBody().error.code).to.equal("unauthorized");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

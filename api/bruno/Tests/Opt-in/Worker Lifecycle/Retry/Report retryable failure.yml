@@ -1,0 +1,34 @@
+info:
+  name: Report retryable failure
+  type: http
+  seq: 5
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workers/complete"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "worker_id": "bruno-lifecycle",
+        "task_id": "{{retryTaskId}}",
+        "attempt_id": "{{retryAttemptId}}",
+        "fencing_token": {{retryFencingToken}},
+        "error_code": "retryable_failure"
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The failure was committed", function () {
+          expect(res.getStatus()).to.equal(204);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

@@ -1,0 +1,72 @@
+info:
+  name: Prepare workflow B
+  type: http
+  seq: 6
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workflow-definitions"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{pagingPrefix}}.b1"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "{{pagingPrefix}}.b",
+        "nodes": [
+          {
+            "key": "digest",
+            "kind": "task",
+            "definition": {
+              "scope": "global",
+              "name": "data.sha256",
+              "version": 1
+            },
+            "input": {
+              "$ref": {
+                "source": "workflow_input",
+                "pointer": ""
+              }
+            }
+          },
+          {
+            "key": "dependent",
+            "kind": "task",
+            "definition": {
+              "scope": "global",
+              "name": "data.sha256",
+              "version": 1
+            },
+            "depends_on": [
+              "digest"
+            ],
+            "input": {
+              "value": {
+                "$ref": {
+                  "source": "node_output",
+                  "node": "digest",
+                  "pointer": "/sha256"
+                }
+              }
+            }
+          }
+        ],
+        "output": null
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The version is registered", function () {
+          expect(res.getStatus()).to.equal(201);
+          expect(res.getBody().version).to.equal(1);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

@@ -1,0 +1,42 @@
+info:
+  name: Issue expiring key
+  type: http
+  seq: 9
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/admin/tenants/{{administrationTenantId}}/api-keys"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "bruno-expiring",
+        "expires_at": "2099-01-01T00:00:00Z"
+      }
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 201) {
+          bru.setVar("administrationKeyId", res.getBody().id);
+          bru.setVar("administrationTenantKey", res.getBody().api_key);
+          bru.setVar("administrationKeyIds", [bru.getVar("administrationInitialKeyId"), res.getBody().id].sort());
+        }
+    - type: tests
+      code: |-
+        test("The key is issued once with its expiry", function () {
+          expect(res.getStatus()).to.equal(201);
+          // Compare a boolean, because a failed match would print the secret.
+          expect(/^wfe_tnt_/.test(res.getBody().api_key)).to.equal(true);
+          expect(Object.hasOwn(res.getBody(), "secret_hash")).to.equal(false);
+          expect(Date.parse(res.getBody().expires_at)).to.equal(Date.parse("2099-01-01T00:00:00Z"));
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

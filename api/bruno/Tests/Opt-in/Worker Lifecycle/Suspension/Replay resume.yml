@@ -1,0 +1,34 @@
+info:
+  name: Replay resume
+  type: http
+  seq: 13
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/tasks/{{suspensionTaskId}}/suspensions/{{suspensionId}}/resume"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{suspensionTaskId}}-resume"
+  body:
+    type: json
+    data: |-
+      {
+        "input": true
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The replay returned the same dispatch", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().status).to.equal("resumed");
+          expect(res.getBody().dispatch_id).to.equal(bru.getVar("suspensionDispatchId"));
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

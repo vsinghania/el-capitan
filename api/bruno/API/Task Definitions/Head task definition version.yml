@@ -1,0 +1,18 @@
+info:
+  name: Head task definition version
+  type: http
+  seq: 7
+
+http:
+  method: HEAD
+  url: "{{baseUrl}}/v1/task-definitions/{{definitionName}}/versions/{{definitionVersion}}"
+  auth: inherit
+  params:
+    - name: scope
+      value: "global"
+      type: query
+      disabled: true
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

@@ -1,0 +1,13 @@
+info:
+  name: Terminal Failures
+  type: folder
+  seq: 3
+
+request:
+  auth: inherit
+
+docs:
+  content: |-
+    Repeats the last four requests for every code that ends the task without a retry:
+    permanent_failure, handler_failed, handler_panicked and invalid_result.
+  type: text/markdown

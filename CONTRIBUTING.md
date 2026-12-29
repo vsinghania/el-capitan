@@ -24,6 +24,8 @@ and the [TypeScript guidelines](sdk/typescript/AGENTS.md).
   Then run `make test-integration` and the relevant [reliability and SDK
   integration targets](docs/reliability.md). Use `make infra-stop` to stop
   containers and keep the volumes.
+- Run `make test-bruno` after changing the HTTP API or the
+  [Bruno collection](api/bruno/README.md). It uses its own disposable stack.
 - After changing a wire specification, run `make generate-sdk`. Update fixtures,
   public mappings and examples with the specification. The Go modules must
   also build independently with `GOWORK=off`.

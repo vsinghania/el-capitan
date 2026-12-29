@@ -1,0 +1,37 @@
+info:
+  name: Register worker
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workers/register"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "worker_id": "{{workerId}}",
+        "capabilities": [
+          {
+            "scope": "tenant",
+            "name": "bruno.example",
+            "version": 1
+          },
+          {
+            "scope": "global",
+            "name": "data.sha256",
+            "version": 1
+          }
+        ]
+      }
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false
+
+docs: |-
+  Resolves definitions to queues and stores nothing. The response has the ready queue.

@@ -1,0 +1,79 @@
+info:
+  name: Register retry definition
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/task-definitions"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{retryName}}"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "{{retryName}}",
+        "input_schema": {
+          "type": "object"
+        },
+        "output_schema": {
+          "type": "object",
+          "required": [
+            "status"
+          ],
+          "properties": {
+            "status": {
+              "type": "string"
+            }
+          }
+        },
+        "checkpoint_schema": {
+          "type": "object",
+          "required": [
+            "stage"
+          ]
+        },
+        "suspension": {
+          "request_schema": {
+            "type": "object",
+            "required": [
+              "question"
+            ]
+          },
+          "resume_input_schema": {
+            "type": "boolean"
+          }
+        },
+        "default_execution_policy": {
+          "max_attempts": 2,
+          "attempt_timeout_ms": 60000,
+          "task_timeout_ms": 600000,
+          "retry_base_ms": 1500,
+          "retry_cap_ms": 1500
+        }
+      }
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        const suffix = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
+        bru.setVar("retryName", "bruno.retry." + suffix);
+        for (const name of ["retryQueue", "retryVersionId", "retryTaskId", "retryDispatchId", "retryRequestId", "retryAttemptId", "retryFencingToken", "retryStaleAttemptId", "retryStaleFencingToken", "retryCursor"]) bru.deleteVar(name);
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 201) bru.setVar("retryVersionId", res.getBody().id);
+    - type: tests
+      code: |-
+        test("Registered a private definition", function () {
+          expect(res.getStatus()).to.equal(201);
+          expect(res.getBody().scope).to.equal("tenant");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

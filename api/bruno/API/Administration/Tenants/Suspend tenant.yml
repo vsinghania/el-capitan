@@ -1,0 +1,27 @@
+info:
+  name: Suspend tenant
+  type: http
+  seq: 4
+  tags:
+    - destructive
+
+http:
+  method: PATCH
+  url: "{{baseUrl}}/v1/admin/tenants/{{tenantId}}"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "status": "suspended"
+      }
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false
+
+docs: |-
+  Blocks new work. Accepted work finishes.

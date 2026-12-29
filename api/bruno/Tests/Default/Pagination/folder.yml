@@ -1,0 +1,13 @@
+info:
+  name: Pagination
+  type: folder
+  seq: 4
+
+request:
+  auth: inherit
+
+docs:
+  content: |-
+    Creates two or more resources of each kind and follows the cursor that the first page
+    returned. IDs are random, so ID-ordered lists start just before the smaller created ID.
+  type: text/markdown

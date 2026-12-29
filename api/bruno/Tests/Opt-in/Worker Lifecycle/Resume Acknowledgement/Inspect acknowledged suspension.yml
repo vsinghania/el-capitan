@@ -1,0 +1,23 @@
+info:
+  name: Inspect acknowledged suspension
+  type: http
+  seq: 11
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/tasks/{{acknowledgementTaskId}}/suspensions/{{acknowledgementSuspensionId}}"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The suspension records the acknowledgement", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().status).to.equal("resumed");
+          expect(res.getBody().resume_input_acknowledged_at).to.be.a("string");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

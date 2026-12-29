@@ -1,0 +1,13 @@
+info:
+  name: Head schedule
+  type: http
+  seq: 6
+
+http:
+  method: HEAD
+  url: "{{baseUrl}}/v1/schedules/{{scheduleId}}"
+  auth: inherit
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

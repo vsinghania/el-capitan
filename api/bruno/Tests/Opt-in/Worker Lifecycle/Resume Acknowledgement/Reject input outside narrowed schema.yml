@@ -1,0 +1,33 @@
+info:
+  name: Reject input outside narrowed schema
+  type: http
+  seq: 6
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/tasks/{{acknowledgementTaskId}}/suspensions/{{acknowledgementSuspensionId}}/resume"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{acknowledgementTaskId}}-resume"
+  body:
+    type: json
+    data: |-
+      {
+        "input": false
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The definition allows false but the suspension does not", function () {
+          expect(res.getStatus()).to.equal(422);
+          expect(res.getBody().error.code).to.equal("invalid_resume_input");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

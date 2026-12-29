@@ -1,0 +1,40 @@
+info:
+  name: Prepare definition A version 1
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/task-definitions"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{pagingPrefix}}.a1"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "{{pagingPrefix}}.a",
+        "input_schema": true,
+        "output_schema": true
+      }
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        const suffix = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
+        bru.setVar("pagingPrefix", "bruno.paging." + suffix);
+        for (const name of ["pagingCursor", "pagingFirstId", "pagingTaskIds", "pagingRunIds", "pagingScheduleIds"]) bru.deleteVar(name);
+    - type: tests
+      code: |-
+        test("The version is registered", function () {
+          expect(res.getStatus()).to.equal(201);
+          expect(res.getBody().version).to.equal(1);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

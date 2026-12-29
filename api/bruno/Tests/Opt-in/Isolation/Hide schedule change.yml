@@ -1,0 +1,33 @@
+info:
+  name: Hide schedule change
+  type: http
+  seq: 13
+
+http:
+  method: PATCH
+  url: "{{baseUrl}}/v1/schedules/{{isolationScheduleId}}"
+  auth:
+    type: bearer
+    token: "{{secondTenantApiKey}}"
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "taken"
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Another tenant gets not found", function () {
+          expect(res.getStatus()).to.equal(404);
+          expect(res.getBody().error.code).to.equal("not_found");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

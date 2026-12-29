@@ -1,0 +1,13 @@
+info:
+  name: Invalid Suspension
+  type: folder
+  seq: 6
+
+request:
+  auth: inherit
+
+docs:
+  content: |-
+    An SDK reports that it could not serialize a suspension. The engine commits a terminal
+    failure and answers 200.
+  type: text/markdown

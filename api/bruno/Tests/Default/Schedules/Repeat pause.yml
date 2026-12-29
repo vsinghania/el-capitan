@@ -1,0 +1,24 @@
+info:
+  name: Repeat pause
+  type: http
+  seq: 14
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/schedules/{{schedulesCronId}}/pause"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The repeated pause changed nothing", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().status).to.equal("paused");
+          expect(res.getBody()).to.not.have.property("next_run_at");
+          expect(res.getBody().updated_at).to.equal(bru.getVar("schedulesUpdatedAt"));
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

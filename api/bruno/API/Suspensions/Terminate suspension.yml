@@ -1,0 +1,29 @@
+info:
+  name: Terminate suspension
+  type: http
+  seq: 4
+  tags:
+    - destructive
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/tasks/{{taskId}}/suspensions/{{suspensionId}}/terminate"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "bruno-terminate-1"
+  body:
+    type: json
+    data: |-
+      {
+        "reason": "no longer needed"
+      }
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false
+
+docs: |-
+  Fails the task.

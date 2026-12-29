@@ -1,0 +1,37 @@
+info:
+  name: Reject invalid result
+  type: http
+  seq: 8
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workers/complete"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "worker_id": "bruno-lifecycle",
+        "task_id": "{{completionTaskId}}",
+        "attempt_id": "{{completionAttemptId}}",
+        "fencing_token": {{completionFencingToken}},
+        "result": {
+          "unexpected": true
+        }
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("A result outside the output schema leaves the attempt running", function () {
+          expect(res.getStatus()).to.equal(422);
+          expect(res.getBody().error.code).to.equal("invalid_result");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

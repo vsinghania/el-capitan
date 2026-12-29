@@ -1,0 +1,41 @@
+info:
+  name: API
+  type: folder
+  seq: 1
+
+request:
+  auth:
+    type: bearer
+    token: "{{tenantApiKey}}"
+  variables:
+    - name: workflowName
+      value: "bruno.example-workflow"
+  scripts:
+    - type: before-request
+      code: |-
+        // Folder and CLI runs leave out requests that change existing state destructively.
+        const unattended = req.getExecutionMode() !== "standalone";
+        const tags = req.getTags();
+        const optIn = bru.getProcessEnv("BRUNO_OPT_IN") === "true";
+        if (unattended && !optIn && tags.includes("destructive")) {
+          bru.runner.skipRequest();
+        } else if (unattended && !optIn && tags.includes("requires-suspension") && bru.interpolate(req.getUrl()).includes("{{")) {
+          // The unattended run skipped suspension creation, so there is no suspension to read.
+          bru.runner.skipRequest();
+        } else {
+          // Stop here instead of sending a placeholder to the server.
+          const template = JSON.stringify([req.getUrl(), req.getHeaders(), req.getBody({ raw: true })]);
+          const missing = bru.interpolate(template).match(/\{\{[^}]+\}\}/g);
+          if (missing) {
+            throw new Error("Not set: " + [...new Set(missing)].join(", ") + ". Send the request that creates it, or edit the folder variable.");
+          }
+        }
+
+docs:
+  content: |-
+    One request per operation, grouped by domain. They never generate names or keys.
+
+    Create requests store the returned ID in a `last...` runtime variable, and folder
+    variables such as `taskId` point to it. Replace a folder variable with an ID to
+    work on another resource. Change an `Idempotency-Key` only for a new operation.
+  type: text/markdown

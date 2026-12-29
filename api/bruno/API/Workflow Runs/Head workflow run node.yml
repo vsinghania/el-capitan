@@ -1,0 +1,13 @@
+info:
+  name: Head workflow run node
+  type: http
+  seq: 10
+
+http:
+  method: HEAD
+  url: "{{baseUrl}}/v1/workflow-runs/{{runId}}/nodes/digest"
+  auth: inherit
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

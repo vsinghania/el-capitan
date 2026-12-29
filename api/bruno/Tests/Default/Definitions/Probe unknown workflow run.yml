@@ -1,0 +1,22 @@
+info:
+  name: Probe unknown workflow run
+  type: http
+  seq: 21
+
+http:
+  method: HEAD
+  url: "{{baseUrl}}/v1/workflow-runs/bruno-nonexistent-run"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("HEAD reports a missing run without a body", function () {
+          expect(res.getStatus()).to.equal(404);
+          expect(res.getBody()).to.equal("");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

@@ -1,0 +1,31 @@
+info:
+  name: Reject cron member on interval
+  type: http
+  seq: 12
+
+http:
+  method: PATCH
+  url: "{{baseUrl}}/v1/schedules/{{schedulesIntervalId}}"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "timezone": "UTC"
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Timing members must match the type", function () {
+          expect(res.getStatus()).to.equal(400);
+          expect(res.getBody().error.code).to.equal("invalid_input");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

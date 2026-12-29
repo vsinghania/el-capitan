@@ -1,0 +1,13 @@
+info:
+  name: Head workflow definition version
+  type: http
+  seq: 7
+
+http:
+  method: HEAD
+  url: "{{baseUrl}}/v1/workflow-definitions/{{workflowName}}/versions/1"
+  auth: inherit
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

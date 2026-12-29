@@ -1,0 +1,15 @@
+info:
+  name: Get task suspension
+  type: http
+  seq: 2
+  tags:
+    - requires-suspension
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/tasks/{{taskId}}/suspensions/{{suspensionId}}"
+  auth: inherit
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

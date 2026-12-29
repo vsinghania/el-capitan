@@ -1,0 +1,12 @@
+info:
+  name: Workflow Execution
+  type: folder
+  seq: 3
+
+request:
+  auth: inherit
+
+docs:
+  content: |-
+    Needs the SHA-256 worker with the same tenant key.
+  type: text/markdown

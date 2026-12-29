@@ -1,0 +1,26 @@
+info:
+  name: Inspect finished dependent node
+  type: http
+  seq: 4
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/workflow-runs/{{executionRunId}}/nodes/dependent"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 200) bru.setVar("executionTaskId", res.getBody().task_id);
+    - type: tests
+      code: |-
+        test("The dependent node ran after its dependency", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().status).to.equal("succeeded");
+          expect(res.getBody().depends_on).to.deep.equal(["digest"]);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

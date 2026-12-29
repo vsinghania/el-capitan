@@ -1,0 +1,36 @@
+info:
+  name: Resume suspension
+  type: http
+  seq: 3
+  tags:
+    - destructive
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/tasks/{{taskId}}/suspensions/{{suspensionId}}/resume"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "bruno-resume-1"
+  body:
+    type: json
+    data: |-
+      {
+        "input": true
+      }
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 200) bru.setVar("lastDispatchId", res.getBody().dispatch_id);
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false
+
+docs: |-
+  The response has the new dispatch ID, so the next claim needs no queue lookup.
+  Change request_id in Claim dispatch for it.

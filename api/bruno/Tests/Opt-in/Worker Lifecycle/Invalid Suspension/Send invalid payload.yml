@@ -1,0 +1,40 @@
+info:
+  name: Send invalid payload
+  type: http
+  seq: 5
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workers/suspend"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "worker_id": "bruno-lifecycle",
+        "task_id": "{{invalidSuspensionTaskId}}",
+        "attempt_id": "{{invalidSuspensionAttemptId}}",
+        "fencing_token": {{invalidSuspensionFencingToken}},
+        "expected_checkpoint_revision": 0,
+        "operation_id": "{{invalidSuspensionTaskId}}-suspend",
+        "checkpoint": null,
+        "request": null,
+        "invalid_payload": true
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The rejection was committed", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().error_code).to.equal("invalid_suspension");
+          expect(res.getBody()).to.not.have.property("suspension_id");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

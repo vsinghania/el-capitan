@@ -1,0 +1,77 @@
+info:
+  name: Register terminal failures definition
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/task-definitions"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{failureName}}"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "{{failureName}}",
+        "input_schema": {
+          "type": "object"
+        },
+        "output_schema": {
+          "type": "object",
+          "required": [
+            "status"
+          ],
+          "properties": {
+            "status": {
+              "type": "string"
+            }
+          }
+        },
+        "checkpoint_schema": {
+          "type": "object",
+          "required": [
+            "stage"
+          ]
+        },
+        "suspension": {
+          "request_schema": {
+            "type": "object",
+            "required": [
+              "question"
+            ]
+          },
+          "resume_input_schema": {
+            "type": "boolean"
+          }
+        },
+        "default_execution_policy": {
+          "max_attempts": 3,
+          "attempt_timeout_ms": 1800000,
+          "task_timeout_ms": 1800000
+        }
+      }
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        const suffix = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
+        bru.setVar("failureName", "bruno.failure." + suffix);
+        for (const name of ["failureQueue", "failureVersionId", "failureTaskId", "failureDispatchId", "failureRequestId", "failureAttemptId", "failureFencingToken", "failureCodes", "failureCode"]) bru.deleteVar(name);
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 201) bru.setVar("failureVersionId", res.getBody().id);
+    - type: tests
+      code: |-
+        test("Registered a private definition", function () {
+          expect(res.getStatus()).to.equal(201);
+          expect(res.getBody().scope).to.equal("tenant");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

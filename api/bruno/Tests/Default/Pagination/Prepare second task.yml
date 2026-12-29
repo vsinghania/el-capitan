@@ -1,0 +1,42 @@
+info:
+  name: Prepare second task
+  type: http
+  seq: 8
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/tasks"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{pagingPrefix}}.second"
+  body:
+    type: json
+    data: |-
+      {
+        "definition": {
+          "scope": "global",
+          "name": "data.sha256",
+          "version": 1
+        },
+        "input": {
+          "value": "paging"
+        }
+      }
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 202) bru.setVar("pagingTaskIds", [bru.getVar("pagingTaskIds"), res.getBody().id].sort());
+    - type: tests
+      code: |-
+        test("The task is created", function () {
+          expect(res.getStatus()).to.equal(202);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

@@ -1,0 +1,31 @@
+info:
+  name: Suspend new tenant
+  type: http
+  seq: 15
+
+http:
+  method: PATCH
+  url: "{{baseUrl}}/v1/admin/tenants/{{administrationTenantId}}"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "status": "suspended"
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The tenant is suspended", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().status).to.equal("suspended");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

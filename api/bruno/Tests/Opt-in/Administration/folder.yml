@@ -1,0 +1,15 @@
+info:
+  name: Administration
+  type: folder
+  seq: 1
+
+request:
+  auth:
+    type: bearer
+    token: "{{operatorApiKey}}"
+
+docs:
+  content: |-
+    Needs the operator key and automatic tenant provisioning. Creates two tenants and a global
+    definition that no operation can delete, and rotates and revokes their credentials.
+  type: text/markdown

@@ -1,0 +1,24 @@
+info:
+  name: Hide schedule deletion
+  type: http
+  seq: 14
+
+http:
+  method: DELETE
+  url: "{{baseUrl}}/v1/schedules/{{isolationScheduleId}}"
+  auth:
+    type: bearer
+    token: "{{secondTenantApiKey}}"
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Another tenant gets not found", function () {
+          expect(res.getStatus()).to.equal(404);
+          expect(res.getBody().error.code).to.equal("not_found");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

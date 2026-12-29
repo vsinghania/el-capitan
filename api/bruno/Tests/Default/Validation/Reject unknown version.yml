@@ -1,0 +1,40 @@
+info:
+  name: Reject unknown version
+  type: http
+  seq: 4
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/tasks"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "bruno-validation"
+  body:
+    type: json
+    data: |-
+      {
+        "definition": {
+          "scope": "global",
+          "name": "data.sha256",
+          "version": 99999
+        },
+        "input": {
+          "value": "hello"
+        }
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("An unknown version is not found", function () {
+          expect(res.getStatus()).to.equal(404);
+          expect(res.getBody().error.code).to.equal("not_found");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

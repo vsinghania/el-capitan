@@ -1,0 +1,16 @@
+info:
+  name: Isolation
+  type: folder
+  seq: 2
+
+request:
+  auth: inherit
+  variables:
+    - name: secondTenantApiKey
+      value: "{{process.env.SECOND_TENANT_API_KEY}}"
+
+docs:
+  content: |-
+    Needs `SECOND_TENANT_API_KEY` in `.env`, a key of another tenant. Resources of the first
+    tenant must look missing to it.
+  type: text/markdown

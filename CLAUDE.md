@@ -52,6 +52,7 @@ each independent loop in its own file, as `internal/execution` and
 | `make env up` | Run the full stack in containers, with the engine and broker on the `dark-platform` network. |
 | `make ps`, `make logs`, `make down` | Inspect or remove that stack. The volumes stay. `make reset` deletes them after a prompt. |
 | `make smoke-platform` | Check that stack with a worker in another container, in an isolated project. |
+| `make test-bruno` | Run the Bruno collection against its own disposable stack and worker. |
 | `make migrate startup-check` | Apply and verify migrations on the configured database. |
 | `make test-integration` | Integration tests in isolated schemas. Needs the containers. |
 | `go vet -tags=integration,reliability ./...` | Vet tagged tests in the workspace. |

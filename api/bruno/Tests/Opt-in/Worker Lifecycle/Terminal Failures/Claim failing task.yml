@@ -1,0 +1,47 @@
+info:
+  name: Claim failing task
+  type: http
+  seq: 4
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workers/claim"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "worker_id": "bruno-lifecycle",
+        "request_id": "{{failureRequestId}}",
+        "dispatch_id": "{{failureDispatchId}}",
+        "task_id": "{{failureTaskId}}",
+        "definition_version_id": "{{failureVersionId}}"
+      }
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        const { readDispatch } = require("./lib/dispatch.js");
+        bru.setVar("failureDispatchId", await readDispatch(bru, bru.getVar("failureQueue"), bru.getVar("failureTaskId")));
+        bru.setVar("failureRequestId", "bruno-claim-" + Date.now().toString(36) + Math.random().toString(36).slice(2));
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 200) {
+          bru.setVar("failureAttemptId", res.getBody().attempt_id);
+          bru.setVar("failureFencingToken", res.getBody().fencing_token);
+        }
+    - type: tests
+      code: |-
+        test("The dispatch was claimed", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().task_id).to.equal(bru.getVar("failureTaskId"));
+          expect(res.getBody().lease_remaining_ms).to.be.greaterThan(0);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

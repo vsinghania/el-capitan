@@ -1,0 +1,34 @@
+info:
+  name: List key metadata
+  type: http
+  seq: 13
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/admin/tenants/{{administrationTenantId}}/api-keys?limit=25"
+  auth: inherit
+  params:
+    - name: limit
+      value: "25"
+      type: query
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The lost initial key is revoked and the replacement remains active", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().items.map((key) => key.id).sort()).to.deep.equal(bru.getVar("administrationKeyIds"));
+          const initial = res.getBody().items.find((key) => key.id === bru.getVar("administrationInitialKeyId"));
+          const replacement = res.getBody().items.find((key) => key.id === bru.getVar("administrationKeyId"));
+          expect(initial.revoked_at).to.be.a("string");
+          expect(replacement.revoked_at).to.equal(null);
+          for (const key of res.getBody().items) {
+            expect(Object.hasOwn(key, "api_key")).to.equal(false);
+            expect(Object.hasOwn(key, "secret_hash")).to.equal(false);
+          }
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

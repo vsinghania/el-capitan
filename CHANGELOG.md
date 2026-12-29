@@ -5,8 +5,16 @@ and [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- The OpenAPI contract documents the `HEAD` operations that the engine already served.
+- `make test-bruno` runs the Bruno collection against its own disposable stack.
+
 ### Changed
 
+- **Bruno collection:** requests are grouped by domain under `API`, and assertions moved to
+  scenarios under `Tests`. Keys come from an ignored `api/bruno/.env` instead of secret
+  environment variables. See the [collection guide](api/bruno/README.md).
 - **Local deployment:** the default Compose project and engine service are
   `el-capitan`, and the default local image is `el-capitan:dev`. Stop the older
   project before updating; its volumes stay untouched. To reuse them set

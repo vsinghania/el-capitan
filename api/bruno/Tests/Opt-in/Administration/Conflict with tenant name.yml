@@ -1,0 +1,34 @@
+info:
+  name: Conflict with tenant name
+  type: http
+  seq: 4
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/admin/tenants"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{administrationName}}.other"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "{{administrationName}}",
+        "initial_api_key_name": "setup"
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("A tenant name is unique", function () {
+          expect(res.getStatus()).to.equal(409);
+          expect(res.getBody().error.code).to.equal("tenant_name_conflict");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

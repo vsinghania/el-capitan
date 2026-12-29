@@ -1,0 +1,24 @@
+info:
+  name: Repeat resume
+  type: http
+  seq: 16
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/schedules/{{schedulesCronId}}/resume"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The repeated resume changed nothing", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().status).to.equal("active");
+          expect(res.getBody().next_run_at).to.be.a("string");
+          expect(res.getBody().updated_at).to.equal(bru.getVar("schedulesUpdatedAt"));
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

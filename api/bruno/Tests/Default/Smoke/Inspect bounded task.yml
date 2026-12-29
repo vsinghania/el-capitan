@@ -1,0 +1,24 @@
+info:
+  name: Inspect bounded task
+  type: http
+  seq: 9
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/tasks/{{smokeTaskId}}"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Inspection returns the snapshotted policy", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().id).to.equal(bru.getVar("smokeTaskId"));
+          expect(res.getBody().definition.name).to.equal("data.sha256");
+          expect(res.getBody().execution_policy.task_timeout_ms).to.equal(60000);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

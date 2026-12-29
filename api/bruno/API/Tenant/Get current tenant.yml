@@ -1,0 +1,16 @@
+info:
+  name: Get current tenant
+  type: http
+  seq: 1
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/tenants/me"
+  auth: inherit
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false
+
+docs: |-
+  Works for a suspended tenant too.

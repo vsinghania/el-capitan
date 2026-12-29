@@ -11,11 +11,11 @@ request:
 
 docs:
   content: |-
-    El Capitan HTTP API for tasks, workflow runs, schedules, definitions, suspensions,
-    the worker protocol and operator administration.
-    Use local-only environment values for the API keys.
-    Manual Setup, Manual Completion, Suspensions and Scheduled Execution are opt-in.
-    See README.md for the setup and folder order.
+    API has requests for every operation, grouped by domain. Tests has scenarios with
+    assertions. Copy .env.example to .env for the keys, and select the Local environment.
+
+    Tests/Opt-in and requests that end, delete or revoke something need BRUNO_OPT_IN=true in
+    folder and CLI runs. See README.md.
   type: text/markdown
 bundled: false
 extensions:

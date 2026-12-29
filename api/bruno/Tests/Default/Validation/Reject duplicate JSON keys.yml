@@ -1,0 +1,36 @@
+info:
+  name: Reject duplicate JSON keys
+  type: http
+  seq: 7
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/tasks"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "bruno-validation"
+  body:
+    type: text
+    data: |-
+      {"definition":{"scope":"global","name":"data.sha256","version":1},"input":{"value":"hello","value":"world"}}
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("A duplicate member is rejected", function () {
+          expect(res.getStatus()).to.equal(400);
+          expect(res.getBody().error.code).to.equal("invalid_request");
+          // The request that was sent still has both members.
+          expect(req.getBody({ raw: true })).to.include('"value":"hello","value":"world"');
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false
+
+docs: |-
+  text keeps the bytes as written. A JSON body could be parsed and lose the defect.

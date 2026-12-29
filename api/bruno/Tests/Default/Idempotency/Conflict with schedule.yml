@@ -1,0 +1,43 @@
+info:
+  name: Conflict with schedule
+  type: http
+  seq: 15
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/schedules"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{idempotencyKey}}"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "bruno-idempotency",
+        "definition": {
+          "name": "{{idempotencyName}}",
+          "version": 1
+        },
+        "type": "cron",
+        "cron_expression": "0 9 * * 1",
+        "starts_at": "2099-01-01T00:00:00Z",
+        "input": {
+          "value": "different"
+        }
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Changed content cannot reuse the creation key", function () {
+          expect(res.getStatus()).to.equal(409);
+          expect(res.getBody().error.code).to.equal("idempotency_conflict");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

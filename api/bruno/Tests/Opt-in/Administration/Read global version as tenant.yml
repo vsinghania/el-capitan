@@ -1,0 +1,28 @@
+info:
+  name: Read global version as tenant
+  type: http
+  seq: 32
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/task-definitions/{{administrationName}}.a/versions/1?scope=global"
+  auth:
+    type: bearer
+    token: "{{administrationTenantKey}}"
+  params:
+    - name: scope
+      value: "global"
+      type: query
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("A tenant can read the global contract", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().scope).to.equal("global");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

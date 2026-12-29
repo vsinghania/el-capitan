@@ -1,0 +1,41 @@
+info:
+  name: Reject short interval
+  type: http
+  seq: 11
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/schedules"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "bruno-validation"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "bruno-validation",
+        "definition": {
+          "name": "bruno.validation"
+        },
+        "type": "interval",
+        "interval": "500ms",
+        "input": {
+          "value": "never scheduled"
+        }
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("An interval below one second is rejected", function () {
+          expect(res.getStatus()).to.equal(400);
+          expect(res.getBody().error.code).to.equal("invalid_input");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

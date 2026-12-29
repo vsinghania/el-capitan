@@ -74,7 +74,8 @@ func TestSuspensionBlocksEveryTenantOperationExceptWorkers(t *testing.T) {
 				continue
 			}
 			body, _ := registryHTTP(t, fixture.server.URL, method, route, suspended.APIKey.Key, "blocked", "{}", http.StatusForbidden)
-			if !strings.Contains(body, `"code":"tenant_suspended"`) {
+			// A HEAD response has no body, so only its status shows the rejection.
+			if method != http.MethodHead && !strings.Contains(body, `"code":"tenant_suspended"`) {
 				t.Errorf("%s %s returned %s", method, template, body)
 			}
 			blocked++

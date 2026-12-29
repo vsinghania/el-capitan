@@ -1,0 +1,31 @@
+info:
+  name: Confirm another tenant
+  type: http
+  seq: 1
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/tenants/me"
+  auth:
+    type: bearer
+    token: "{{secondTenantApiKey}}"
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        const suffix = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
+        bru.setVar("isolationName", "bruno.isolation." + suffix);
+        for (const name of ["isolationOtherTenantId", "isolationTaskId", "isolationRunId", "isolationScheduleId"]) bru.deleteVar(name);
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 200) bru.setVar("isolationOtherTenantId", res.getBody().id);
+    - type: tests
+      code: |-
+        test("The second key is valid", function () {
+          expect(res.getStatus()).to.equal(200);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

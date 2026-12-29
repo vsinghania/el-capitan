@@ -1,0 +1,41 @@
+info:
+  name: Wait for failed run
+  type: http
+  seq: 2
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/workflow-runs/{{branchRunId}}"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        const finished = res.getStatus() !== 200 || res.getBody().status !== "running";
+        const polls = Number(bru.getVar("branchPolls") || 0) + 1;
+        const pending = !finished && polls < 40;
+        bru.setVar("branchPolls", pending ? polls : 0);
+        if (pending) {
+          await bru.sleep(500);
+          bru.runner.setNextRequest("Wait for failed run");
+        }
+    - type: tests
+      code: |-
+        // Assert once polling has stopped, on success or on its limit.
+        if (!bru.getVar("branchPolls")) {
+          test("The run failed", function () {
+            expect(res.getStatus()).to.equal(200);
+            expect(res.getBody().status).to.equal("failed");
+            expect(res.getBody().error_code).to.equal("task_failed");
+            expect(res.getBody().finished_at).to.be.a("string");
+          });
+        }
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false
+
+docs: |-
+  A folder run repeats this request until the run ends. Repeat it by hand when sending
+  requests individually.

@@ -114,6 +114,11 @@ serve:
 smoke-platform:
 	sh scripts/smoke-platform.sh
 
+# Runs the Bruno collection against its own disposable stack and worker.
+.PHONY: test-bruno
+test-bruno:
+	sh scripts/test-bruno.sh
+
 .PHONY: demo demo-stop
 demo:
 	sh scripts/demo.sh run

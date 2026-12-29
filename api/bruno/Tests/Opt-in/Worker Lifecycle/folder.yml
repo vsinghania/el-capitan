@@ -1,0 +1,26 @@
+info:
+  name: Worker Lifecycle
+  type: folder
+  seq: 5
+
+request:
+  auth: inherit
+  variables:
+    - name: brokerApiUrl
+      value: "{{process.env.BROKER_API_URL}}"
+    - name: brokerApiUser
+      value: "{{process.env.BROKER_API_USER}}"
+    - name: brokerApiPassword
+      value: "{{process.env.BROKER_API_PASSWORD}}"
+
+docs:
+  content: |-
+    The requests act as the worker of private definitions that no other worker serves.
+
+    Needs the RabbitMQ management API, because the engine sends dispatch IDs only through the
+    broker. Set `BROKER_API_URL`, `BROKER_API_USER` and `BROKER_API_PASSWORD` in `.env`. The
+    user needs read access to the ready queues. `lib/dispatch.js` takes one notification from
+    the scenario's own queue, as a worker does. Each scenario leaves an empty queue.
+
+    A lease lasts 30 seconds by default, so run a folder as a whole.
+  type: text/markdown

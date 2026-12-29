@@ -1,0 +1,52 @@
+info:
+  name: Claim interactive task
+  type: http
+  seq: 4
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workers/claim"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "worker_id": "bruno-lifecycle",
+        "request_id": "{{suspensionRequestId}}",
+        "dispatch_id": "{{suspensionDispatchId}}",
+        "task_id": "{{suspensionTaskId}}",
+        "definition_version_id": "{{suspensionVersionId}}"
+      }
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        const { readDispatch } = require("./lib/dispatch.js");
+        bru.setVar("suspensionDispatchId", await readDispatch(bru, bru.getVar("suspensionQueue"), bru.getVar("suspensionTaskId")));
+        bru.setVar("suspensionRequestId", "bruno-claim-" + Date.now().toString(36) + Math.random().toString(36).slice(2));
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 200) {
+          bru.setVar("suspensionAttemptId", res.getBody().attempt_id);
+          bru.setVar("suspensionFencingToken", res.getBody().fencing_token);
+          bru.setVar("suspensionRevision", res.getBody().checkpoint_revision);
+          bru.setVar("suspensionBudgetMs", res.getBody().deadline_remaining_ms);
+          bru.setVar("suspensionBudgetAt", Date.now());
+        }
+    - type: tests
+      code: |-
+        test("The dispatch was claimed", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().task_id).to.equal(bru.getVar("suspensionTaskId"));
+          expect(res.getBody().lease_remaining_ms).to.be.greaterThan(0);
+          expect(res.getBody().checkpoint_revision).to.equal(0);
+          expect(res.getBody()).to.not.have.property("checkpoint");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

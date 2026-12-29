@@ -1,0 +1,42 @@
+info:
+  name: Write checkpoint
+  type: http
+  seq: 4
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workers/checkpoint"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "worker_id": "{{workerId}}",
+        "task_id": "{{taskId}}",
+        "attempt_id": "{{attemptId}}",
+        "fencing_token": {{fencingToken}},
+        "expected_checkpoint_revision": {{checkpointRevision}},
+        "operation_id": "bruno-checkpoint-1",
+        "consume_resume_input": false,
+        "state": {
+          "stage": "prepared"
+        }
+      }
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 200) bru.setVar("lastCheckpointRevision", res.getBody().checkpoint_revision);
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false
+
+docs: |-
+  To retry an uncertain write, keep operation_id and set the original expected revision.
+  Change operation_id for a new write. Set consume_resume_input to true to acknowledge
+  pending resume input.

@@ -1,0 +1,52 @@
+info:
+  name: Register original task definition
+  type: http
+  seq: 4
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/task-definitions"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{idempotencyKey}}"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "{{idempotencyName}}",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "artifact": {
+              "type": "string"
+            }
+          }
+        },
+        "output_schema": {
+          "type": "object"
+        },
+        "default_execution_policy": {
+          "max_attempts": 2
+        }
+      }
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 201) bru.setVar("idempotencyDefinitionId", res.getBody().id);
+    - type: tests
+      code: |-
+        test("A new definition received version 1", function () {
+          expect(res.getStatus()).to.equal(201);
+          expect(res.getBody().version).to.equal(1);
+          expect(res.getBody().scope).to.equal("tenant");
+          expect(res.getBody().default_execution_policy.max_attempts).to.equal(2);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

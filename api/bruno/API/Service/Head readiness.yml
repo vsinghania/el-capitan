@@ -1,0 +1,12 @@
+info:
+  name: Head readiness
+  type: http
+  seq: 5
+
+http:
+  method: HEAD
+  url: "{{baseUrl}}/readyz"
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

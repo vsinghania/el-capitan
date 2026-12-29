@@ -1,0 +1,41 @@
+info:
+  name: Create own run
+  type: http
+  seq: 6
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workflow-runs"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{isolationName}}"
+  body:
+    type: json
+    data: |-
+      {
+        "definition": {
+          "name": "{{isolationName}}",
+          "version": 1
+        },
+        "input": {
+          "value": "isolation"
+        }
+      }
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 202) bru.setVar("isolationRunId", res.getBody().id);
+    - type: tests
+      code: |-
+        test("The first tenant owns the resource", function () {
+          expect(res.getStatus()).to.equal(202);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

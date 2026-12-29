@@ -1,0 +1,22 @@
+info:
+  name: Probe run node
+  type: http
+  seq: 20
+
+http:
+  method: HEAD
+  url: "{{baseUrl}}/v1/workflow-runs/{{definitionsRunId}}/nodes/digest"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("HEAD returns the status without a body", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody()).to.equal("");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

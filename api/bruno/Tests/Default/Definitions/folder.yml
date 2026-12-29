@@ -1,0 +1,12 @@
+info:
+  name: Definitions
+  type: folder
+  seq: 5
+
+request:
+  auth: inherit
+
+docs:
+  content: |-
+    Registers definitions with every optional member and reads them back.
+  type: text/markdown

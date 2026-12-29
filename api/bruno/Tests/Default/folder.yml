@@ -1,0 +1,12 @@
+info:
+  name: Default
+  type: folder
+  seq: 1
+
+request:
+  auth: inherit
+
+docs:
+  content: |-
+    Needs the tenant key and the SHA-256 definition, but no worker.
+  type: text/markdown

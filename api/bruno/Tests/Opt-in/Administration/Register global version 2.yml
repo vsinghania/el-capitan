@@ -1,0 +1,35 @@
+info:
+  name: Register global version 2
+  type: http
+  seq: 22
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/admin/task-definitions"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{administrationName}}.a2"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "{{administrationName}}.a",
+        "input_schema": true,
+        "output_schema": true
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The next version is registered", function () {
+          expect(res.getStatus()).to.equal(201);
+          expect(res.getBody().version).to.equal(2);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

@@ -1,0 +1,17 @@
+info:
+  name: Task Definitions
+  type: folder
+  seq: 3
+
+request:
+  auth: inherit
+  variables:
+    - name: definitionName
+      value: "bruno.example"
+    - name: definitionVersion
+      value: "1"
+
+docs:
+  content: |-
+    Definitions of the tenant. Enable `scope` to read the global ones.
+  type: text/markdown

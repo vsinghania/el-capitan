@@ -1,0 +1,22 @@
+info:
+  name: Probe tenant definitions
+  type: http
+  seq: 11
+
+http:
+  method: HEAD
+  url: "{{baseUrl}}/v1/task-definitions"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("HEAD returns the status without a body", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody()).to.equal("");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

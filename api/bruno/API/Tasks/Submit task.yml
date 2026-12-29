@@ -1,0 +1,59 @@
+info:
+  name: Submit task
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/tasks"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "bruno-task-1"
+    - name: X-Correlation-ID
+      value: "bruno-correlation-1"
+      disabled: true
+  body:
+    type: json
+    data: |-
+      {
+        "definition": {
+          "scope": "global",
+          "name": "data.sha256",
+          "version": 1
+        },
+        "input": {
+          "value": "hello"
+        },
+        "execution_policy": {
+          "max_attempts": 3,
+          "max_suspensions": 5,
+          "attempt_timeout_ms": 60000,
+          "task_timeout_ms": 600000,
+          "retry_base_ms": 1000,
+          "retry_cap_ms": 30000
+        }
+      }
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if ([200, 202].includes(res.getStatus())) {
+          bru.setVar("lastTaskId", res.getBody().id);
+          bru.setVar("lastTaskDefinitionVersionId", res.getBody().definition_version_id);
+        }
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false
+
+docs: |-
+  202 admits a task and 200 returns the original for the same key and body. Change the
+  key to submit another task. Every policy member is optional.
+
+  attempt_timeout_ms bounds one attempt. task_timeout_ms bounds the whole task from the
+  moment it is first queued, across attempts and retry waits. Suspended time does not
+  count. Without a SHA-256 worker the task fails with task_timeout.

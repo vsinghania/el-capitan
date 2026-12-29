@@ -1,0 +1,12 @@
+info:
+  name: Schedules
+  type: folder
+  seq: 6
+
+request:
+  auth: inherit
+
+docs:
+  content: |-
+    Creates schedules that never become due, and deletes them.
+  type: text/markdown

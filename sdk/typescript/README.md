@@ -88,7 +88,7 @@ affect the broker URL.
 | `workflow_runs` | `submit`, `get`, `list`, `listNodes`, `getNode` |
 | `suspensions` | `list`, `get`, `resume`, `terminate` |
 | `schedules` | `create`, `get`, `list`, `update`, `pause`, `resume`, `delete` |
-| `tenants` | `current`, the ID and status of the tenant that owns the API key |
+| `tenants` | `current`, the ID and status of the tenant that owns the API key; `getBrokerCredentials`, its current broker URL, for a key with `can_read_broker_credentials` |
 
 Task definitions register in the authenticated tenant's scope. Use
 `scope: 'global'` for discovery and exact references to operator-installed
@@ -244,6 +244,8 @@ against PostgreSQL and RabbitMQ. [SDK development](../../docs/sdk-development.md
 
 Register a task definition with the engine, provision the tenant's RabbitMQ
 credentials, then configure a handler for the exact scope, name and version.
+A worker takes its broker URL from its configuration. It can also be the
+`broker_credentials.url` that `client.tenants.getBrokerCredentials()` returns.
 
 ```typescript
 import { WorkerOutcome, WorkflowWorker } from 'el-capitan-sdk';

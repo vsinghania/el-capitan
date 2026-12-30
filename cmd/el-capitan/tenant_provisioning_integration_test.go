@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -23,7 +24,10 @@ import (
 	"github.com/vsinghania/el-capitan/internal/tenant"
 )
 
-const adminTenantsPath = "/v1/admin/tenants"
+const (
+	adminTenantsPath      = "/v1/admin/tenants"
+	brokerCredentialsPath = "/v1/tenants/me/broker-credentials"
+)
 
 type provisioningError struct {
 	Error struct {
@@ -106,6 +110,48 @@ func (fixture provisioningFixture) count(t *testing.T, query string, arguments .
 		t.Fatal(err)
 	}
 	return count
+}
+
+func (fixture provisioningFixture) createReader(t *testing.T, name string) cliCreatedTenant {
+	t.Helper()
+	var created cliCreatedTenant
+	fixture.send(t, http.MethodPost, adminTenantsPath, name,
+		`{"name":"`+name+`","initial_api_key_can_read_broker_credentials":true}`, http.StatusCreated, &created)
+	return created
+}
+
+func (fixture provisioningFixture) issueKey(t *testing.T, owner tenant.TenantID, body string) cliIssuedKey {
+	t.Helper()
+	var issued cliIssuedKey
+	fixture.send(t, http.MethodPost, adminTenantsPath+"/"+string(owner)+"/api-keys", "", body, http.StatusCreated, &issued)
+	return issued
+}
+
+func (fixture provisioningFixture) readCredentials(t *testing.T, key string) rotatedCredentials {
+	t.Helper()
+	fixture.operator = key
+	var current rotatedCredentials
+	fixture.send(t, http.MethodGet, brokerCredentialsPath, "", "", http.StatusOK, &current)
+	return current
+}
+
+func (fixture provisioningFixture) readFails(t *testing.T, key string, status int, code string) {
+	t.Helper()
+	fixture.operator = key
+	var failure provisioningError
+	raw := fixture.send(t, http.MethodGet, brokerCredentialsPath, "", "", status, &failure)
+	if failure.Error.Code != code || strings.Contains(raw, "amqp") {
+		t.Fatalf("read failed with %q, want %q", failure.Error.Code, code)
+	}
+}
+
+func (fixture provisioningFixture) accountRows(t *testing.T) string {
+	t.Helper()
+	var rows string
+	if err := fixture.database.ORM().Raw("SELECT json_agg(a ORDER BY tenant_id)::text FROM tenant_broker_accounts a").Row().Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	return rows
 }
 
 func brokerIdentity(t *testing.T, workerURL string) (string, string) {
@@ -216,8 +262,10 @@ func TestTenantCreationReturnsCredentialsOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	managementPassword, _ := managementURL.User.Password()
+	// PostgreSQL prints binary columns in hexadecimal.
+	encoded := hex.EncodeToString([]byte(password))
 	for _, reply := range replies {
-		for _, secret := range []string{password, created.APIKey.Key, managementPassword} {
+		for _, secret := range []string{password, encoded, created.APIKey.Key, managementPassword} {
 			if strings.Contains(reply, secret) {
 				t.Fatal("a secret appeared in a replay, listing, log or table")
 			}
@@ -334,7 +382,8 @@ func TestTenantActivationCommitsTogether(t *testing.T) {
 	var failure provisioningError
 	fixture.send(t, http.MethodPost, adminTenantsPath, "atomic", `{"name":"atomic"}`, http.StatusInternalServerError, &failure)
 	stored := fixture.readTenant(t, failure.TenantID)
-	if stored.Status != tenant.StatusProvisioning || stored.Broker.CredentialsIssuedAt != nil || len(fixture.management.Users()) != 1 {
+	if stored.Status != tenant.StatusProvisioning || stored.Broker.CredentialsIssuedAt != nil || len(fixture.management.Users()) != 1 ||
+		fixture.count(t, "SELECT count(current_password_ciphertext) FROM tenant_broker_accounts") != 0 {
 		t.Fatalf("activation was partly committed: %+v", stored)
 	}
 	integrationtest.ExecSQL(t, fixture.database, "DROP TRIGGER reject_key ON api_keys")

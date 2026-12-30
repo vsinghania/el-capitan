@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/hex"
 	"errors"
 	"net"
 	"net/url"
@@ -23,6 +24,8 @@ type Provisioning struct {
 	WorkerBrokerURL    *url.URL
 	VirtualHost        string
 	Timeout            time.Duration
+	// CredentialsKey encrypts the broker passwords that PostgreSQL stores.
+	CredentialsKey [32]byte
 }
 
 // LoadProvisioning returns nil when automatic provisioning is not configured.
@@ -48,6 +51,9 @@ func LoadProvisioning() (*Provisioning, error) {
 		return nil, err
 	}
 	if err := configuration.loadWorkerAddress(workerURL, publisher); err != nil {
+		return nil, err
+	}
+	if err := configuration.loadCredentialsKey(); err != nil {
 		return nil, err
 	}
 	if value := os.Getenv("BROKER_MANAGEMENT_TIMEOUT"); value != "" {
@@ -105,6 +111,16 @@ func (configuration *Provisioning) loadWorkerAddress(value string, publisher *ur
 		return errors.New("WORKER_BROKER_URL must use the virtual host of BROKER_URL")
 	}
 	configuration.WorkerBrokerURL, configuration.VirtualHost = &worker, workerHost
+	return nil
+}
+
+// loadCredentialsKey requires the key, because every new broker password is stored.
+func (configuration *Provisioning) loadCredentialsKey() error {
+	key, err := hex.DecodeString(os.Getenv("BROKER_CREDENTIALS_ENCRYPTION_KEY"))
+	if err != nil || len(key) != len(configuration.CredentialsKey) {
+		return errors.New("BROKER_MANAGEMENT_URL requires BROKER_CREDENTIALS_ENCRYPTION_KEY with 64 hexadecimal characters")
+	}
+	configuration.CredentialsKey = [32]byte(key)
 	return nil
 }
 

@@ -32,6 +32,7 @@ func TestTenantProvisioningAgainstRabbitMQ(t *testing.T) {
 	t.Setenv("BROKER_URL", broker.OperatorURL)
 	t.Setenv("TEST_BROKER_URL", broker.OperatorURL)
 	t.Setenv("BROKER_MANAGEMENT_URL", broker.ManagementURL)
+	t.Setenv("BROKER_CREDENTIALS_ENCRYPTION_KEY", integrationtest.CredentialsKey)
 	database, options := postgrestest.New(t, true)
 	operator := runRegistryCLI[cliIssuedKey](t, options, "operator-key", "create", "--name", "operator").APIKey
 
@@ -45,7 +46,8 @@ func TestTenantProvisioningAgainstRabbitMQ(t *testing.T) {
 		}
 	}
 	var refused provisioningError
-	send(adminTenantsPath, "left", `{"name":"left"}`, http.StatusServiceUnavailable, &refused)
+	const leftTenant = `{"name":"left","initial_api_key_can_read_broker_credentials":true}`
+	send(adminTenantsPath, "left", leftTenant, http.StatusServiceUnavailable, &refused)
 	if refused.Error.Code != "broker_policy_missing" {
 		t.Fatalf("creation without the queue policy returned %q", refused.Error.Code)
 	}
@@ -57,19 +59,32 @@ func TestTenantProvisioningAgainstRabbitMQ(t *testing.T) {
 	const definitionPolicy = "definition"
 	brokerCommand(t, ctx, nil, "exec", broker.Container, "rabbitmqctl", "set_policy", "--priority", "200", "--apply-to", "queues",
 		definitionPolicy, "[.]isolation$", `{"consumer-timeout":60000}`)
-	send(adminTenantsPath, "left", `{"name":"left"}`, http.StatusServiceUnavailable, &refused)
+	send(adminTenantsPath, "left", leftTenant, http.StatusServiceUnavailable, &refused)
 	if refused.Error.Code != "broker_policy_missing" {
 		t.Fatalf("creation with a conflicting policy returned %q", refused.Error.Code)
 	}
 	brokerCommand(t, ctx, nil, "exec", broker.Container, "rabbitmqctl", "set_policy", "--priority", "99", "--apply-to", "queues",
 		definitionPolicy, "[.]isolation$", `{"consumer-timeout":60000}`)
 	var left, right cliCreatedTenant
-	send(adminTenantsPath, "left", `{"name":"left"}`, http.StatusCreated, &left)
-	send(adminTenantsPath, "right", `{"name":"right"}`, http.StatusCreated, &right)
+	send(adminTenantsPath, "left", leftTenant, http.StatusCreated, &left)
+	send(adminTenantsPath, "right", `{"name":"right","initial_api_key_can_read_broker_credentials":true}`, http.StatusCreated, &right)
 	if left.Tenant.ID != refused.TenantID {
 		t.Fatal("retry created another tenant")
 	}
-	leftUser, _ := brokerIdentity(t, left.BrokerCredentials.URL)
+	// Each tenant uses only the URL that it reads with its own key.
+	readBrokerURL := func(created cliCreatedTenant) string {
+		t.Helper()
+		credentials, err := registryTestClient(t, admin.URL, created.APIKey.Key).GetBrokerCredentials(ctx)
+		if err != nil || credentials.TenantID != string(created.Tenant.ID) {
+			t.Fatalf("tenant could not read its broker credentials: %v", err)
+		}
+		return credentials.BrokerCredentials.URL
+	}
+	leftURL, rightURL := readBrokerURL(left), readBrokerURL(right)
+	if leftURL != left.BrokerCredentials.URL || rightURL != right.BrokerCredentials.URL {
+		t.Fatal("the credentials that were read are not those that were issued")
+	}
+	leftUser, _ := brokerIdentity(t, leftURL)
 	users := brokerCommand(t, ctx, nil, "exec", broker.Container, "rabbitmqctl", "--quiet", "list_users", "--no-table-headers")
 	if !strings.Contains(users+"\n", leftUser+"\t[]\n") {
 		t.Fatalf("tenant user is missing or has tags: %s", users)
@@ -78,13 +93,13 @@ func TestTenantProvisioningAgainstRabbitMQ(t *testing.T) {
 	// Each tenant declares its own topology. The policy applies to a new queue.
 	rightActor := integrationActor{scope: tenant.TenantContext{TenantID: right.Tenant.ID}, key: right.APIKey.Key}
 	ready := workerwire.ReadyQueue(string(right.Tenant.ID), "isolation")
-	if err := rabbitmq.NewTaskTopology(openUpgradeChannel(t, right.BrokerCredentials.URL)).Declare(string(right.Tenant.ID), ready); err != nil {
+	if err := rabbitmq.NewTaskTopology(openUpgradeChannel(t, rightURL)).Declare(string(right.Tenant.ID), ready); err != nil {
 		t.Fatalf("tenant could not declare its own queues: %v", err)
 	}
 	if policy := effectiveQueuePolicy(t, broker.Container, ready); !strings.Contains(policy, "10800000") {
 		t.Fatalf("new tenant queue has effective policy %q", policy)
 	}
-	assertBrokerTenantPermissions(t, ctx, left.BrokerCredentials.URL, rightActor, ready)
+	assertBrokerTenantPermissions(t, ctx, leftURL, rightActor, ready)
 
 	client := registryTestClient(t, server.URL, left.APIKey.Key)
 	definition := registerRunTestTask(t, client, "provisioned.task", "true")
@@ -106,7 +121,7 @@ func TestTenantProvisioningAgainstRabbitMQ(t *testing.T) {
 		accepted := submitHashTask(t, ctx, client, definition, key)
 		awaitSucceededResult(t, ctx, client, accepted.ID, "7")
 	}
-	startWorker(left.BrokerCredentials.URL)
+	startWorker(leftURL)
 	runTask("before-rotation")
 
 	idle, err := rabbitmq.Open(ctx, left.BrokerCredentials.URL)
@@ -134,7 +149,10 @@ func TestTenantProvisioningAgainstRabbitMQ(t *testing.T) {
 	if strings.Contains(users, leftUser) || !strings.Contains(users+"\n", newUser+"\t[]\n") {
 		t.Fatalf("rotation did not replace the broker user: %s", users)
 	}
-	startWorker(rotated.BrokerCredentials.URL)
+	if readBrokerURL(left) != rotated.BrokerCredentials.URL || readBrokerURL(right) != rightURL {
+		t.Fatal("a read after the rotation returned other credentials")
+	}
+	startWorker(readBrokerURL(left))
 	runTask("after-rotation")
 	if connection, err := rabbitmq.Open(ctx, right.BrokerCredentials.URL); err != nil {
 		t.Fatal("rotation affected another tenant")
@@ -150,6 +168,9 @@ func TestTenantProvisioningAgainstRabbitMQ(t *testing.T) {
 	send(adminTenantsPath, "outage", `{"name":"outage"}`, http.StatusServiceUnavailable, &refused)
 	if refused.Error.Code != "broker_unavailable" || refused.TenantID == "" {
 		t.Fatalf("outage returned %+v from %s", refused, managementURL.Scheme)
+	}
+	if readBrokerURL(left) != rotated.BrokerCredentials.URL {
+		t.Fatal("reading credentials depends on RabbitMQ")
 	}
 	brokerCommand(t, ctx, nil, "exec", broker.Container, "rabbitmqctl", "start_app")
 	integrationtest.Await(t, ctx, "RabbitMQ management after the outage", func() bool {

@@ -15,7 +15,8 @@ http:
     data: |-
       {
         "name": "bruno-example-key",
-        "expires_at": "2099-01-01T00:00:00Z"
+        "expires_at": "2099-01-01T00:00:00Z",
+        "can_read_broker_credentials": false
       }
 
 runtime:
@@ -31,5 +32,6 @@ settings:
 docs: |-
   Every send issues another key, because the operation takes no Idempotency-Key. After an
   uncertain response, list the keys and revoke the one you did not receive. Set expires_at
-  to null for a key without an expiry. Captures the issued ID separately from the initial
+  to null for a key without an expiry, and can_read_broker_credentials to true for a key
+  that can send Get broker credentials. Captures the issued ID separately from the initial
   key ID; issuing a replacement does not change the default recovery revocation target.

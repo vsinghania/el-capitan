@@ -50,3 +50,9 @@ BROKER_MANAGEMENT_URL='http://provisioner:$management_password@127.0.0.1:$manage
 EOF
     printf '%s\n' 'Added RabbitMQ management settings for tenant provisioning'
 fi
+
+# Another key could not decrypt the stored broker passwords, so this one is kept.
+if ! grep -q '^BROKER_CREDENTIALS_ENCRYPTION_KEY=' .env; then
+    printf "BROKER_CREDENTIALS_ENCRYPTION_KEY='%s'\n" "$(openssl rand -hex 32)" >> .env
+    printf '%s\n' 'Added a generated key that encrypts stored broker passwords'
+fi

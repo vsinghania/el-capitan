@@ -272,10 +272,30 @@ func (repository *repository) ForgetCandidate(ctx context.Context, attempt provi
 	})
 }
 
-func (repository *repository) CompleteRotation(ctx context.Context, attempt provisioning.Attempt) error {
+func (repository *repository) CompleteRotation(ctx context.Context, attempt provisioning.Attempt, encryptedPassword []byte) error {
 	return repository.withLease(ctx, "complete broker credential rotation", attempt, func(tx *gorm.DB) error {
-		return issueCredentials(tx, attempt)
+		return issueCredentials(tx, attempt, encryptedPassword)
 	})
+}
+
+// ReadCredentials takes no lock. One statement sees either the user and password
+// from before a change or those after it.
+func (repository *repository) ReadCredentials(ctx context.Context, owner tenant.TenantID) (provisioning.StoredCredentials, error) {
+	var stored provisioning.StoredCredentials
+	err := repository.database.WithContext(ctx).Raw(`
+		SELECT tenants.status, COALESCE(accounts.change_pending, false), COALESCE(accounts.current_username, ''),
+		       accounts.current_password_ciphertext
+		FROM tenants
+		LEFT JOIN tenant_broker_accounts accounts ON accounts.tenant_id = tenants.id
+		WHERE tenants.id = ?
+	`, owner).Row().Scan(&stored.TenantStatus, &stored.ChangePending, &stored.Username, &stored.EncryptedPassword)
+	if errors.Is(err, sql.ErrNoRows) {
+		return provisioning.StoredCredentials{}, tenant.ErrNotFound
+	}
+	if err != nil {
+		return provisioning.StoredCredentials{}, persistenceError("read broker credentials", err)
+	}
+	return stored, nil
 }
 
 func (repository *repository) withLease(ctx context.Context, operation string, attempt provisioning.Attempt, change func(*gorm.DB) error) error {
@@ -309,16 +329,16 @@ func requireLease(tx *gorm.DB, attempt provisioning.Attempt) error {
 	return err
 }
 
-// issueCredentials makes the attempt's candidate current. The caller has already
-// revoked the previous user.
-func issueCredentials(tx *gorm.DB, attempt provisioning.Attempt) error {
+// issueCredentials makes the attempt's candidate and its password current. The
+// caller has already revoked the previous user.
+func issueCredentials(tx *gorm.DB, attempt provisioning.Attempt, encryptedPassword []byte) error {
 	return requireCandidate(tx.Exec(`
 		UPDATE tenant_broker_accounts
-		SET current_username = pending_username, pending_username = NULL,
+		SET current_username = pending_username, current_password_ciphertext = ?, pending_username = NULL,
 		    credentials_issued_at = clock_timestamp(), change_pending = false,
 		    attempt_id = NULL, attempt_expires_at = NULL
 		WHERE tenant_id = ? AND pending_username = ?
-	`, attempt.TenantID, attempt.Username()))
+	`, encryptedPassword, attempt.TenantID, attempt.Username()))
 }
 
 // requireCandidate rejects a change that did not find the pending username it
@@ -330,14 +350,14 @@ func requireCandidate(changed *gorm.DB) error {
 	return changed.Error
 }
 
-func (repository *repository) CompleteCreation(ctx context.Context, attempt provisioning.Attempt, initialKeyName string) (tenant.Tenant, authentication.IssuedKey, error) {
+func (repository *repository) CompleteCreation(ctx context.Context, attempt provisioning.Attempt, encryptedPassword []byte, initialKey authentication.CreateKeyRequest) (tenant.Tenant, authentication.IssuedKey, error) {
 	var activated tenant.Tenant
 	var issued authentication.IssuedKey
 	err := repository.inTransaction(ctx, func(tx *gorm.DB) error {
 		if err := requireLease(tx, attempt); err != nil {
 			return err
 		}
-		if err := issueCredentials(tx, attempt); err != nil {
+		if err := issueCredentials(tx, attempt, encryptedPassword); err != nil {
 			return err
 		}
 		changed := tx.Exec("UPDATE tenants SET status = 'active' WHERE id = ? AND status = 'provisioning'", attempt.TenantID)
@@ -351,7 +371,7 @@ func (repository *repository) CompleteCreation(ctx context.Context, attempt prov
 		if err != nil {
 			return err
 		}
-		issued, err = keys.CreateTenantKey(ctx, attempt.TenantID, authentication.CreateKeyRequest{Name: initialKeyName})
+		issued, err = keys.CreateTenantKey(ctx, attempt.TenantID, initialKey)
 		if err != nil {
 			return err
 		}

@@ -77,7 +77,7 @@ const (
 	retainedProvisioningRows = `
 		SELECT concat(
 			(SELECT json_agg(t ORDER BY id)::text FROM tenants t),
-			(SELECT json_agg(k ORDER BY id)::text FROM api_keys k),
+			(SELECT jsonb_agg(to_jsonb(k) - 'can_read_broker_credentials' ORDER BY id)::text FROM api_keys k),
 			(SELECT json_agg(c ORDER BY idempotency_key)::text FROM tenant_creations c),
 			(SELECT json_agg(json_build_array(tenant_id, credentials_issued_at, change_pending, attempt_id,
 				attempt_expires_at, created_at) ORDER BY tenant_id)::text FROM tenant_broker_accounts)
@@ -109,6 +109,7 @@ func TestSchemaFifteenUpgradeKeepsBrokerUsers(t *testing.T) {
 		t.Fatal("the redundant table remains")
 	}
 
+	execFile(t, database, "migrations/000017_broker_credential_retrieval.down.sql")
 	execFile(t, database, "migrations/000016_tenant_broker_candidates.down.sql")
 	if after := readText(t, database, brokerUsers); after != users {
 		t.Fatalf("downgrade restored users %s, want %s", after, users)

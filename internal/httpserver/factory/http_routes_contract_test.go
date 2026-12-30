@@ -40,6 +40,7 @@ func TestRoutesMatchOpenAPI(t *testing.T) {
 		WorkflowDefinitions: WorkflowDefinitionHandlerDependencies{Service: struct{ workflowdefinition.IService }{}},
 		WorkflowRuns:        WorkflowRunHandlerDependencies{Service: struct{ workflowrun.IService }{}},
 		Schedules:           ScheduleHandlerDependencies{Service: struct{ schedule.IService }{}},
+		Tenants:             TenantHandlerDependencies{ProvisioningService: struct{ provisioning.IService }{}},
 		Administration: AdministrationHandlerDependencies{
 			TenantService:       struct{ tenant.IService }{},
 			ProvisioningService: struct{ provisioning.IService }{},

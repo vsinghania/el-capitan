@@ -13,6 +13,7 @@ export WORKFLOW_HTTP_PORT="${DEMO_HTTP_PORT:-8089}"
 unset POSTGRES_PASSWORD RABBITMQ_PASSWORD COMPOSE_DATABASE_URL COMPOSE_BROKER_URL
 unset WORKFLOW_COMPOSE_IMAGE BROKER_NODE_HOST MAX_ATTEMPT_TIMEOUT
 unset RABBITMQ_MANAGEMENT_PASSWORD COMPOSE_BROKER_MANAGEMENT_URL COMPOSE_WORKER_BROKER_URL
+unset BROKER_CREDENTIALS_ENCRYPTION_KEY
 export COMPOSE_FILE=compose.yaml:compose.host.yaml
 
 if [ "$1" = stop ]; then
@@ -33,6 +34,9 @@ if [ ! -f .env.demo ]; then
 fi
 if ! grep -q '^RABBITMQ_MANAGEMENT_PASSWORD=' .env.demo; then
     printf "RABBITMQ_MANAGEMENT_PASSWORD='%s'\n" "$(openssl rand -hex 24)" >> .env.demo
+fi
+if ! grep -q '^BROKER_CREDENTIALS_ENCRYPTION_KEY=' .env.demo; then
+    printf "BROKER_CREDENTIALS_ENCRYPTION_KEY='%s'\n" "$(openssl rand -hex 32)" >> .env.demo
 fi
 
 printf '%s\n' 'Starting the development demo (PostgreSQL, RabbitMQ, migrations and engine)...'

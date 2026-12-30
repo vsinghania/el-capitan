@@ -1,7 +1,7 @@
 info:
   name: Replay global version 1
   type: http
-  seq: 21
+  seq: 27
 
 http:
   method: POST

@@ -17,10 +17,10 @@ backing service there, because workers connect to it directly with the restricte
 credentials of their tenant. PostgreSQL, migrations and initialization stay on the
 project's network.
 
-**One published port.** `compose.yaml` publishes only the engine's HTTP port, on
-loopback. `compose.host.yaml` adds loopback ports for PostgreSQL and the broker and
-takes everything off `dark-platform`. Development on the host, tests and the demo use
-it, so they never claim the shared names.
+**Loopback ports only.** `compose.yaml` publishes the engine's HTTP port and
+PostgreSQL, both on loopback. `compose.host.yaml` adds loopback ports for the broker
+and takes everything off `dark-platform`. Development on the host, tests and the demo
+use it, so they never claim the shared names.
 
 **Private names for backing services.** Docker answers to a Compose service name on
 every network of the container, and a name can exist on several of them. With another
@@ -35,8 +35,9 @@ them after the project name is typed in a terminal. Neither touches `dark-platfo
 
 ## Consequences
 
-- PostgreSQL is no longer published by `docker compose up` alone. Use `make infra-up`
-  or `make db-up`.
+- Processes on the host can reach PostgreSQL in both modes and need its password.
+  `POSTGRES_PORT` must be free on `127.0.0.1`, and differ between stacks that run at
+  the same time.
 - Traffic on `dark-platform` is not encrypted. Every container on it can reach the
   engine, AMQP and the Management API, and needs credentials for each.
 - The SDKs reject plain HTTP to `el-capitan`, since it is not a loopback address.
@@ -49,6 +50,8 @@ them after the project name is typed in a terminal. Neither touches `dark-platfo
 
 ## Alternatives
 
+- PostgreSQL initially had a host port only with `compose.host.yaml`. Inspecting the
+  data of a running stack then meant replacing its database container.
 - The engine service initially retained its old name for compatibility. The later
   rename to `el-capitan` updates the scripts and documentation and requires stopping
   the previous Compose project before starting the renamed stack.

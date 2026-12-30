@@ -234,7 +234,7 @@ func TestSchemaEightUpgradesToSuspensionsWithTenantCredentials(t *testing.T) {
 	if err := database.ORM().Raw(`
 		SELECT EXISTS (SELECT 1 FROM api_keys WHERE id = 'retained-key'
 			AND tenant_id = 'retained-tenant' AND secret_hash = decode(repeat('cd',32), 'hex'))
-		AND EXISTS (SELECT 1 FROM schema_migrations WHERE version = 16 AND NOT dirty)
+		AND EXISTS (SELECT 1 FROM schema_migrations WHERE version = 17 AND NOT dirty)
 		AND to_regclass('task_suspensions') IS NOT NULL
 	`).Scan(&preserved).Error; err != nil || !preserved {
 		t.Fatalf("schema 8 upgrade did not preserve tenant credentials: %t, %v", preserved, err)
@@ -306,10 +306,10 @@ func TestSchemaNineUpgradesToWorkflowRunsWithRetainedExecution(t *testing.T) {
 		t.Fatalf("schema 9 accepted without migration: %v", err)
 	}
 
-	// Compare complete retained rows apart from new, nullable columns.
+	// Compare complete retained rows apart from new columns.
 	snapshotSQL := `
 		SELECT md5(concat(
-			(SELECT row_to_json(k)::text FROM api_keys k WHERE k.id = 'key'),
+			(SELECT to_jsonb(k)::text FROM api_keys k WHERE k.id = 'key'),
 			(SELECT to_jsonb(v)::text FROM task_definition_versions v WHERE v.id = 'version'),
 			(SELECT row_to_json(w)::text FROM workflow_definition_versions w WHERE w.id = 'workflow-version'),
 			(SELECT row_to_json(n)::text FROM workflow_definition_nodes n WHERE n.id = 'workflow-node'),
@@ -327,6 +327,7 @@ func TestSchemaNineUpgradesToWorkflowRunsWithRetainedExecution(t *testing.T) {
 		t.Fatal(err)
 	}
 	afterSQL := strings.NewReplacer(
+		"to_jsonb(k)::text", "(to_jsonb(k) - 'can_read_broker_credentials')::text",
 		"to_jsonb(t)::text", "(to_jsonb(t) - 'workflow_run_id' - 'task_timeout_ms' - 'task_deadline_at')::text",
 		"to_jsonb(v)::text", "(to_jsonb(v) - 'task_timeout_ms')::text",
 		"to_jsonb(o)::text", "(to_jsonb(o) - 'cancelled_at')::text",
@@ -339,7 +340,7 @@ func TestSchemaNineUpgradesToWorkflowRunsWithRetainedExecution(t *testing.T) {
 	}
 	var clean bool
 	if err := database.ORM().Raw(`
-		SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = 16 AND NOT dirty)
+		SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = 17 AND NOT dirty)
 		   AND EXISTS (SELECT 1 FROM tasks WHERE id = 'task' AND workflow_run_id IS NULL AND task_timeout_ms IS NULL AND task_deadline_at IS NULL)
 		   AND EXISTS (SELECT 1 FROM task_definition_versions WHERE id = 'version' AND task_timeout_ms IS NULL)
 		   AND EXISTS (SELECT 1 FROM outbox WHERE id = 'dispatch' AND cancelled_at IS NULL)

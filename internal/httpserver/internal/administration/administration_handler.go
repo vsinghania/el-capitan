@@ -53,7 +53,7 @@ func (handler *Handler) RegisterRoutes(router chi.Router) {
 
 func (handler *Handler) createTenant(writer http.ResponseWriter, request *http.Request) {
 	var body createTenantRequest
-	if err := decodeBody(writer, request, &body, "name", "initial_api_key_name"); err != nil {
+	if err := decodeBody(writer, request, &body, "name", "initial_api_key_name", "initial_api_key_can_read_broker_credentials"); err != nil {
 		handler.fail(writer, request, "create_tenant", err)
 		return
 	}
@@ -65,6 +65,7 @@ func (handler *Handler) createTenant(writer http.ResponseWriter, request *http.R
 	}
 	created, err := handler.services.Provisioning.CreateTenant(request.Context(), provisioning.CreateRequest{
 		IdempotencyKey: key, Name: body.Name, InitialKeyName: initialKeyName,
+		InitialKeyCanReadBrokerCredentials: body.InitialAPIKeyCanReadBrokerCredentials,
 	})
 	if err != nil {
 		handler.fail(writer, request, "create_tenant", err)
@@ -138,7 +139,7 @@ func (handler *Handler) getTenant(writer http.ResponseWriter, request *http.Requ
 
 func (handler *Handler) createKey(writer http.ResponseWriter, request *http.Request) {
 	var body createKeyRequest
-	if err := decodeBody(writer, request, &body, "name", "expires_at"); err != nil {
+	if err := decodeBody(writer, request, &body, "name", "expires_at", "can_read_broker_credentials"); err != nil {
 		handler.fail(writer, request, "create_key", err)
 		return
 	}

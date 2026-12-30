@@ -28,7 +28,7 @@ func TestSchemaFourteenUpgradeKeepsTenantsActive(t *testing.T) {
 	const snapshot = `
 		SELECT md5(concat(
 			(SELECT json_agg(json_build_array(id, name, created_at) ORDER BY id)::text FROM tenants),
-			(SELECT json_agg(k ORDER BY id)::text FROM api_keys k)
+			(SELECT jsonb_agg(to_jsonb(k) - 'can_read_broker_credentials' ORDER BY id)::text FROM api_keys k)
 		))
 	`
 	var before, after string

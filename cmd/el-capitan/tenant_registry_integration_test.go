@@ -502,7 +502,7 @@ func useManagementServer(t *testing.T) *integrationtest.ManagementServer {
 // make exports from .env.
 func clearProvisioningSettings(t *testing.T) {
 	t.Helper()
-	for _, name := range []string{"BROKER_MANAGEMENT_URL", "WORKER_BROKER_URL"} {
+	for _, name := range []string{"BROKER_MANAGEMENT_URL", "WORKER_BROKER_URL", "BROKER_CREDENTIALS_ENCRYPTION_KEY"} {
 		t.Setenv(name, "")
 	}
 }

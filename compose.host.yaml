@@ -1,11 +1,7 @@
 # Add this file to compose.yaml for workers, tests or an engine that run on the
-# host. PostgreSQL and the broker are then published on loopback, and nothing joins
+# host. The broker is then published on loopback too, and nothing joins
 # dark-platform. make infra-up, the demo and the image smoke test select it.
 services:
-  postgres:
-    ports:
-      - "127.0.0.1:${POSTGRES_PORT:-54329}:5432"
-
   rabbitmq:
     networks: !override
       default:

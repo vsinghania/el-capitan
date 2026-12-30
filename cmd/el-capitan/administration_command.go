@@ -36,6 +36,8 @@ type adminCommand struct {
 	file           string
 	idempotencyKey string
 	initialKeyName string
+	// canReadBrokerCredentials applies to the key that the command creates.
+	canReadBrokerCredentials bool
 }
 
 const usage = "usage: el-capitan migrate|check|serve|tenant|api-key|operator-key|global-definition|builtin"
@@ -53,12 +55,14 @@ func parseAdminCommand(arguments []string) (adminCommand, error) {
 	case "tenant create":
 		flags.StringVar(&command.name, "name", "", "")
 		flags.StringVar(&command.initialKeyName, "initial-api-key-name", "", "")
+		flags.BoolVar(&command.canReadBrokerCredentials, "initial-api-key-can-read-broker-credentials", false, "")
 		flags.StringVar(&command.idempotencyKey, "idempotency-key", "", "")
 	case "operator-key create", "api-key create":
 		flags.StringVar(&command.name, "name", "", "")
 		flags.StringVar(&expiration, "expires-at", "", "")
 		if command.resource == "api-key" {
 			flags.StringVar(&command.id, "tenant-id", "", "")
+			flags.BoolVar(&command.canReadBrokerCredentials, "can-read-broker-credentials", false, "")
 		}
 	case "tenant list", "operator-key list", "api-key list":
 		flags.IntVar(&command.limit, "limit", 0, "")
@@ -144,6 +148,7 @@ func (command adminCommand) execute(ctx context.Context, database *postgres.Data
 		}
 		created, err := service.CreateTenant(ctx, provisioning.CreateRequest{
 			IdempotencyKey: command.idempotencyKey, Name: command.name, InitialKeyName: command.initialKeyName,
+			InitialKeyCanReadBrokerCredentials: command.canReadBrokerCredentials,
 		})
 		return toCLICreatedTenant(created), err
 	}
@@ -187,7 +192,9 @@ func (command adminCommand) manageTenants(ctx context.Context, service tenant.IS
 }
 
 func (command adminCommand) manageCredentials(ctx context.Context, service *authentication.Service) (any, error) {
-	request := authentication.CreateKeyRequest{Name: command.name, ExpiresAt: command.expiresAt}
+	request := authentication.CreateKeyRequest{
+		Name: command.name, ExpiresAt: command.expiresAt, CanReadBrokerCredentials: command.canReadBrokerCredentials,
+	}
 	query := authentication.KeyQuery{After: command.after, Limit: command.limit}
 	switch command.resource + " " + command.action {
 	case "api-key create":

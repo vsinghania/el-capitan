@@ -23,6 +23,7 @@ export RABBITMQ_MANAGEMENT_PORT="${BRUNO_RABBITMQ_MANAGEMENT_PORT:-28100}"
 export WORKFLOW_COMPOSE_IMAGE="${1:-$project}"
 unset POSTGRES_PASSWORD RABBITMQ_PASSWORD RABBITMQ_MANAGEMENT_PASSWORD COMPOSE_DATABASE_URL COMPOSE_BROKER_URL
 unset COMPOSE_BROKER_MANAGEMENT_URL COMPOSE_WORKER_BROKER_URL BROKER_NODE_HOST MAX_ATTEMPT_TIMEOUT
+unset BROKER_CREDENTIALS_ENCRYPTION_KEY
 
 compose() {
     docker compose --env-file "$scratch/env" "$@"
@@ -57,6 +58,7 @@ cleanup() {
     for name in POSTGRES_PASSWORD RABBITMQ_PASSWORD RABBITMQ_MANAGEMENT_PASSWORD; do
         printf '%s=%s\n' "$name" "$(openssl rand -hex 24)"
     done > "$scratch/env"
+    printf 'BROKER_CREDENTIALS_ENCRYPTION_KEY=%s\n' "$(openssl rand -hex 32)" >> "$scratch/env"
 )
 trap cleanup 0
 trap 'exit 129' HUP
@@ -77,7 +79,8 @@ engine() {
 }
 
 engine builtin install > /dev/null
-created=$(engine tenant create --name bruno --idempotency-key bruno)
+created=$(engine tenant create --name bruno --idempotency-key bruno \
+    --initial-api-key-can-read-broker-credentials)
 second=$(engine tenant create --name bruno-second --idempotency-key bruno-second)
 operator=$(engine operator-key create --name bruno)
 

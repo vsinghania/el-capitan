@@ -76,7 +76,7 @@ go get github.com/vsinghania/el-capitan/sdk/go@v0.6.0
 npm install https://github.com/vsinghania/el-capitan/releases/download/typescript-sdk-v0.6.0/el-capitan-sdk-0.6.0.tgz
 ```
 
-See the [release guide](docs/release.md) and [schema 16 upgrade](docs/configuration.md#upgrade-to-schema-16).
+See the [release guide](docs/release.md) and [schema 17 upgrade](docs/configuration.md#upgrade-to-schema-17).
 To onboard a tenant, see [tenant administration](api/administration-v1.md#provision-a-tenant).
 
 ## Execution guarantees

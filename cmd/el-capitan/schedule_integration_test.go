@@ -385,4 +385,5 @@ func removeTenantProvisioningSchema(t *testing.T, database *postgres.Database) {
 	t.Helper()
 	integrationtest.ExecSQL(t, database, "DROP TABLE tenant_creations, tenant_broker_accounts")
 	integrationtest.ExecSQL(t, database, "ALTER TABLE tenants DROP COLUMN status")
+	integrationtest.ExecSQL(t, database, "ALTER TABLE api_keys DROP COLUMN IF EXISTS can_read_broker_credentials")
 }

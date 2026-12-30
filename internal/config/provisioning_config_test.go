@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ func setProvisioningEnvironment(t *testing.T, overrides map[string]string) {
 		"BROKER_URL":                       "amqps://publisher:hidden-publisher@broker.example:5671/team%2Fa",
 		"BROKER_MANAGEMENT_URL":            "https://manager:hidden-manager@broker.example:15671/rabbit",
 		"BROKER_MANAGEMENT_ALLOW_INSECURE": "", "BROKER_MANAGEMENT_TIMEOUT": "", "WORKER_BROKER_URL": "",
+		"BROKER_CREDENTIALS_ENCRYPTION_KEY": strings.Repeat("0a", 32),
 	}
 	for name, value := range overrides {
 		values[name] = value
@@ -24,7 +26,7 @@ func setProvisioningEnvironment(t *testing.T, overrides map[string]string) {
 }
 
 func TestProvisioningIsDisabledWithoutAManagementURL(t *testing.T) {
-	setProvisioningEnvironment(t, map[string]string{"BROKER_MANAGEMENT_URL": ""})
+	setProvisioningEnvironment(t, map[string]string{"BROKER_MANAGEMENT_URL": "", "BROKER_CREDENTIALS_ENCRYPTION_KEY": ""})
 	if configuration, err := config.LoadProvisioning(); err != nil || configuration != nil {
 		t.Fatalf("provisioning = %+v, %v", configuration, err)
 	}
@@ -39,7 +41,8 @@ func TestProvisioningSeparatesAddressesFromCredentials(t *testing.T) {
 	if configuration.ManagementURL.String() != "https://broker.example:15671/rabbit" ||
 		configuration.ManagementUsername != "manager" || configuration.ManagementPassword != "hidden-manager" ||
 		configuration.WorkerBrokerURL.String() != "amqps://broker.example:5671/team%2Fa" ||
-		configuration.VirtualHost != "team/a" || configuration.Timeout != 3*time.Second {
+		configuration.VirtualHost != "team/a" || configuration.Timeout != 3*time.Second ||
+		configuration.CredentialsKey != [32]byte(bytes.Repeat([]byte{0x0a}, 32)) {
 		t.Fatalf("unexpected provisioning settings for %s", configuration.ManagementURL)
 	}
 
@@ -65,6 +68,10 @@ func TestInvalidProvisioningFailsWithoutRevealingValues(t *testing.T) {
 		"timeout without unit":       {"BROKER_MANAGEMENT_TIMEOUT": "3"},
 		"timeout too short":          {"BROKER_MANAGEMENT_TIMEOUT": "1s"},
 		"ambiguous insecure setting": {"BROKER_MANAGEMENT_ALLOW_INSECURE": "maybe"},
+		"no encryption key":          {"BROKER_CREDENTIALS_ENCRYPTION_KEY": ""},
+		"short encryption key":       {"BROKER_CREDENTIALS_ENCRYPTION_KEY": strings.Repeat("0a", 31)},
+		"long encryption key":        {"BROKER_CREDENTIALS_ENCRYPTION_KEY": strings.Repeat("0a", 33)},
+		"malformed encryption key":   {"BROKER_CREDENTIALS_ENCRYPTION_KEY": strings.Repeat("hidden__", 8)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			setProvisioningEnvironment(t, overrides)

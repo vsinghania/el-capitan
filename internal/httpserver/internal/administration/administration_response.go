@@ -87,6 +87,8 @@ type keyResponse struct {
 	CreatedAt time.Time       `json:"created_at"`
 	ExpiresAt *time.Time      `json:"expires_at"`
 	RevokedAt *time.Time      `json:"revoked_at"`
+
+	CanReadBrokerCredentials bool `json:"can_read_broker_credentials"`
 }
 
 type issuedKeyResponse struct {

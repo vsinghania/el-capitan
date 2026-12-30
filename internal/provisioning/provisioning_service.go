@@ -18,11 +18,12 @@ const (
 	releaseTimeout = 2 * time.Second
 )
 
-// Dependencies may omit Broker. The service then replays completed creations and
-// rejects everything else.
+// Dependencies may omit Broker and Passwords. The service then replays completed
+// creations and rejects everything else.
 type Dependencies struct {
 	Repository       IProvisioningRepository
 	Broker           IBrokerAdministrator
+	Passwords        IPasswordCipher
 	NewID            func() string
 	GeneratePassword func() string
 }
@@ -30,6 +31,12 @@ type Dependencies struct {
 // Options bounds the work of one attempt after its reservation.
 type Options struct {
 	BrokerTimeout time.Duration
+}
+
+// issuedPassword is the password of an attempt's user in both forms.
+type issuedPassword struct {
+	plaintext string
+	encrypted []byte
 }
 
 type provisioningService struct {
@@ -43,6 +50,9 @@ func NewService(dependencies Dependencies, options Options) (IService, error) {
 	}
 	if dependencies.Broker != nil && options.BrokerTimeout <= 0 {
 		return nil, errors.New("provisioning requires a positive broker timeout")
+	}
+	if dependencies.Broker != nil && dependencies.Passwords == nil {
+		return nil, errors.New("provisioning requires broker password encryption")
 	}
 	return &provisioningService{dependencies: dependencies, options: options}, nil
 }
@@ -71,7 +81,9 @@ func (service *provisioningService) CreateTenant(ctx context.Context, request Cr
 	if err != nil || completed {
 		return existing, err
 	}
-	created, err := service.finishCreation(ctx, attempt, request.InitialKeyName)
+	created, err := service.finishCreation(ctx, attempt, authentication.CreateKeyRequest{
+		Name: request.InitialKeyName, CanReadBrokerCredentials: request.InitialKeyCanReadBrokerCredentials,
+	})
 	if err != nil {
 		return CreatedTenant{}, service.abandon(ctx, attempt, "tenant creation", err)
 	}
@@ -88,7 +100,7 @@ func (service *provisioningService) replayCreation(ctx context.Context, request 
 	return existing, err
 }
 
-func (service *provisioningService) finishCreation(ctx context.Context, attempt Attempt, initialKeyName string) (CreatedTenant, error) {
+func (service *provisioningService) finishCreation(ctx context.Context, attempt Attempt, initialKey authentication.CreateKeyRequest) (CreatedTenant, error) {
 	ctx, cancel := service.brokerContext(ctx)
 	defer cancel()
 	if err := service.dependencies.Broker.CheckWorkerQueuePolicy(ctx); err != nil {
@@ -98,7 +110,7 @@ func (service *provisioningService) finishCreation(ctx context.Context, attempt 
 	if err != nil {
 		return CreatedTenant{}, err
 	}
-	activated, issued, err := service.dependencies.Repository.CompleteCreation(ctx, attempt, initialKeyName)
+	activated, issued, err := service.dependencies.Repository.CompleteCreation(ctx, attempt, password.encrypted, initialKey)
 	if err != nil {
 		return CreatedTenant{}, err
 	}
@@ -107,7 +119,7 @@ func (service *provisioningService) finishCreation(ctx context.Context, attempt 
 		Created:      true,
 		InitialKeyID: issued.Metadata.ID,
 		APIKey:       issued.Token,
-		BrokerURL:    service.dependencies.Broker.WorkerURL(attempt.Username(), password),
+		BrokerURL:    service.dependencies.Broker.WorkerURL(attempt.Username(), password.plaintext),
 	}, nil
 }
 
@@ -129,6 +141,27 @@ func (service *provisioningService) RotateBrokerCredentials(ctx context.Context,
 	return service.dependencies.Broker.WorkerURL(attempt.Username(), password), nil
 }
 
+func (service *provisioningService) ReadBrokerCredentials(ctx context.Context, principal authentication.TenantIdentity) (string, error) {
+	if !principal.ValidExecutionTenant() || !principal.CanReadBrokerCredentials {
+		return "", ErrCredentialsForbidden
+	}
+	if service.dependencies.Broker == nil {
+		return "", ErrBrokerNotConfigured
+	}
+	stored, err := service.dependencies.Repository.ReadCredentials(ctx, principal.TenantID)
+	if err != nil {
+		return "", err
+	}
+	if err := stored.requireUsable(); err != nil {
+		return "", err
+	}
+	password, err := service.dependencies.Passwords.Decrypt(principal.TenantID, stored.Username, stored.EncryptedPassword)
+	if err != nil {
+		return "", err
+	}
+	return service.dependencies.Broker.WorkerURL(stored.Username, password), nil
+}
+
 // finishRotation prepares the new user first, so a failure until then leaves the
 // current credentials working.
 func (service *provisioningService) finishRotation(ctx context.Context, attempt Attempt) (string, error) {
@@ -143,7 +176,7 @@ func (service *provisioningService) finishRotation(ctx context.Context, attempt 
 			return "", err
 		}
 	}
-	return password, service.dependencies.Repository.CompleteRotation(ctx, attempt)
+	return password.plaintext, service.dependencies.Repository.CompleteRotation(ctx, attempt, password.encrypted)
 }
 
 // brokerContext ends well before the attempt's lease, so two attempts never
@@ -162,22 +195,26 @@ func (service *provisioningService) newReservation(id tenant.TenantID) Reservati
 // createBrokerUser returns the password of the attempt's own user. It holds no
 // transaction while it calls the broker. The user of an unfinished attempt goes
 // first, so at most one is ever left behind.
-func (service *provisioningService) createBrokerUser(ctx context.Context, attempt Attempt) (string, error) {
+func (service *provisioningService) createBrokerUser(ctx context.Context, attempt Attempt) (issuedPassword, error) {
+	user := BrokerUser{
+		TenantID: attempt.TenantID, Username: attempt.Username(), Password: service.dependencies.GeneratePassword(),
+	}
+	encrypted, err := service.dependencies.Passwords.Encrypt(user)
+	if err != nil {
+		return issuedPassword{}, err
+	}
 	if attempt.PendingUsername != "" {
 		if err := service.dependencies.Broker.DeleteUser(ctx, attempt.PendingUsername); err != nil {
-			return "", err
+			return issuedPassword{}, err
 		}
 		if err := service.dependencies.Repository.ForgetCandidate(ctx, attempt); err != nil {
-			return "", err
+			return issuedPassword{}, err
 		}
 	}
 	if err := service.dependencies.Repository.RecordCandidate(ctx, attempt); err != nil {
-		return "", err
+		return issuedPassword{}, err
 	}
-	password := service.dependencies.GeneratePassword()
-	return password, service.dependencies.Broker.CreateUser(ctx, BrokerUser{
-		TenantID: attempt.TenantID, Username: attempt.Username(), Password: password,
-	})
+	return issuedPassword{plaintext: user.Password, encrypted: encrypted}, service.dependencies.Broker.CreateUser(ctx, user)
 }
 
 // abandon lets the next request resume at once. If the release fails, the lease

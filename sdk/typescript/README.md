@@ -8,10 +8,10 @@ consumer can use each independently, alongside workers using the
 ## Installation
 
 The package is distributed as a GitHub release tarball and is not on the npm
-registry. After the 0.6.0 release is published, install it with:
+registry. After the 0.7.0 release is published, install it with:
 
 ```sh
-npm install https://github.com/vsinghania/el-capitan/releases/download/typescript-sdk-v0.6.0/el-capitan-sdk-0.6.0.tgz
+npm install https://github.com/vsinghania/el-capitan/releases/download/typescript-sdk-v0.7.0/el-capitan-sdk-0.7.0.tgz
 ```
 
 Release 0.4.0 renamed the worker's `concurrency` option and needs a longer

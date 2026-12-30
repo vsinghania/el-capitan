@@ -5,6 +5,13 @@ and [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.7.0]
+
+Go and TypeScript SDK release with breaking changes. Follow the
+[migration guide](docs/sdk-0.7-migration.md). Both SDKs also add one operation. The other
+entries describe the engine source at this version, which is released without binaries
+or a container image. The worker protocol is unchanged.
+
 ### Added
 
 - The OpenAPI contract documents the `HEAD` operations that the engine already served.

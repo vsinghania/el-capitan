@@ -142,10 +142,12 @@ func (fixture lifecycleHTTPFixture) readHistory(t *testing.T, taskID string) []i
 	return history.Items
 }
 
-func startLifecycleWorker(t *testing.T, fixture lifecycleHTTPFixture, brokerURL, workerID string, drain time.Duration, handler workflow.Handler) (context.CancelFunc, <-chan struct{}) {
+func startLifecycleWorker(t *testing.T, fixture lifecycleHTTPFixture, brokerURL, workerID string, drain time.Duration, handler integrationtest.HandlerFunc) (context.CancelFunc, <-chan struct{}) {
 	t.Helper()
-	return integrationtest.StartWorker(t, fixture.ctx, workflow.WorkerOptions{
+	return integrationtest.StartWorker(t, fixture.ctx, elcapitan.WorkerOptions{
 		ServiceURL: fixture.endpoint, APIKey: fixture.actor.key, BrokerURL: brokerURL, WorkerID: workerID, ShutdownDrain: drain,
-		Handlers: map[workflow.DefinitionReference]workflow.HandlerRegistration{{Name: fixture.taskName, Version: 1}: {Handler: handler}},
+		Handlers: []elcapitan.TaskHandler{
+			integrationtest.NewHandler(elcapitan.DefinitionReference{Name: fixture.taskName, Version: 1}, handler),
+		},
 	})
 }

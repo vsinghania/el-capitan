@@ -10,7 +10,7 @@ import (
 	"github.com/vsinghania/el-capitan/sdk/go"
 )
 
-func startWorkerProcess(t *testing.T, fixture lifecycleHTTPFixture, workerID, mode string) (*integrationtest.WorkerProcess, workflow.Task) {
+func startWorkerProcess(t *testing.T, fixture lifecycleHTTPFixture, workerID, mode string) (*integrationtest.WorkerProcess, elcapitan.Task) {
 	t.Helper()
 	return integrationtest.StartWorkerProcess(t, fixture.ctx, integrationtest.WorkerProcessOptions{
 		Endpoint: fixture.endpoint, APIKey: fixture.actor.key, BrokerURL: os.Getenv("TEST_BROKER_URL"),

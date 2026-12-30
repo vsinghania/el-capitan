@@ -203,7 +203,7 @@ export class AssignmentExecutor {
       if (!lease.hasValidOwnership()) {
         return { kind: 'failed', code: 'retryable_failure' };
       }
-      return { kind: 'returned', value: await subscription.handler(task, lease.signal) };
+      return { kind: 'returned', value: await subscription.execute(task, lease.signal) };
     } catch (error) {
       const code = error instanceof PermanentTaskError ? 'permanent_failure' : 'retryable_failure';
       return { kind: 'failed', code };

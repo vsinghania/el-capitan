@@ -18,6 +18,9 @@ Release 0.4.0 renamed the worker's `concurrency` option and needs a longer
 RabbitMQ acknowledgement timeout. When upgrading from an earlier release, follow
 the [upgrade steps](../../docs/operations.md#upgrade-workers-to-per-subscription-capacity).
 
+Release 0.7.0 renamed the client, worker and base error, and handlers became
+objects. See the [migration guide](../../docs/sdk-0.7-migration.md).
+
 To build from a checkout instead, run `npm ci`, `npm run build` and `npm pack` in
 this package directory.
 
@@ -33,9 +36,9 @@ or inline runs, and reads terminal results. The smallest task submission looks
 like this:
 
 ```typescript
-import { ExactJson, LosslessNumber, WorkflowClient } from 'el-capitan-sdk';
+import { ElCapitanClient, ExactJson, LosslessNumber } from 'el-capitan-sdk';
 
-const client = WorkflowClient.create({
+const client = ElCapitanClient.create({
   endpoint: 'https://workflow.example.com',
   api_key: process.env.WORKFLOW_API_KEY!,
   retry: { max_retries: 2 }
@@ -69,7 +72,7 @@ To use plain HTTP there, set `insecure_http_origin` on the client and the worker
 to the exact origin of the endpoint:
 
 ```typescript
-const client = WorkflowClient.create({
+const client = ElCapitanClient.create({
   endpoint: 'http://el-capitan:8080',
   insecure_http_origin: 'http://el-capitan:8080',
   api_key: process.env.WORKFLOW_API_KEY!
@@ -204,7 +207,7 @@ and the operation budget still govern whether another attempt can run.
 available. `TransportError` includes connection failures plus the
 `RequestTimeoutError` and `RequestCancelledError` subclasses. The package also
 exports `ConfigurationError`, `RequestValidationError`, `ProtocolError` and
-their common base `WorkflowSdkError`. HTTP failures expose attempt counts in
+their common base `ElCapitanSdkError`. HTTP failures expose attempt counts in
 `diagnostics.attempts`. A consumer can provide a `logger.debug(fields, event)`
 implementation to observe retry status, attempt count and delay.
 
@@ -248,22 +251,26 @@ A worker takes its broker URL from its configuration. It can also be the
 `broker_credentials.url` that `client.tenants.getBrokerCredentials()` returns.
 
 ```typescript
-import { WorkerOutcome, WorkflowWorker } from 'el-capitan-sdk';
+import { ElCapitanWorker, WorkerOutcome } from 'el-capitan-sdk';
+import type { DefinitionReference, HandlerOutcome, TaskHandler, WorkerTask } from 'el-capitan-sdk';
 
-const worker = WorkflowWorker.create({
+class EchoHandler implements TaskHandler {
+  readonly definition: DefinitionReference = { name: 'example.echo', version: 1n };
+
+  async execute(task: WorkerTask, signal: AbortSignal): Promise<HandlerOutcome> {
+    signal.throwIfAborted();
+    await task.checkpoint({ state: { received: true } }, signal);
+    return WorkerOutcome.success(task.input);
+  }
+}
+
+const worker = ElCapitanWorker.create({
   endpoint: 'https://workflow.example.com',
   api_key: process.env.WORKFLOW_API_KEY!,
   broker_url: process.env.BROKER_URL!,
   worker_id: 'processor-1',
   concurrency_per_subscription: 4,
-  handlers: [{
-    definition: { name: 'example.echo', version: 1n },
-    handler: async (task, signal) => {
-      signal.throwIfAborted();
-      await task.checkpoint({ state: { received: true } }, signal);
-      return WorkerOutcome.success(task.input);
-    }
-  }]
+  handlers: [new EchoHandler()]
 });
 
 const shutdown = new AbortController();
@@ -271,7 +278,19 @@ process.once('SIGTERM', () => shutdown.abort());
 await worker.run(shutdown.signal);
 ```
 
-Each instance authenticates as one tenant and can run once. Choose a worker ID
+A handler implements `TaskHandler` for one exact definition version. The scope defaults
+to `tenant`. With the optional `expected_content_hash`, the worker does not start
+unless the registered contract matches. `execute` can be synchronous or asynchronous.
+Pass dependencies to the handler's constructor. To serve two versions of a contract,
+register two instances, for example with the definition as a constructor argument. The
+worker does not create definitions.
+
+The worker reads the definition and hash once, in `create`, and calls `execute` on the
+instance you passed, so `this` and private fields work. Calls on one instance can
+overlap when `concurrency_per_subscription` is above one. Keep the state of a single
+task in local variables.
+
+Each worker authenticates as one tenant and can run once. Choose a worker ID
 unique among that tenant's live workers.
 
 Each handler's subscription has `concurrency_per_subscription` execution slots,
@@ -292,7 +311,7 @@ Raise the broker's acknowledgement timeout before running long tasks. The
 RabbitMQ default is 30 minutes. [Acknowledgement timeout](../../docs/operations.md#rabbitmq-acknowledgement-timeout)
 
 `concurrency_per_subscription` replaces `concurrency`, which was shared by all
-handlers. `WorkflowWorker.create` rejects the old option. A worker with one
+handlers. `ElCapitanWorker.create` rejects the old option. A worker with one
 handler keeps the same value. With several handlers, choose a value whose
 product is the total you want.
 
@@ -334,8 +353,8 @@ Cancellation is cooperative. An expired attempt retains its slot until the
 handler exits or final shutdown detaches it. Protect external side effects
 with idempotency because the engine can recover an attempt in another worker.
 
-The runnable worker example covers multiple handlers, failure
-classification, checkpointing, suspension, and the pinned SHA-256 handler.
+The runnable worker example covers handlers with injected dependencies, two versions of
+one contract, failure classification, checkpointing, suspension, and the pinned SHA-256 handler.
 Provision the tenant and set `WORKFLOW_API_KEY`, `BROKER_URL`, and optionally
 `WORKFLOW_SERVICE_URL` and `WORKER_ID`.
 

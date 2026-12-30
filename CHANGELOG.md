@@ -17,6 +17,13 @@ and [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **Breaking, both SDKs:** product-level names say El Capitan, and task handlers are
+  objects that implement `TaskHandler` instead of functions in a registration. In
+  TypeScript, `WorkflowClient`, `WorkflowClientInterface`, `WorkflowWorker` and
+  `WorkflowSdkError` become `ElCapitanClient`, `ElCapitanClientInterface`,
+  `ElCapitanWorker` and `ElCapitanSdkError`. The Go package `workflow` becomes
+  `elcapitan`. The engine, worker protocol and execution behavior are unchanged. See the
+  [migration guide](docs/sdk-0.7-migration.md).
 - **Upgrade step:** an engine with `BROKER_MANAGEMENT_URL` needs
   `BROKER_CREDENTIALS_ENCRYPTION_KEY` and does not start without it. `make env` adds one
   to an existing `.env`. Migration 17 is additive. Existing tenants, keys and workers are

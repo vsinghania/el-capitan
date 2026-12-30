@@ -7,7 +7,8 @@ identities recorded in [ADR 0001](0001-module-and-toolchain.md) and
 The owner will rename the existing repository to `vsinghania/el-capitan`
 while it is private. The server module is `github.com/vsinghania/el-capitan`.
 Both language SDKs live under `sdk/` because each provides a client and a
-worker. The Go SDK keeps the `workflow` package name and uses the module
+worker. The Go SDK keeps the `workflow` package name (until
+[ADR 0040](0040-sdk-naming-and-task-handlers.md)) and uses the module
 `github.com/vsinghania/el-capitan/sdk/go` and tag `sdk/go/v0.1.0`. The npm
 package is `el-capitan-sdk`, and the container image is
 `ghcr.io/vsinghania/el-capitan`.

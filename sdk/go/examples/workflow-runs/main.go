@@ -10,7 +10,7 @@ import (
 	"os"
 	"time"
 
-	workflow "github.com/vsinghania/el-capitan/sdk/go"
+	"github.com/vsinghania/el-capitan/sdk/go"
 )
 
 const taskName = "example.workflow.echo"
@@ -31,26 +31,26 @@ func run(ctx context.Context) error {
 		endpoint = "http://127.0.0.1:8080"
 	}
 	apiKey, brokerURL := os.Getenv("WORKFLOW_API_KEY"), os.Getenv("BROKER_URL")
-	client, err := workflow.NewClient(workflow.ClientOptions{Endpoint: endpoint, APIKey: apiKey})
+	client, err := elcapitan.NewClient(elcapitan.ClientOptions{Endpoint: endpoint, APIKey: apiKey})
 	if err != nil {
 		return err
 	}
-	version, _, err := client.RegisterTaskDefinition(ctx, workflow.RegisterTaskDefinitionRequest{
+	version, _, err := client.RegisterTaskDefinition(ctx, elcapitan.RegisterTaskDefinitionRequest{
 		IdempotencyKey: taskName + ".v1", Name: taskName, InputSchema: valueSchema, OutputSchema: valueSchema,
 	})
 	if err != nil {
 		return err
 	}
-	ref := workflow.DefinitionReference{Scope: workflow.TenantScope, Name: version.Name, Version: version.Version}
+	ref := elcapitan.DefinitionReference{Scope: elcapitan.TenantScope, Name: version.Name, Version: version.Version}
 	fanOut, _, err := client.RegisterWorkflowDefinition(ctx, fanOutRegistration(ref))
 	if err != nil {
 		return err
 	}
 	releaseIndependent := make(chan struct{})
-	worker, err := workflow.NewWorker(workflow.WorkerOptions{
+	worker, err := elcapitan.NewWorker(elcapitan.WorkerOptions{
 		ServiceURL: endpoint, APIKey: apiKey, BrokerURL: brokerURL, WorkerID: "workflow-example-" + rand.Text(),
 		ConcurrencyPerSubscription: 2,
-		Handlers:                   map[workflow.DefinitionReference]workflow.HandlerRegistration{ref: {Handler: handler(releaseIndependent)}},
+		Handlers:                   []elcapitan.TaskHandler{echoHandler{definition: ref, releaseIndependent: releaseIndependent}},
 	})
 	if err != nil {
 		return err
@@ -65,12 +65,12 @@ func run(ctx context.Context) error {
 	return errors.Join(err, <-done)
 }
 
-func fanOutRegistration(ref workflow.DefinitionReference) workflow.RegisterWorkflowDefinitionRequest {
-	return workflow.RegisterWorkflowDefinitionRequest{
+func fanOutRegistration(ref elcapitan.DefinitionReference) elcapitan.RegisterWorkflowDefinitionRequest {
+	return elcapitan.RegisterWorkflowDefinitionRequest{
 		IdempotencyKey: "example.workflow.fan-out.v1", Name: "example.workflow.fan-out",
 		InputSchema: valueSchema, OutputSchema: valueSchema,
 		Output: json.RawMessage(`{"$ref":{"source":"node_output","node":"combine","pointer":""}}`),
-		Nodes: []workflow.WorkflowNode{
+		Nodes: []elcapitan.WorkflowNode{
 			node(ref, "prepare", `{"$ref":{"source":"workflow_input","pointer":""}}`),
 			node(ref, "analyze-a", `{"$ref":{"source":"node_output","node":"prepare","pointer":""}}`, "prepare"),
 			node(ref, "analyze-b", `{"$ref":{"source":"node_output","node":"prepare","pointer":""}}`, "prepare"),
@@ -79,8 +79,8 @@ func fanOutRegistration(ref workflow.DefinitionReference) workflow.RegisterWorkf
 	}
 }
 
-func node(ref workflow.DefinitionReference, key, mapping string, predecessors ...string) workflow.WorkflowNode {
-	return workflow.WorkflowNode{
-		Key: key, Kind: workflow.WorkflowTaskNode, Definition: ref, DependsOn: predecessors, Input: json.RawMessage(mapping),
+func node(ref elcapitan.DefinitionReference, key, mapping string, predecessors ...string) elcapitan.WorkflowNode {
+	return elcapitan.WorkflowNode{
+		Key: key, Kind: elcapitan.WorkflowTaskNode, Definition: ref, DependsOn: predecessors, Input: json.RawMessage(mapping),
 	}
 }

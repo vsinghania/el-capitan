@@ -45,10 +45,10 @@ func TestStandaloneTaskAdmissionAndTenantIsolation(t *testing.T) {
 	clientA := registryTestClient(t, server.URL, actorA.key)
 	clientB := registryTestClient(t, server.URL, actorB.key)
 	ctx := t.Context()
-	request := workflow.SubmitTaskRequest{
-		IdempotencyKey: "same-key", Definition: workflow.DefinitionReference{Name: contract.Name, Version: 1},
+	request := elcapitan.SubmitTaskRequest{
+		IdempotencyKey: "same-key", Definition: elcapitan.DefinitionReference{Name: contract.Name, Version: 1},
 		Input:           json.RawMessage(`{"numbers":[1,2,3],"label":"example"}`),
-		ExecutionPolicy: &workflow.TaskDefinitionPolicyOverrides{MaxAttempts: new(2), AttemptTimeoutMS: new(int64(10000))},
+		ExecutionPolicy: &elcapitan.TaskDefinitionPolicyOverrides{MaxAttempts: new(2), AttemptTimeoutMS: new(int64(10000))},
 	}
 	private, created, err := clientA.SubmitTask(ctx, request)
 	if err != nil || !created || private.DefinitionVersionID != aVersion.ID || private.Status != "queued" ||
@@ -58,7 +58,7 @@ func TestStandaloneTaskAdmissionAndTenantIsolation(t *testing.T) {
 	}
 	replay := request
 	replay.Input = json.RawMessage(`{ "label": "example", "numbers": [1,2,3] }`)
-	replay.Definition.Scope = workflow.TenantScope
+	replay.Definition.Scope = elcapitan.TenantScope
 	matching, created, err := clientA.SubmitTask(ctx, replay)
 	if err != nil || created || matching.ID != private.ID {
 		t.Fatalf("canonical replay: %+v, %t, %v", matching, created, err)
@@ -66,21 +66,21 @@ func TestStandaloneTaskAdmissionAndTenantIsolation(t *testing.T) {
 
 	for _, test := range []struct {
 		name   string
-		mutate func(*workflow.SubmitTaskRequest)
+		mutate func(*elcapitan.SubmitTaskRequest)
 		status int
 		code   string
 	}{
-		{"changed explicit policy", func(r *workflow.SubmitTaskRequest) { r.ExecutionPolicy = nil }, 409, "idempotency_conflict"},
-		{"changed scope", func(r *workflow.SubmitTaskRequest) { r.Definition.Scope = workflow.GlobalScope }, 409, "idempotency_conflict"},
-		{"changed input", func(r *workflow.SubmitTaskRequest) {
+		{"changed explicit policy", func(r *elcapitan.SubmitTaskRequest) { r.ExecutionPolicy = nil }, 409, "idempotency_conflict"},
+		{"changed scope", func(r *elcapitan.SubmitTaskRequest) { r.Definition.Scope = elcapitan.GlobalScope }, 409, "idempotency_conflict"},
+		{"changed input", func(r *elcapitan.SubmitTaskRequest) {
 			r.Input = json.RawMessage(`{"numbers":[1.0,2,3],"label":"example"}`)
 		}, 409, "idempotency_conflict"},
-		{"unknown version", func(r *workflow.SubmitTaskRequest) { r.IdempotencyKey = "unknown"; r.Definition.Version = 2 }, 404, "not_found"},
-		{"inaccessible private version", func(r *workflow.SubmitTaskRequest) {
+		{"unknown version", func(r *elcapitan.SubmitTaskRequest) { r.IdempotencyKey = "unknown"; r.Definition.Version = 2 }, 404, "not_found"},
+		{"inaccessible private version", func(r *elcapitan.SubmitTaskRequest) {
 			r.IdempotencyKey = "inaccessible"
 			r.Definition.Name = bVersion.Name
 		}, 404, "not_found"},
-		{"invalid input", func(r *workflow.SubmitTaskRequest) { r.IdempotencyKey = "invalid"; r.Input = json.RawMessage(`{}`) }, 422, "invalid_input"},
+		{"invalid input", func(r *elcapitan.SubmitTaskRequest) { r.IdempotencyKey = "invalid"; r.Input = json.RawMessage(`{}`) }, 422, "invalid_input"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			changed := request
@@ -91,16 +91,16 @@ func TestStandaloneTaskAdmissionAndTenantIsolation(t *testing.T) {
 	}
 	registryHTTP(t, server.URL, http.MethodPost, "/v1/tasks", actorA.key, "spoofed", `{"tenant_id":"other","definition":{"name":"example.validate","version":1},"input":{}}`, http.StatusBadRequest)
 
-	request.Definition.Scope = workflow.GlobalScope
+	request.Definition.Scope = elcapitan.GlobalScope
 	other, created, err := clientB.SubmitTask(ctx, request)
 	if err != nil || !created || other.ID == private.ID || other.DefinitionVersionID != global.ID {
 		t.Fatalf("global or tenant-idempotency submission: %+v, %t, %v", other, created, err)
 	}
 	_, err = clientB.GetTask(ctx, private.ID)
 	checkRegistryError(t, err, 404, "not_found")
-	_, err = clientB.ListTaskAttempts(ctx, private.ID, workflow.ListTaskAttemptsOptions{})
+	_, err = clientB.ListTaskAttempts(ctx, private.ID, elcapitan.ListTaskAttemptsOptions{})
 	checkRegistryError(t, err, 404, "not_found")
-	own, err := clientB.ListTasks(ctx, workflow.ListTasksOptions{})
+	own, err := clientB.ListTasks(ctx, elcapitan.ListTasksOptions{})
 	if err != nil || len(own.Items) != 1 || own.Items[0].ID != other.ID {
 		t.Fatalf("tenant task list: %+v, %v", own, err)
 	}
@@ -280,9 +280,9 @@ func TestStandaloneAdmissionAtomicIdempotencyAndPolicyReplay(t *testing.T) {
 	server := httptest.NewServer(handler)
 	defer server.Close()
 	client := registryTestClient(t, server.URL, key.Token)
-	publicRequest := workflow.SubmitTaskRequest{
-		IdempotencyKey: req.Key, Definition: workflow.DefinitionReference{Name: req.Definition.Name, Version: req.Definition.Version},
-		Input: req.Input, ExecutionPolicy: &workflow.TaskDefinitionPolicyOverrides{MaxAttempts: new(2)},
+	publicRequest := elcapitan.SubmitTaskRequest{
+		IdempotencyKey: req.Key, Definition: elcapitan.DefinitionReference{Name: req.Definition.Name, Version: req.Definition.Version},
+		Input: req.Input, ExecutionPolicy: &elcapitan.TaskDefinitionPolicyOverrides{MaxAttempts: new(2)},
 	}
 	replayed, created, err := client.SubmitTask(t.Context(), publicRequest)
 	if err != nil || created || replayed.ID != id || replayed.ExecutionPolicy.MaxAttempts != 2 {
@@ -293,11 +293,11 @@ func TestStandaloneAdmissionAtomicIdempotencyAndPolicyReplay(t *testing.T) {
 	checkRegistryError(t, err, 422, "invalid_policy")
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
-	page, err := client.ListTasks(ctx, workflow.ListTasksOptions{Limit: 1})
+	page, err := client.ListTasks(ctx, elcapitan.ListTasksOptions{Limit: 1})
 	if err != nil || len(page.Items) != 1 || page.NextAfterID != page.Items[0].ID {
 		t.Fatalf("first task page: %+v, %v", page, err)
 	}
-	next, err := client.ListTasks(ctx, workflow.ListTasksOptions{Limit: 1, AfterID: page.NextAfterID})
+	next, err := client.ListTasks(ctx, elcapitan.ListTasksOptions{Limit: 1, AfterID: page.NextAfterID})
 	if err != nil || len(next.Items) != 1 || next.Items[0].ID <= page.Items[0].ID || next.NextAfterID != "" {
 		t.Fatalf("next task page: %+v, %v", next, err)
 	}

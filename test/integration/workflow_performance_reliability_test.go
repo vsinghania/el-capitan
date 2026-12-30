@@ -22,7 +22,7 @@ import (
 	"github.com/vsinghania/el-capitan/internal/platform/postgres"
 	"github.com/vsinghania/el-capitan/internal/platform/rabbitmq"
 	"github.com/vsinghania/el-capitan/internal/workerwire"
-	workflow "github.com/vsinghania/el-capitan/sdk/go"
+	"github.com/vsinghania/el-capitan/sdk/go"
 )
 
 type reliabilityWorkload struct {
@@ -62,7 +62,7 @@ func runReliabilityWorkload(t *testing.T, binary string, workload reliabilityWor
 	query.Set("application_name", "workflow-reliability-benchmark")
 	databaseURL.RawQuery = query.Encode()
 
-	clients := make([]*workflow.Client, 0, workload.replicas)
+	clients := make([]*elcapitan.Client, 0, workload.replicas)
 	engines := make([]*reliabilityEngineProcess, 0, workload.replicas)
 	enginePIDs := make([]string, 0, workload.replicas)
 	var firstEndpoint string
@@ -190,12 +190,12 @@ func runReliabilityWorkload(t *testing.T, binary string, workload reliabilityWor
 	}
 }
 
-func (workload reliabilityWorkload) definition(taskName string) *workflow.InlineWorkflowDefinition {
+func (workload reliabilityWorkload) definition(taskName string) *elcapitan.InlineWorkflowDefinition {
 	if workload.nodes == 0 {
 		return nil
 	}
-	ref := workflow.DefinitionReference{Name: taskName, Version: 1}
-	nodes := []workflow.WorkflowNode{integrationtest.WorkflowNode("root", ref, "{}")}
+	ref := elcapitan.DefinitionReference{Name: taskName, Version: 1}
+	nodes := []elcapitan.WorkflowNode{integrationtest.WorkflowNode("root", ref, "{}")}
 	branches := make([]string, 0, workload.nodes-2)
 	for index := range workload.nodes - 2 {
 		key := fmt.Sprintf("branch-%03d", index)
@@ -203,18 +203,18 @@ func (workload reliabilityWorkload) definition(taskName string) *workflow.Inline
 		branches = append(branches, key)
 	}
 	nodes = append(nodes, integrationtest.WorkflowNode("join", ref, "{}", branches...))
-	return &workflow.InlineWorkflowDefinition{Nodes: nodes, Output: json.RawMessage(`{"$ref":{"source":"node_output","node":"join","pointer":""}}`)}
+	return &elcapitan.InlineWorkflowDefinition{Nodes: nodes, Output: json.RawMessage(`{"$ref":{"source":"node_output","node":"join","pointer":""}}`)}
 }
 
-func admitReliabilityWorkload(ctx context.Context, client *workflow.Client, taskName string, definition *workflow.InlineWorkflowDefinition, key string) error {
+func admitReliabilityWorkload(ctx context.Context, client *elcapitan.Client, taskName string, definition *elcapitan.InlineWorkflowDefinition, key string) error {
 	var created bool
 	var err error
 	if definition == nil {
-		_, created, err = client.SubmitTask(ctx, workflow.SubmitTaskRequest{
-			IdempotencyKey: key, Definition: workflow.DefinitionReference{Name: taskName, Version: 1}, Input: json.RawMessage("{}"),
+		_, created, err = client.SubmitTask(ctx, elcapitan.SubmitTaskRequest{
+			IdempotencyKey: key, Definition: elcapitan.DefinitionReference{Name: taskName, Version: 1}, Input: json.RawMessage("{}"),
 		})
 	} else {
-		_, created, err = client.SubmitWorkflow(ctx, workflow.SubmitWorkflowRequest{
+		_, created, err = client.SubmitWorkflow(ctx, elcapitan.SubmitWorkflowRequest{
 			IdempotencyKey: key, InlineDefinition: definition, Input: json.RawMessage("{}"),
 		})
 	}

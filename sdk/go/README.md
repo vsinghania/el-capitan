@@ -24,8 +24,9 @@ go get github.com/vsinghania/el-capitan/sdk/go@v0.6.0
 
 ## HTTP client
 
-Import `github.com/vsinghania/el-capitan/sdk/go` as `workflow`.
-Initialize with `workflow.NewClient(workflow.ClientOptions{Endpoint: endpoint,
+Import `github.com/vsinghania/el-capitan/sdk/go`. Its package name is `elcapitan`, so no
+import alias is needed.
+Initialize with `elcapitan.NewClient(elcapitan.ClientOptions{Endpoint: endpoint,
 APIKey: apiKey})`. Use a context with a deadline for calls.
 
 Use HTTPS unless the endpoint is loopback. Containers on one machine can reach the
@@ -34,7 +35,7 @@ engine by name over a private network. To use plain HTTP there, set
 endpoint:
 
 ```go
-client, err := workflow.NewClient(workflow.ClientOptions{
+client, err := elcapitan.NewClient(elcapitan.ClientOptions{
     Endpoint:           "http://el-capitan:8080",
     InsecureHTTPOrigin: "http://el-capitan:8080",
     APIKey:             apiKey,
@@ -69,11 +70,11 @@ A [schedule](../../api/schedules-v1.md) starts a registered workflow on a cron
 expression or a fixed delay. It requires an engine with schema 14 or later.
 
 ```go
-schedule, created, err := client.CreateSchedule(ctx, workflow.CreateScheduleRequest{
+schedule, created, err := client.CreateSchedule(ctx, elcapitan.CreateScheduleRequest{
     IdempotencyKey: "daily-report-schedule",
     Name:           "daily-report",
-    Definition:     workflow.ScheduleDefinitionReference{Name: "reports.daily"},
-    Type:           workflow.CronSchedule,
+    Definition:     elcapitan.ScheduleDefinitionReference{Name: "reports.daily"},
+    Type:           elcapitan.CronSchedule,
     CronExpression: "0 9 * * *",
     Timezone:       "Asia/Kolkata",
     Input:          json.RawMessage(`{}`),
@@ -92,28 +93,60 @@ same request then creates another schedule.
 `ClearScheduleBoundary` removes it.
 
 ```go
-schedule, err = client.UpdateSchedule(ctx, schedule.ID, workflow.UpdateScheduleRequest{
+schedule, err = client.UpdateSchedule(ctx, schedule.ID, elcapitan.UpdateScheduleRequest{
     CronExpression: "0 10 * * *",
-    EndsAt:         workflow.ClearScheduleBoundary(),
+    EndsAt:         elcapitan.ClearScheduleBoundary(),
 })
 ```
 
 `ListSchedules` returns summaries without the input. List a schedule's runs with
-`ListWorkflowRunsOptions.ScheduleID`. Rejections are `*workflow.APIError` values
+`ListWorkflowRunsOptions.ScheduleID`. Rejections are `*elcapitan.APIError` values
 with a `Code` such as `schedule_expired` or `invalid_workflow_input`.
 
 ## Worker
 
 Provide the service URL, tenant API key, restricted tenant broker URL and a
-unique worker ID to `workflow.NewWorker`. Map each exact
-`workflow.DefinitionReference` to a `workflow.HandlerRegistration`. Run
-`worker.Run(ctx)` with a context canceled on SIGINT or SIGTERM and wait for
+unique worker ID to `elcapitan.NewWorker`, with one `elcapitan.TaskHandler` for each
+exact definition version. Run `worker.Run(ctx)` with a context canceled on SIGINT or SIGTERM and wait for
 it to return. The broker URL can come from your configuration or from
 `Client.GetBrokerCredentials`. The worker stops claiming and drains active handlers according
 to its shutdown configuration.
 
-Handlers return `workflow.Success(result)`, `workflow.Suspend(options)`, or
-an error. Use `workflow.Permanent(err)` for a terminal error. Call
+A handler is a type with two methods. `Metadata` returns the exact definition, whose
+scope defaults to the tenant, and an optional `ExpectedContentHash`. With a hash, the
+worker does not start unless the registered contract matches. `Execute` runs one
+attempt. Give a handler its dependencies when you construct it:
+
+```go
+type greetingHandler struct {
+	greetings GreetingStore
+}
+
+func (greetingHandler) Metadata() elcapitan.HandlerMetadata {
+	return elcapitan.HandlerMetadata{Definition: elcapitan.DefinitionReference{Name: "demo.greeting", Version: 1}}
+}
+
+func (handler greetingHandler) Execute(ctx context.Context, task elcapitan.Task) (elcapitan.HandlerResult, error) {
+	greeting, err := handler.greetings.Find(ctx, task.Input)
+	if err != nil {
+		return elcapitan.HandlerResult{}, err
+	}
+	return elcapitan.Success(greeting), nil
+}
+
+// In WorkerOptions:
+Handlers: []elcapitan.TaskHandler{greetingHandler{greetings: store}, stdlib.SHA256Handler{}},
+```
+
+`NewWorker` reads `Metadata` once and keeps the instance. The worker calls `Execute` on
+that instance for every task, and calls can overlap when
+`ConcurrencyPerSubscription` is above one. Protect shared state, and keep the state of a
+single task in local variables. To serve two versions of a contract, register two
+handlers. The [sum worker](examples/sum-worker/) does that. The worker does not
+create definitions, so register them first.
+
+`Execute` returns `elcapitan.Success(result)`, `elcapitan.Suspend(options)`, or
+an error. Use `elcapitan.Permanent(err)` for a terminal error. Call
 `task.Checkpoint(ctx, request)` to store progress and use the task's checkpoint
 and pending resume input on resumed execution. See the
 [planning worker](examples/planning-worker/) for the resume acknowledgement.
@@ -124,7 +157,7 @@ failure or lease loss. Keep external effects idempotent. The
 
 ### Worker lifecycle
 
-`NewWorker` validates configuration and copies the handler registry. `Run`
+`NewWorker` validates configuration and reads each handler's metadata. `Run`
 authenticates and registers the pinned definitions, then starts a fixed pool
 of claim and execution slots. Each AMQP session opens a subscription per
 registered definition. If a subscription ends, the worker reconnects the set
@@ -168,10 +201,10 @@ committed, the retry returns HTTP 404 with `OutcomeUnknown` set, and the
 schedule no longer exists.
 
 ```go
-client, err := workflow.NewClient(workflow.ClientOptions{
+client, err := elcapitan.NewClient(elcapitan.ClientOptions{
     Endpoint: endpoint,
     APIKey: apiKey,
-    Retry: &workflow.RetryOptions{MaxRetries: 0},
+    Retry: &elcapitan.RetryOptions{MaxRetries: 0},
     OperationTimeout: 8 * time.Second,
 })
 ```
@@ -184,8 +217,8 @@ scoped connection retries underneath SDK-managed attempts, except for
 checkpoint and reconciliation loops use their existing policy.
 
 Supply and retain the same idempotency key and request for a logical mutation
-across process restarts. `errors.As` still finds `*workflow.APIError`. It can
-also find `*workflow.RequestError` for the attempt count and
+across process restarts. `errors.As` still finds `*elcapitan.APIError`. It can
+also find `*elcapitan.RequestError` for the attempt count and
 `OutcomeUnknown` when a mutation may have committed.
 
 Run the examples from the repository root.
@@ -221,18 +254,30 @@ import (
 	"fmt"
 	"time"
 
-	workflow "github.com/vsinghania/el-capitan/sdk/go"
+	"github.com/vsinghania/el-capitan/sdk/go"
 )
+
+type echoHandler struct {
+	definition elcapitan.DefinitionReference
+}
+
+func (handler echoHandler) Metadata() elcapitan.HandlerMetadata {
+	return elcapitan.HandlerMetadata{Definition: handler.definition}
+}
+
+func (echoHandler) Execute(_ context.Context, task elcapitan.Task) (elcapitan.HandlerResult, error) {
+	return elcapitan.Success(task.Input), nil
+}
 
 func runEcho(ctx context.Context, endpoint, apiKey, brokerURL, workerID, taskKey string) (result json.RawMessage, err error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
-	client, err := workflow.NewClient(workflow.ClientOptions{Endpoint: endpoint, APIKey: apiKey})
+	client, err := elcapitan.NewClient(elcapitan.ClientOptions{Endpoint: endpoint, APIKey: apiKey})
 	if err != nil {
 		return nil, err
 	}
-	version, _, err := client.RegisterTaskDefinition(ctx, workflow.RegisterTaskDefinitionRequest{
+	version, _, err := client.RegisterTaskDefinition(ctx, elcapitan.RegisterTaskDefinitionRequest{
 		IdempotencyKey: "demo-echo-definition-v1",
 		Name:           "demo.echo",
 		InputSchema:    json.RawMessage(`{"type":"string"}`),
@@ -241,17 +286,13 @@ func runEcho(ctx context.Context, endpoint, apiKey, brokerURL, workerID, taskKey
 	if err != nil {
 		return nil, err
 	}
-	definition := workflow.DefinitionReference{Scope: version.Scope, Name: version.Name, Version: version.Version}
-	worker, err := workflow.NewWorker(workflow.WorkerOptions{
+	definition := elcapitan.DefinitionReference{Scope: version.Scope, Name: version.Name, Version: version.Version}
+	worker, err := elcapitan.NewWorker(elcapitan.WorkerOptions{
 		ServiceURL: endpoint,
 		APIKey:     apiKey,
 		BrokerURL:  brokerURL,
 		WorkerID:   workerID,
-		Handlers: map[workflow.DefinitionReference]workflow.HandlerRegistration{
-			definition: {Handler: func(_ context.Context, task workflow.Task) (workflow.HandlerResult, error) {
-				return workflow.Success(task.Input), nil
-			}},
-		},
+		Handlers:   []elcapitan.TaskHandler{echoHandler{definition: definition}},
 	})
 	if err != nil {
 		return nil, err
@@ -267,7 +308,7 @@ func runEcho(ctx context.Context, endpoint, apiKey, brokerURL, workerID, taskKey
 		err = errors.Join(err, <-workerDone)
 	}()
 
-	task, _, err := client.SubmitTask(ctx, workflow.SubmitTaskRequest{
+	task, _, err := client.SubmitTask(ctx, elcapitan.SubmitTaskRequest{
 		IdempotencyKey: taskKey,
 		Definition:     definition,
 		Input:          json.RawMessage(`"hello"`),
@@ -290,9 +331,9 @@ func runEcho(ctx context.Context, endpoint, apiKey, brokerURL, workerID, taskKey
 				return nil, err
 			}
 			switch task.Status {
-			case workflow.TaskStatusSucceeded:
+			case elcapitan.TaskStatusSucceeded:
 				return task.Result, nil
-			case workflow.TaskStatusFailed, workflow.TaskStatusSkipped:
+			case elcapitan.TaskStatusFailed, elcapitan.TaskStatusSkipped:
 				return nil, fmt.Errorf("task %s ended with status %s (%s)", task.ID, task.Status, task.ErrorCode)
 			}
 		}

@@ -20,7 +20,7 @@ import (
 	"github.com/vsinghania/el-capitan/internal/integrationtest"
 	"github.com/vsinghania/el-capitan/internal/tenant"
 	"github.com/vsinghania/el-capitan/internal/workerwire"
-	workflow "github.com/vsinghania/el-capitan/sdk/go"
+	"github.com/vsinghania/el-capitan/sdk/go"
 )
 
 func TestReliabilityRevokedCredentialsRejectLiveCheckpointAndSuspension(t *testing.T) {
@@ -78,23 +78,23 @@ func verifyRevokedInteraction(t *testing.T, binary, path string, draining bool) 
 	}))
 	t.Cleanup(server.Close)
 
-	assignment := make(chan workflow.Task, 1)
+	assignment := make(chan elcapitan.Task, 1)
 	proceed := make(chan struct{})
-	worker, err := workflow.NewWorker(workflow.WorkerOptions{
+	worker, err := elcapitan.NewWorker(elcapitan.WorkerOptions{
 		ServiceURL: server.URL, APIKey: issued.Token, BrokerURL: fixture.brokerURL, WorkerID: "interaction-worker",
-		Handlers: map[workflow.DefinitionReference]workflow.HandlerRegistration{
-			{Name: fixture.taskName, Version: 1}: {Handler: func(ctx context.Context, item workflow.Task) (workflow.HandlerResult, error) {
+		Handlers: []elcapitan.TaskHandler{
+			integrationtest.NewHandler(elcapitan.DefinitionReference{Name: fixture.taskName, Version: 1}, func(ctx context.Context, item elcapitan.Task) (elcapitan.HandlerResult, error) {
 				assignment <- item
 				select {
 				case <-ctx.Done():
-					return workflow.HandlerResult{}, ctx.Err()
+					return elcapitan.HandlerResult{}, ctx.Err()
 				case <-proceed:
 				}
 				if path == workerwire.CheckpointPath {
-					return workflow.HandlerResult{}, item.Checkpoint(ctx, workflow.CheckpointRequest{State: json.RawMessage("null")})
+					return elcapitan.HandlerResult{}, item.Checkpoint(ctx, elcapitan.CheckpointRequest{State: json.RawMessage("null")})
 				}
 				return suspendReliabilityTask(ctx, item)
-			}},
+			}),
 		},
 	})
 	if err != nil {
@@ -109,10 +109,10 @@ func verifyRevokedInteraction(t *testing.T, binary, path string, draining bool) 
 	}()
 	t.Cleanup(func() { stopWorker(); <-joined })
 
-	submit := func(key string) workflow.TaskExecution {
+	submit := func(key string) elcapitan.TaskExecution {
 		t.Helper()
-		accepted, created, err := client.SubmitTask(ctx, workflow.SubmitTaskRequest{
-			IdempotencyKey: key, Definition: workflow.DefinitionReference{Name: fixture.taskName, Version: 1},
+		accepted, created, err := client.SubmitTask(ctx, elcapitan.SubmitTaskRequest{
+			IdempotencyKey: key, Definition: elcapitan.DefinitionReference{Name: fixture.taskName, Version: 1},
 			Input: json.RawMessage(`{"numbers":[1,2,3]}`),
 		})
 		if err != nil || !created {
@@ -138,7 +138,7 @@ func verifyRevokedInteraction(t *testing.T, binary, path string, draining bool) 
 	close(proceed)
 	select {
 	case err := <-result:
-		if !errors.Is(err, workflow.ErrWorkerAuthentication) || rejected.Load() != 1 {
+		if !errors.Is(err, elcapitan.ErrWorkerAuthentication) || rejected.Load() != 1 {
 			t.Fatalf("expected one definitive authentication rejection: count=%d, %v", rejected.Load(), err)
 		}
 	case <-ctx.Done():
@@ -146,14 +146,14 @@ func verifyRevokedInteraction(t *testing.T, binary, path string, draining bool) 
 	}
 
 	fixture.startWorker(t, ctx, engine.endpoint, "authorized-replacement",
-		func(context.Context, workflow.Task) (workflow.HandlerResult, error) { return compositeResult(6), nil })
+		func(context.Context, elcapitan.Task) (elcapitan.HandlerResult, error) { return compositeResult(6), nil })
 	unrelated := submit("unaffected-after-key-revocation")
-	healthy := awaitReliabilityTask(t, ctx, client, unrelated.ID, workflow.TaskStatusSucceeded)
+	healthy := awaitReliabilityTask(t, ctx, client, unrelated.ID, elcapitan.TaskStatusSucceeded)
 	if healthy.AttemptCount != 1 || healthy.FailureCount != 0 {
 		t.Fatalf("revoked worker affected the valid worker's task: %+v", healthy)
 	}
-	recovered := awaitReliabilityTask(t, ctx, client, accepted.ID, workflow.TaskStatusSucceeded)
-	attempts, err := client.ListTaskAttempts(ctx, accepted.ID, workflow.ListTaskAttemptsOptions{})
+	recovered := awaitReliabilityTask(t, ctx, client, accepted.ID, elcapitan.TaskStatusSucceeded)
+	attempts, err := client.ListTaskAttempts(ctx, accepted.ID, elcapitan.ListTaskAttemptsOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +213,7 @@ func TestReliabilityTenantCannotReplayAnotherTenantsWorkerOperations(t *testing.
 	} {
 		integrationtest.Request(t, ctx, engine.endpoint, foreign.Key, http.MethodPost, operation.path, operation.body, http.StatusConflict, nil)
 	}
-	_, err = foreignClient.ListTaskAttempts(ctx, node.TaskID, workflow.ListTaskAttemptsOptions{})
+	_, err = foreignClient.ListTaskAttempts(ctx, node.TaskID, elcapitan.ListTaskAttemptsOptions{})
 	integrationtest.CheckAPIError(t, err, http.StatusNotFound, "not_found")
 
 	var suspension workerwire.SuspensionResult
@@ -223,7 +223,7 @@ func TestReliabilityTenantCannotReplayAnotherTenantsWorkerOperations(t *testing.
 	_, err = foreignClient.ResumeTask(ctx, node.TaskID, suspension.SuspensionID, reliabilityResumeRequest())
 	integrationtest.CheckAPIError(t, err, http.StatusNotFound, "not_found")
 	_, err = foreignClient.TerminateTaskSuspension(ctx, node.TaskID, suspension.SuspensionID,
-		workflow.TerminateTaskSuspensionRequest{IdempotencyKey: "foreign-terminate", Reason: "test"})
+		elcapitan.TerminateTaskSuspensionRequest{IdempotencyKey: "foreign-terminate", Reason: "test"})
 	integrationtest.CheckAPIError(t, err, http.StatusNotFound, "not_found")
 	fixture.requireSuspended(t, ctx, ownerClient, node.TaskID, suspension.SuspensionID)
 	integrationtest.AssertDatabaseInvariants(t, fixture.database)

@@ -24,27 +24,43 @@ cat > main.go <<'GO'
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"log"
 
-	workflow "github.com/vsinghania/el-capitan/sdk/go"
+	"github.com/vsinghania/el-capitan/sdk/go"
 	"github.com/vsinghania/el-capitan/sdk/go/stdlib"
 )
+
+type prefixHandler struct {
+	prefix string
+}
+
+func (prefixHandler) Metadata() elcapitan.HandlerMetadata {
+	return elcapitan.HandlerMetadata{Definition: elcapitan.DefinitionReference{Name: "consumer.prefix", Version: 1}}
+}
+
+func (handler prefixHandler) Execute(_ context.Context, task elcapitan.Task) (elcapitan.HandlerResult, error) {
+	var value string
+	if err := json.Unmarshal(task.Input, &value); err != nil {
+		return elcapitan.HandlerResult{}, elcapitan.Permanent(err)
+	}
+	output, err := json.Marshal(handler.prefix + value)
+	return elcapitan.Success(output), err
+}
 
 func main() {
 	const endpoint = "http://127.0.0.1:8080"
 	const key = "consumer-example"
-	if _, err := workflow.NewClient(workflow.ClientOptions{Endpoint: endpoint, APIKey: key}); err != nil {
+	if _, err := elcapitan.NewClient(elcapitan.ClientOptions{Endpoint: endpoint, APIKey: key}); err != nil {
 		log.Fatal(err)
 	}
-	definition, handler := stdlib.SHA256Registration()
-	if _, err := workflow.NewWorker(workflow.WorkerOptions{
+	if _, err := elcapitan.NewWorker(elcapitan.WorkerOptions{
 		ServiceURL: endpoint,
 		APIKey:     key,
 		BrokerURL:  "amqp://127.0.0.1/",
 		WorkerID:   "independent-consumer",
-		Handlers: map[workflow.DefinitionReference]workflow.HandlerRegistration{
-			definition: handler,
-		},
+		Handlers:   []elcapitan.TaskHandler{stdlib.SHA256Handler{}, prefixHandler{prefix: "hello "}},
 	}); err != nil {
 		log.Fatal(err)
 	}

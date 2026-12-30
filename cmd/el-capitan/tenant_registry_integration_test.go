@@ -67,17 +67,17 @@ func TestTenantIsolationAndGlobalDiscovery(t *testing.T) {
 	registryHTTP(t, server.URL, http.MethodPost, tenantPath+"/system/api-keys", operator.APIKey, "", `{"name":"reserved"}`, http.StatusBadRequest)
 	registryHTTP(t, server.URL, http.MethodGet, "/v1/admin/operator-keys", operator.APIKey, "", "", http.StatusNotFound)
 
-	request := workflow.RegisterTaskDefinitionRequest{
+	request := elcapitan.RegisterTaskDefinitionRequest{
 		IdempotencyKey: "shared", Name: "shared.parse", InputSchema: json.RawMessage("true"), OutputSchema: json.RawMessage("true"),
 	}
 	type result struct {
-		version workflow.TaskDefinitionVersionSummary
+		version elcapitan.TaskDefinitionVersionSummary
 		created bool
 		err     error
 	}
 	registered := make([]result, 2)
 	var workers sync.WaitGroup
-	for index, client := range []*workflow.Client{leftClient, rightClient} {
+	for index, client := range []*elcapitan.Client{leftClient, rightClient} {
 		workers.Go(func() {
 			version, created, err := client.RegisterTaskDefinition(t.Context(), request)
 			registered[index] = result{version: version, created: created, err: err}
@@ -85,7 +85,7 @@ func TestTenantIsolationAndGlobalDiscovery(t *testing.T) {
 	}
 	workers.Wait()
 	for _, entry := range registered {
-		if entry.err != nil || !entry.created || entry.version.Version != 1 || entry.version.Scope != workflow.TenantScope {
+		if entry.err != nil || !entry.created || entry.version.Version != 1 || entry.version.Scope != elcapitan.TenantScope {
 			t.Fatalf("independent tenant registration failed: %+v", entry)
 		}
 	}
@@ -100,9 +100,9 @@ func TestTenantIsolationAndGlobalDiscovery(t *testing.T) {
 	if _, created, err := leftClient.RegisterTaskDefinition(t.Context(), own); err != nil || !created {
 		t.Fatalf("register private contract: %t, %v", created, err)
 	}
-	_, err := rightClient.GetTaskDefinitionVersion(t.Context(), own.Name, 1, workflow.GetTaskDefinitionVersionOptions{})
+	_, err := rightClient.GetTaskDefinitionVersion(t.Context(), own.Name, 1, elcapitan.GetTaskDefinitionVersionOptions{})
 	checkRegistryError(t, err, http.StatusNotFound, "not_found")
-	rightPage, err := rightClient.ListTaskDefinitions(t.Context(), workflow.ListTaskDefinitionsOptions{})
+	rightPage, err := rightClient.ListTaskDefinitions(t.Context(), elcapitan.ListTaskDefinitionsOptions{})
 	if err != nil || len(rightPage.Items) != 1 || rightPage.Items[0].ID != registered[1].version.TaskDefinitionID {
 		t.Fatalf("unexpected authenticated discovery: %+v, %v", rightPage, err)
 	}
@@ -129,21 +129,21 @@ func TestTenantIsolationAndGlobalDiscovery(t *testing.T) {
 	}
 	registryHTTP(t, server.URL, http.MethodPost, global, operator.APIKey, "another-global", `{"name":"a.global","input_schema":true,"output_schema":true}`, http.StatusCreated)
 	registryHTTP(t, server.URL, http.MethodGet, global+"/shared.parse/versions/1", operator.APIKey, "", "", http.StatusOK)
-	for _, client := range []*workflow.Client{leftClient, rightClient} {
-		first, err := client.ListTaskDefinitions(t.Context(), workflow.ListTaskDefinitionsOptions{Limit: 1, Scope: workflow.GlobalScope})
+	for _, client := range []*elcapitan.Client{leftClient, rightClient} {
+		first, err := client.ListTaskDefinitions(t.Context(), elcapitan.ListTaskDefinitionsOptions{Limit: 1, Scope: elcapitan.GlobalScope})
 		if err != nil || len(first.Items) != 1 || first.Items[0].Name != "a.global" || first.NextAfterName != "a.global" {
 			t.Fatalf("first global page: %+v, %v", first, err)
 		}
-		second, err := client.ListTaskDefinitions(t.Context(), workflow.ListTaskDefinitionsOptions{Limit: 1, Scope: workflow.GlobalScope, AfterName: first.NextAfterName})
-		if err != nil || len(second.Items) != 1 || second.Items[0].Name != request.Name || second.Items[0].Scope != workflow.GlobalScope {
+		second, err := client.ListTaskDefinitions(t.Context(), elcapitan.ListTaskDefinitionsOptions{Limit: 1, Scope: elcapitan.GlobalScope, AfterName: first.NextAfterName})
+		if err != nil || len(second.Items) != 1 || second.Items[0].Name != request.Name || second.Items[0].Scope != elcapitan.GlobalScope {
 			t.Fatalf("next global page: %+v, %v", second, err)
 		}
-		private, err := client.GetTaskDefinitionVersion(t.Context(), request.Name, 1, workflow.GetTaskDefinitionVersionOptions{})
-		if err != nil || private.Scope != workflow.TenantScope || string(private.InputSchema) != "true" {
+		private, err := client.GetTaskDefinitionVersion(t.Context(), request.Name, 1, elcapitan.GetTaskDefinitionVersionOptions{})
+		if err != nil || private.Scope != elcapitan.TenantScope || string(private.InputSchema) != "true" {
 			t.Fatalf("default scope did not select the private definition: %+v, %v", private, err)
 		}
-		exact, err := client.GetTaskDefinitionVersion(t.Context(), request.Name, 1, workflow.GetTaskDefinitionVersionOptions{Scope: workflow.GlobalScope})
-		if err != nil || exact.Scope != workflow.GlobalScope || string(exact.InputSchema) != "false" || exact.ID == private.ID {
+		exact, err := client.GetTaskDefinitionVersion(t.Context(), request.Name, 1, elcapitan.GetTaskDefinitionVersionOptions{Scope: elcapitan.GlobalScope})
+		if err != nil || exact.Scope != elcapitan.GlobalScope || string(exact.InputSchema) != "false" || exact.ID == private.ID {
 			t.Fatalf("explicit scope did not select the global definition: %+v, %v", exact, err)
 		}
 	}
@@ -184,7 +184,7 @@ func TestCredentialLifecycleAcrossEngineInstances(t *testing.T) {
 	issued := issueTestTenantKey(t, first.URL, operator.APIKey, left.ID)
 	secondKey := runRegistryCLI[cliIssuedKey](t, options, "api-key", "create", "--tenant-id", string(left.ID), "--name", "cli-key")
 	scopeClient := registryTestClient(t, second.URL, issued.APIKey)
-	if _, err := scopeClient.ListTaskDefinitions(t.Context(), workflow.ListTaskDefinitionsOptions{}); err != nil {
+	if _, err := scopeClient.ListTaskDefinitions(t.Context(), elcapitan.ListTaskDefinitionsOptions{}); err != nil {
 		t.Fatal("valid tenant credential was rejected")
 	}
 
@@ -225,18 +225,18 @@ func TestCredentialLifecycleAcrossEngineInstances(t *testing.T) {
 
 	wrongPath := "/v1/admin/tenants/" + string(right.ID) + "/api-keys/" + issued.ID
 	registryHTTP(t, first.URL, http.MethodDelete, wrongPath, operator.APIKey, "", "", http.StatusNotFound)
-	if _, err := scopeClient.ListTaskDefinitions(t.Context(), workflow.ListTaskDefinitionsOptions{}); err != nil {
+	if _, err := scopeClient.ListTaskDefinitions(t.Context(), elcapitan.ListTaskDefinitionsOptions{}); err != nil {
 		t.Fatal("cross-tenant revocation disabled a valid key")
 	}
 	ownedPath := ownerPath + "/api-keys/" + issued.ID
 	for range 2 {
 		registryHTTP(t, first.URL, http.MethodDelete, ownedPath, operator.APIKey, "", "", http.StatusNoContent)
 	}
-	_, err = scopeClient.ListTaskDefinitions(t.Context(), workflow.ListTaskDefinitionsOptions{})
+	_, err = scopeClient.ListTaskDefinitions(t.Context(), elcapitan.ListTaskDefinitionsOptions{})
 	checkRegistryError(t, err, http.StatusUnauthorized, "unauthorized")
 
 	runRegistryCLI[struct{}](t, options, "api-key", "revoke", "--key-id", secondKey.ID)
-	_, err = registryTestClient(t, second.URL, secondKey.APIKey).ListTaskDefinitions(t.Context(), workflow.ListTaskDefinitionsOptions{})
+	_, err = registryTestClient(t, second.URL, secondKey.APIKey).ListTaskDefinitions(t.Context(), elcapitan.ListTaskDefinitionsOptions{})
 	checkRegistryError(t, err, http.StatusUnauthorized, "unauthorized")
 	expiration := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
 	expiring := runRegistryCLI[cliIssuedKey](t, options, "api-key", "create", "--tenant-id", string(left.ID), "--name", "expiring", "--expires-at", expiration)
@@ -246,7 +246,7 @@ func TestCredentialLifecycleAcrossEngineInstances(t *testing.T) {
 	if err := database.ORM().Exec("UPDATE api_keys SET expires_at = clock_timestamp() - interval '1 second' WHERE id = ?", expiring.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	_, err = registryTestClient(t, second.URL, expiring.APIKey).ListTaskDefinitions(t.Context(), workflow.ListTaskDefinitionsOptions{})
+	_, err = registryTestClient(t, second.URL, expiring.APIKey).ListTaskDefinitions(t.Context(), elcapitan.ListTaskDefinitionsOptions{})
 	checkRegistryError(t, err, http.StatusUnauthorized, "unauthorized")
 	tempOperator := runRegistryCLI[cliIssuedKey](t, options, "operator-key", "create", "--name", "expiring", "--expires-at", expiration)
 	if err := database.ORM().Exec("UPDATE operator_api_keys SET expires_at = clock_timestamp() - interval '1 second' WHERE id = ?", tempOperator.ID).Error; err != nil {
@@ -273,9 +273,9 @@ func TestBuiltinInstallationPinsVersionAndRejectsIncompatibleContract(t *testing
 			t.Fatal(err)
 		}
 		global := runRegistryCLI[cliRegistration](t, options, "global-definition", "register", "--file", contractFile, "--idempotency-key", "cli-global")
-		list := runRegistryCLI[workflow.TaskDefinitionPage](t, options, "global-definition", "list")
+		list := runRegistryCLI[elcapitan.TaskDefinitionPage](t, options, "global-definition", "list")
 		exact := runRegistryCLI[cliContract](t, options, "global-definition", "get", "--name", global.Name, "--version", "1")
-		versions := runRegistryCLI[workflow.TaskDefinitionVersionPage](t, options, "global-definition", "versions", "--name", global.Name)
+		versions := runRegistryCLI[elcapitan.TaskDefinitionVersionPage](t, options, "global-definition", "versions", "--name", global.Name)
 		if !global.Created || global.Scope != taskdefinition.GlobalScope || len(list.Items) != 2 ||
 			exact.ID != global.ID || string(exact.OutputSchema) != "false" || len(versions.Items) != 1 || versions.Items[0].ID != global.ID {
 			t.Fatal("global definition CLI did not register and discover the same contract")
@@ -284,7 +284,7 @@ func TestBuiltinInstallationPinsVersionAndRejectsIncompatibleContract(t *testing
 		owner := runRegistryCLI[cliCreatedTenant](t, options, "tenant", "create", "--name", "builtin-consumer", "--idempotency-key", "builtin-consumer")
 		server := registryTestServer(t, database)
 		contract, err := registryTestClient(t, server.URL, owner.APIKey.Key).GetTaskDefinitionVersion(t.Context(), first.Name, 1,
-			workflow.GetTaskDefinitionVersionOptions{Scope: workflow.GlobalScope})
+			elcapitan.GetTaskDefinitionVersionOptions{Scope: elcapitan.GlobalScope})
 		if err != nil || contract.ID != first.ID {
 			t.Fatalf("tenant could not discover the installed built-in: %+v, %v", contract, err)
 		}
@@ -305,10 +305,9 @@ func TestBuiltinInstallationPinsVersionAndRejectsIncompatibleContract(t *testing
 		}
 		registryHTTP(t, server.URL, http.MethodGet, "/v1/admin/task-definitions/data.sha256/versions/2", operator.APIKey, "", "", http.StatusNotFound)
 		actor := newIntegrationActor(t, database, "incompatible-builtin")
-		reference, registration := stdlib.SHA256Registration()
-		worker, err := workflow.NewWorker(workflow.WorkerOptions{
+		worker, err := elcapitan.NewWorker(elcapitan.WorkerOptions{
 			ServiceURL: server.URL, APIKey: actor.key, BrokerURL: "amqp://127.0.0.1:1/", WorkerID: "builtin-worker",
-			Handlers: map[workflow.DefinitionReference]workflow.HandlerRegistration{reference: registration},
+			Handlers: []elcapitan.TaskHandler{stdlib.SHA256Handler{}},
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -322,19 +321,19 @@ func TestBuiltinInstallationPinsVersionAndRejectsIncompatibleContract(t *testing
 	})
 }
 
-func verifyInstalledSHA256Contract(t *testing.T, installed workflow.TaskDefinitionVersion) {
+func verifyInstalledSHA256Contract(t *testing.T, installed elcapitan.TaskDefinitionVersion) {
 	t.Helper()
 	manifest := stdlib.SHA256Manifest()
-	reference, registration := stdlib.SHA256Registration()
+	metadata := stdlib.SHA256Handler{}.Metadata()
 	const versionOneHash = "e09bface94a04f66ae7ca77093f1defc798925638b83b52f135208f3a94bee7f"
-	if reference != (workflow.DefinitionReference{Scope: installed.Scope, Name: installed.Name, Version: installed.Version}) ||
+	if metadata.Definition != (elcapitan.DefinitionReference{Scope: installed.Scope, Name: installed.Name, Version: installed.Version}) ||
 		manifest.Name != installed.Name || manifest.Version != installed.Version ||
 		manifest.DefaultExecutionPolicy != installed.DefaultExecutionPolicy ||
 		installed.Suspension != nil || len(installed.CheckpointSchema) != 0 {
-		t.Fatalf("installed SHA-256 identity or policy disagrees with SDK registration and manifest: %+v", installed)
+		t.Fatalf("installed SHA-256 identity or policy disagrees with SDK handler and manifest: %+v", installed)
 	}
-	if installed.ContentHash != versionOneHash || registration.ExpectedContentHash != versionOneHash {
-		t.Fatalf("SHA-256 v1 hash mismatch: installed %s, SDK %s", installed.ContentHash, registration.ExpectedContentHash)
+	if installed.ContentHash != versionOneHash || metadata.ExpectedContentHash != versionOneHash {
+		t.Fatalf("SHA-256 v1 hash mismatch: installed %s, SDK %s", installed.ContentHash, metadata.ExpectedContentHash)
 	}
 	for _, pair := range []struct {
 		name           string
@@ -464,9 +463,9 @@ func registryTestServer(t *testing.T, database *postgres.Database) *httptest.Ser
 	return server
 }
 
-func registryTestClient(t *testing.T, endpoint, key string) *workflow.Client {
+func registryTestClient(t *testing.T, endpoint, key string) *elcapitan.Client {
 	t.Helper()
-	client, err := workflow.NewClient(workflow.ClientOptions{Endpoint: endpoint, APIKey: key})
+	client, err := elcapitan.NewClient(elcapitan.ClientOptions{Endpoint: endpoint, APIKey: key})
 	if err != nil {
 		t.Fatal(err)
 	}

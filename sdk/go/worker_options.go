@@ -1,4 +1,4 @@
-package workflow
+package elcapitan
 
 import (
 	"cmp"
@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"reflect"
 	"slices"
 	"time"
 
@@ -44,10 +45,28 @@ type Task struct {
 	checkpoints *checkpointManager
 }
 
-// Handler executes consumer code. The context signals loss of ownership or shutdown.
-// Return Success, Suspend, or a zero HandlerResult with an error.
-// Ordinary errors are retryable. Use Permanent for an error that cannot succeed on retry.
-type Handler func(context.Context, Task) (HandlerResult, error)
+// TaskHandler executes tasks of one exact definition version.
+type TaskHandler interface {
+	// Metadata identifies the contract that the handler implements. NewWorker
+	// reads it once.
+	Metadata() HandlerMetadata
+	// Execute runs consumer code for one attempt. The context signals loss of
+	// ownership or shutdown. Return Success, Suspend, or a zero HandlerResult with
+	// an error. Ordinary errors are retryable. Use Permanent for an error that
+	// cannot succeed on retry.
+	//
+	// The worker calls Execute on the registered instance, and calls can overlap.
+	// Keep state of a single task out of the handler.
+	Execute(context.Context, Task) (HandlerResult, error)
+}
+
+// HandlerMetadata names an exact definition version and can pin its contract.
+type HandlerMetadata struct {
+	Definition DefinitionReference // An empty scope means TenantScope.
+	// ExpectedContentHash stops the worker from starting unless the registered
+	// contract has this hash. When it is empty, the hash is not checked.
+	ExpectedContentHash string
+}
 
 // Checkpoint persists a new application snapshot with the current revision.
 // Copies of Task share the same manager. CheckpointState and PendingResume
@@ -76,34 +95,40 @@ type WorkerOptions struct {
 	// defaults to one, and slots across all handlers are limited to 64.
 	ConcurrencyPerSubscription int
 	ShutdownDrain              time.Duration // Defaults to five seconds when zero.
-	Handlers                   map[DefinitionReference]HandlerRegistration
+	// Handlers holds one handler for each exact definition version, at most 32.
+	Handlers []TaskHandler
 }
 
-// HandlerRegistration can pin a handler to the full immutable contract hash.
-type HandlerRegistration struct {
-	Handler             Handler
-	ExpectedContentHash string
+// handlerRegistry holds the handlers by normalized reference. The references are
+// in the order that the engine uses for subscriptions.
+type handlerRegistry struct {
+	references []DefinitionReference
+	handlers   map[DefinitionReference]registeredHandler
 }
 
-func (options WorkerOptions) validate() (WorkerOptions, []DefinitionReference, error) {
+type registeredHandler struct {
+	handler             TaskHandler
+	expectedContentHash string
+}
+
+func (options WorkerOptions) validate() (WorkerOptions, handlerRegistry, error) {
 	if !validWorkerBrokerURL(options.BrokerURL) {
-		return options, nil, errors.New("worker broker URL must be a valid AMQP URL")
+		return options, handlerRegistry{}, errors.New("worker broker URL must be a valid AMQP URL")
 	}
 	if !identity.ValidDurableIdentifier(options.WorkerID) {
-		return options, nil, errors.New("worker ID must contain 1 to 128 ASCII letters, digits, underscores or hyphens")
+		return options, handlerRegistry{}, errors.New("worker ID must contain 1 to 128 ASCII letters, digits, underscores or hyphens")
 	}
 	if err := options.resolveExecutionLimits(); err != nil {
-		return options, nil, err
+		return options, handlerRegistry{}, err
 	}
-	handlers, references, err := normalizeHandlerRegistrations(options.Handlers)
+	registry, err := newHandlerRegistry(options.Handlers)
 	if err != nil {
-		return options, nil, err
+		return options, handlerRegistry{}, err
 	}
-	if len(references)*options.ConcurrencyPerSubscription > maxWorkerExecutionSlots {
-		return options, nil, errors.New("worker handlers multiplied by concurrency per subscription must not exceed 64")
+	if len(registry.references)*options.ConcurrencyPerSubscription > maxWorkerExecutionSlots {
+		return options, handlerRegistry{}, errors.New("worker handlers multiplied by concurrency per subscription must not exceed 64")
 	}
-	options.Handlers = handlers
-	return options, references, nil
+	return options, registry, nil
 }
 
 func (options *WorkerOptions) resolveExecutionLimits() error {
@@ -131,36 +156,52 @@ func validWorkerBrokerURL(rawURL string) bool {
 	return err == nil
 }
 
-func normalizeHandlerRegistrations(registrations map[DefinitionReference]HandlerRegistration) (map[DefinitionReference]HandlerRegistration, []DefinitionReference, error) {
-	if len(registrations) == 0 || len(registrations) > protocol.MaxWorkerTaskTypes {
-		return nil, nil, errors.New("worker requires between 1 and 32 task handlers")
+func newHandlerRegistry(taskHandlers []TaskHandler) (handlerRegistry, error) {
+	if len(taskHandlers) == 0 || len(taskHandlers) > protocol.MaxWorkerTaskTypes {
+		return handlerRegistry{}, errors.New("worker requires between 1 and 32 task handlers")
 	}
 
-	references := make([]DefinitionReference, 0, len(registrations))
-	handlers := make(map[DefinitionReference]HandlerRegistration, len(registrations))
-	for reference, registration := range registrations {
+	registry := handlerRegistry{
+		references: make([]DefinitionReference, 0, len(taskHandlers)),
+		handlers:   make(map[DefinitionReference]registeredHandler, len(taskHandlers)),
+	}
+	for _, handler := range taskHandlers {
+		if isNilHandler(handler) {
+			return handlerRegistry{}, errors.New("worker requires non-nil task handlers")
+		}
+		metadata := handler.Metadata()
+		reference := metadata.Definition
 		if reference.Scope == "" {
 			reference.Scope = TenantScope
 		}
-		if !validHandlerRegistration(reference, registration) {
-			return nil, nil, errors.New("worker requires a non-nil handler and valid exact definition reference")
+		if !validHandlerMetadata(reference, metadata.ExpectedContentHash) {
+			return handlerRegistry{}, errors.New("worker handlers require a valid exact definition reference and content hash")
 		}
-		if _, duplicate := handlers[reference]; duplicate {
-			return nil, nil, errors.New("worker handlers contain a duplicate definition reference")
+		if _, duplicate := registry.handlers[reference]; duplicate {
+			return handlerRegistry{}, errors.New("worker handlers contain a duplicate definition reference")
 		}
-		references = append(references, reference)
-		handlers[reference] = registration
+		registry.references = append(registry.references, reference)
+		registry.handlers[reference] = registeredHandler{handler: handler, expectedContentHash: metadata.ExpectedContentHash}
 	}
-	slices.SortFunc(references, func(a, b DefinitionReference) int {
+	slices.SortFunc(registry.references, func(a, b DefinitionReference) int {
 		return cmp.Or(cmp.Compare(a.Scope, b.Scope), cmp.Compare(a.Name, b.Name), cmp.Compare(a.Version, b.Version))
 	})
-	return handlers, references, nil
+	return registry, nil
 }
 
-func validHandlerRegistration(reference DefinitionReference, registration HandlerRegistration) bool {
+// isNilHandler also finds a nil pointer inside a non-nil interface value, which
+// would otherwise fail on every task.
+func isNilHandler(handler TaskHandler) bool {
+	if handler == nil {
+		return true
+	}
+	value := reflect.ValueOf(handler)
+	return value.Kind() == reflect.Pointer && value.IsNil()
+}
+
+func validHandlerMetadata(reference DefinitionReference, expectedContentHash string) bool {
 	return protocol.ValidDefinitionReference(string(reference.Scope), reference.Name, reference.Version) &&
-		registration.Handler != nil &&
-		(registration.ExpectedContentHash == "" || validContentHash(registration.ExpectedContentHash))
+		(expectedContentHash == "" || validContentHash(expectedContentHash))
 }
 
 func validContentHash(hash string) bool {

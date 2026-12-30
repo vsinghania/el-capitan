@@ -1,10 +1,12 @@
-import type { WorkerHandlerRegistration } from '../types/worker.types.js';
+import type { DefinitionReference } from '../../task_definition/types/task_definition.types.js';
+import type { TaskHandler } from '../types/worker.types.js';
 
 export interface WorkerSubscription {
-  readonly definition: WorkerHandlerRegistration['definition'];
+  readonly definition: DefinitionReference;
   readonly definition_version_id: string;
   readonly queue: string;
-  readonly handler: WorkerHandlerRegistration['handler'];
+  /** Bound to the registered handler instance. */
+  readonly execute: TaskHandler['execute'];
 }
 
 export interface WorkerDelivery {

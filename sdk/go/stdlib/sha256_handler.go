@@ -18,7 +18,7 @@ type Manifest struct {
 	Version                int64
 	InputSchema            json.RawMessage
 	OutputSchema           json.RawMessage
-	DefaultExecutionPolicy workflow.TaskDefinitionPolicy
+	DefaultExecutionPolicy elcapitan.TaskDefinitionPolicy
 }
 
 func SHA256Manifest() Manifest {
@@ -26,35 +26,41 @@ func SHA256Manifest() Manifest {
 		Name: "data.sha256", Version: 1,
 		InputSchema:  json.RawMessage(`{"type":"object","properties":{"value":{"type":"string"}},"required":["value"],"additionalProperties":false}`),
 		OutputSchema: json.RawMessage(`{"type":"object","properties":{"sha256":{"type":"string","pattern":"^[0-9a-f]{64}$"}},"required":["sha256"],"additionalProperties":false}`),
-		DefaultExecutionPolicy: workflow.TaskDefinitionPolicy{
+		DefaultExecutionPolicy: elcapitan.TaskDefinitionPolicy{
 			MaxAttempts: 1, MaxSuspensions: 10, AttemptTimeoutMS: 5000, RetryBaseMS: 1000, RetryCapMS: 1000,
 		},
 	}
 }
 
-// SHA256 hashes the UTF-8 bytes of the value in the version 1 contract.
-func SHA256(ctx context.Context, task workflow.Task) (workflow.HandlerResult, error) {
+// SHA256Handler executes the built-in global data.sha256 v1 contract. Its zero
+// value is ready to use.
+type SHA256Handler struct{}
+
+// Metadata pins the handler to the complete v1 manifest.
+func (SHA256Handler) Metadata() elcapitan.HandlerMetadata {
+	return elcapitan.HandlerMetadata{
+		Definition:          elcapitan.DefinitionReference{Scope: elcapitan.GlobalScope, Name: "data.sha256", Version: 1},
+		ExpectedContentHash: "e09bface94a04f66ae7ca77093f1defc798925638b83b52f135208f3a94bee7f",
+	}
+}
+
+// Execute hashes the UTF-8 bytes of the value.
+func (SHA256Handler) Execute(ctx context.Context, task elcapitan.Task) (elcapitan.HandlerResult, error) {
 	if err := ctx.Err(); err != nil {
-		return workflow.HandlerResult{}, err
+		return elcapitan.HandlerResult{}, err
 	}
 	decoded, err := jsondocument.Decode(task.Input)
 	valueObject, object := decoded.(map[string]any)
 	value, valid := valueObject["value"].(string)
 	if err != nil || !object || !valid || len(valueObject) != 1 {
-		return workflow.HandlerResult{}, workflow.Permanent(errors.New("data.sha256 requires a string value"))
+		return elcapitan.HandlerResult{}, elcapitan.Permanent(errors.New("data.sha256 requires a string value"))
 	}
 	digest := sha256.Sum256([]byte(value))
 	output, err := json.Marshal(struct {
 		SHA256 string `json:"sha256"`
 	}{SHA256: hex.EncodeToString(digest[:])})
 	if err != nil {
-		return workflow.HandlerResult{}, err
+		return elcapitan.HandlerResult{}, err
 	}
-	return workflow.Success(output), nil
-}
-
-// SHA256Registration pins the built-in handler to the complete v1 manifest.
-func SHA256Registration() (workflow.DefinitionReference, workflow.HandlerRegistration) {
-	return workflow.DefinitionReference{Scope: workflow.GlobalScope, Name: "data.sha256", Version: 1},
-		workflow.HandlerRegistration{Handler: SHA256, ExpectedContentHash: "e09bface94a04f66ae7ca77093f1defc798925638b83b52f135208f3a94bee7f"}
+	return elcapitan.Success(output), nil
 }

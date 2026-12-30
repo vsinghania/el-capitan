@@ -32,29 +32,29 @@ func TestTaskTimeoutPolicyRoundTrip(t *testing.T) {
 	server := registryTestServer(t, db)
 	client := registryTestClient(t, server.URL, actor.key)
 	ctx := t.Context()
-	registration := workflow.RegisterTaskDefinitionRequest{
+	registration := elcapitan.RegisterTaskDefinitionRequest{
 		Name:                   "timed.task",
 		IdempotencyKey:         "timed-definition",
 		InputSchema:            []byte("true"),
 		OutputSchema:           []byte("true"),
-		DefaultExecutionPolicy: &workflow.TaskDefinitionPolicyOverrides{TaskTimeoutMS: new(int64(90000))},
+		DefaultExecutionPolicy: &elcapitan.TaskDefinitionPolicyOverrides{TaskTimeoutMS: new(int64(90000))},
 	}
 	version, created, err := client.RegisterTaskDefinition(ctx, registration)
 	if err != nil || !created || version.DefaultExecutionPolicy.TaskTimeoutMS == nil || *version.DefaultExecutionPolicy.TaskTimeoutMS != 90000 {
 		t.Fatalf("register timed definition: %+v %t %v", version, created, err)
 	}
-	ref := workflow.DefinitionReference{Name: version.Name, Version: version.Version}
-	definition, err := client.GetTaskDefinitionVersion(ctx, ref.Name, ref.Version, workflow.GetTaskDefinitionVersionOptions{})
+	ref := elcapitan.DefinitionReference{Name: version.Name, Version: version.Version}
+	definition, err := client.GetTaskDefinitionVersion(ctx, ref.Name, ref.Version, elcapitan.GetTaskDefinitionVersionOptions{})
 	if err != nil || definition.DefaultExecutionPolicy.TaskTimeoutMS == nil || *definition.DefaultExecutionPolicy.TaskTimeoutMS != 90000 {
 		t.Fatalf("get timed definition: %+v %v", definition, err)
 	}
-	request := workflow.SubmitTaskRequest{Definition: ref, Input: []byte("null"), IdempotencyKey: "default"}
+	request := elcapitan.SubmitTaskRequest{Definition: ref, Input: []byte("null"), IdempotencyKey: "default"}
 	inherited, _, err := client.SubmitTask(ctx, request)
 	if err != nil || inherited.ExecutionPolicy.TaskTimeoutMS == nil || *inherited.ExecutionPolicy.TaskTimeoutMS != 90000 {
 		t.Fatalf("default timeout: %+v %v", inherited, err)
 	}
 	request.IdempotencyKey = "override"
-	request.ExecutionPolicy = &workflow.TaskDefinitionPolicyOverrides{TaskTimeoutMS: new(int64(120000))}
+	request.ExecutionPolicy = &elcapitan.TaskDefinitionPolicyOverrides{TaskTimeoutMS: new(int64(120000))}
 	accepted, created, err := client.SubmitTask(ctx, request)
 	if err != nil || !created || accepted.ExecutionPolicy.TaskTimeoutMS == nil || *accepted.ExecutionPolicy.TaskTimeoutMS != 120000 {
 		t.Fatalf("override: %+v %t %v", accepted, created, err)
@@ -73,15 +73,15 @@ func TestTaskTimeoutPolicyRoundTrip(t *testing.T) {
 		registryHTTP(t, server.URL, http.MethodPost, "/v1/tasks", actor.key, fmt.Sprintf("invalid-%d", index), body, http.StatusUnprocessableEntity)
 	}
 
-	graph := workflow.RegisterWorkflowDefinitionRequest{
+	graph := elcapitan.RegisterWorkflowDefinitionRequest{
 		IdempotencyKey: "timed-workflow",
 		Name:           "timed.pipeline",
-		Nodes: []workflow.WorkflowNode{{
+		Nodes: []elcapitan.WorkflowNode{{
 			Key:             "root",
-			Kind:            workflow.WorkflowTaskNode,
+			Kind:            elcapitan.WorkflowTaskNode,
 			Definition:      ref,
 			Input:           []byte("null"),
-			ExecutionPolicy: &workflow.TaskDefinitionPolicyOverrides{TaskTimeoutMS: new(int64(30000))},
+			ExecutionPolicy: &elcapitan.TaskDefinitionPolicyOverrides{TaskTimeoutMS: new(int64(30000))},
 		}},
 		Output: []byte("null"),
 	}
@@ -570,13 +570,13 @@ func TestTaskTimeoutCancelsGoWorker(t *testing.T) {
 	definition.Policy.TaskTimeout = 2 * time.Second
 	broker := os.Getenv("TEST_BROKER_URL")
 	fixture := newLifecycleHTTPFixture(t, options, definition, broker)
-	assigned := make(chan workflow.Task, 1)
+	assigned := make(chan elcapitan.Task, 1)
 	cancelled := make(chan struct{})
-	startLifecycleWorker(t, fixture, broker, "timed-worker", time.Second, func(ctx context.Context, assignment workflow.Task) (workflow.HandlerResult, error) {
+	startLifecycleWorker(t, fixture, broker, "timed-worker", time.Second, func(ctx context.Context, assignment elcapitan.Task) (elcapitan.HandlerResult, error) {
 		assigned <- assignment
 		<-ctx.Done()
 		close(cancelled)
-		return workflow.HandlerResult{}, ctx.Err()
+		return elcapitan.HandlerResult{}, ctx.Err()
 	})
 	item := submitIntegrationTask(t, fixture.ctx, fixture.endpoint, fixture.actor.key, definition.Name)
 	assignment := receiveAssignment(t, fixture.ctx, assigned)

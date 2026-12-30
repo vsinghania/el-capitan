@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Clock } from '../dist/common/clock.js';
 import { OperationBudget } from '../dist/common/operation_budget.js';
-import { ConfigurationError, RequestValidationError, WorkflowClient, WorkflowWorker } from '../dist/index.js';
+import { ConfigurationError, RequestValidationError, ElCapitanClient, ElCapitanWorker } from '../dist/index.js';
 import { HttpTransport } from '../dist/transport/http_transport.js';
 
 test('HTTP transport confines requests to the configured engine and does not follow redirects', async () => {
@@ -43,11 +43,11 @@ test('plain HTTP outside loopback is limited to the exact origin that the caller
     api_key,
     broker_url: 'amqps://broker.invalid',
     worker_id: 'worker',
-    handlers: [{ definition: { name: 'demo', version: 1n }, handler: () => null }]
+    handlers: [{ definition: { name: 'demo', version: 1n }, execute: () => null }]
   };
   const creators = [
-    (connection) => WorkflowClient.create({ api_key, ...connection }),
-    (connection) => WorkflowWorker.create({ ...worker, ...connection })
+    (connection) => ElCapitanClient.create({ api_key, ...connection }),
+    (connection) => ElCapitanWorker.create({ ...worker, ...connection })
   ];
   const accepted = [
     { endpoint: 'http://engine:8080', insecure_http_origin },

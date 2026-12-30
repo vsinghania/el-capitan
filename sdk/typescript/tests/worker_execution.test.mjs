@@ -7,8 +7,8 @@ import { ProtocolFields } from '../dist/protocol/protocol_fields.js';
 import { MAX_ASSIGNMENT_RESPONSE_BYTES } from '../dist/worker/worker_documents.js';
 import {
   CheckpointClosedError, CheckpointRejectedError, CheckpointUncertainError, ConfigurationError,
-  ExactJson, PermanentTaskError, Sha256Handler, WorkerAuthenticationError, WorkerOutcome,
-  WorkerProtocolError, WorkflowWorker
+  ElCapitanWorker, ExactJson, PermanentTaskError, Sha256Handler, WorkerAuthenticationError, WorkerOutcome,
+  WorkerProtocolError
 } from '../dist/index.js';
 import { AssignmentExecutor } from '../dist/worker/assignment_executor.js';
 import { AssignmentLease } from '../dist/worker/assignment_lease.js';
@@ -29,11 +29,11 @@ import {
 
 const owner = { worker_id: 'test-worker', task_id: 'task-1', attempt_id: 'attempt-1', fencing_token: 9007199254740993n };
 const definition = { scope: 'tenant', name: 'demo.task', version: 9223372036854775807n };
-const registration = { definition, handler: () => WorkerOutcome.success(null) };
+const handler = { definition, execute: () => WorkerOutcome.success(null) };
 const version_id = 'version-1';
 const tenant_id = 'tenant-1';
 const queue = `workflow.v1.ready.${tenant_id}.${version_id}`;
-const subscription = { ...registration, definition_version_id: version_id, queue };
+const subscription = { ...handler, definition_version_id: version_id, queue };
 const timing = {
   lease_expires_at: '2026-12-13T00:00:04.000000001Z',
   deadline_at: '2026-12-13T00:00:10.000000001Z',
@@ -49,7 +49,7 @@ const key = 'test-api-key';
 const validatingApi = WorkerApiClient.create({ endpoint, api_key: key }, new Clock(), () => assert.fail('unexpected fetch'));
 const settings = {
   endpoint, api_key: key, broker_url: 'amqps://worker:secret@broker.invalid/%2F',
-  worker_id: owner.worker_id, handlers: [registration]
+  worker_id: owner.worker_id, handlers: [handler]
 };
 
 test('worker configuration is synchronous, independent and validated', async t => {
@@ -58,22 +58,23 @@ test('worker configuration is synchronous, independent and validated', async t =
     { endpoint: 'http://engine.invalid' }, { api_key: ' contains spaces ' }, { worker_id: 'bad/worker' },
     { broker_url: 'https://broker.invalid' }, { broker_url: 'amqps:///' }, { concurrency_per_subscription: 65 },
     { concurrency_per_subscription: 0 }, { concurrency_per_subscription: null }, { shutdown_drain_ms: 0 }, { shutdown_drain_ms: 300001 },
-    { handlers: [] }, { handlers: [registration, { ...registration, definition: { name: definition.name, version: definition.version } }] },
-    { handlers: [{ ...registration, definition: { ...definition, version: 0n } }] },
-    { handlers: [{ ...registration, definition: { ...definition, scope: null } }] },
-    { handlers: [{ ...registration, definition: { ...definition, name: 'demo.v12' } }] },
-    { handlers: [{ ...registration, expected_content_hash: 'not-hex' }] },
-    { handlers: [{ ...registration, handler: {} }] }
+    { handlers: [] }, { handlers: [handler, { ...handler, definition: { name: definition.name, version: definition.version } }] },
+    { handlers: [{ ...handler, definition: { ...definition, version: 0n } }] },
+    { handlers: [{ ...handler, definition: { ...definition, scope: null } }] },
+    { handlers: [{ ...handler, definition: { ...definition, name: 'demo.v12' } }] },
+    { handlers: [{ ...handler, expected_content_hash: 'not-hex' }] },
+    { handlers: [{ ...handler, execute: {} }] }, { handlers: [{ definition, handler: handler.execute }] },
+    { handlers: [undefined] }, { handlers: [handler.execute] }
   ]) {
-    assert.throws(() => WorkflowWorker.create({ ...settings, ...invalid }), ConfigurationError);
+    assert.throws(() => ElCapitanWorker.create({ ...settings, ...invalid }), ConfigurationError);
   }
-  assert.throws(() => WorkflowWorker.create({ ...settings, concurrency: 1 }), /replaced by concurrency_per_subscription/);
-  const handlers = ['demo.first', 'demo.second'].map(name => ({ ...registration, definition: { name, version: 1n } }));
-  assert.throws(() => WorkflowWorker.create({ ...settings, handlers, concurrency_per_subscription: 33 }),
+  assert.throws(() => ElCapitanWorker.create({ ...settings, concurrency: 1 }), /replaced by concurrency_per_subscription/);
+  const handlers = ['demo.first', 'demo.second'].map(name => ({ ...handler, definition: { name, version: 1n } }));
+  assert.throws(() => ElCapitanWorker.create({ ...settings, handlers, concurrency_per_subscription: 33 }),
     /must not exceed 64/);
-  WorkflowWorker.create({ ...settings, handlers, concurrency_per_subscription: 32 });
-  const worker = WorkflowWorker.create(settings);
-  const other = WorkflowWorker.create({ ...settings, api_key: 'tenant-2' });
+  ElCapitanWorker.create({ ...settings, handlers, concurrency_per_subscription: 32 });
+  const worker = ElCapitanWorker.create(settings);
+  const other = ElCapitanWorker.create({ ...settings, api_key: 'tenant-2' });
   assert.notEqual(worker, other);
   assert.ok(!inspect(worker, { depth: Infinity }).includes(key));
   assert.ok(!inspect(worker, { depth: Infinity }).includes('secret'));
@@ -83,11 +84,12 @@ test('worker configuration is synchronous, independent and validated', async t =
 });
 
 test('registry sorts normalized scopes, snapshots metadata and verifies exact subscription identity', () => {
-  const pinned = { ...registration, definition: { ...definition }, expected_content_hash: 'a'.repeat(64) };
-  const global = { ...registration, definition: { scope: 'global', name: 'demo.hash', version: 1n } };
+  const pinned = { ...handler, definition: { ...definition }, expected_content_hash: 'a'.repeat(64) };
+  const global = { ...handler, definition: { scope: 'global', name: 'demo.hash', version: 1n } };
   const registry = WorkerRegistry.create(owner.worker_id, [pinned, global]);
   pinned.definition.name = 'mutated';
-  pinned.handler = () => assert.fail('copied handler was replaced');
+  pinned.expected_content_hash = 'd'.repeat(64);
+  pinned.execute = () => assert.fail('copied handler was replaced');
   assert.deepEqual(registry.capabilities().map(ref => ref.name), ['demo.hash', 'demo.task']);
   const result = {
     tenant_id, subscriptions: [
@@ -95,7 +97,8 @@ test('registry sorts normalized scopes, snapshots metadata and verifies exact su
       { definition: { ...definition }, definition_version_id: version_id, queue, content_hash: 'a'.repeat(64) }
     ]
   };
-  assert.equal(registry.resolveWorkerSubscriptions(result)[1].handler, registration.handler);
+  assert.deepEqual(registry.resolveWorkerSubscriptions(result)[1].execute(), WorkerOutcome.success(null));
+  assert.ok(!Object.isFrozen(pinned) && !Object.isFrozen(pinned.definition));
   assert.throws(() => registry.resolveWorkerSubscriptions({ ...result, tenant_id: 'system' }), WorkerProtocolError);
   assert.throws(() => registry.resolveWorkerSubscriptions({ ...result, subscriptions: result.subscriptions.toReversed() }), WorkerProtocolError);
   assert.throws(() => registry.resolveWorkerSubscriptions({ ...result, subscriptions: [result.subscriptions[0],
@@ -345,6 +348,57 @@ test('worker client validates the same canonical claim and interaction fixtures 
   assert.equal(reply.value.pending_resume.input, null);
 });
 
+test('handler instances keep their own dependencies and serve only their exact definition', async () => {
+  class CountingHandler {
+    #calls = 0;
+    #label;
+
+    constructor(reference, label) {
+      this.reference = reference;
+      this.#label = label;
+    }
+
+    get definition() {
+      return this.reference;
+    }
+
+    execute() {
+      this.#calls++;
+      return WorkerOutcome.success(this.#label + this.#calls);
+    }
+  }
+
+  class AsyncCountingHandler extends CountingHandler {
+    async execute() {
+      return super.execute();
+    }
+  }
+
+  const reference = { name: 'demo.versioned', version: 1n };
+  const handlers = [
+    new AsyncCountingHandler({ ...reference, version: 2n }, 'second:'),
+    new CountingHandler(reference, 'first:'),
+    new CountingHandler({ ...reference, scope: 'global' }, 'global:')
+  ];
+  const registry = WorkerRegistry.create(owner.worker_id, handlers);
+  const subscriptions = registry.resolveWorkerSubscriptions({
+    tenant_id,
+    subscriptions: registry.capabilities().map((capability, index) => ({
+      definition: capability,
+      definition_version_id: 'version-' + index,
+      queue: `workflow.v1.ready.${tenant_id}.version-${index}`,
+      content_hash: 'a'.repeat(64)
+    }))
+  });
+  const outputs = [];
+  for (const { execute } of [...subscriptions, ...subscriptions]) {
+    outputs.push((await execute()).output);
+  }
+  assert.deepEqual(outputs, ['global:1', 'first:1', 'second:1', 'global:2', 'first:2', 'second:2']);
+  assert.throws(() => WorkerRegistry.create(owner.worker_id,
+    [new CountingHandler(reference, 'a'), new CountingHandler({ ...reference, scope: 'tenant' }, 'b')]), ConfigurationError);
+});
+
 test('each subscription keeps its own execution slots across reconnects', async () => {
   const intake_controller = new AbortController();
   const releases = [];
@@ -463,7 +517,7 @@ test('locally expired ownership suppresses a late handler outcome before timers 
   const executor = new AssignmentExecutor(api, clock, new WorkerDiagnostics(owner.worker_id),
     { execution_signal: new AbortController().signal, on_authentication: assert.fail });
   await executor.execute(owner.worker_id, {
-    ...subscription, handler() {
+    ...subscription, execute() {
       now_ms = 2001;
       return WorkerOutcome.success(null);
     }
@@ -526,7 +580,7 @@ test('unknown checkpoint revision allows completion but prevents suspension', as
     const executor = new AssignmentExecutor(api, clock, new WorkerDiagnostics(owner.worker_id),
       { execution_signal: new AbortController().signal, on_authentication: assert.fail });
     await executor.execute(owner.worker_id, {
-      ...subscription, async handler(task) {
+      ...subscription, async execute(task) {
         await assert.rejects(task.checkpoint({ state: false }), CheckpointUncertainError);
         return outcome;
       }
@@ -547,19 +601,19 @@ test('recognized invalid suspension reports invalid_payload and SHA-256 uses the
     on_authentication: assert.fail
   });
   await executor.execute(owner.worker_id, {
-    ...subscription, handler: () => WorkerOutcome.suspend({ checkpoint: null, request: false, timeout_ms: 0 })
+    ...subscription, execute: () => WorkerOutcome.suspend({ checkpoint: null, request: false, timeout_ms: 0 })
   }, assignment, clock.now());
   await executor.execute(owner.worker_id, {
-    ...subscription, handler: () => WorkerOutcome.suspend({ checkpoint: null, request: 'x'.repeat(64 << 10) })
+    ...subscription, execute: () => WorkerOutcome.suspend({ checkpoint: null, request: 'x'.repeat(64 << 10) })
   }, assignment, clock.now());
   assert.equal(calls.length, 2);
   for (const call of calls) assert.equal(JSON.parse(call.body).invalid_payload, true);
-  const builtin = Sha256Handler.registration();
+  const builtin = new Sha256Handler();
   assert.deepEqual(builtin.definition, { scope: 'global', name: 'data.sha256', version: 1n });
-  assert.deepEqual(builtin.handler({ input: { value: 'hello' } }, new AbortController().signal), WorkerOutcome.success({
+  assert.deepEqual(builtin.execute({ input: { value: 'hello' } }, new AbortController().signal), WorkerOutcome.success({
     sha256: '2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824'
   }));
-  assert.throws(() => builtin.handler({ input: { value: 42 } }, new AbortController().signal), PermanentTaskError);
+  assert.throws(() => builtin.execute({ input: { value: 42 } }, new AbortController().signal), PermanentTaskError);
 });
 
 function json(body) {
@@ -825,7 +879,7 @@ test('an arbitrary handler rejection cannot strand an execution slot or bypass c
     on_authentication: assert.fail
   });
   const pool = new ExecutionPool(1, intake_controller.signal, ({ index }) =>
-    executor.execute(owner.worker_id, { ...subscription, handler: handlers[index] },
+    executor.execute(owner.worker_id, { ...subscription, execute: handlers[index] },
       { ...assignment, attempt_id: 'attempt-' + index }, clock.now()), assert.fail);
   for (const index of handlers.keys()) pool.offer({ index, session_signal: session_controller.signal });
   try {

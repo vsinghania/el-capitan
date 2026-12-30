@@ -1,7 +1,8 @@
 # ADR 0027 — Public TypeScript client and HTTP retries
 
 Status accepted for D0.3 Phase 2. Decisions 68–71 extend
-[ADR 0026](0026-sdk-modules-and-protocol.md).
+[ADR 0026](0026-sdk-modules-and-protocol.md). [ADR 0040](0040-sdk-naming-and-task-handlers.md)
+renames `WorkflowClient` to `ElCapitanClient`.
 
 ## 68. Capability composition
 

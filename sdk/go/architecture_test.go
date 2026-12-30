@@ -1,4 +1,4 @@
-package workflow_test
+package elcapitan_test
 
 import (
 	"go/ast"

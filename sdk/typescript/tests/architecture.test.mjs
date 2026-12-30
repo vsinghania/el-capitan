@@ -93,7 +93,7 @@ test('TypeScript import graph preserves capability and package boundaries', () =
       if (owner === 'index.ts') {
         assert.ok(!private_modules.has(target_module), `package exports ${specifier}`);
         if (target_module === 'worker') {
-          assert.ok(/^\.\/worker\/(?:workflow_worker|worker_errors|worker_outcome|types\/worker\.types)\.js$/.test(specifier),
+          assert.ok(/^\.\/worker\/(?:el_capitan_worker|worker_errors|worker_outcome|types\/worker\.types)\.js$/.test(specifier),
             `package exports a private worker module: ${specifier}`);
         }
       }
@@ -116,8 +116,8 @@ test('TypeScript import graph preserves capability and package boundaries', () =
 test('package exposes only the public entry point and pins the AMQP dependency', () => {
   assert.deepEqual(Object.keys(sdk).sort(), [
     'APIError', 'ConfigurationError', 'ExactJson', 'LosslessNumber', 'ProtocolError', 'RequestCancelledError',
-    'RequestTimeoutError', 'RequestValidationError', 'TransportError', 'WorkflowClient', 'WorkflowSdkError',
-    'WorkflowWorker', 'WorkerOutcome', 'Sha256Handler', 'WorkerAuthenticationError', 'WorkerProtocolError',
+    'RequestTimeoutError', 'RequestValidationError', 'TransportError', 'ElCapitanClient', 'ElCapitanSdkError',
+    'ElCapitanWorker', 'WorkerOutcome', 'Sha256Handler', 'WorkerAuthenticationError', 'WorkerProtocolError',
     'CheckpointClosedError', 'CheckpointRejectedError', 'CheckpointUncertainError', 'PermanentTaskError'
   ].sort());
   const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));

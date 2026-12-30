@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import test from 'node:test';
-import { PermanentTaskError, WorkerAuthenticationError, WorkerOutcome, WorkflowWorker } from '../dist/index.js';
+import { ElCapitanWorker, PermanentTaskError, WorkerAuthenticationError, WorkerOutcome } from '../dist/index.js';
 import { RabbitBroker } from '../dist/worker/broker/rabbit_broker.js';
 
 const broker_url = 'amqp://broker.invalid';
@@ -58,7 +58,7 @@ test('partial setup failure preserves active slots and reconnects with the same 
   });
 
   const shutdown_controller = new AbortController();
-  const worker = WorkflowWorker.create({
+  const worker = ElCapitanWorker.create({
     endpoint: 'https://engine.invalid',
     api_key: 'intake-test-key',
     worker_id: 'intake-worker',
@@ -66,7 +66,7 @@ test('partial setup failure preserves active slots and reconnects with the same 
     concurrency_per_subscription: 2,
     handlers: subscriptions.map(({ definition }) => ({
       definition: { ...definition, version: 1n },
-      handler: async (task, lease_signal) => {
+      execute: async (task, lease_signal) => {
         const { started, finish } = tasks[task.task_id];
         started.resolve(lease_signal);
         await finish.promise;
@@ -344,12 +344,12 @@ function createIntakeWorker(t, connection, { handler, respond, ...options }) {
     return await respond(operation, fields, request_signal) ??
       assignmentResponse(fields.task_id, fields.definition_version_id);
   });
-  return WorkflowWorker.create({
+  return ElCapitanWorker.create({
     endpoint: 'https://engine.invalid',
     api_key: 'intake-test-key',
     worker_id: 'intake-worker',
     broker_url,
-    handlers: subscriptions.map(({ definition }) => ({ definition: { ...definition, version: 1n }, handler })),
+    handlers: subscriptions.map(({ definition }) => ({ definition: { ...definition, version: 1n }, execute: handler })),
     ...options
   });
 }

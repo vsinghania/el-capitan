@@ -146,7 +146,7 @@ owner able to report a definitive failure. Use one of these sanitized codes:
 | Completion code | Effect |
 | --- | --- |
 | `retryable_failure` | Retry if the saved failure budget permits. |
-| `permanent_failure` | Terminal failure, including `workflow.Permanent(err)`. |
+| `permanent_failure` | Terminal failure, including `elcapitan.Permanent(err)`. |
 | `invalid_result` | Terminal failure for malformed, oversized or schema-invalid output. |
 | `handler_panicked` | Terminal failure when the SDK recovers a panic. |
 | `handler_failed` | Terminal failure for existing protocol clients that classify errors generically. |
@@ -156,7 +156,7 @@ keep using these operations to finish accepted work.
 
 Expired and revoked tenant API keys receive 401 on subsequent requests. A
 401 from registration, claim, heartbeat or completion ends the SDK worker
-with `workflow.ErrWorkerAuthentication`. The SDK stops intake, cancels its
+with `elcapitan.ErrWorkerAuthentication`. The SDK stops intake, cancels its
 handler contexts, and closes its broker subscriptions within the configured
 shutdown bound. It cancels the broker consumers and returns unclaimed
 deliveries for healthy workers. Normal shutdown keeps the channel open so that
@@ -214,8 +214,8 @@ same committed suspension returns the original ID or terminal code even
 after subsequent execution. Other conflicting or stale writes return 409.
 Both operations terminate SDK consumption on HTTP 401.
 
-A Go handler returns `workflow.Success(output), nil`,
-`workflow.Suspend(suspension), nil`, or an empty `workflow.HandlerResult`
+A Go handler returns `elcapitan.Success(output), nil`,
+`elcapitan.Suspend(suspension), nil`, or an empty `elcapitan.HandlerResult`
 with an error. Use `task.Checkpoint(ctx, request)` to persist recoverable
 application state during execution. The SDK shares revision tracking across
 task copies and retries the same request within bounded contexts. An
@@ -240,7 +240,7 @@ apply depth and body limits before execution.
 
 ## TypeScript worker
 
-The private Node.js SDK exposes `WorkflowWorker`, `WorkerOutcome` and a
+The private Node.js SDK exposes `ElCapitanWorker`, `WorkerOutcome` and a
 pinned `Sha256Handler`. It uses the same queues, fenced request identities
 and checkpoint lifecycle as the Go worker. TypeScript handlers receive an
 `AbortSignal`, and callers control intake shutdown through a separate

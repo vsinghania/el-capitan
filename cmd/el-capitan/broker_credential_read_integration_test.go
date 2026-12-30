@@ -275,7 +275,7 @@ func getBrokerCredentialsOnce(t *testing.T, endpoint, key string) (string, error
 	defer response.Body.Close()
 	switch response.StatusCode {
 	case http.StatusOK:
-		var credentials workflow.TenantBrokerCredentials
+		var credentials elcapitan.TenantBrokerCredentials
 		err := json.NewDecoder(response.Body).Decode(&credentials)
 		return credentials.BrokerCredentials.URL, err
 	case http.StatusServiceUnavailable:

@@ -110,14 +110,14 @@ import (
 func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	client, err := workflow.NewClient(workflow.ClientOptions{
+	client, err := elcapitan.NewClient(elcapitan.ClientOptions{
 		Endpoint: "http://127.0.0.1:8080",
 		APIKey:   os.Getenv("WORKFLOW_TENANT_API_KEY"),
 	})
 	if err != nil {
 		log.Fatal(err)
 	}
-	version, created, err := client.RegisterTaskDefinition(ctx, workflow.RegisterTaskDefinitionRequest{
+	version, created, err := client.RegisterTaskDefinition(ctx, elcapitan.RegisterTaskDefinitionRequest{
 		IdempotencyKey: "go-repository-parse-001",
 		Name:           "repository.parse",
 		InputSchema:    json.RawMessage(`{"type":"object"}`),
@@ -126,7 +126,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	contract, err := client.GetTaskDefinitionVersion(ctx, version.Name, version.Version, workflow.GetTaskDefinitionVersionOptions{})
+	contract, err := client.GetTaskDefinitionVersion(ctx, version.Name, version.Version, elcapitan.GetTaskDefinitionVersionOptions{})
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -134,10 +134,10 @@ func main() {
 }
 ```
 
-Set `Scope: workflow.GlobalScope` in the read options to select the global registry.
+Set `Scope: elcapitan.GlobalScope` in the read options to select the global registry.
 Use `ListTaskDefinitions` with `ListTaskDefinitionsOptions.AfterName` and
 `ListTaskDefinitionVersions` with `ListTaskDefinitionVersionsOptions.AfterVersion`
-to advance through pages. HTTP failures are available as `*workflow.APIError`
+to advance through pages. HTTP failures are available as `*elcapitan.APIError`
 via `errors.As`. If a registration response is lost, retry the same request and
 idempotency key with a fresh context. The client returns the current request
 error to the caller.

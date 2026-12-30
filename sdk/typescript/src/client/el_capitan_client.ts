@@ -14,9 +14,9 @@ import { ScheduleClient } from '../schedule/schedule_client.js';
 import { TenantClient } from '../tenant/tenant_client.js';
 import { PublicApiClient } from '../transport/public_api_client.js';
 import type { ClientOptions } from '../common/types/client_options.types.js';
-import type { WorkflowClientInterface } from './workflow_client_interface.js';
+import type { ElCapitanClientInterface } from './el_capitan_client_interface.js';
 
-export class WorkflowClient implements WorkflowClientInterface {
+export class ElCapitanClient implements ElCapitanClientInterface {
   readonly task_definitions: TaskDefinitionClientInterface;
   readonly workflow_definitions: WorkflowDefinitionClientInterface;
   readonly tasks: TaskClientInterface;
@@ -37,8 +37,8 @@ export class WorkflowClient implements WorkflowClientInterface {
   }
 
   /** Validate and copy configuration without opening a connection. */
-  static create(options: ClientOptions): WorkflowClient {
+  static create(options: ClientOptions): ElCapitanClient {
     const api = PublicApiClient.create(options);
-    return new WorkflowClient(api);
+    return new ElCapitanClient(api);
   }
 }

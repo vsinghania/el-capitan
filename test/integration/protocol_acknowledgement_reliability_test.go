@@ -20,7 +20,7 @@ import (
 	"github.com/vsinghania/el-capitan/internal/integrationtest"
 	"github.com/vsinghania/el-capitan/internal/platform/rabbitmq"
 	"github.com/vsinghania/el-capitan/internal/workerwire"
-	workflow "github.com/vsinghania/el-capitan/sdk/go"
+	"github.com/vsinghania/el-capitan/sdk/go"
 )
 
 func TestAdmissionRecoversWhenPostgresCommitReplyIsLost(t *testing.T) {
@@ -42,27 +42,27 @@ func TestAdmissionRecoversWhenPostgresCommitReplyIsLost(t *testing.T) {
 			engine := startReliabilityEngine(t, ctx, binary, proxy.URL, fixture.brokerURL)
 			// Observe the engine's first HTTP response before the test explicitly
 			// reconciles the retained commit. Public retry recovery is tested separately.
-			client, err := workflow.NewClient(workflow.ClientOptions{
+			client, err := elcapitan.NewClient(elcapitan.ClientOptions{
 				Endpoint: engine.endpoint, APIKey: fixture.actor.Key,
-				Retry: &workflow.RetryOptions{MaxRetries: 0},
+				Retry: &elcapitan.RetryOptions{MaxRetries: 0},
 			})
 			if err != nil {
 				t.Fatal(err)
 			}
-			ref := workflow.DefinitionReference{Name: fixture.taskName, Version: 1}
+			ref := elcapitan.DefinitionReference{Name: fixture.taskName, Version: 1}
 			const key = "admission-with-uncertain-commit"
 
 			submit := func() (string, bool, error) {
 				if kind == "standalone" {
-					task, created, err := client.SubmitTask(ctx, workflow.SubmitTaskRequest{
+					task, created, err := client.SubmitTask(ctx, elcapitan.SubmitTaskRequest{
 						IdempotencyKey: key, Input: json.RawMessage("{}"), Definition: ref,
 					})
 					return task.ID, created, err
 				}
-				run, created, err := client.SubmitWorkflow(ctx, workflow.SubmitWorkflowRequest{
+				run, created, err := client.SubmitWorkflow(ctx, elcapitan.SubmitWorkflowRequest{
 					IdempotencyKey: key, Input: json.RawMessage("{}"),
-					InlineDefinition: &workflow.InlineWorkflowDefinition{
-						Nodes:  []workflow.WorkflowNode{integrationtest.WorkflowNode("root", ref, "{}"), integrationtest.WorkflowNode("dependent", ref, "{}", "root")},
+					InlineDefinition: &elcapitan.InlineWorkflowDefinition{
+						Nodes:  []elcapitan.WorkflowNode{integrationtest.WorkflowNode("root", ref, "{}"), integrationtest.WorkflowNode("dependent", ref, "{}", "root")},
 						Output: json.RawMessage(`{"$ref":{"source":"node_output","node":"dependent","pointer":""}}`),
 					},
 				})
@@ -71,8 +71,8 @@ func TestAdmissionRecoversWhenPostgresCommitReplyIsLost(t *testing.T) {
 
 			commit.armed.Store(true)
 			_, created, err := submit()
-			var apiError *workflow.APIError
-			var failure *workflow.RequestError
+			var apiError *elcapitan.APIError
+			var failure *elcapitan.RequestError
 			if created || !errors.As(err, &apiError) || apiError.StatusCode < http.StatusInternalServerError ||
 				!errors.As(err, &failure) || !failure.OutcomeUnknown || failure.Attempts != 1 {
 				t.Fatalf("engine reported a definitive outcome after losing COMMIT reply: created=%t, %v", created, err)
@@ -101,14 +101,14 @@ func TestAdmissionRecoversWhenPostgresCommitReplyIsLost(t *testing.T) {
 				t.Fatalf("matching request did not reconcile uncertain COMMIT: id=%q created=%t, %v", replayed, created, err)
 			}
 			fixture.startWorker(t, ctx, engine.endpoint, "commit-recovery-worker",
-				func(context.Context, workflow.Task) (workflow.HandlerResult, error) { return compositeResult(6), nil })
+				func(context.Context, elcapitan.Task) (elcapitan.HandlerResult, error) { return compositeResult(6), nil })
 			if kind == "standalone" {
-				task := awaitReliabilityTask(t, ctx, client, replayed, workflow.TaskStatusSucceeded)
+				task := awaitReliabilityTask(t, ctx, client, replayed, elcapitan.TaskStatusSucceeded)
 				if task.AttemptCount != 1 {
 					t.Fatalf("standalone replay started %d attempts", task.AttemptCount)
 				}
 			} else {
-				awaitReliabilityRun(t, ctx, client, replayed, workflow.WorkflowRunSucceeded, `{"sum":6}`)
+				awaitReliabilityRun(t, ctx, client, replayed, elcapitan.WorkflowRunSucceeded, `{"sum":6}`)
 			}
 			integrationtest.AssertDatabaseInvariants(t, fixture.database)
 		})
@@ -170,12 +170,12 @@ func TestPublisherRecoversLostRabbitMQConfirmation(t *testing.T) {
 		}
 		return publishedOnRetry
 	})
-	execute := func(context.Context, workflow.Task) (workflow.HandlerResult, error) { return compositeResult(6), nil }
+	execute := func(context.Context, elcapitan.Task) (elcapitan.HandlerResult, error) { return compositeResult(6), nil }
 	fixture.startWorker(t, ctx, engine.endpoint, "confirm-one", execute)
 	fixture.startWorker(t, ctx, engine.endpoint, "confirm-two", execute)
 	client := integrationtest.Client(t, engine.endpoint, fixture.actor.Key)
-	finished := awaitReliabilityTask(t, ctx, client, node.TaskID, workflow.TaskStatusSucceeded)
-	awaitReliabilityRun(t, ctx, client, finished.WorkflowRunID, workflow.WorkflowRunSucceeded, `{"sum":6}`)
+	finished := awaitReliabilityTask(t, ctx, client, node.TaskID, elcapitan.TaskStatusSucceeded)
+	awaitReliabilityRun(t, ctx, client, finished.WorkflowRunID, elcapitan.WorkflowRunSucceeded, `{"sum":6}`)
 	awaitReliabilityQueueDepth(t, ctx, channel, queueName, 0)
 	if finished.AttemptCount != 1 || finished.FailureCount != 0 {
 		t.Fatalf("publication replay changed logical execution: %+v", finished)

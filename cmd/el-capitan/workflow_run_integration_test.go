@@ -21,7 +21,7 @@ import (
 	"github.com/vsinghania/el-capitan/internal/platform/telemetry"
 	"github.com/vsinghania/el-capitan/internal/schedule"
 	"github.com/vsinghania/el-capitan/internal/task/taskpolicy"
-	workflow "github.com/vsinghania/el-capitan/sdk/go"
+	"github.com/vsinghania/el-capitan/sdk/go"
 )
 
 func TestWorkflowRunAdmissionAndInspection(t *testing.T) {
@@ -38,10 +38,10 @@ func TestWorkflowRunAdmissionAndInspection(t *testing.T) {
 	retryBase, retryCap := int64(50), int64(100)
 	timeout, suspensions := int64(3000), 4
 	join := runTestNode("join", tasks, `{"$ref":{"source":"node_output","node":"root","pointer":""}}`, "root", "independent")
-	join.ExecutionPolicy = &workflow.TaskDefinitionPolicyOverrides{
+	join.ExecutionPolicy = &elcapitan.TaskDefinitionPolicyOverrides{
 		MaxAttempts: &maxAttempts, AttemptTimeoutMS: &timeout, RetryBaseMS: &retryBase, RetryCapMS: &retryCap, MaxSuspensions: &suspensions,
 	}
-	nodes := []workflow.WorkflowNode{
+	nodes := []elcapitan.WorkflowNode{
 		join,
 		runTestNode("root", root, `{"$ref":{"source":"workflow_input","pointer":"/nullable"}}`),
 		runTestNode("independent", tasks, `true`),
@@ -50,7 +50,7 @@ func TestWorkflowRunAdmissionAndInspection(t *testing.T) {
 		runTestNode("traversal", tasks, `{"$ref":{"source":"workflow_input","pointer":"/nullable/child"}}`),
 		runTestNode("waiting", tasks, `null`, "missing"),
 	}
-	registration := workflow.RegisterWorkflowDefinitionRequest{
+	registration := elcapitan.RegisterWorkflowDefinitionRequest{
 		IdempotencyKey: "shared-key", Name: "run.graph", Nodes: nodes,
 		InputSchema: json.RawMessage(`{"type":"object","required":["nullable"]}`), Output: json.RawMessage("null"),
 	}
@@ -59,18 +59,18 @@ func TestWorkflowRunAdmissionAndInspection(t *testing.T) {
 		t.Fatalf("register workflow: %+v, %t, %v", pinned, created, err)
 	}
 	registration.IdempotencyKey = "newer-version"
-	registration.Nodes = []workflow.WorkflowNode{nodes[2]}
+	registration.Nodes = []elcapitan.WorkflowNode{nodes[2]}
 	if _, _, err := client.RegisterWorkflowDefinition(t.Context(), registration); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := client.RegisterTaskDefinition(t.Context(), workflow.RegisterTaskDefinitionRequest{
+	if _, _, err := client.RegisterTaskDefinition(t.Context(), elcapitan.RegisterTaskDefinitionRequest{
 		Name: root.Name, IdempotencyKey: "root-next", InputSchema: json.RawMessage("false"), OutputSchema: json.RawMessage("true"),
 	}); err != nil {
 		t.Fatal(err)
 	}
 
-	request := workflow.SubmitWorkflowRequest{
-		IdempotencyKey: "shared-key", Definition: &workflow.WorkflowDefinitionReference{Name: pinned.Name, Version: pinned.Version},
+	request := elcapitan.SubmitWorkflowRequest{
+		IdempotencyKey: "shared-key", Definition: &elcapitan.WorkflowDefinitionReference{Name: pinned.Name, Version: pinned.Version},
 		Input: json.RawMessage(`{"nullable":null}`),
 	}
 	_, _, err = foreign.SubmitWorkflow(t.Context(), request)
@@ -94,7 +94,7 @@ func TestWorkflowRunAdmissionAndInspection(t *testing.T) {
 	assertRunTableCounts(t, db, 0, 0, 0, 0, 0, 0)
 
 	run, created, err := client.SubmitWorkflow(t.Context(), request)
-	if err != nil || !created || run.Status != workflow.WorkflowRunRunning ||
+	if err != nil || !created || run.Status != elcapitan.WorkflowRunRunning ||
 		run.DefinitionVersionID != pinned.ID || run.DefinitionContentHash != pinned.ContentHash {
 		t.Fatalf("submit workflow: %+v, %t, %v", run, created, err)
 	}
@@ -104,11 +104,11 @@ func TestWorkflowRunAdmissionAndInspection(t *testing.T) {
 		detail.Definition == nil || detail.Definition.Version != 1 || detail.FinishedAt != nil {
 		t.Fatalf("run snapshot: %+v, %v", detail, err)
 	}
-	page, err := client.ListWorkflowNodes(t.Context(), run.ID, workflow.ListWorkflowNodesOptions{Limit: 1})
+	page, err := client.ListWorkflowNodes(t.Context(), run.ID, elcapitan.ListWorkflowNodesOptions{Limit: 1})
 	if err != nil || len(page.Items) != 1 || page.NextAfterKey != "independent" || page.Items[0].Input != nil {
 		t.Fatalf("first node page: %+v, %v", page, err)
 	}
-	page, err = client.ListWorkflowNodes(t.Context(), run.ID, workflow.ListWorkflowNodesOptions{AfterKey: page.NextAfterKey})
+	page, err = client.ListWorkflowNodes(t.Context(), run.ID, elcapitan.ListWorkflowNodesOptions{AfterKey: page.NextAfterKey})
 	if err != nil || len(page.Items) != 6 || page.NextAfterKey != "" {
 		t.Fatalf("second node page: %+v, %v", page, err)
 	}
@@ -137,17 +137,17 @@ func TestWorkflowRunAdmissionAndInspection(t *testing.T) {
 		_, err = foreign.GetTask(t.Context(), item.ID)
 		checkRegistryError(t, err, http.StatusNotFound, "not_found")
 	}
-	blocked, err := client.ListTasks(t.Context(), workflow.ListTasksOptions{Status: "blocked"})
+	blocked, err := client.ListTasks(t.Context(), elcapitan.ListTasksOptions{Status: "blocked"})
 	if err != nil || len(blocked.Items) != 2 {
 		t.Fatalf("blocked task filter: %+v, %v", blocked, err)
 	}
 	_, err = foreign.GetWorkflowRun(t.Context(), run.ID)
 	checkRegistryError(t, err, http.StatusNotFound, "not_found")
-	_, err = foreign.ListWorkflowNodes(t.Context(), run.ID, workflow.ListWorkflowNodesOptions{})
+	_, err = foreign.ListWorkflowNodes(t.Context(), run.ID, elcapitan.ListWorkflowNodesOptions{})
 	checkRegistryError(t, err, http.StatusNotFound, "not_found")
 	_, err = foreign.GetWorkflowNode(t.Context(), run.ID, "root")
 	checkRegistryError(t, err, http.StatusNotFound, "not_found")
-	foreignPage, err := foreign.ListWorkflowRuns(t.Context(), workflow.ListWorkflowRunsOptions{})
+	foreignPage, err := foreign.ListWorkflowRuns(t.Context(), elcapitan.ListWorkflowRunsOptions{})
 	if err != nil || len(foreignPage.Items) != 0 {
 		t.Fatalf("foreign run list: %+v, %v", foreignPage, err)
 	}
@@ -167,7 +167,7 @@ func TestWorkflowRunAdmissionAndInspection(t *testing.T) {
 	checkRegistryError(t, err, http.StatusBadRequest, "invalid_policy")
 	assertRunTableCounts(t, db, 1, 7, 3, 7, 2, 3)
 
-	standalone, created, err := client.SubmitTask(t.Context(), workflow.SubmitTaskRequest{
+	standalone, created, err := client.SubmitTask(t.Context(), elcapitan.SubmitTaskRequest{
 		IdempotencyKey: "shared-key", Definition: tasks, Input: json.RawMessage("true"),
 	})
 	if err != nil || !created || standalone.WorkflowRunID != "" {
@@ -184,20 +184,20 @@ func TestAnonymousWorkflowConcurrentAdmissionAndOwnership(t *testing.T) {
 	foreign := workflowRunTestClient(t, server.URL, other)
 	definition := registerRunTestTask(t, client, "run.anonymous", "true")
 	input := json.RawMessage(`{"large":"` + strings.Repeat("a", 32<<10) + `"}`)
-	inline := workflow.InlineWorkflowDefinition{
-		Nodes: []workflow.WorkflowNode{
+	inline := elcapitan.InlineWorkflowDefinition{
+		Nodes: []elcapitan.WorkflowNode{
 			runTestNode("child", definition, `null`, "root"),
 			runTestNode("root", definition, `{"x":1,"y":2}`),
 			runTestNode("oversize", definition, `[{"$ref":{"source":"workflow_input","pointer":""}},{"$ref":{"source":"workflow_input","pointer":""}}]`),
 		},
 		Output: json.RawMessage("null"),
 	}
-	request := workflow.SubmitWorkflowRequest{IdempotencyKey: "anonymous", InlineDefinition: &inline, Input: input}
+	request := elcapitan.SubmitWorkflowRequest{IdempotencyKey: "anonymous", InlineDefinition: &inline, Input: input}
 	_, _, err := foreign.SubmitWorkflow(t.Context(), request)
 	checkRegistryError(t, err, http.StatusNotFound, "not_found")
 
 	type result struct {
-		run     workflow.WorkflowRunSummary
+		run     elcapitan.WorkflowRunSummary
 		created bool
 		err     error
 	}
@@ -262,7 +262,7 @@ func TestAnonymousWorkflowConcurrentAdmissionAndOwnership(t *testing.T) {
 	// replay one another, even when they represent the same graph.
 	switchMode := request
 	switchMode.InlineDefinition = nil
-	switchMode.Definition = &workflow.WorkflowDefinitionReference{Name: "run.anonymous", Version: 1}
+	switchMode.Definition = &elcapitan.WorkflowDefinitionReference{Name: "run.anonymous", Version: 1}
 	_, _, err = client.SubmitWorkflow(t.Context(), switchMode)
 	checkRegistryError(t, err, http.StatusConflict, "idempotency_conflict")
 
@@ -276,15 +276,15 @@ func TestAnonymousWorkflowConcurrentAdmissionAndOwnership(t *testing.T) {
 	if err != nil || string(secondDetail.Input) != "null" {
 		t.Fatalf("explicit workflow null: %+v %v", secondDetail, err)
 	}
-	registry, err := client.ListWorkflowDefinitions(t.Context(), workflow.ListWorkflowDefinitionsOptions{})
+	registry, err := client.ListWorkflowDefinitions(t.Context(), elcapitan.ListWorkflowDefinitionsOptions{})
 	if err != nil || len(registry.Items) != 0 {
 		t.Fatalf("anonymous submission entered registry: %+v, %v", registry, err)
 	}
-	page, err := client.ListWorkflowRuns(t.Context(), workflow.ListWorkflowRunsOptions{Limit: 1})
+	page, err := client.ListWorkflowRuns(t.Context(), elcapitan.ListWorkflowRunsOptions{Limit: 1})
 	if err != nil || len(page.Items) != 1 || page.NextAfterID != page.Items[0].ID {
 		t.Fatalf("first run page: %+v %v", page, err)
 	}
-	next, err := client.ListWorkflowRuns(t.Context(), workflow.ListWorkflowRunsOptions{Limit: 1, AfterID: page.NextAfterID})
+	next, err := client.ListWorkflowRuns(t.Context(), elcapitan.ListWorkflowRunsOptions{Limit: 1, AfterID: page.NextAfterID})
 	if err != nil || len(next.Items) != 1 || next.NextAfterID != "" || next.Items[0].ID <= page.Items[0].ID {
 		t.Fatalf("second run page: %+v %v", next, err)
 	}
@@ -321,16 +321,16 @@ func TestInlineWorkflowRetainsRegistryNestingLimit(t *testing.T) {
 	definition := registerRunTestTask(t, client, "run.nested", "true")
 	// A node mapping starts at depth three in the registry declaration.
 	mapping := strings.Repeat("[", 61) + "null" + strings.Repeat("]", 61)
-	nodes := []workflow.WorkflowNode{runTestNode("root", definition, mapping)}
-	registration := workflow.RegisterWorkflowDefinitionRequest{
+	nodes := []elcapitan.WorkflowNode{runTestNode("root", definition, mapping)}
+	registration := elcapitan.RegisterWorkflowDefinitionRequest{
 		Name: "run.nested", IdempotencyKey: "nested", Nodes: nodes, Output: json.RawMessage("null"),
 	}
 	if _, created, err := client.RegisterWorkflowDefinition(t.Context(), registration); err != nil || !created {
 		t.Fatalf("register nested workflow: %t, %v", created, err)
 	}
-	request := workflow.SubmitWorkflowRequest{
+	request := elcapitan.SubmitWorkflowRequest{
 		IdempotencyKey: "nested", Input: json.RawMessage("null"),
-		InlineDefinition: &workflow.InlineWorkflowDefinition{Nodes: nodes, Output: json.RawMessage("null")},
+		InlineDefinition: &elcapitan.InlineWorkflowDefinition{Nodes: nodes, Output: json.RawMessage("null")},
 	}
 	if _, created, err := client.SubmitWorkflow(t.Context(), request); err != nil || !created {
 		t.Fatalf("admit nested inline workflow: %t, %v", created, err)
@@ -346,10 +346,10 @@ func TestWorkflowAdmissionRollsBackAllRecords(t *testing.T) {
 	definition := registerRunTestTask(t, client, "run.rollback", "true")
 	// Node keys place the failed root after the valid root. Event failure must
 	// roll back the graph, tasks and the outbox already inserted for a-queued.
-	request := workflow.SubmitWorkflowRequest{
+	request := elcapitan.SubmitWorkflowRequest{
 		IdempotencyKey: "rollback", Input: json.RawMessage("{}"),
-		InlineDefinition: &workflow.InlineWorkflowDefinition{
-			Nodes: []workflow.WorkflowNode{
+		InlineDefinition: &elcapitan.InlineWorkflowDefinition{
+			Nodes: []elcapitan.WorkflowNode{
 				runTestNode("a-queued", definition, `null`),
 				runTestNode("b-blocked", definition, `true`, "a-queued"),
 				runTestNode("z-failed", definition, `{"$ref":{"source":"workflow_input","pointer":"/missing"}}`),
@@ -399,23 +399,23 @@ func newWorkflowRunTestServer(t *testing.T, db *postgres.Database, limits taskpo
 	return server
 }
 
-func workflowRunTestClient(t *testing.T, endpoint string, actor integrationActor) *workflow.Client {
+func workflowRunTestClient(t *testing.T, endpoint string, actor integrationActor) *elcapitan.Client {
 	t.Helper()
 	return integrationtest.Client(t, endpoint, actor.key)
 }
 
-func registerRunTestTask(t *testing.T, client *workflow.Client, name, inputSchema string) workflow.DefinitionReference {
+func registerRunTestTask(t *testing.T, client *elcapitan.Client, name, inputSchema string) elcapitan.DefinitionReference {
 	t.Helper()
-	version, _, err := client.RegisterTaskDefinition(t.Context(), workflow.RegisterTaskDefinitionRequest{
+	version, _, err := client.RegisterTaskDefinition(t.Context(), elcapitan.RegisterTaskDefinitionRequest{
 		Name: name, IdempotencyKey: name, InputSchema: json.RawMessage(inputSchema), OutputSchema: json.RawMessage("true"),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return workflow.DefinitionReference{Scope: workflow.TenantScope, Name: name, Version: version.Version}
+	return elcapitan.DefinitionReference{Scope: elcapitan.TenantScope, Name: name, Version: version.Version}
 }
 
-func runTestNode(key string, definition workflow.DefinitionReference, input string, dependencies ...string) workflow.WorkflowNode {
+func runTestNode(key string, definition elcapitan.DefinitionReference, input string, dependencies ...string) elcapitan.WorkflowNode {
 	return integrationtest.WorkflowNode(key, definition, input, dependencies...)
 }
 

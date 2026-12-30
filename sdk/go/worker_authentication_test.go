@@ -1,4 +1,4 @@
-package workflow
+package elcapitan
 
 import (
 	"context"
@@ -153,23 +153,22 @@ func TestWorkerStopsOnAuthenticationRejectionDuringExecution(t *testing.T) {
 				var requests int
 				var stopped bool
 				worker := &Worker{
-					options: WorkerOptions{WorkerID: "worker", Handlers: map[DefinitionReference]HandlerRegistration{
-						reference: {Handler: func(ctx context.Context, task Task) (HandlerResult, error) {
-							if operation.path == protocol.HeartbeatPath {
-								<-ctx.Done()
-								close(handlerCancelled)
-								// Simulate an application handler which ignores cancellation.
-								<-releaseHandler
-							}
-							if operation.path == protocol.CheckpointPath {
-								return HandlerResult{}, task.Checkpoint(ctx, CheckpointRequest{State: json.RawMessage("null")})
-							}
-							if operation.path == protocol.SuspendPath {
-								return Suspend(Suspension{Checkpoint: json.RawMessage("null"), Request: json.RawMessage("null")}), nil
-							}
-							return Success(json.RawMessage(`{"sum":6}`)), nil
-						}},
-					}},
+					options: WorkerOptions{WorkerID: "worker"},
+					registry: newTestRegistry(t, reference, func(ctx context.Context, task Task) (HandlerResult, error) {
+						if operation.path == protocol.HeartbeatPath {
+							<-ctx.Done()
+							close(handlerCancelled)
+							// Simulate an application handler which ignores cancellation.
+							<-releaseHandler
+						}
+						if operation.path == protocol.CheckpointPath {
+							return HandlerResult{}, task.Checkpoint(ctx, CheckpointRequest{State: json.RawMessage("null")})
+						}
+						if operation.path == protocol.SuspendPath {
+							return Suspend(Suspension{Checkpoint: json.RawMessage("null"), Request: json.RawMessage("null")}), nil
+						}
+						return Success(json.RawMessage(`{"sum":6}`)), nil
+					}),
 					apiClient: workerAPIClient{engineHTTP: engineHTTP{baseURL: "http://worker.test", httpClient: &http.Client{
 						Transport: workerTestTransport(func(request *http.Request) (*http.Response, error) {
 							requests++

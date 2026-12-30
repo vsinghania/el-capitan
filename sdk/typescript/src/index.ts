@@ -1,5 +1,5 @@
-export { WorkflowClient } from './client/workflow_client.js';
-export type { WorkflowClientInterface } from './client/workflow_client_interface.js';
+export { ElCapitanClient } from './client/el_capitan_client.js';
+export type { ElCapitanClientInterface } from './client/el_capitan_client_interface.js';
 
 export type { ClientOptions, RetryLogger } from './common/types/client_options.types.js';
 export type { RequestOptions } from './common/types/request_options.types.js';
@@ -10,12 +10,12 @@ export { LosslessNumber } from './common/lossless_number.js';
 export {
   APIError,
   ConfigurationError,
+  ElCapitanSdkError,
   ProtocolError,
   RequestCancelledError,
   RequestTimeoutError,
   RequestValidationError,
-  TransportError,
-  WorkflowSdkError
+  TransportError
 } from './common/errors.js';
 export type { RequestDiagnostics } from './common/errors.js';
 
@@ -34,7 +34,7 @@ export type * from './schedule/types/schedule.types.js';
 export type { TenantClientInterface } from './tenant/tenant_client_interface.js';
 export type * from './tenant/types/tenant.types.js';
 
-export { WorkflowWorker } from './worker/workflow_worker.js';
+export { ElCapitanWorker } from './worker/el_capitan_worker.js';
 export { WorkerOutcome } from './worker/worker_outcome.js';
 export {
   CheckpointClosedError,

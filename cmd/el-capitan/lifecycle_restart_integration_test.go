@@ -19,7 +19,7 @@ import (
 	"github.com/vsinghania/el-capitan/internal/orchestration"
 	"github.com/vsinghania/el-capitan/internal/platform/postgres"
 	"github.com/vsinghania/el-capitan/internal/platform/telemetry"
-	workflow "github.com/vsinghania/el-capitan/sdk/go"
+	"github.com/vsinghania/el-capitan/sdk/go"
 )
 
 func TestRetrySurvivesIsolatedPostgresServiceAndWorkerRestart(t *testing.T) {
@@ -61,8 +61,8 @@ func TestRetrySurvivesIsolatedPostgresServiceAndWorkerRestart(t *testing.T) {
 
 	suspendedTask := submitLifecycleTask(t, before, "suspension-across-restart", http.StatusAccepted)
 	stopSuspending, suspendingDone := startLifecycleWorker(t, before, brokerURL, "suspension-before-restart", time.Second,
-		func(context.Context, workflow.Task) (workflow.HandlerResult, error) {
-			return workflow.Suspend(workflow.Suspension{
+		func(context.Context, elcapitan.Task) (elcapitan.HandlerResult, error) {
+			return elcapitan.Suspend(elcapitan.Suspension{
 				Checkpoint: json.RawMessage(`{"retained":true}`),
 				Request:    json.RawMessage(`{"question":"resume after restart"}`),
 			}), nil
@@ -71,13 +71,13 @@ func TestRetrySurvivesIsolatedPostgresServiceAndWorkerRestart(t *testing.T) {
 	stopSuspending()
 	awaitCleanupSignal(t, suspendingDone)
 	beforeClient := workflowRunTestClient(t, before.endpoint, actor)
-	workflowRun, created, err := beforeClient.SubmitWorkflow(before.ctx, workflow.SubmitWorkflowRequest{
+	workflowRun, created, err := beforeClient.SubmitWorkflow(before.ctx, elcapitan.SubmitWorkflowRequest{
 		IdempotencyKey: "workflow-across-restart", Input: json.RawMessage("{}"),
-		InlineDefinition: &workflow.InlineWorkflowDefinition{
-			Nodes: []workflow.WorkflowNode{
-				runTestNode("root", workflow.DefinitionReference{Name: before.taskName, Version: 1},
+		InlineDefinition: &elcapitan.InlineWorkflowDefinition{
+			Nodes: []elcapitan.WorkflowNode{
+				runTestNode("root", elcapitan.DefinitionReference{Name: before.taskName, Version: 1},
 					`{"$ref":{"source":"workflow_input","pointer":"/missing"}}`),
-				runTestNode("dependent", workflow.DefinitionReference{Name: before.taskName, Version: 1}, "{}", "root"),
+				runTestNode("dependent", elcapitan.DefinitionReference{Name: before.taskName, Version: 1}, "{}", "root"),
 			},
 			Output: json.RawMessage("null"),
 		},
@@ -148,7 +148,7 @@ func TestRetrySurvivesIsolatedPostgresServiceAndWorkerRestart(t *testing.T) {
 	if snapshot.ActiveSuspension == nil || snapshot.ActiveSuspension.ID != suspended.ActiveSuspension.ID || snapshot.CheckpointRevision != 1 {
 		t.Fatalf("suspension did not survive the PostgreSQL restart: %+v", snapshot)
 	}
-	client, err := workflow.NewClient(workflow.ClientOptions{Endpoint: after.endpoint, APIKey: actor.key})
+	client, err := elcapitan.NewClient(elcapitan.ClientOptions{Endpoint: after.endpoint, APIKey: actor.key})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,34 +158,34 @@ func TestRetrySurvivesIsolatedPostgresServiceAndWorkerRestart(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if run.Status == workflow.WorkflowRunRunning {
+		if run.Status == elcapitan.WorkflowRunRunning {
 			return false
 		}
-		if run.Status != workflow.WorkflowRunFailed || run.ErrorCode != orchestration.TaskFailed || run.FinishedAt == nil {
+		if run.Status != elcapitan.WorkflowRunFailed || run.ErrorCode != orchestration.TaskFailed || run.FinishedAt == nil {
 			t.Fatalf("incorrect workflow outcome after database restart: %+v", run)
 		}
 		return true
 	})
 	skipped, err := client.GetWorkflowNode(after.ctx, workflowRun.ID, "dependent")
-	if err != nil || skipped.Status != workflow.TaskStatusSkipped {
+	if err != nil || skipped.Status != elcapitan.TaskStatusSkipped {
 		t.Fatalf("dependency propagation did not recover after PostgreSQL restart: %+v, %v", skipped, err)
 	}
 	afterNode, err := client.GetWorkflowNode(after.ctx, workflowRun.ID, "root")
 	if err != nil || afterNode.ID != failedNode.ID || afterNode.TaskID != failedNode.TaskID || afterNode.Status != "failed" {
 		t.Fatalf("workflow DAG did not survive restart: %+v, %v", afterNode, err)
 	}
-	if _, err := client.ResumeTask(after.ctx, suspendedTask.ID, snapshot.ActiveSuspension.ID, workflow.ResumeTaskRequest{
+	if _, err := client.ResumeTask(after.ctx, suspendedTask.ID, snapshot.ActiveSuspension.ID, elcapitan.ResumeTaskRequest{
 		IdempotencyKey: "resume-after-database-restart", Input: json.RawMessage("null"),
 	}); err != nil {
 		t.Fatal(err)
 	}
 	startLifecycleWorker(t, after, brokerURL, "replacement-after-restart", time.Second,
-		func(_ context.Context, task workflow.Task) (workflow.HandlerResult, error) {
+		func(_ context.Context, task elcapitan.Task) (elcapitan.HandlerResult, error) {
 			if task.TaskID != suspendedTask.ID || string(task.CheckpointState) != `{"retained":true}` ||
 				task.PendingResume == nil || string(task.PendingResume.Input) != "null" {
-				return workflow.HandlerResult{}, workflow.Permanent(fmt.Errorf("restart did not preserve the execution snapshot"))
+				return elcapitan.HandlerResult{}, elcapitan.Permanent(fmt.Errorf("restart did not preserve the execution snapshot"))
 			}
-			return workflow.Success(json.RawMessage(`{"sum":6}`)), nil
+			return elcapitan.Success(json.RawMessage(`{"sum":6}`)), nil
 		})
 	after.awaitTaskStatus(t, suspendedTask.ID, "succeeded")
 }

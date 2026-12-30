@@ -22,10 +22,10 @@ type WorkerProcess struct {
 	stopped bool
 }
 
-func StartWorkerProcess(t *testing.T, ctx context.Context, options WorkerProcessOptions) (*WorkerProcess, workflow.Task) {
+func StartWorkerProcess(t *testing.T, ctx context.Context, options WorkerProcessOptions) (*WorkerProcess, elcapitan.Task) {
 	t.Helper()
 	process := LaunchWorkerProcess(t, ctx, options)
-	var assignment workflow.Task
+	var assignment elcapitan.Task
 	Await(t, ctx, "child worker handler start", func() bool {
 		body, err := os.ReadFile(process.marker)
 		if errors.Is(err, os.ErrNotExist) {
@@ -117,57 +117,59 @@ func RunWorkerProcess(t *testing.T) {
 		}
 		defer timings.Close()
 	}
-	handler := func(ctx context.Context, assignment workflow.Task) (workflow.HandlerResult, error) {
+	handler := func(ctx context.Context, assignment elcapitan.Task) (elcapitan.HandlerResult, error) {
 		if timings != nil {
 			if _, err := fmt.Fprintf(timings, "%s %d\n", assignment.AttemptID, time.Now().UnixMicro()); err != nil {
-				return workflow.HandlerResult{}, workflow.Permanent(err)
+				return elcapitan.HandlerResult{}, elcapitan.Permanent(err)
 			}
-			return workflow.Success(json.RawMessage(`{"sum":6}`)), nil
+			return elcapitan.Success(json.RawMessage(`{"sum":6}`)), nil
 		}
 		data, err := json.Marshal(assignment)
 		if err != nil {
-			return workflow.HandlerResult{}, workflow.Permanent(err)
+			return elcapitan.HandlerResult{}, elcapitan.Permanent(err)
 		}
 		if err := os.WriteFile(marker+".tmp", data, 0600); err != nil {
-			return workflow.HandlerResult{}, workflow.Permanent(err)
+			return elcapitan.HandlerResult{}, elcapitan.Permanent(err)
 		}
 		if err := os.Rename(marker+".tmp", marker); err != nil {
-			return workflow.HandlerResult{}, workflow.Permanent(err)
+			return elcapitan.HandlerResult{}, elcapitan.Permanent(err)
 		}
 		switch mode {
 		case "retry":
-			return workflow.HandlerResult{}, errors.New("retryable test failure")
+			return elcapitan.HandlerResult{}, errors.New("retryable test failure")
 		case "checkpoint":
-			if err := assignment.Checkpoint(ctx, workflow.CheckpointRequest{
+			if err := assignment.Checkpoint(ctx, elcapitan.CheckpointRequest{
 				State: json.RawMessage(`{"committed":true}`), ConsumeResumeInput: assignment.PendingResume != nil,
 			}); err != nil {
-				return workflow.HandlerResult{}, err
+				return elcapitan.HandlerResult{}, err
 			}
 			<-ctx.Done()
-			return workflow.HandlerResult{}, ctx.Err()
+			return elcapitan.HandlerResult{}, ctx.Err()
 		case "block", "pause":
 			<-ctx.Done()
 			if mode == "pause" {
 				if err := os.WriteFile(marker+".lost", nil, 0600); err != nil {
-					return workflow.HandlerResult{}, workflow.Permanent(err)
+					return elcapitan.HandlerResult{}, elcapitan.Permanent(err)
 				}
 			}
-			return workflow.HandlerResult{}, ctx.Err()
+			return elcapitan.HandlerResult{}, ctx.Err()
 		case "slow":
 			timer := time.NewTimer(1800 * time.Millisecond)
 			defer timer.Stop()
 			select {
 			case <-timer.C:
 			case <-ctx.Done():
-				return workflow.HandlerResult{}, ctx.Err()
+				return elcapitan.HandlerResult{}, ctx.Err()
 			}
 		}
-		return workflow.Success(json.RawMessage(`{"sum":6}`)), nil
+		return elcapitan.Success(json.RawMessage(`{"sum":6}`)), nil
 	}
-	worker, err := workflow.NewWorker(workflow.WorkerOptions{
+	worker, err := elcapitan.NewWorker(elcapitan.WorkerOptions{
 		ServiceURL: os.Getenv("PHASE4_CHILD_API"), BrokerURL: os.Getenv("TEST_BROKER_URL"),
 		WorkerID: os.Getenv("PHASE4_CHILD_WORKER"), APIKey: os.Getenv("PHASE4_CHILD_API_KEY"),
-		Handlers: map[workflow.DefinitionReference]workflow.HandlerRegistration{{Name: os.Getenv("PHASE4_CHILD_TYPE"), Version: 1}: {Handler: handler}},
+		Handlers: []elcapitan.TaskHandler{
+			NewHandler(elcapitan.DefinitionReference{Name: os.Getenv("PHASE4_CHILD_TYPE"), Version: 1}, handler),
+		},
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -20,7 +20,7 @@ import (
 	"github.com/vsinghania/el-capitan/internal/task/taskpolicy"
 	"github.com/vsinghania/el-capitan/internal/taskdefinition"
 	"github.com/vsinghania/el-capitan/internal/tenant"
-	workflow "github.com/vsinghania/el-capitan/sdk/go"
+	"github.com/vsinghania/el-capitan/sdk/go"
 )
 
 func TestWorkflowDefinitionRegistryConcurrentVersionsAndIsolation(t *testing.T) {
@@ -45,31 +45,31 @@ func TestWorkflowDefinitionRegistryConcurrentVersionsAndIsolation(t *testing.T) 
 	// Only the HTTP application is running. There is no publisher or worker.
 	server := httptest.NewServer(handler)
 	defer server.Close()
-	client, err := workflow.NewClient(workflow.ClientOptions{Endpoint: server.URL, APIKey: owner.key})
+	client, err := elcapitan.NewClient(elcapitan.ClientOptions{Endpoint: server.URL, APIKey: owner.key})
 	if err != nil {
 		t.Fatal(err)
 	}
-	otherClient, err := workflow.NewClient(workflow.ClientOptions{Endpoint: server.URL, APIKey: other.key})
+	otherClient, err := elcapitan.NewClient(elcapitan.ClientOptions{Endpoint: server.URL, APIKey: other.key})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	root := workflow.WorkflowNode{
-		Key: "parse", Kind: workflow.WorkflowTaskNode, Definition: workflow.DefinitionReference{Name: private.Name, Version: 1},
+	root := elcapitan.WorkflowNode{
+		Key: "parse", Kind: elcapitan.WorkflowTaskNode, Definition: elcapitan.DefinitionReference{Name: private.Name, Version: 1},
 		Input: json.RawMessage(`{"$ref":{"source":"workflow_input","pointer":""}}`),
 	}
-	digest := workflow.WorkflowNode{
-		Key: "digest", Kind: workflow.WorkflowTaskNode, Definition: workflow.DefinitionReference{Scope: workflow.GlobalScope, Name: global.Name, Version: 1},
+	digest := elcapitan.WorkflowNode{
+		Key: "digest", Kind: elcapitan.WorkflowTaskNode, Definition: elcapitan.DefinitionReference{Scope: elcapitan.GlobalScope, Name: global.Name, Version: 1},
 		DependsOn: []string{"parse"}, Input: json.RawMessage("null"),
 	}
 	attempts := 2
-	join := workflow.WorkflowNode{
-		Key: "join", Kind: workflow.WorkflowTaskNode, Definition: root.Definition, DependsOn: []string{"parse", "digest"},
+	join := elcapitan.WorkflowNode{
+		Key: "join", Kind: elcapitan.WorkflowTaskNode, Definition: root.Definition, DependsOn: []string{"parse", "digest"},
 		Input:           json.RawMessage(`{"b":null,"a":9223372036854775807}`),
-		ExecutionPolicy: &workflow.TaskDefinitionPolicyOverrides{MaxAttempts: &attempts},
+		ExecutionPolicy: &elcapitan.TaskDefinitionPolicyOverrides{MaxAttempts: &attempts},
 	}
-	request := workflow.RegisterWorkflowDefinitionRequest{
-		IdempotencyKey: private.Name, Name: "repo.analyze", Nodes: []workflow.WorkflowNode{root, digest, join}, Output: json.RawMessage("null"),
+	request := elcapitan.RegisterWorkflowDefinitionRequest{
+		IdempotencyKey: private.Name, Name: "repo.analyze", Nodes: []elcapitan.WorkflowNode{root, digest, join}, Output: json.RawMessage("null"),
 	}
 	registryHTTP(t, server.URL, http.MethodGet, "/v1/workflow-definitions", "", "", "", http.StatusUnauthorized)
 	if _, _, err := otherClient.RegisterWorkflowDefinition(t.Context(), request); err == nil {
@@ -79,7 +79,7 @@ func TestWorkflowDefinitionRegistryConcurrentVersionsAndIsolation(t *testing.T) 
 	}
 
 	type registrationResult struct {
-		version workflow.WorkflowDefinitionVersionSummary
+		version elcapitan.WorkflowDefinitionVersionSummary
 		created bool
 		err     error
 	}
@@ -135,8 +135,8 @@ func TestWorkflowDefinitionRegistryConcurrentVersionsAndIsolation(t *testing.T) 
 	reordered := request
 	join.DependsOn = []string{"digest", "parse"}
 	join.Input = json.RawMessage(`{"a":9223372036854775807,"b":null}`)
-	root.Definition.Scope = workflow.TenantScope
-	reordered.Nodes = []workflow.WorkflowNode{join, root, digest}
+	root.Definition.Scope = elcapitan.TenantScope
+	reordered.Nodes = []elcapitan.WorkflowNode{join, root, digest}
 	reordered.InputSchema = json.RawMessage("true")
 	replayed, isNew, err := client.RegisterWorkflowDefinition(t.Context(), reordered)
 	if err != nil || isNew || replayed != first {
@@ -153,7 +153,7 @@ func TestWorkflowDefinitionRegistryConcurrentVersionsAndIsolation(t *testing.T) 
 	}
 	limitedServer := httptest.NewServer(limitedHandler)
 	defer limitedServer.Close()
-	limitedClient, err := workflow.NewClient(workflow.ClientOptions{Endpoint: limitedServer.URL, APIKey: owner.key})
+	limitedClient, err := elcapitan.NewClient(elcapitan.ClientOptions{Endpoint: limitedServer.URL, APIKey: owner.key})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +168,7 @@ func TestWorkflowDefinitionRegistryConcurrentVersionsAndIsolation(t *testing.T) 
 	reordered.Name = "repo.conflict"
 	_, _, err = client.RegisterWorkflowDefinition(t.Context(), reordered)
 	checkRegistryError(t, err, http.StatusConflict, "idempotency_conflict")
-	_, err = client.ListWorkflowDefinitionVersions(t.Context(), reordered.Name, workflow.ListWorkflowDefinitionVersionsOptions{})
+	_, err = client.ListWorkflowDefinitionVersions(t.Context(), reordered.Name, elcapitan.ListWorkflowDefinitionVersionsOptions{})
 	checkRegistryError(t, err, http.StatusNotFound, "not_found")
 
 	// New task versions cannot change an existing graph's pinned contract.
@@ -182,29 +182,29 @@ func TestWorkflowDefinitionRegistryConcurrentVersionsAndIsolation(t *testing.T) 
 	if err != nil || exact.WorkflowDefinitionVersionSummary != first || len(exact.Nodes) != 3 {
 		t.Fatalf("exact workflow version: %+v, %v", exact, err)
 	}
-	if exact.Nodes[0].DefinitionVersionID != global.ID || exact.Nodes[0].Definition.Scope != workflow.GlobalScope ||
+	if exact.Nodes[0].DefinitionVersionID != global.ID || exact.Nodes[0].Definition.Scope != elcapitan.GlobalScope ||
 		exact.Nodes[1].DefinitionVersionID != private.ID || !slices.Equal(exact.Nodes[1].DependsOn, []string{"digest", "parse"}) ||
 		exact.Nodes[1].ExecutionPolicy == nil || *exact.Nodes[1].ExecutionPolicy.MaxAttempts != attempts ||
 		string(exact.Nodes[1].Input) != string(join.Input) || string(exact.Output) != "null" {
 		t.Fatalf("stored graph did not round trip: %+v", exact.Nodes)
 	}
-	page, err := client.ListWorkflowDefinitionVersions(t.Context(), request.Name, workflow.ListWorkflowDefinitionVersionsOptions{Limit: 1})
+	page, err := client.ListWorkflowDefinitionVersions(t.Context(), request.Name, elcapitan.ListWorkflowDefinitionVersionsOptions{Limit: 1})
 	if err != nil || len(page.Items) != 1 || page.Items[0] != first || page.NextAfterVersion != 1 {
 		t.Fatalf("version page: %+v, %v", page, err)
 	}
-	page, err = client.ListWorkflowDefinitionVersions(t.Context(), request.Name, workflow.ListWorkflowDefinitionVersionsOptions{Limit: 1, AfterVersion: page.NextAfterVersion})
+	page, err = client.ListWorkflowDefinitionVersions(t.Context(), request.Name, elcapitan.ListWorkflowDefinitionVersionsOptions{Limit: 1, AfterVersion: page.NextAfterVersion})
 	if err != nil || len(page.Items) != 1 || page.Items[0].Version != 2 || page.NextAfterVersion != 2 {
 		t.Fatalf("second version page: %+v, %v", page, err)
 	}
 	_, err = otherClient.GetWorkflowDefinitionVersion(t.Context(), request.Name, 1)
 	checkRegistryError(t, err, http.StatusNotFound, "not_found")
-	empty, err := otherClient.ListWorkflowDefinitions(t.Context(), workflow.ListWorkflowDefinitionsOptions{})
+	empty, err := otherClient.ListWorkflowDefinitions(t.Context(), elcapitan.ListWorkflowDefinitionsOptions{})
 	if err != nil || empty.Items == nil || len(empty.Items) != 0 {
 		t.Fatalf("tenant list leaked a workflow: %+v, %v", empty, err)
 	}
 	digest.DependsOn = nil
-	otherVersion, isNew, err := otherClient.RegisterWorkflowDefinition(t.Context(), workflow.RegisterWorkflowDefinitionRequest{
-		IdempotencyKey: request.IdempotencyKey, Name: request.Name, Nodes: []workflow.WorkflowNode{digest}, Output: json.RawMessage("null"),
+	otherVersion, isNew, err := otherClient.RegisterWorkflowDefinition(t.Context(), elcapitan.RegisterWorkflowDefinitionRequest{
+		IdempotencyKey: request.IdempotencyKey, Name: request.Name, Nodes: []elcapitan.WorkflowNode{digest}, Output: json.RawMessage("null"),
 	})
 	if err != nil || !isNew || otherVersion.Version != 1 || otherVersion.WorkflowDefinitionID == first.WorkflowDefinitionID {
 		t.Fatalf("namespace is not independent: %+v, %t, %v", otherVersion, isNew, err)

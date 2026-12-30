@@ -45,8 +45,9 @@ func TestRestrictedWorkerCredentialsAndRabbitMQRestart(t *testing.T) {
 	server := registryTestServer(t, database)
 	clientA := registryTestClient(t, server.URL, actorA.key)
 	clientB := registryTestClient(t, server.URL, actorB.key)
-	globalRef, globalHandler := stdlib.SHA256Registration()
-	if globalVersion.ContentHash != globalHandler.ExpectedContentHash {
+	globalHandler := stdlib.SHA256Handler{}
+	globalRef := globalHandler.Metadata().Definition
+	if globalVersion.ContentHash != globalHandler.Metadata().ExpectedContentHash {
 		t.Fatal("built-in handler hash did not match the installed manifest")
 	}
 	privateOne, privateTwo := registerPrivateVersions(t, clientA)
@@ -61,9 +62,8 @@ func TestRestrictedWorkerCredentialsAndRabbitMQRestart(t *testing.T) {
 	running.Go(func() { publisher.Run(ctx) })
 	awaitWorkerCondition(t, ctx, "trusted publisher connection", publisher.Ready)
 
-	workerA := newBrokerTestWorker(t, server.URL, workerURLA, actorA.key, map[workflow.DefinitionReference]workflow.HandlerRegistration{
-		globalRef: globalHandler, privateOne: privateResult(1), privateTwo: privateResult(2),
-	})
+	workerA := newBrokerTestWorker(t, server.URL, workerURLA, actorA.key,
+		globalHandler, privateResult(privateOne, 1), privateResult(privateTwo, 2))
 	running.Go(func() {
 		if err := workerA.Run(ctx); err != nil {
 			t.Error(err)
@@ -83,8 +83,7 @@ func TestRestrictedWorkerCredentialsAndRabbitMQRestart(t *testing.T) {
 		return err == nil && published
 	})
 	assertBrokerTenantPermissions(t, ctx, workerURLA, actorB, bQueue)
-	workerB := newBrokerTestWorker(t, server.URL, workerURLB, actorB.key,
-		map[workflow.DefinitionReference]workflow.HandlerRegistration{globalRef: globalHandler})
+	workerB := newBrokerTestWorker(t, server.URL, workerURLB, actorB.key, globalHandler)
 	running.Go(func() {
 		if err := workerB.Run(ctx); err != nil {
 			t.Error(err)
@@ -95,26 +94,26 @@ func TestRestrictedWorkerCredentialsAndRabbitMQRestart(t *testing.T) {
 	aTask := submitHashTask(t, ctx, clientA, globalRef, "shared-example")
 	const hashed = `{"sha256":"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"}`
 	for _, test := range []struct {
-		client  *workflow.Client
-		other   *workflow.Client
-		task    workflow.TaskExecution
+		client  *elcapitan.Client
+		other   *elcapitan.Client
+		task    elcapitan.TaskExecution
 		otherID string
 	}{
 		{clientA, clientB, aTask, bTask.ID},
 		{clientB, clientA, bTask, aTask.ID},
 	} {
 		awaitSucceededResult(t, ctx, test.client, test.task.ID, hashed)
-		history, err := test.client.ListTaskAttempts(ctx, test.task.ID, workflow.ListTaskAttemptsOptions{Limit: 1})
+		history, err := test.client.ListTaskAttempts(ctx, test.task.ID, elcapitan.ListTaskAttemptsOptions{Limit: 1})
 		if err != nil || len(history.Items) != 1 || history.Items[0].WorkerID != "same-worker" {
 			t.Fatalf("unexpected global execution history: %+v, %v", history, err)
 		}
 		_, err = test.other.GetTask(ctx, test.task.ID)
 		checkRegistryError(t, err, 404, "not_found")
-		_, err = test.client.ListTaskAttempts(ctx, test.otherID, workflow.ListTaskAttemptsOptions{})
+		_, err = test.client.ListTaskAttempts(ctx, test.otherID, elcapitan.ListTaskAttemptsOptions{})
 		checkRegistryError(t, err, 404, "not_found")
 	}
-	for _, ref := range []workflow.DefinitionReference{privateOne, privateTwo} {
-		private, created, err := clientA.SubmitTask(ctx, workflow.SubmitTaskRequest{
+	for _, ref := range []elcapitan.DefinitionReference{privateOne, privateTwo} {
+		private, created, err := clientA.SubmitTask(ctx, elcapitan.SubmitTaskRequest{
 			IdempotencyKey: "private-" + strconv.FormatInt(ref.Version, 10), Definition: ref, Input: json.RawMessage(`{}`),
 		})
 		if err != nil || !created {
@@ -170,43 +169,43 @@ func TestAssignmentOutlivesBrokerAcknowledgementTimeout(t *testing.T) {
 	}
 	brokerCommand(t, fixture.ctx, nil, "exec", broker, "rabbitmqctl", "clear_policy", workerAckTimeoutPolicy)
 	close(handler.release)
-	finished := fixture.awaitTaskStatus(t, accepted.ID, workflow.TaskStatusSucceeded)
+	finished := fixture.awaitTaskStatus(t, accepted.ID, elcapitan.TaskStatusSucceeded)
 	if finished.AttemptCount != 1 || finished.FailureCount != 0 {
 		t.Fatalf("acknowledgement timeout consumed another attempt: %+v", finished)
 	}
 	followup := submitLifecycleTask(t, fixture, "after-ack-timeout", http.StatusAccepted)
-	fixture.awaitTaskStatus(t, followup.ID, workflow.TaskStatusSucceeded)
+	fixture.awaitTaskStatus(t, followup.ID, elcapitan.TaskStatusSucceeded)
 	handler.requirePeak(t, 1)
 }
 
-func registerPrivateVersions(t *testing.T, client *workflow.Client) (workflow.DefinitionReference, workflow.DefinitionReference) {
+func registerPrivateVersions(t *testing.T, client *elcapitan.Client) (elcapitan.DefinitionReference, elcapitan.DefinitionReference) {
 	t.Helper()
-	refs := make([]workflow.DefinitionReference, 0, 2)
+	refs := make([]elcapitan.DefinitionReference, 0, 2)
 	for _, key := range []string{"private-one", "private-two"} {
-		version, created, err := client.RegisterTaskDefinition(t.Context(), workflow.RegisterTaskDefinitionRequest{
+		version, created, err := client.RegisterTaskDefinition(t.Context(), elcapitan.RegisterTaskDefinitionRequest{
 			IdempotencyKey: key, Name: "data.sha256", InputSchema: json.RawMessage("true"), OutputSchema: json.RawMessage(`{"type":"integer"}`),
 		})
 		if err != nil || !created {
 			t.Fatalf("private version registration: %+v, %t, %v", version, created, err)
 		}
-		refs = append(refs, workflow.DefinitionReference{Scope: workflow.TenantScope, Name: version.Name, Version: version.Version})
+		refs = append(refs, elcapitan.DefinitionReference{Scope: elcapitan.TenantScope, Name: version.Name, Version: version.Version})
 	}
 	return refs[0], refs[1]
 }
 
-func privateResult(value int) workflow.HandlerRegistration {
-	return workflow.HandlerRegistration{Handler: func(context.Context, workflow.Task) (workflow.HandlerResult, error) {
+func privateResult(definition elcapitan.DefinitionReference, value int) elcapitan.TaskHandler {
+	return integrationtest.NewHandler(definition, func(context.Context, elcapitan.Task) (elcapitan.HandlerResult, error) {
 		output, err := json.Marshal(value)
 		if err != nil {
-			return workflow.HandlerResult{}, err
+			return elcapitan.HandlerResult{}, err
 		}
-		return workflow.Success(output), nil
-	}}
+		return elcapitan.Success(output), nil
+	})
 }
 
-func submitHashTask(t *testing.T, ctx context.Context, client *workflow.Client, reference workflow.DefinitionReference, key string) workflow.TaskExecution {
+func submitHashTask(t *testing.T, ctx context.Context, client *elcapitan.Client, reference elcapitan.DefinitionReference, key string) elcapitan.TaskExecution {
 	t.Helper()
-	accepted, created, err := client.SubmitTask(ctx, workflow.SubmitTaskRequest{
+	accepted, created, err := client.SubmitTask(ctx, elcapitan.SubmitTaskRequest{
 		IdempotencyKey: key, Definition: reference, Input: json.RawMessage(`{"value":"hello"}`),
 	})
 	if err != nil || !created {
@@ -215,7 +214,7 @@ func submitHashTask(t *testing.T, ctx context.Context, client *workflow.Client, 
 	return accepted
 }
 
-func awaitSucceededResult(t *testing.T, ctx context.Context, client *workflow.Client, taskID, expected string) {
+func awaitSucceededResult(t *testing.T, ctx context.Context, client *elcapitan.Client, taskID, expected string) {
 	t.Helper()
 	awaitWorkerCondition(t, ctx, "successful task "+taskID, func() bool {
 		task, err := client.GetTask(ctx, taskID)
@@ -232,10 +231,10 @@ func awaitSucceededResult(t *testing.T, ctx context.Context, client *workflow.Cl
 	})
 }
 
-func newBrokerTestWorker(t *testing.T, endpoint, brokerURL, apiKey string, registrations map[workflow.DefinitionReference]workflow.HandlerRegistration) *workflow.Worker {
+func newBrokerTestWorker(t *testing.T, endpoint, brokerURL, apiKey string, handlers ...elcapitan.TaskHandler) *elcapitan.Worker {
 	t.Helper()
-	worker, err := workflow.NewWorker(workflow.WorkerOptions{
-		ServiceURL: endpoint, BrokerURL: brokerURL, APIKey: apiKey, WorkerID: "same-worker", Handlers: registrations,
+	worker, err := elcapitan.NewWorker(elcapitan.WorkerOptions{
+		ServiceURL: endpoint, BrokerURL: brokerURL, APIKey: apiKey, WorkerID: "same-worker", Handlers: handlers,
 	})
 	if err != nil {
 		t.Fatal(err)

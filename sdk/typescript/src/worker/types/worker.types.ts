@@ -46,12 +46,19 @@ export type HandlerOutcome =
   | { readonly kind: 'success'; readonly output: JsonValue }
   | { readonly kind: 'suspension'; readonly suspension: SuspensionOutcome };
 
-export type TaskHandler = (task: WorkerTask, signal: AbortSignal) => HandlerOutcome | Promise<HandlerOutcome>;
-
-export interface WorkerHandlerRegistration {
-  readonly definition: Readonly<DefinitionReference>;
-  readonly handler: TaskHandler;
+/**
+ * Executes tasks of one exact definition version. The worker reads the definition
+ * and hash once, when it is created, and calls `execute` on this same instance.
+ * Calls can overlap, so keep state of a single task out of the instance.
+ */
+export interface TaskHandler {
+  /** An omitted scope means `tenant`. */
+  readonly definition: DefinitionReference;
+  /** Refuse to start unless the registered contract has this content hash. */
   readonly expected_content_hash?: string;
+
+  /** The signal aborts when the attempt loses ownership or the worker's drain period ends. */
+  execute(task: WorkerTask, signal: AbortSignal): HandlerOutcome | Promise<HandlerOutcome>;
 }
 
 export interface WorkerLogger {
@@ -73,7 +80,7 @@ export interface WorkerLogger {
 export interface WorkerOptions extends EngineConnection {
   readonly broker_url: string;
   readonly worker_id: string;
-  readonly handlers: readonly WorkerHandlerRegistration[];
+  readonly handlers: readonly TaskHandler[];
   /** Slots dedicated to each handler's subscription. Defaults to 1. All handlers together can use 64. */
   readonly concurrency_per_subscription?: number;
   readonly shutdown_drain_ms?: number;

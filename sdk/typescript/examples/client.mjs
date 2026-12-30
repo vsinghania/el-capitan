@@ -1,5 +1,5 @@
 import { setTimeout } from 'node:timers/promises';
-import { APIError, ExactJson, LosslessNumber, TransportError, WorkflowClient } from 'el-capitan-sdk';
+import { APIError, ElCapitanClient, ExactJson, LosslessNumber, TransportError } from 'el-capitan-sdk';
 
 class ClientExample {
   constructor(client, operation_id) {
@@ -9,7 +9,7 @@ class ClientExample {
   }
 
   static create() {
-    const client = WorkflowClient.create({
+    const client = ElCapitanClient.create({
       endpoint: process.env.WORKFLOW_SERVICE_URL ?? 'http://127.0.0.1:8080',
       api_key: process.env.WORKFLOW_API_KEY,
       retry: { max_retries: 2, initial_backoff_ms: 200, max_backoff_ms: 2000 },

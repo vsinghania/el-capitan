@@ -19,7 +19,7 @@ func TestSumValidatesExactIntegersAndOverflow(t *testing.T) {
 		{"fraction", `{"numbers":[1.5]}`, ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			result, err := sum(t.Context(), workflow.Task{Input: []byte(test.input)})
+			result, err := sumHandler{}.Execute(t.Context(), elcapitan.Task{Input: []byte(test.input)})
 			if test.want == "" {
 				if err == nil {
 					t.Fatalf("expected an error, got %s", result.Output)
@@ -34,11 +34,11 @@ func TestSumValidatesExactIntegersAndOverflow(t *testing.T) {
 }
 
 func TestSumV2HandlerUsesItsOwnInputContract(t *testing.T) {
-	result, err := sumV2(t.Context(), workflow.Task{Input: []byte(`{"values":[1,2,3]}`)})
+	result, err := sumV2Handler{}.Execute(t.Context(), elcapitan.Task{Input: []byte(`{"values":[1,2,3]}`)})
 	if err != nil || string(result.Output) != `{"sum":6}` {
 		t.Fatalf("v2 sum returned %s, %v", result.Output, err)
 	}
-	if _, err := sumV2(t.Context(), workflow.Task{Input: []byte(`{"numbers":[1,2,3]}`)}); err == nil {
+	if _, err := (sumV2Handler{}).Execute(t.Context(), elcapitan.Task{Input: []byte(`{"numbers":[1,2,3]}`)}); err == nil {
 		t.Fatal("v2 handler accepted the v1 input field")
 	}
 }

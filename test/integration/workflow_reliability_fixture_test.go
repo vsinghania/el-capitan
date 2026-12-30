@@ -14,7 +14,7 @@ import (
 	"github.com/vsinghania/el-capitan/internal/platform/postgres"
 	"github.com/vsinghania/el-capitan/internal/platform/postgres/postgrestest"
 	"github.com/vsinghania/el-capitan/internal/workerwire"
-	workflow "github.com/vsinghania/el-capitan/sdk/go"
+	"github.com/vsinghania/el-capitan/sdk/go"
 )
 
 type reliabilityFixture struct {
@@ -41,24 +41,24 @@ func newReliabilityFixtureForContract(t *testing.T, brokerURL string, definition
 		brokerURL: brokerURL, taskName: definition.Name, versionID: version.ID}
 }
 
-func (fixture reliabilityFixture) startWorker(t *testing.T, ctx context.Context, endpoint, id string, handler workflow.Handler) (context.CancelFunc, <-chan struct{}) {
+func (fixture reliabilityFixture) startWorker(t *testing.T, ctx context.Context, endpoint, id string, handler integrationtest.HandlerFunc) (context.CancelFunc, <-chan struct{}) {
 	t.Helper()
-	return integrationtest.StartWorker(t, ctx, workflow.WorkerOptions{
+	return integrationtest.StartWorker(t, ctx, elcapitan.WorkerOptions{
 		ServiceURL: endpoint, APIKey: fixture.actor.Key, BrokerURL: fixture.brokerURL, WorkerID: id,
 		ShutdownDrain: time.Second,
-		Handlers: map[workflow.DefinitionReference]workflow.HandlerRegistration{
-			{Name: fixture.taskName, Version: 1}: {Handler: handler},
+		Handlers: []elcapitan.TaskHandler{
+			integrationtest.NewHandler(elcapitan.DefinitionReference{Name: fixture.taskName, Version: 1}, handler),
 		},
 	})
 }
 
-func (fixture reliabilityFixture) submit(t *testing.T, ctx context.Context, endpoint string) workflow.WorkflowRunNode {
+func (fixture reliabilityFixture) submit(t *testing.T, ctx context.Context, endpoint string) elcapitan.WorkflowRunNode {
 	t.Helper()
 	client := integrationtest.Client(t, endpoint, fixture.actor.Key)
-	run, created, err := client.SubmitWorkflow(ctx, workflow.SubmitWorkflowRequest{
+	run, created, err := client.SubmitWorkflow(ctx, elcapitan.SubmitWorkflowRequest{
 		IdempotencyKey: "commit-boundary", Input: json.RawMessage("{}"),
-		InlineDefinition: &workflow.InlineWorkflowDefinition{
-			Nodes:  []workflow.WorkflowNode{integrationtest.WorkflowNode("task", workflow.DefinitionReference{Name: fixture.taskName, Version: 1}, "{}")},
+		InlineDefinition: &elcapitan.InlineWorkflowDefinition{
+			Nodes:  []elcapitan.WorkflowNode{integrationtest.WorkflowNode("task", elcapitan.DefinitionReference{Name: fixture.taskName, Version: 1}, "{}")},
 			Output: json.RawMessage(`{"$ref":{"source":"node_output","node":"task","pointer":""}}`),
 		},
 	})
@@ -72,25 +72,25 @@ func (fixture reliabilityFixture) submit(t *testing.T, ctx context.Context, endp
 	return node
 }
 
-func suspendReliabilityTask(context.Context, workflow.Task) (workflow.HandlerResult, error) {
-	return workflow.Suspend(workflow.Suspension{
+func suspendReliabilityTask(context.Context, elcapitan.Task) (elcapitan.HandlerResult, error) {
+	return elcapitan.Suspend(elcapitan.Suspension{
 		Checkpoint: json.RawMessage(reliabilityCheckpoint), Request: json.RawMessage(`{"question":"continue?"}`),
 	}), nil
 }
 
-func reliabilityResumeRequest() workflow.ResumeTaskRequest {
-	return workflow.ResumeTaskRequest{IdempotencyKey: "resume-once", Input: json.RawMessage(reliabilityResume)}
+func reliabilityResumeRequest() elcapitan.ResumeTaskRequest {
+	return elcapitan.ResumeTaskRequest{IdempotencyKey: "resume-once", Input: json.RawMessage(reliabilityResume)}
 }
 
-func (fixture reliabilityFixture) requireSuspended(t *testing.T, ctx context.Context, client *workflow.Client, taskID, suspensionID string) {
+func (fixture reliabilityFixture) requireSuspended(t *testing.T, ctx context.Context, client *elcapitan.Client, taskID, suspensionID string) {
 	t.Helper()
 	snapshot, err := client.GetTask(ctx, taskID)
-	if err != nil || snapshot.Status != workflow.TaskStatusSuspended || snapshot.ActiveSuspension == nil ||
+	if err != nil || snapshot.Status != elcapitan.TaskStatusSuspended || snapshot.ActiveSuspension == nil ||
 		snapshot.ActiveSuspension.ID != suspensionID || snapshot.AttemptCount != 1 ||
 		snapshot.SuspensionCount != 1 || snapshot.FailureCount != 0 || snapshot.CheckpointRevision != 1 || snapshot.HasPendingResume {
 		t.Fatalf("incorrect retained suspension: %+v, %v", snapshot, err)
 	}
-	attempts, err := client.ListTaskAttempts(ctx, taskID, workflow.ListTaskAttemptsOptions{})
+	attempts, err := client.ListTaskAttempts(ctx, taskID, elcapitan.ListTaskAttemptsOptions{})
 	if err != nil || len(attempts.Items) != 1 || attempts.Items[0].Status != "suspended" ||
 		attempts.Items[0].FinishedAt == nil || attempts.Items[0].FencingToken != 1 {
 		t.Fatalf("original attempt was not terminated by suspension: %+v, %v", attempts, err)
@@ -103,10 +103,10 @@ func (fixture reliabilityFixture) requireSuspended(t *testing.T, ctx context.Con
 	fixture.assertRecords(t, taskID, 1, 0)
 }
 
-func (fixture reliabilityFixture) requireQueuedResume(t *testing.T, ctx context.Context, client *workflow.Client, taskID string, resumed workflow.TaskSuspensionTransition) {
+func (fixture reliabilityFixture) requireQueuedResume(t *testing.T, ctx context.Context, client *elcapitan.Client, taskID string, resumed elcapitan.TaskSuspensionTransition) {
 	t.Helper()
 	snapshot, err := client.GetTask(ctx, taskID)
-	if err != nil || snapshot.ID != taskID || snapshot.Status != workflow.TaskStatusQueued || !snapshot.HasPendingResume ||
+	if err != nil || snapshot.ID != taskID || snapshot.Status != elcapitan.TaskStatusQueued || !snapshot.HasPendingResume ||
 		snapshot.ActiveSuspension != nil || snapshot.AttemptCount != 1 || snapshot.SuspensionCount != 1 || snapshot.FailureCount != 0 {
 		t.Fatalf("incorrect retained resume: %+v, %v", snapshot, err)
 	}
@@ -128,7 +128,7 @@ func (fixture reliabilityFixture) requireQueuedResume(t *testing.T, ctx context.
 	fixture.assertRecords(t, taskID, 2, 0)
 }
 
-func (fixture reliabilityFixture) finishResume(t *testing.T, ctx context.Context, endpoint string, node workflow.WorkflowRunNode, resumed workflow.TaskSuspensionTransition) {
+func (fixture reliabilityFixture) finishResume(t *testing.T, ctx context.Context, endpoint string, node elcapitan.WorkflowRunNode, resumed elcapitan.TaskSuspensionTransition) {
 	t.Helper()
 	client := integrationtest.Client(t, endpoint, fixture.actor.Key)
 	integrationtest.Await(t, ctx, "retained resume dispatch published", func() bool {
@@ -143,20 +143,20 @@ func (fixture reliabilityFixture) finishResume(t *testing.T, ctx context.Context
 		Version: 1, DispatchID: resumed.DispatchID, TaskID: node.TaskID,
 		TenantID: string(fixture.actor.Scope.TenantID), DefinitionVersionID: fixture.versionID,
 	})
-	handler := func(ctx context.Context, assignment workflow.Task) (workflow.HandlerResult, error) {
+	handler := func(ctx context.Context, assignment elcapitan.Task) (elcapitan.HandlerResult, error) {
 		if assignment.TaskID != node.TaskID || assignment.FencingToken != 2 || assignment.CheckpointRevision != 1 ||
 			string(assignment.CheckpointState) != reliabilityCheckpoint || assignment.PendingResume == nil ||
 			assignment.PendingResume.SuspensionID != resumed.SuspensionID || string(assignment.PendingResume.Input) != reliabilityResume {
-			return workflow.HandlerResult{}, workflow.Permanent(errors.New("replacement assignment differs from durable resume"))
+			return elcapitan.HandlerResult{}, elcapitan.Permanent(errors.New("replacement assignment differs from durable resume"))
 		}
-		if err := assignment.Checkpoint(ctx, workflow.CheckpointRequest{State: json.RawMessage(`{"stage":2}`), ConsumeResumeInput: true}); err != nil {
-			return workflow.HandlerResult{}, err
+		if err := assignment.Checkpoint(ctx, elcapitan.CheckpointRequest{State: json.RawMessage(`{"stage":2}`), ConsumeResumeInput: true}); err != nil {
+			return elcapitan.HandlerResult{}, err
 		}
-		return workflow.Success(json.RawMessage(`{"sum":6}`)), nil
+		return elcapitan.Success(json.RawMessage(`{"sum":6}`)), nil
 	}
 	fixture.startWorker(t, ctx, endpoint, "replacement-one", handler)
 	fixture.startWorker(t, ctx, endpoint, "replacement-two", handler)
-	finished := awaitReliabilityTask(t, ctx, client, node.TaskID, workflow.TaskStatusSucceeded)
+	finished := awaitReliabilityTask(t, ctx, client, node.TaskID, elcapitan.TaskStatusSucceeded)
 	if finished.AttemptCount != 2 || finished.CheckpointRevision != 2 || finished.HasPendingResume ||
 		finished.FailureCount != 0 || finished.SuspensionCount != 1 || string(finished.Result) != `{"sum":6}` {
 		t.Fatalf("incorrect resumed outcome: %+v", finished)
@@ -166,7 +166,7 @@ func (fixture reliabilityFixture) finishResume(t *testing.T, ctx context.Context
 		t.Fatalf("resume acknowledgement did not preserve history: %+v, %v", history, err)
 	}
 	fixture.assertRecords(t, node.TaskID, 2, 1)
-	awaitReliabilityRun(t, ctx, client, finished.WorkflowRunID, workflow.WorkflowRunSucceeded, `{"sum":6}`)
+	awaitReliabilityRun(t, ctx, client, finished.WorkflowRunID, elcapitan.WorkflowRunSucceeded, `{"sum":6}`)
 	integrationtest.AssertDatabaseInvariants(t, fixture.database)
 }
 
@@ -185,16 +185,16 @@ func (fixture reliabilityFixture) assertRecords(t *testing.T, taskID string, wan
 	}
 }
 
-func awaitReliabilityTask(t *testing.T, ctx context.Context, client *workflow.Client, taskID, status string) workflow.TaskExecution {
+func awaitReliabilityTask(t *testing.T, ctx context.Context, client *elcapitan.Client, taskID, status string) elcapitan.TaskExecution {
 	t.Helper()
-	var snapshot workflow.TaskExecution
+	var snapshot elcapitan.TaskExecution
 	integrationtest.Await(t, ctx, "task "+taskID+" "+status, func() bool {
 		var err error
 		snapshot, err = client.GetTask(ctx, taskID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if status != workflow.TaskStatusFailed && snapshot.Status == workflow.TaskStatusFailed {
+		if status != elcapitan.TaskStatusFailed && snapshot.Status == elcapitan.TaskStatusFailed {
 			t.Fatalf("task failed before reaching %s: %s", status, snapshot.ErrorCode)
 		}
 		return snapshot.Status == status
@@ -202,20 +202,20 @@ func awaitReliabilityTask(t *testing.T, ctx context.Context, client *workflow.Cl
 	return snapshot
 }
 
-func compositeResult(sum int) workflow.HandlerResult {
-	return workflow.Success(json.RawMessage(fmt.Sprintf(`{"sum":%d}`, sum)))
+func compositeResult(sum int) elcapitan.HandlerResult {
+	return elcapitan.Success(json.RawMessage(fmt.Sprintf(`{"sum":%d}`, sum)))
 }
 
-func awaitReliabilityRun(t *testing.T, ctx context.Context, client *workflow.Client, runID string, want workflow.WorkflowRunStatus, result string) workflow.WorkflowRun {
+func awaitReliabilityRun(t *testing.T, ctx context.Context, client *elcapitan.Client, runID string, want elcapitan.WorkflowRunStatus, result string) elcapitan.WorkflowRun {
 	t.Helper()
-	var run workflow.WorkflowRun
+	var run elcapitan.WorkflowRun
 	integrationtest.Await(t, ctx, "workflow "+runID+" "+string(want), func() bool {
 		var err error
 		run, err = client.GetWorkflowRun(ctx, runID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if run.Status == workflow.WorkflowRunRunning {
+		if run.Status == elcapitan.WorkflowRunRunning {
 			return false
 		}
 		if run.Status != want || run.FinishedAt == nil || (result != "" && string(run.Result) != result) {
@@ -226,7 +226,7 @@ func awaitReliabilityRun(t *testing.T, ctx context.Context, client *workflow.Cli
 	return run
 }
 
-func mustReliabilityNode(t *testing.T, ctx context.Context, client *workflow.Client, runID, key string) workflow.WorkflowRunNode {
+func mustReliabilityNode(t *testing.T, ctx context.Context, client *elcapitan.Client, runID, key string) elcapitan.WorkflowRunNode {
 	t.Helper()
 	node, err := client.GetWorkflowNode(ctx, runID, key)
 	if err != nil {
@@ -235,7 +235,7 @@ func mustReliabilityNode(t *testing.T, ctx context.Context, client *workflow.Cli
 	return node
 }
 
-func requireReliabilityNodeStatus(t *testing.T, ctx context.Context, client *workflow.Client, runID, key, want string) {
+func requireReliabilityNodeStatus(t *testing.T, ctx context.Context, client *elcapitan.Client, runID, key, want string) {
 	t.Helper()
 	node := mustReliabilityNode(t, ctx, client, runID, key)
 	if node.Status != want {

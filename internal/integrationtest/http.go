@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	workflow "github.com/vsinghania/el-capitan/sdk/go"
+	"github.com/vsinghania/el-capitan/sdk/go"
 )
 
 func Request(t *testing.T, ctx context.Context, endpoint, apiKey, method, path string, requestPayload any, expectedStatus int, responseTarget any) {
@@ -74,15 +74,15 @@ func Await(t *testing.T, ctx context.Context, reason string, check func() bool) 
 
 func CheckAPIError(t *testing.T, err error, status int, code string) {
 	t.Helper()
-	var apiError *workflow.APIError
+	var apiError *elcapitan.APIError
 	if !errors.As(err, &apiError) || apiError.StatusCode != status || apiError.Code != code {
 		t.Fatalf("wanted HTTP %d (%s), got %v", status, code, err)
 	}
 }
 
-func Client(t *testing.T, endpoint string, apiKey string) *workflow.Client {
+func Client(t *testing.T, endpoint string, apiKey string) *elcapitan.Client {
 	t.Helper()
-	client, err := workflow.NewClient(workflow.ClientOptions{Endpoint: endpoint, APIKey: apiKey})
+	client, err := elcapitan.NewClient(elcapitan.ClientOptions{Endpoint: endpoint, APIKey: apiKey})
 	if err != nil {
 		t.Fatal(err)
 	}

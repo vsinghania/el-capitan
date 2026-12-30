@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
-import { APIError, ExactJson, LosslessNumber, RequestValidationError, WorkflowClient } from 'el-capitan-sdk';
+import { APIError, ElCapitanClient, ExactJson, LosslessNumber, RequestValidationError } from 'el-capitan-sdk';
 
 const endpoint = process.env.SDK_ENDPOINT;
-const client = WorkflowClient.create({ endpoint, api_key: process.env.SDK_API_KEY, retry: { initial_backoff_ms: 1 } });
-const other = WorkflowClient.create({ endpoint, api_key: process.env.SDK_OTHER_KEY });
+const client = ElCapitanClient.create({ endpoint, api_key: process.env.SDK_API_KEY, retry: { initial_backoff_ms: 1 } });
+const other = ElCapitanClient.create({ endpoint, api_key: process.env.SDK_OTHER_KEY });
 const task_name = 'phase2.echo';
 const workflow_name = 'phase2.echo-workflow';
 const definition = { name: task_name, version: 1n };

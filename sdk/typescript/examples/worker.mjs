@@ -1,25 +1,16 @@
-import { ConfigurationError, PermanentTaskError, Sha256Handler, WorkerAuthenticationError,
-  WorkerOutcome, WorkflowClient, WorkflowWorker } from 'el-capitan-sdk';
+import { ConfigurationError, ElCapitanClient, ElCapitanWorker, PermanentTaskError, Sha256Handler,
+  WorkerAuthenticationError, WorkerOutcome } from 'el-capitan-sdk';
 
-class WorkerExample {
-  static get reference() {
-    return { name: 'example.process', version: 1n };
+/** Receives its dependencies through the constructor. */
+class ProcessHandler {
+  definition = { name: 'example.process', version: 1n };
+  #approval_policy;
+
+  constructor(approval_policy) {
+    this.#approval_policy = approval_policy;
   }
 
-  static async register(endpoint, api_key) {
-    const client = WorkflowClient.create({ endpoint, api_key });
-    for (const name of [WorkerExample.reference.name, 'example.echo']) {
-      const { version } = await client.task_definitions.register({
-        idempotency_key: name + ':v1',
-        name, input_schema: { type: 'object' }, output_schema: true,
-        checkpoint_schema: true, suspension: { request_schema: true, resume_input_schema: true }
-      });
-      if (version.version !== 1n) throw new ConfigurationError('The example requires the original v1 task definitions');
-      console.log('Registered', version.name, version.version.toString());
-    }
-  }
-
-  static async process(task, signal) {
+  async execute(task, signal) {
     if (task.pending_resume !== undefined) {
       const { input } = task.pending_resume;
       await task.checkpoint({ state: { approved: input }, consume_resume_input: true }, signal);
@@ -40,11 +31,43 @@ class WorkerExample {
         return WorkerOutcome.success({ prepared: true });
       case 'approve':
         return WorkerOutcome.suspend({
-          checkpoint: { step: 'awaiting_approval' }, request: { question: 'Proceed?' },
-          resume_input_schema: { type: 'boolean' }, timeout_ms: 60_000
+          checkpoint: { step: 'awaiting_approval' }, request: { question: this.#approval_policy.question },
+          resume_input_schema: { type: 'boolean' }, timeout_ms: this.#approval_policy.timeout_ms
         });
       default:
         return WorkerOutcome.success(input);
+    }
+  }
+}
+
+/** One class serves several versions of a contract, with one instance for each. */
+class EchoHandler {
+  constructor(version) {
+    this.definition = { name: 'example.echo', version };
+  }
+
+  execute(task) {
+    return WorkerOutcome.success(task.input);
+  }
+}
+
+class WorkerExample {
+  static async register(endpoint, api_key) {
+    const client = ElCapitanClient.create({ endpoint, api_key });
+    for (const [name, expected_version, input_schema] of [
+      ['example.process', 1n, { type: 'object' }],
+      ['example.echo', 1n, { type: 'object' }],
+      ['example.echo', 2n, true]
+    ]) {
+      const { version } = await client.task_definitions.register({
+        idempotency_key: name + ':v' + expected_version,
+        name, input_schema, output_schema: true,
+        checkpoint_schema: true, suspension: { request_schema: true, resume_input_schema: true }
+      });
+      if (version.version !== expected_version) {
+        throw new ConfigurationError('The example requires its original task definition versions');
+      }
+      console.log('Registered', version.name, version.version.toString());
     }
   }
 
@@ -57,11 +80,12 @@ class WorkerExample {
       return;
     }
 
-    const handlers = mode === 'sha256' ? [Sha256Handler.registration()] : [
-      { definition: WorkerExample.reference, handler: WorkerExample.process },
-      { definition: { name: 'example.echo', version: 1n }, handler: task => WorkerOutcome.success(task.input) }
+    const handlers = mode === 'sha256' ? [new Sha256Handler()] : [
+      new ProcessHandler({ question: 'Proceed?', timeout_ms: 60_000 }),
+      new EchoHandler(1n),
+      new EchoHandler(2n)
     ];
-    const worker = WorkflowWorker.create({
+    const worker = ElCapitanWorker.create({
       endpoint, api_key, broker_url: process.env.BROKER_URL,
       worker_id: process.env.WORKER_ID ?? 'node-example', concurrency_per_subscription: 2, handlers,
       logger: { warn: (fields, event) => console.error(event, fields) }

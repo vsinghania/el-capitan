@@ -24,7 +24,7 @@ import (
 	"github.com/vsinghania/el-capitan/internal/platform/postgres/postgrestest"
 	"github.com/vsinghania/el-capitan/internal/task/taskpolicy"
 	"github.com/vsinghania/el-capitan/internal/taskdefinition"
-	workflow "github.com/vsinghania/el-capitan/sdk/go"
+	"github.com/vsinghania/el-capitan/sdk/go"
 )
 
 const (
@@ -77,35 +77,35 @@ func TestTypeScriptClientIndependentConsumerAndReplay(t *testing.T) {
 
 	setup := runTypeScriptConsumer(t, ctx, script, proxy.URL, actor.Key, other.Key, "setup")
 	t.Cleanup(func() { integrationtest.RemoveQueues(t, brokerURL, string(actor.Scope.TenantID), setup.DefinitionID) })
-	ref := workflow.DefinitionReference{Name: typeScriptTaskDefinition, Version: 1}
-	workerOptions := workflow.WorkerOptions{
+	ref := elcapitan.DefinitionReference{Name: typeScriptTaskDefinition, Version: 1}
+	workerOptions := elcapitan.WorkerOptions{
 		ServiceURL: engine.endpoint, BrokerURL: brokerURL, APIKey: actor.Key, WorkerID: "typescript-test-worker",
-		Handlers: map[workflow.DefinitionReference]workflow.HandlerRegistration{ref: {Handler: executeTypeScriptTask}},
+		Handlers: []elcapitan.TaskHandler{integrationtest.NewHandler(ref, executeTypeScriptTask)},
 	}
 	stopWorker, workerDone := integrationtest.StartWorker(t, ctx, workerOptions)
 	defer func() { stopWorker(); <-workerDone }()
 
 	node := integrationtest.WorkflowNode("echo", ref, `{"$ref":{"source":"workflow_input","pointer":""}}`)
-	node.ExecutionPolicy = &workflow.TaskDefinitionPolicyOverrides{TaskTimeoutMS: new(int64(45000))}
+	node.ExecutionPolicy = &elcapitan.TaskDefinitionPolicyOverrides{TaskTimeoutMS: new(int64(45000))}
 	output := json.RawMessage(`{"$ref":{"source":"node_output","node":"echo","pointer":""}}`)
-	definition, created, err := client.RegisterWorkflowDefinition(ctx, workflow.RegisterWorkflowDefinitionRequest{
-		IdempotencyKey: "go-definition", Name: typeScriptWorkflow, Nodes: []workflow.WorkflowNode{node}, Output: output,
+	definition, created, err := client.RegisterWorkflowDefinition(ctx, elcapitan.RegisterWorkflowDefinitionRequest{
+		IdempotencyKey: "go-definition", Name: typeScriptWorkflow, Nodes: []elcapitan.WorkflowNode{node}, Output: output,
 	})
 	if err != nil || created || definition.Version != 1 {
 		t.Fatalf("register workflow through lost response: created=%t version=%d err=%v", created, definition.Version, err)
 	}
-	goRun, created, err := client.SubmitWorkflow(ctx, workflow.SubmitWorkflowRequest{
+	goRun, created, err := client.SubmitWorkflow(ctx, elcapitan.SubmitWorkflowRequest{
 		IdempotencyKey: "go-run", CorrelationID: "go-run-trace", Input: json.RawMessage(typeScriptWorkflowInput),
-		Definition: &workflow.WorkflowDefinitionReference{Name: typeScriptWorkflow, Version: 1},
+		Definition: &elcapitan.WorkflowDefinitionReference{Name: typeScriptWorkflow, Version: 1},
 	})
 	if err != nil || created {
 		t.Fatalf("submit workflow through lost response: created=%t err=%v", created, err)
 	}
 
 	scenario := runTypeScriptConsumer(t, ctx, script, proxy.URL, actor.Key, other.Key, "execute", definition.ID, goRun.ID)
-	task, created, err := client.SubmitTask(ctx, workflow.SubmitTaskRequest{
+	task, created, err := client.SubmitTask(ctx, elcapitan.SubmitTaskRequest{
 		IdempotencyKey: "ts-task", CorrelationID: "ts-task-trace", Definition: ref, Input: json.RawMessage(typeScriptWorkflowInput),
-		ExecutionPolicy: &workflow.TaskDefinitionPolicyOverrides{TaskTimeoutMS: new(int64(60000))},
+		ExecutionPolicy: &elcapitan.TaskDefinitionPolicyOverrides{TaskTimeoutMS: new(int64(60000))},
 	})
 	if err != nil || created || task.ID != scenario.TaskID {
 		t.Fatalf("Go replay of TypeScript task changed identity: id=%s created=%t err=%v", task.ID, created, err)
@@ -118,7 +118,7 @@ func TestTypeScriptClientIndependentConsumerAndReplay(t *testing.T) {
 	emptySize := len(resumePayload)
 	resumePayload = resumePayload[:len(resumePayload)-2] + strings.Repeat("x", execution.MaxInteractionBytes-emptySize) + `"}`
 	resumed, err := client.ResumeTask(ctx, scenario.ResumedTaskID, scenario.ResumedSuspensionID,
-		workflow.ResumeTaskRequest{IdempotencyKey: "ts-resume", Input: json.RawMessage(resumePayload)})
+		elcapitan.ResumeTaskRequest{IdempotencyKey: "ts-resume", Input: json.RawMessage(resumePayload)})
 	if err != nil || resumed.DispatchID != resume.ResumeDispatchID || resumed.SuspensionID != scenario.ResumedSuspensionID {
 		t.Fatalf("Go replay of TypeScript resume changed transition: %+v: %v", resumed, err)
 	}
@@ -129,7 +129,7 @@ func TestTypeScriptClientIndependentConsumerAndReplay(t *testing.T) {
 		scenario.ResumedTaskID, scenario.ResumedSuspensionID)
 
 	terminated, err := client.TerminateTaskSuspension(ctx, scenario.TerminatedTaskID, scenario.TerminateSuspension,
-		workflow.TerminateTaskSuspensionRequest{IdempotencyKey: "go-terminate", Reason: "consumer cancelled approval"})
+		elcapitan.TerminateTaskSuspensionRequest{IdempotencyKey: "go-terminate", Reason: "consumer cancelled approval"})
 	if err != nil || terminated.SuspensionID != scenario.TerminateSuspension || terminated.Status != "terminated" {
 		t.Fatalf("retry termination of exact suspension: %+v: %v", terminated, err)
 	}
@@ -172,26 +172,26 @@ func TestTypeScriptClientIndependentConsumerAndReplay(t *testing.T) {
 	integrationtest.AssertDatabaseInvariants(t, database)
 }
 
-func executeTypeScriptTask(ctx context.Context, assignment workflow.Task) (workflow.HandlerResult, error) {
+func executeTypeScriptTask(ctx context.Context, assignment elcapitan.Task) (elcapitan.HandlerResult, error) {
 	if assignment.PendingResume != nil {
-		if err := assignment.Checkpoint(ctx, workflow.CheckpointRequest{
+		if err := assignment.Checkpoint(ctx, elcapitan.CheckpointRequest{
 			State: json.RawMessage(`{"continued":true}`), ConsumeResumeInput: true,
 		}); err != nil {
-			return workflow.HandlerResult{}, err
+			return elcapitan.HandlerResult{}, err
 		}
-		return workflow.Success(assignment.PendingResume.Input), nil
+		return elcapitan.Success(assignment.PendingResume.Input), nil
 	}
 	var input struct{ Suspend bool }
 	if err := json.Unmarshal(assignment.Input, &input); err != nil {
-		return workflow.HandlerResult{}, err
+		return elcapitan.HandlerResult{}, err
 	}
 	if input.Suspend {
-		return workflow.Suspend(workflow.Suspension{
+		return elcapitan.Suspend(elcapitan.Suspension{
 			Checkpoint: boundaryDocument(execution.MaxCheckpointBytes, "checkpoint"),
 			Request:    boundaryDocument(execution.MaxInteractionBytes, "request"),
 		}), nil
 	}
-	return workflow.Success(assignment.Input), nil
+	return elcapitan.Success(assignment.Input), nil
 }
 
 func runTypeScriptConsumer(t *testing.T, ctx context.Context, script, endpoint, key, other, phase string, args ...string) typeScriptClientResult {

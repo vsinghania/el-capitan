@@ -77,7 +77,7 @@ func TestTaskDefinitionAPIAndSDKDuringDependencyOutages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client, err := workflow.NewClient(workflow.ClientOptions{Endpoint: server.URL, APIKey: key.Token})
+	client, err := elcapitan.NewClient(elcapitan.ClientOptions{Endpoint: server.URL, APIKey: key.Token})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,11 +87,11 @@ func TestTaskDefinitionAPIAndSDKDuringDependencyOutages(t *testing.T) {
 		t.Fatalf("unexpected readiness response: %s", body)
 	}
 
-	empty, err := client.ListTaskDefinitions(t.Context(), workflow.ListTaskDefinitionsOptions{})
+	empty, err := client.ListTaskDefinitions(t.Context(), elcapitan.ListTaskDefinitionsOptions{})
 	if err != nil || empty.Items == nil || len(empty.Items) != 0 {
 		t.Fatalf("registry should start empty: %+v, %v", empty, err)
 	}
-	firstRequest := workflow.RegisterTaskDefinitionRequest{
+	firstRequest := elcapitan.RegisterTaskDefinitionRequest{
 		IdempotencyKey: "parse-first", Name: "repository.parse",
 		InputSchema: json.RawMessage(`{"const":9223372036854775807}`), OutputSchema: json.RawMessage("true"),
 	}
@@ -120,33 +120,33 @@ func TestTaskDefinitionAPIAndSDKDuringDependencyOutages(t *testing.T) {
 		t.Fatalf("unexpected exact-version location: %q", headers.Get("Location"))
 	}
 
-	names, err := client.ListTaskDefinitions(t.Context(), workflow.ListTaskDefinitionsOptions{Limit: 1})
+	names, err := client.ListTaskDefinitions(t.Context(), elcapitan.ListTaskDefinitionsOptions{Limit: 1})
 	if err != nil || len(names.Items) != 1 || names.Items[0].Name != cloneName || names.NextAfterName != cloneName {
 		t.Fatalf("wrong first definition page: %+v, %v", names, err)
 	}
-	names, err = client.ListTaskDefinitions(t.Context(), workflow.ListTaskDefinitionsOptions{Limit: 1, AfterName: names.NextAfterName})
+	names, err = client.ListTaskDefinitions(t.Context(), elcapitan.ListTaskDefinitionsOptions{Limit: 1, AfterName: names.NextAfterName})
 	if err != nil || len(names.Items) != 1 || names.Items[0].LatestVersion != 2 || names.Items[0].ID != first.TaskDefinitionID || names.NextAfterName != "" {
 		t.Fatalf("wrong second definition page: %+v, %v", names, err)
 	}
-	versions, err := client.ListTaskDefinitionVersions(t.Context(), first.Name, workflow.ListTaskDefinitionVersionsOptions{Limit: 1})
+	versions, err := client.ListTaskDefinitionVersions(t.Context(), first.Name, elcapitan.ListTaskDefinitionVersionsOptions{Limit: 1})
 	if err != nil || len(versions.Items) != 1 || versions.Items[0] != first || versions.NextAfterVersion != 1 {
 		t.Fatalf("wrong first version page: %+v, %v", versions, err)
 	}
-	versions, err = client.ListTaskDefinitionVersions(t.Context(), first.Name, workflow.ListTaskDefinitionVersionsOptions{Limit: 1, AfterVersion: versions.NextAfterVersion})
+	versions, err = client.ListTaskDefinitionVersions(t.Context(), first.Name, elcapitan.ListTaskDefinitionVersionsOptions{Limit: 1, AfterVersion: versions.NextAfterVersion})
 	if err != nil || len(versions.Items) != 1 || versions.Items[0] != second || versions.NextAfterVersion != 0 {
 		t.Fatalf("wrong version continuation: %+v, %v", versions, err)
 	}
 
-	exact, err := client.GetTaskDefinitionVersion(t.Context(), first.Name, 1, workflow.GetTaskDefinitionVersionOptions{})
+	exact, err := client.GetTaskDefinitionVersion(t.Context(), first.Name, 1, elcapitan.GetTaskDefinitionVersionOptions{})
 	if err != nil || exact.TaskDefinitionVersionSummary != first ||
 		string(exact.InputSchema) != string(firstRequest.InputSchema) || string(exact.OutputSchema) != "true" {
 		t.Fatalf("cannot retrieve the original version during broker outage: %+v, %v", exact, err)
 	}
-	_, err = client.GetTaskDefinitionVersion(t.Context(), first.Name, 3, workflow.GetTaskDefinitionVersionOptions{})
+	_, err = client.GetTaskDefinitionVersion(t.Context(), first.Name, 3, elcapitan.GetTaskDefinitionVersionOptions{})
 	checkRegistryError(t, err, http.StatusNotFound, "not_found")
-	_, err = client.ListTaskDefinitionVersions(t.Context(), "missing", workflow.ListTaskDefinitionVersionsOptions{})
+	_, err = client.ListTaskDefinitionVersions(t.Context(), "missing", elcapitan.ListTaskDefinitionVersionsOptions{})
 	checkRegistryError(t, err, http.StatusNotFound, "not_found")
-	_, err = client.ListTaskDefinitions(t.Context(), workflow.ListTaskDefinitionsOptions{Limit: 101})
+	_, err = client.ListTaskDefinitions(t.Context(), elcapitan.ListTaskDefinitionsOptions{Limit: 101})
 	checkRegistryError(t, err, http.StatusBadRequest, "invalid_input")
 
 	invalid := firstRequest
@@ -155,7 +155,7 @@ func TestTaskDefinitionAPIAndSDKDuringDependencyOutages(t *testing.T) {
 	_, _, err = client.RegisterTaskDefinition(t.Context(), invalid)
 	checkRegistryError(t, err, http.StatusBadRequest, "invalid_schema")
 	invalid.InputSchema = firstRequest.InputSchema
-	invalid.DefaultExecutionPolicy = &workflow.TaskDefinitionPolicyOverrides{RetryCapMS: new(int64(999))}
+	invalid.DefaultExecutionPolicy = &elcapitan.TaskDefinitionPolicyOverrides{RetryCapMS: new(int64(999))}
 	_, _, err = client.RegisterTaskDefinition(t.Context(), invalid)
 	checkRegistryError(t, err, http.StatusBadRequest, "invalid_policy")
 
@@ -175,7 +175,7 @@ func TestTaskDefinitionAPIAndSDKDuringDependencyOutages(t *testing.T) {
 
 	databaseProxy.SetOnline(false)
 	registryHTTP(t, server.URL, http.MethodGet, "/v1/admin/tenants", operator.Token, "", "", http.StatusServiceUnavailable)
-	_, err = client.GetTaskDefinitionVersion(t.Context(), first.Name, 1, workflow.GetTaskDefinitionVersionOptions{})
+	_, err = client.GetTaskDefinitionVersion(t.Context(), first.Name, 1, elcapitan.GetTaskDefinitionVersionOptions{})
 	checkRegistryError(t, err, http.StatusServiceUnavailable, "temporarily_unavailable")
 	_, _, err = client.RegisterTaskDefinition(t.Context(), firstRequest)
 	checkRegistryError(t, err, http.StatusServiceUnavailable, "temporarily_unavailable")

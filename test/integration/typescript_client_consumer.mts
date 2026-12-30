@@ -1,10 +1,11 @@
 import {
-  ExactJson, LosslessNumber, WorkflowClient,
-  type ClientOptions, type CreateScheduleRequest, type SubmitWorkflowRequest, type UpdateScheduleRequest, type WorkflowClientInterface
+  ElCapitanClient, ExactJson, LosslessNumber,
+  type ClientOptions, type CreateScheduleRequest, type ElCapitanClientInterface, type SubmitWorkflowRequest,
+  type UpdateScheduleRequest
 } from 'el-capitan-sdk';
 
 const options: ClientOptions = { endpoint: 'http://localhost:8080', api_key: 'consumer-test-key' };
-const client: WorkflowClientInterface = WorkflowClient.create(options);
+const client: ElCapitanClientInterface = ElCapitanClient.create(options);
 const request: SubmitWorkflowRequest = {
   idempotency_key: 'outside-repository',
   definition: { name: 'workflow.test', version: 9223372036854775807n },

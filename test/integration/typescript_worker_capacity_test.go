@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/vsinghania/el-capitan/internal/integrationtest"
-	workflow "github.com/vsinghania/el-capitan/sdk/go"
+	"github.com/vsinghania/el-capitan/sdk/go"
 )
 
 // verifySharedCapacityWithGo saturates one worker per SDK on the same queue.
@@ -23,15 +23,13 @@ func verifySharedCapacityWithGo(t *testing.T, ctx context.Context, fixture typeS
 	const concurrency = 2
 	node := startTypeScriptWorker(t, ctx, fixture.script, fixture.endpoint, fixture.actor.Key, fixture.restricted, "node-capacity",
 		fmt.Sprintf("SDK_CONCURRENCY=%d", concurrency))
-	stopGo, goDone := integrationtest.StartWorker(t, ctx, workflow.WorkerOptions{
+	stopGo, goDone := integrationtest.StartWorker(t, ctx, elcapitan.WorkerOptions{
 		ServiceURL:                 fixture.endpoint,
 		APIKey:                     fixture.actor.Key,
 		BrokerURL:                  fixture.restricted,
 		WorkerID:                   "go-capacity",
 		ConcurrencyPerSubscription: concurrency,
-		Handlers: map[workflow.DefinitionReference]workflow.HandlerRegistration{
-			fixture.ref: {Handler: awaitGateFile},
-		},
+		Handlers:                   []elcapitan.TaskHandler{integrationtest.NewHandler(fixture.ref, awaitGateFile)},
 	})
 	integrationtest.AwaitConsumers(t, ctx, fixture.broker, fixture.queue, 2)
 
@@ -62,7 +60,7 @@ func verifySharedCapacityWithGo(t *testing.T, ctx context.Context, fixture typeS
 	}
 	for index, taskID := range taskIDs {
 		openGate(t, gates, index)
-		if task := awaitReliabilityTask(t, ctx, fixture.client, taskID, workflow.TaskStatusSucceeded); task.AttemptCount != 1 {
+		if task := awaitReliabilityTask(t, ctx, fixture.client, taskID, elcapitan.TaskStatusSucceeded); task.AttemptCount != 1 {
 			t.Fatalf("task ran more than once: %+v", task)
 		}
 	}
@@ -89,7 +87,7 @@ func verifyAcknowledgementTimeout(t *testing.T, ctx context.Context, fixture typ
 	})
 	integrationtest.BrokerCommand(t, ctx, nil, "exec", container, "rabbitmqctl", "clear_policy", policy)
 	openGate(t, gates, 0)
-	task := awaitReliabilityTask(t, ctx, fixture.client, taskID, workflow.TaskStatusSucceeded)
+	task := awaitReliabilityTask(t, ctx, fixture.client, taskID, elcapitan.TaskStatusSucceeded)
 	if task.AttemptCount != 1 || task.FailureCount != 0 {
 		t.Fatalf("acknowledgement timeout consumed another attempt: %+v", task)
 	}
@@ -108,8 +106,8 @@ func submitGated(t *testing.T, ctx context.Context, fixture typeScriptWorkerFaul
 
 func awaitRunningWorker(t *testing.T, ctx context.Context, fixture typeScriptWorkerFaultFixture, taskID string) string {
 	t.Helper()
-	awaitReliabilityTask(t, ctx, fixture.client, taskID, workflow.TaskStatusRunning)
-	attempts, err := fixture.client.ListTaskAttempts(ctx, taskID, workflow.ListTaskAttemptsOptions{})
+	awaitReliabilityTask(t, ctx, fixture.client, taskID, elcapitan.TaskStatusRunning)
+	attempts, err := fixture.client.ListTaskAttempts(ctx, taskID, elcapitan.ListTaskAttemptsOptions{})
 	if err != nil || len(attempts.Items) != 1 {
 		t.Fatalf("expected one running attempt: %+v, %v", attempts, err)
 	}
@@ -127,20 +125,20 @@ func openGate(t *testing.T, gates string, index int) {
 	}
 }
 
-func awaitGateFile(ctx context.Context, task workflow.Task) (workflow.HandlerResult, error) {
+func awaitGateFile(ctx context.Context, task elcapitan.Task) (elcapitan.HandlerResult, error) {
 	var input struct{ Path string }
 	if err := json.Unmarshal(task.Input, &input); err != nil {
-		return workflow.HandlerResult{}, workflow.Permanent(err)
+		return elcapitan.HandlerResult{}, elcapitan.Permanent(err)
 	}
 	poll := time.NewTicker(20 * time.Millisecond)
 	defer poll.Stop()
 	for {
 		if _, err := os.Stat(input.Path); err == nil {
-			return workflow.Success(json.RawMessage(`{"released":true}`)), nil
+			return elcapitan.Success(json.RawMessage(`{"released":true}`)), nil
 		}
 		select {
 		case <-ctx.Done():
-			return workflow.HandlerResult{}, ctx.Err()
+			return elcapitan.HandlerResult{}, ctx.Err()
 		case <-poll.C:
 		}
 	}

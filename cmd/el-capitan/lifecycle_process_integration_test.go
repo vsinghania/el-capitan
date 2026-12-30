@@ -91,7 +91,7 @@ func TestWorkerProcessKilledOnFinalAttemptIsNotRetriedByBroker(t *testing.T) {
 	fixture.awaitQueue(t, channel, func(queue amqp.Queue) bool { return queue.Consumers == 0 && queue.Messages == 1 })
 
 	requireNoRedeliveredExecution(t, fixture, channel, accepted.ID)
-	failed := fixture.awaitTaskStatus(t, accepted.ID, workflow.TaskStatusFailed)
+	failed := fixture.awaitTaskStatus(t, accepted.ID, elcapitan.TaskStatusFailed)
 	history := fixture.readHistory(t, accepted.ID)
 	if failed.ErrorCode != execution.AttemptsExhausted || len(history) != 1 || history[0].Status != execution.LeaseExpired {
 		t.Fatalf("broker redelivery changed the final attempt: %+v, %+v", failed, history)
@@ -134,7 +134,7 @@ func TestWorkerProcessKilledAfterOutcomeCommitDoesNotRunAgain(t *testing.T) {
 	fixture.awaitQueue(t, channel, func(queue amqp.Queue) bool { return queue.Consumers == 0 && queue.Messages == 1 })
 
 	requireNoRedeliveredExecution(t, fixture, channel, accepted.ID)
-	finished := fixture.awaitTaskStatus(t, accepted.ID, workflow.TaskStatusSucceeded)
+	finished := fixture.awaitTaskStatus(t, accepted.ID, elcapitan.TaskStatusSucceeded)
 	if finished.AttemptCount != 1 || string(finished.Result) != `{"sum":6}` {
 		t.Fatalf("redelivery changed the committed outcome: %+v", finished)
 	}
@@ -144,16 +144,16 @@ func TestWorkerProcessKilledAfterOutcomeCommitDoesNotRunAgain(t *testing.T) {
 // worker, which must acknowledge it as obsolete and leave the queue empty.
 func requireNoRedeliveredExecution(t *testing.T, fixture lifecycleHTTPFixture, channel *amqp.Channel, taskID string) {
 	t.Helper()
-	stop, done := startLifecycleWorker(t, fixture, fixture.brokerURL, "healthy-worker", time.Second, func(_ context.Context, task workflow.Task) (workflow.HandlerResult, error) {
+	stop, done := startLifecycleWorker(t, fixture, fixture.brokerURL, "healthy-worker", time.Second, func(_ context.Context, task elcapitan.Task) (elcapitan.HandlerResult, error) {
 		if task.TaskID == taskID {
 			t.Error("broker redelivery executed the task again")
-			return workflow.HandlerResult{}, errors.New("unexpected execution")
+			return elcapitan.HandlerResult{}, errors.New("unexpected execution")
 		}
-		return workflow.Success(json.RawMessage(`{"sum":6}`)), nil
+		return elcapitan.Success(json.RawMessage(`{"sum":6}`)), nil
 	})
 	// With one delivery at a time, this runs after the redelivery is settled.
 	followup := submitLifecycleTask(t, fixture, "after-redelivery", http.StatusAccepted)
-	fixture.awaitTaskStatus(t, followup.ID, workflow.TaskStatusSucceeded)
+	fixture.awaitTaskStatus(t, followup.ID, elcapitan.TaskStatusSucceeded)
 	stop()
 	<-done
 	// An unacknowledged notification would return when the worker disconnects.

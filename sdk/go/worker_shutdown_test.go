@@ -1,4 +1,4 @@
-package workflow
+package elcapitan
 
 import (
 	"bytes"
@@ -98,12 +98,12 @@ func startShutdownTestWorker(t *testing.T, broker *scriptedBroker, drain time.Du
 		BrokerURL:     "amqp://127.0.0.1",
 		WorkerID:      "worker",
 		ShutdownDrain: drain,
-		Handlers: map[DefinitionReference]HandlerRegistration{
-			{Scope: TenantScope, Name: "test", Version: 1}: {Handler: func(context.Context, Task) (HandlerResult, error) {
+		Handlers: []TaskHandler{
+			newTestHandler(DefinitionReference{Scope: TenantScope, Name: "test", Version: 1}, func(context.Context, Task) (HandlerResult, error) {
 				started <- struct{}{}
 				<-release
 				return Success([]byte(`null`)), nil
-			}},
+			}),
 		},
 	})
 	if err != nil {

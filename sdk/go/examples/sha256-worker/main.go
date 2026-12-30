@@ -16,18 +16,17 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	reference, registration := stdlib.SHA256Registration()
 	endpoint := os.Getenv("WORKFLOW_SERVICE_URL")
 	if endpoint == "" {
 		endpoint = "http://127.0.0.1:8080"
 	}
-	worker, err := workflow.NewWorker(workflow.WorkerOptions{
+	worker, err := elcapitan.NewWorker(elcapitan.WorkerOptions{
 		ServiceURL:         endpoint,
 		APIKey:             os.Getenv("WORKFLOW_API_KEY"),
 		InsecureHTTPOrigin: os.Getenv("WORKFLOW_INSECURE_HTTP_ORIGIN"),
 		BrokerURL:          os.Getenv("BROKER_URL"),
 		WorkerID:           os.Getenv("WORKER_ID"),
-		Handlers:           map[workflow.DefinitionReference]workflow.HandlerRegistration{reference: registration},
+		Handlers:           []elcapitan.TaskHandler{stdlib.SHA256Handler{}},
 	})
 	if err == nil {
 		err = worker.Run(ctx)

@@ -27,7 +27,7 @@ import (
 	"github.com/vsinghania/el-capitan/internal/workflowdefinition"
 	workflowDefinitionServiceFactory "github.com/vsinghania/el-capitan/internal/workflowdefinition/factory"
 	"github.com/vsinghania/el-capitan/internal/workflowrun"
-	workflow "github.com/vsinghania/el-capitan/sdk/go"
+	"github.com/vsinghania/el-capitan/sdk/go"
 )
 
 func TestOrchestrationSerializesRunAndUsesAuthoritativePredecessors(t *testing.T) {
@@ -167,12 +167,12 @@ func TestOrchestrationDiscoversAcrossTenantsAndReportsCommittedMetrics(t *testin
 	secondActor := newIntegrationActor(t, database, "orchestration-second")
 	firstClient := workflowRunTestClient(t, server.URL, firstActor)
 	secondClient := workflowRunTestClient(t, server.URL, secondActor)
-	submit := func(client *workflow.Client) workflow.WorkflowRunSummary {
+	submit := func(client *elcapitan.Client) elcapitan.WorkflowRunSummary {
 		ref := registerRunTestTask(t, client, "orchestration.shared-name", "true")
-		run, created, err := client.SubmitWorkflow(t.Context(), workflow.SubmitWorkflowRequest{
+		run, created, err := client.SubmitWorkflow(t.Context(), elcapitan.SubmitWorkflowRequest{
 			IdempotencyKey: "same-key", Input: json.RawMessage("{}"),
-			InlineDefinition: &workflow.InlineWorkflowDefinition{
-				Nodes: []workflow.WorkflowNode{
+			InlineDefinition: &elcapitan.InlineWorkflowDefinition{
+				Nodes: []elcapitan.WorkflowNode{
 					runTestNode("root", ref, `{"$ref":{"source":"workflow_input","pointer":"/missing"}}`),
 					runTestNode("dependent", ref, "true", "root"),
 				},
@@ -190,17 +190,17 @@ func TestOrchestrationDiscoversAcrossTenantsAndReportsCommittedMetrics(t *testin
 	processor := newWorkflowOrchestration(t, database, metrics, orchestration.DefaultOptions())
 	processor.Poll(t.Context())
 	for _, scope := range []struct {
-		client *workflow.Client
-		own    workflow.WorkflowRunSummary
-		other  workflow.WorkflowRunSummary
+		client *elcapitan.Client
+		own    elcapitan.WorkflowRunSummary
+		other  elcapitan.WorkflowRunSummary
 	}{{firstClient, firstRun, secondRun}, {secondClient, secondRun, firstRun}} {
 		run, err := scope.client.GetWorkflowRun(t.Context(), scope.own.ID)
-		if err != nil || run.Status != workflow.WorkflowRunFailed || run.ErrorCode != orchestration.TaskFailed {
+		if err != nil || run.Status != elcapitan.WorkflowRunFailed || run.ErrorCode != orchestration.TaskFailed {
 			t.Fatalf("tenant workflow result: %+v, %v", run, err)
 		}
 		_, err = scope.client.GetWorkflowRun(t.Context(), scope.other.ID)
 		checkRegistryError(t, err, http.StatusNotFound, "not_found")
-		page, err := scope.client.ListTasks(t.Context(), workflow.ListTasksOptions{Status: workflow.TaskStatusSkipped})
+		page, err := scope.client.ListTasks(t.Context(), elcapitan.ListTasksOptions{Status: elcapitan.TaskStatusSkipped})
 		if err != nil || len(page.Items) != 1 || page.Items[0].WorkflowRunID != run.ID ||
 			page.Items[0].ErrorCode != orchestration.DependencyFailed || page.Items[0].AttemptCount != 0 {
 			t.Fatalf("tenant skipped task inspection: %+v, %v", page, err)

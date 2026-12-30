@@ -1,4 +1,4 @@
-package workflow
+package elcapitan
 
 import (
 	"context"
@@ -136,10 +136,10 @@ func TestWorkerValidatesTotalExecutionSlots(t *testing.T) {
 		{handlers: 1, concurrency: -1, wantError: "between 1 and 64"},
 	} {
 		t.Run(fmt.Sprintf("%d handlers at %d", test.handlers, test.concurrency), func(t *testing.T) {
-			registrations := make(map[DefinitionReference]HandlerRegistration, test.handlers)
+			handlers := make([]TaskHandler, 0, test.handlers)
 			for index := range test.handlers {
 				reference := DefinitionReference{Name: fmt.Sprintf("test.task%d", index), Version: 1}
-				registrations[reference] = HandlerRegistration{Handler: handlerReturning(HandlerResult{}, nil)}
+				handlers = append(handlers, newTestHandler(reference, handlerReturning(HandlerResult{}, nil)))
 			}
 			worker, err := NewWorker(WorkerOptions{
 				ServiceURL:                 "http://127.0.0.1",
@@ -147,7 +147,7 @@ func TestWorkerValidatesTotalExecutionSlots(t *testing.T) {
 				BrokerURL:                  "amqp://127.0.0.1",
 				WorkerID:                   "worker",
 				ConcurrencyPerSubscription: test.concurrency,
-				Handlers:                   registrations,
+				Handlers:                   handlers,
 			})
 			if test.wantError != "" {
 				if err == nil || !strings.Contains(err.Error(), test.wantError) {

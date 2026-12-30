@@ -32,7 +32,7 @@ import (
 	workflowDefinitionServiceFactory "github.com/vsinghania/el-capitan/internal/workflowdefinition/factory"
 	"github.com/vsinghania/el-capitan/internal/workflowrun"
 	workflowRunServiceFactory "github.com/vsinghania/el-capitan/internal/workflowrun/factory"
-	workflow "github.com/vsinghania/el-capitan/sdk/go"
+	"github.com/vsinghania/el-capitan/sdk/go"
 )
 
 func TestWorkflowTaskTerminalEvents(t *testing.T) {
@@ -285,10 +285,10 @@ func TestWorkflowRunDispatchAfterBrokerRecovery(t *testing.T) {
 	rootBStarted := make(chan struct{}, 1)
 	releaseRootB := make(chan struct{})
 	startLifecycleWorker(t, fixture, fixture.brokerURL, "workflow-runner", time.Second,
-		func(ctx context.Context, item workflow.Task) (workflow.HandlerResult, error) {
+		func(ctx context.Context, item elcapitan.Task) (elcapitan.HandlerResult, error) {
 			var input struct{ Numbers []int }
 			if err := json.Unmarshal(item.Input, &input); err != nil {
-				return workflow.HandlerResult{}, workflow.Permanent(err)
+				return elcapitan.HandlerResult{}, elcapitan.Permanent(err)
 			}
 			sum := 0
 			for _, n := range input.Numbers {
@@ -298,23 +298,23 @@ func TestWorkflowRunDispatchAfterBrokerRecovery(t *testing.T) {
 				select {
 				case rootBStarted <- struct{}{}:
 				case <-ctx.Done():
-					return workflow.HandlerResult{}, ctx.Err()
+					return elcapitan.HandlerResult{}, ctx.Err()
 				}
 				select {
 				case <-releaseRootB:
 				case <-ctx.Done():
-					return workflow.HandlerResult{}, ctx.Err()
+					return elcapitan.HandlerResult{}, ctx.Err()
 				}
 			}
-			return workflow.Success(json.RawMessage(fmt.Sprintf(`{"sum":%d}`, sum))), nil
+			return elcapitan.Success(json.RawMessage(fmt.Sprintf(`{"sum":%d}`, sum))), nil
 		},
 	)
 	broker.SetOnline(false)
-	ref := workflow.DefinitionReference{Name: fixture.taskName, Version: 1}
-	run, created, err := client.SubmitWorkflow(fixture.ctx, workflow.SubmitWorkflowRequest{
+	ref := elcapitan.DefinitionReference{Name: fixture.taskName, Version: 1}
+	run, created, err := client.SubmitWorkflow(fixture.ctx, elcapitan.SubmitWorkflowRequest{
 		IdempotencyKey: "offline-workflow", Input: json.RawMessage("null"),
-		InlineDefinition: &workflow.InlineWorkflowDefinition{
-			Nodes: []workflow.WorkflowNode{
+		InlineDefinition: &elcapitan.InlineWorkflowDefinition{
+			Nodes: []elcapitan.WorkflowNode{
 				runTestNode("root-a", ref, `{"numbers":[1,2,3]}`),
 				runTestNode("root-b", ref, `{"numbers":[4,5,6]}`),
 				runTestNode("join", ref, `{"numbers":[{"$ref":{"source":"node_output","node":"root-a","pointer":"/sum"}},{"$ref":{"source":"node_output","node":"root-b","pointer":"/sum"}}]}`, "root-a", "root-b"),
@@ -330,13 +330,13 @@ func TestWorkflowRunDispatchAfterBrokerRecovery(t *testing.T) {
 	broker.SetOnline(true)
 	awaitSignal(t, fixture.ctx, rootBStarted)
 	join, err := client.GetWorkflowNode(fixture.ctx, run.ID, "join")
-	if err != nil || join.Status != workflow.TaskStatusBlocked {
+	if err != nil || join.Status != elcapitan.TaskStatusBlocked {
 		t.Fatalf("fan-in did not wait for root-b: %+v, %v", join, err)
 	}
 
 	broker.SetOnline(false)
 	close(releaseRootB)
-	fixture.awaitTaskStatus(t, join.TaskID, workflow.TaskStatusQueued)
+	fixture.awaitTaskStatus(t, join.TaskID, elcapitan.TaskStatusQueued)
 	var unpublished int
 	if err := fixture.database.ORM().Raw("SELECT count(*) FROM outbox WHERE task_id = ? AND published_at IS NULL", join.TaskID).
 		Row().Scan(&unpublished); err != nil || unpublished != 1 {
@@ -354,10 +354,10 @@ func TestWorkflowRunDispatchAfterBrokerRecovery(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if detail.Status == workflow.WorkflowRunRunning {
+		if detail.Status == elcapitan.WorkflowRunRunning {
 			return false
 		}
-		if detail.Status != workflow.WorkflowRunSucceeded || string(detail.Result) != `{"sum":27}` || detail.FinishedAt == nil {
+		if detail.Status != elcapitan.WorkflowRunSucceeded || string(detail.Result) != `{"sum":27}` || detail.FinishedAt == nil {
 			t.Fatalf("final workflow result: %+v", detail)
 		}
 		return true

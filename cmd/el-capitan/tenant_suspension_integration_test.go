@@ -85,15 +85,15 @@ func TestSuspensionBlocksEveryTenantOperationExceptWorkers(t *testing.T) {
 		t.Fatalf("only %d operations were checked", blocked)
 	}
 
-	if _, err := registryTestClient(t, fixture.server.URL, unrelated.APIKey.Key).ListTasks(t.Context(), workflow.ListTasksOptions{}); err != nil {
+	if _, err := registryTestClient(t, fixture.server.URL, unrelated.APIKey.Key).ListTasks(t.Context(), elcapitan.ListTasksOptions{}); err != nil {
 		t.Fatalf("suspension affected another tenant: %v", err)
 	}
 	fixture.send(t, http.MethodPatch, path, "", `{"status":"active"}`, http.StatusOK, nil)
 	client := registryTestClient(t, fixture.server.URL, suspended.APIKey.Key)
-	if _, err := client.ListTasks(t.Context(), workflow.ListTasksOptions{}); err != nil {
+	if _, err := client.ListTasks(t.Context(), elcapitan.ListTasksOptions{}); err != nil {
 		t.Fatalf("reactivated tenant kept its key but was rejected: %v", err)
 	}
-	if current, err := client.GetCurrentTenant(t.Context()); err != nil || current.Status != workflow.TenantActive ||
+	if current, err := client.GetCurrentTenant(t.Context()); err != nil || current.Status != elcapitan.TenantActive ||
 		current.ID != string(suspended.Tenant.ID) {
 		t.Fatalf("current tenant = %+v, %v", current, err)
 	}

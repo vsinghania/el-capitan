@@ -1,4 +1,4 @@
-package workflow
+package elcapitan
 
 import (
 	"context"
@@ -29,8 +29,8 @@ var originConstructors = map[string]func(endpoint, origin string) (engineHTTP, e
 			InsecureHTTPOrigin: origin,
 			BrokerURL:          "amqps://worker:secret@broker.invalid/%2F",
 			WorkerID:           "worker",
-			Handlers: map[DefinitionReference]HandlerRegistration{
-				{Name: "demo.echo", Version: 1}: {Handler: func(context.Context, Task) (HandlerResult, error) { return HandlerResult{}, nil }},
+			Handlers: []TaskHandler{
+				newTestHandler(DefinitionReference{Name: "demo.echo", Version: 1}, func(context.Context, Task) (HandlerResult, error) { return HandlerResult{}, nil }),
 			},
 		})
 		if err != nil {

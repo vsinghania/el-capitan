@@ -29,7 +29,7 @@ import (
 	"github.com/vsinghania/el-capitan/internal/platform/rabbitmq"
 	"github.com/vsinghania/el-capitan/internal/tenant"
 	"github.com/vsinghania/el-capitan/internal/workerwire"
-	workflow "github.com/vsinghania/el-capitan/sdk/go"
+	"github.com/vsinghania/el-capitan/sdk/go"
 )
 
 type typeScriptWorkerFaultFixture struct {
@@ -41,8 +41,8 @@ type typeScriptWorkerFaultFixture struct {
 	versionID  string
 	database   *postgres.Database
 	actor      integrationtest.Actor
-	ref        workflow.DefinitionReference
-	client     *workflow.Client
+	ref        elcapitan.DefinitionReference
+	client     *elcapitan.Client
 }
 
 func (fixture typeScriptWorkerFaultFixture) verifyFaults(t *testing.T, ctx context.Context) {
@@ -55,7 +55,7 @@ func (fixture typeScriptWorkerFaultFixture) verifyFaults(t *testing.T, ctx conte
 	worker := startTypeScriptWorker(t, ctx, fixture.script, proxy.URL, fixture.actor.Key, broker.URL, "node-faults")
 	integrationtest.AwaitConsumers(t, ctx, fixture.broker, fixture.queue, 1)
 	taskID := fixture.submit(t, ctx, "fault-checkpoint-complete", `{"action":"checkpoint","payload":9223372036854775807}`)
-	checkpointed := awaitReliabilityTask(t, ctx, fixture.client, taskID, workflow.TaskStatusSucceeded)
+	checkpointed := awaitReliabilityTask(t, ctx, fixture.client, taskID, elcapitan.TaskStatusSucceeded)
 	if checkpointed.CheckpointRevision != 1 || checkpointed.AttemptCount != 1 || string(checkpointed.Result) != `{"echoed":9223372036854775807}` {
 		t.Fatal("exact retries did not preserve the original execution identity, revision and output")
 	}
@@ -67,7 +67,7 @@ func (fixture typeScriptWorkerFaultFixture) verifyFaults(t *testing.T, ctx conte
 	}
 
 	taskID = fixture.submit(t, ctx, "fault-suspend", `{"action":"suspend"}`)
-	suspended := awaitReliabilityTask(t, ctx, fixture.client, taskID, workflow.TaskStatusSuspended)
+	suspended := awaitReliabilityTask(t, ctx, fixture.client, taskID, elcapitan.TaskStatusSuspended)
 	integrationtest.Await(t, ctx, "exact suspension and completion replays after stale heartbeats", proxy.completed)
 	if suspended.CheckpointRevision != 1 || suspended.AttemptCount != 1 || suspended.SuspensionCount != 1 {
 		t.Fatal("suspension retry changed the durable interaction")
@@ -81,7 +81,7 @@ func (fixture typeScriptWorkerFaultFixture) verifyFaults(t *testing.T, ctx conte
 	worker = startTypeScriptWorker(t, ctx, fixture.script, conflict.URL, fixture.actor.Key, fixture.restricted, "node-uncertain-checkpoint")
 	integrationtest.AwaitConsumers(t, ctx, fixture.broker, fixture.queue, 1)
 	taskID = fixture.submit(t, ctx, "fault-checkpoint-uncertain", `{"action":"checkpoint_uncertain"}`)
-	result := awaitReliabilityTask(t, ctx, fixture.client, taskID, workflow.TaskStatusSucceeded)
+	result := awaitReliabilityTask(t, ctx, fixture.client, taskID, elcapitan.TaskStatusSucceeded)
 	if result.CheckpointRevision != 1 || result.AttemptCount != 1 || string(result.Result) != `{"uncertainty":"confirmed"}` {
 		t.Fatal("checkpoint uncertainty prevented an ordinary completion")
 	}
@@ -91,11 +91,11 @@ func (fixture typeScriptWorkerFaultFixture) verifyFaults(t *testing.T, ctx conte
 	worker = startTypeScriptWorker(t, ctx, fixture.script, fixture.endpoint, fixture.actor.Key, fixture.restricted, "node-loop-delay")
 	integrationtest.AwaitConsumers(t, ctx, fixture.broker, fixture.queue, 1)
 	taskID = fixture.submit(t, ctx, "fault-event-loop", `{"action":"block","delay_ms":1600}`)
-	result = awaitReliabilityTask(t, ctx, fixture.client, taskID, workflow.TaskStatusSucceeded)
+	result = awaitReliabilityTask(t, ctx, fixture.client, taskID, elcapitan.TaskStatusSucceeded)
 	if result.AttemptCount != 2 || string(result.Result) != `{"recovered":true}` {
 		t.Fatal("a late Node handler result was accepted after local ownership expired")
 	}
-	attempts, err := fixture.client.ListTaskAttempts(ctx, taskID, workflow.ListTaskAttemptsOptions{})
+	attempts, err := fixture.client.ListTaskAttempts(ctx, taskID, elcapitan.ListTaskAttemptsOptions{})
 	if err != nil || len(attempts.Items) != 2 || attempts.Items[0].Status != "lease_expired" || attempts.Items[1].FencingToken != 2 {
 		t.Fatalf("expected durable stale-attempt recovery: %+v %v", attempts, err)
 	}
@@ -125,7 +125,7 @@ func (fixture typeScriptWorkerFaultFixture) verifyLostClaimAcrossBrokerDisconnec
 	gate.unblock()
 	partition.SetOnline(true)
 
-	result := awaitReliabilityTask(t, ctx, fixture.client, taskID, workflow.TaskStatusSucceeded)
+	result := awaitReliabilityTask(t, ctx, fixture.client, taskID, elcapitan.TaskStatusSucceeded)
 	if result.AttemptCount != 1 || string(result.Result) != `{"delayed":true}` {
 		t.Fatal("worker did not complete under the originally committed claim")
 	}
@@ -134,7 +134,7 @@ func (fixture typeScriptWorkerFaultFixture) verifyLostClaimAcrossBrokerDisconnec
 		defer proxy.mu.Unlock()
 		return proxy.replayed["claim"] && proxy.obsoleteClaim
 	})
-	attempts, err := fixture.client.ListTaskAttempts(ctx, taskID, workflow.ListTaskAttemptsOptions{})
+	attempts, err := fixture.client.ListTaskAttempts(ctx, taskID, elcapitan.ListTaskAttemptsOptions{})
 	if err != nil || len(attempts.Items) != 1 || attempts.Items[0].FencingToken != 1 || attempts.Items[0].WorkerID != "node-recover-claim" {
 		t.Fatalf("broker redelivery changed ownership: %+v %v", attempts, err)
 	}
@@ -155,7 +155,7 @@ func (fixture typeScriptWorkerFaultFixture) verifyRevocationAndShutdown(t *testi
 	worker := startTypeScriptWorker(t, ctx, fixture.script, fixture.endpoint, issued.Token, fixture.restricted, "node-revoked")
 	integrationtest.AwaitConsumers(t, ctx, fixture.broker, fixture.queue, 1)
 	deferred := fixture.submit(t, ctx, "revocation-active", `{"action":"uncooperative"}`)
-	awaitReliabilityTask(t, ctx, fixture.client, deferred, workflow.TaskStatusRunning)
+	awaitReliabilityTask(t, ctx, fixture.client, deferred, elcapitan.TaskStatusRunning)
 	waiting := fixture.submit(t, ctx, "revocation-waiting", `{"payload":false}`)
 	fixture.awaitReady(t, ctx, waiting, 1)
 	if err := keyService.RevokeTenantKey(ctx, fixture.actor.Scope.TenantID, tenant.APIKeyID(issued.Metadata.ID)); err != nil {
@@ -178,7 +178,7 @@ func (fixture typeScriptWorkerFaultFixture) verifyRevocationAndShutdown(t *testi
 
 	worker = startTypeScriptWorker(t, ctx, fixture.script, fixture.endpoint, fixture.actor.Key, fixture.restricted, "node-healthy")
 	integrationtest.AwaitConsumers(t, ctx, fixture.broker, fixture.queue, 1)
-	finished := awaitReliabilityTask(t, ctx, fixture.client, waiting, workflow.TaskStatusSucceeded)
+	finished := awaitReliabilityTask(t, ctx, fixture.client, waiting, elcapitan.TaskStatusSucceeded)
 	if finished.AttemptCount != 1 || string(finished.Result) != `{"echoed":false}` {
 		t.Fatal("healthy worker did not run the waiting task")
 	}
@@ -195,7 +195,7 @@ func (fixture typeScriptWorkerFaultFixture) verifyRevocationAndShutdown(t *testi
 	// must detach it once its drain window finishes.
 	integrationtest.Await(t, ctx, "healthy worker owns the recovered uncooperative handler", func() bool {
 		task, err := fixture.client.GetTask(ctx, deferred)
-		return err == nil && task.Status == workflow.TaskStatusRunning && task.AttemptCount == 2
+		return err == nil && task.Status == elcapitan.TaskStatusRunning && task.AttemptCount == 2
 	})
 	worker.stop(t, syscall.SIGTERM)
 	integrationtest.AwaitConsumers(t, ctx, fixture.broker, fixture.queue, 0)

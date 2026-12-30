@@ -1,4 +1,4 @@
-package workflow
+package elcapitan
 
 import (
 	"context"
@@ -17,7 +17,7 @@ func TestWorkerSettlesClaimedDeliveryAfterItsLifecycle(t *testing.T) {
 	suspension := Suspension{Checkpoint: json.RawMessage("null"), Request: json.RawMessage("null")}
 	for _, test := range []struct {
 		name          string
-		handler       Handler
+		handler       handlerFunc
 		ackError      error
 		outcomeStatus int
 		wantPath      string
@@ -158,16 +158,14 @@ const deliveryTestAssignment = `{
 	"lease_expires_at":"2026-12-13T00:00:01Z","deadline_at":"2026-12-13T00:00:03Z"
 }`
 
-func newDeliveryTestWorker(t *testing.T, handler Handler) *Worker {
+func newDeliveryTestWorker(t *testing.T, run handlerFunc) *Worker {
 	t.Helper()
 	worker, err := NewWorker(WorkerOptions{
 		ServiceURL: "http://127.0.0.1",
 		APIKey:     "test-key",
 		BrokerURL:  "amqp://127.0.0.1",
 		WorkerID:   "worker",
-		Handlers: map[DefinitionReference]HandlerRegistration{
-			{Scope: TenantScope, Name: "test", Version: 1}: {Handler: handler},
-		},
+		Handlers:   []TaskHandler{newTestHandler(DefinitionReference{Scope: TenantScope, Name: "test", Version: 1}, run)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -200,7 +198,35 @@ func endedBrokerSession() *brokerSession {
 	return session
 }
 
-func handlerReturning(result HandlerResult, err error) Handler {
+type handlerFunc func(context.Context, Task) (HandlerResult, error)
+
+type testHandler struct {
+	metadata HandlerMetadata
+	run      handlerFunc
+}
+
+func (handler testHandler) Metadata() HandlerMetadata {
+	return handler.metadata
+}
+
+func (handler testHandler) Execute(ctx context.Context, task Task) (HandlerResult, error) {
+	return handler.run(ctx, task)
+}
+
+func newTestHandler(reference DefinitionReference, run handlerFunc) TaskHandler {
+	return testHandler{metadata: HandlerMetadata{Definition: reference}, run: run}
+}
+
+func newTestRegistry(t *testing.T, reference DefinitionReference, run handlerFunc) handlerRegistry {
+	t.Helper()
+	registry, err := newHandlerRegistry([]TaskHandler{newTestHandler(reference, run)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return registry
+}
+
+func handlerReturning(result HandlerResult, err error) handlerFunc {
 	return func(context.Context, Task) (HandlerResult, error) {
 		return result, err
 	}

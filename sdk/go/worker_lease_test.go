@@ -1,4 +1,4 @@
-package workflow
+package elcapitan
 
 import (
 	"context"
@@ -122,19 +122,18 @@ func TestWorkerCancelsAtLeaseWhenRenewalDelayedOrUnavailable(t *testing.T) {
 				var completions atomic.Int32
 				start := time.Now()
 				worker := &Worker{
-					options: WorkerOptions{WorkerID: "worker", Handlers: map[DefinitionReference]HandlerRegistration{
-						{Scope: TenantScope, Name: "test", Version: 1}: {Handler: func(ctx context.Context, _ Task) (HandlerResult, error) {
-							<-ctx.Done()
-							expected := start.Add(600 * time.Millisecond)
-							if test.name == "stale" {
-								expected = start.Add(100 * time.Millisecond)
-							}
-							if !time.Now().Equal(expected) {
-								t.Errorf("handler cancelled at %v, want %v", time.Since(start), expected.Sub(start))
-							}
-							return Success(json.RawMessage(`{"late":true}`)), nil
-						}},
-					}},
+					options: WorkerOptions{WorkerID: "worker"},
+					registry: newTestRegistry(t, DefinitionReference{Scope: TenantScope, Name: "test", Version: 1}, func(ctx context.Context, _ Task) (HandlerResult, error) {
+						<-ctx.Done()
+						expected := start.Add(600 * time.Millisecond)
+						if test.name == "stale" {
+							expected = start.Add(100 * time.Millisecond)
+						}
+						if !time.Now().Equal(expected) {
+							t.Errorf("handler cancelled at %v, want %v", time.Since(start), expected.Sub(start))
+						}
+						return Success(json.RawMessage(`{"late":true}`)), nil
+					}),
 					apiClient: workerAPIClient{engineHTTP: engineHTTP{baseURL: "http://worker.test", httpClient: &http.Client{
 						Transport: workerTestTransport(func(request *http.Request) (*http.Response, error) {
 							if request.URL.Path == protocol.HeartbeatPath {
@@ -190,14 +189,13 @@ func TestWorkerKeepsSlotAfterOwnershipLossUntilHandlerReturns(t *testing.T) {
 		wasCancelled := make(chan struct{})
 		release := make(chan struct{})
 		worker := &Worker{
-			options: WorkerOptions{WorkerID: "worker", Handlers: map[DefinitionReference]HandlerRegistration{
-				{Scope: TenantScope, Name: "test", Version: 1}: {Handler: func(ctx context.Context, _ Task) (HandlerResult, error) {
-					<-ctx.Done()
-					close(wasCancelled)
-					<-release
-					return Success(json.RawMessage(`{"late":true}`)), nil
-				}},
-			}},
+			options: WorkerOptions{WorkerID: "worker"},
+			registry: newTestRegistry(t, DefinitionReference{Scope: TenantScope, Name: "test", Version: 1}, func(ctx context.Context, _ Task) (HandlerResult, error) {
+				<-ctx.Done()
+				close(wasCancelled)
+				<-release
+				return Success(json.RawMessage(`{"late":true}`)), nil
+			}),
 			apiClient: workerAPIClient{engineHTTP: engineHTTP{baseURL: "http://worker.test", httpClient: &http.Client{
 				Transport: workerTestTransport(func(_ *http.Request) (*http.Response, error) {
 					return &http.Response{StatusCode: http.StatusConflict, Body: http.NoBody}, nil
@@ -232,11 +230,10 @@ func TestWorkerRenewsWhileRetryingAnUncertainCompletion(t *testing.T) {
 		var completions []string
 		start := time.Now()
 		worker := &Worker{
-			options: WorkerOptions{WorkerID: "worker", Handlers: map[DefinitionReference]HandlerRegistration{
-				{Scope: TenantScope, Name: "test", Version: 1}: {Handler: func(context.Context, Task) (HandlerResult, error) {
-					return Success(json.RawMessage(`{"sum":6}`)), nil
-				}},
-			}},
+			options: WorkerOptions{WorkerID: "worker"},
+			registry: newTestRegistry(t, DefinitionReference{Scope: TenantScope, Name: "test", Version: 1}, func(context.Context, Task) (HandlerResult, error) {
+				return Success(json.RawMessage(`{"sum":6}`)), nil
+			}),
 			apiClient: workerAPIClient{engineHTTP: engineHTTP{baseURL: "http://worker.test", httpClient: &http.Client{
 				Transport: workerTestTransport(func(request *http.Request) (*http.Response, error) {
 					if request.URL.Path == protocol.HeartbeatPath {
@@ -282,11 +279,10 @@ func TestWorkerReplaysCommittedCompletionAfterHeartbeatRejection(t *testing.T) {
 		reference := DefinitionReference{Scope: TenantScope, Name: "test", Version: 1}
 		var deliveries []string
 		worker := &Worker{
-			options: WorkerOptions{WorkerID: "worker", Handlers: map[DefinitionReference]HandlerRegistration{
-				reference: {Handler: func(context.Context, Task) (HandlerResult, error) {
-					return Success(json.RawMessage(`{"sum":6}`)), nil
-				}},
-			}},
+			options: WorkerOptions{WorkerID: "worker"},
+			registry: newTestRegistry(t, reference, func(context.Context, Task) (HandlerResult, error) {
+				return Success(json.RawMessage(`{"sum":6}`)), nil
+			}),
 			apiClient: workerAPIClient{engineHTTP: engineHTTP{baseURL: "http://worker.test", httpClient: &http.Client{
 				Transport: workerTestTransport(func(request *http.Request) (*http.Response, error) {
 					if request.URL.Path == protocol.HeartbeatPath {

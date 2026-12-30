@@ -18,7 +18,7 @@ import (
 
 	"github.com/vsinghania/el-capitan/internal/integrationtest"
 	"github.com/vsinghania/el-capitan/internal/workerwire"
-	workflow "github.com/vsinghania/el-capitan/sdk/go"
+	"github.com/vsinghania/el-capitan/sdk/go"
 )
 
 func TestReliabilityWorkflowReplicaContinuesAfterProcessTermination(t *testing.T) {
@@ -29,8 +29,8 @@ func TestReliabilityWorkflowReplicaContinuesAfterProcessTermination(t *testing.T
 	replicaOptions := []string{"EXECUTION_LEASE=1200ms", "EXECUTION_HEARTBEAT_INTERVAL=200ms", "EXECUTION_RECOVERY_INTERVAL=25ms", "EXECUTION_RETRY_INTERVAL=25ms"}
 	first := startReliabilityEngine(t, ctx, binary, fixture.options.URL, fixture.brokerURL, replicaOptions...)
 	second := startReliabilityEngine(t, ctx, binary, fixture.options.URL, fixture.brokerURL, replicaOptions...)
-	clients := []*workflow.Client{integrationtest.Client(t, first.endpoint, fixture.actor.Key), integrationtest.Client(t, second.endpoint, fixture.actor.Key)}
-	startWorker := func(endpoint, workerID, mode string) (*integrationtest.WorkerProcess, workflow.Task) {
+	clients := []*elcapitan.Client{integrationtest.Client(t, first.endpoint, fixture.actor.Key), integrationtest.Client(t, second.endpoint, fixture.actor.Key)}
+	startWorker := func(endpoint, workerID, mode string) (*integrationtest.WorkerProcess, elcapitan.Task) {
 		return integrationtest.StartWorkerProcess(t, ctx, integrationtest.WorkerProcessOptions{
 			Endpoint: endpoint, APIKey: fixture.actor.Key, BrokerURL: fixture.brokerURL, TaskName: fixture.taskName,
 			WorkerID: workerID, Mode: mode,
@@ -39,19 +39,19 @@ func TestReliabilityWorkflowReplicaContinuesAfterProcessTermination(t *testing.T
 
 	const submissions = 12
 	type admission struct {
-		run     workflow.WorkflowRunSummary
+		run     elcapitan.WorkflowRunSummary
 		created bool
 		err     error
 	}
 	admitted := make(chan admission, submissions)
 	var submitters sync.WaitGroup
-	ref := workflow.DefinitionReference{Name: fixture.taskName, Version: 1}
+	ref := elcapitan.DefinitionReference{Name: fixture.taskName, Version: 1}
 	for index := range submissions {
 		submitters.Go(func() {
-			run, created, err := clients[index%2].SubmitWorkflow(ctx, workflow.SubmitWorkflowRequest{
+			run, created, err := clients[index%2].SubmitWorkflow(ctx, elcapitan.SubmitWorkflowRequest{
 				IdempotencyKey: fmt.Sprintf("parallel-admission-%d", index/2), Input: json.RawMessage("{}"),
-				InlineDefinition: &workflow.InlineWorkflowDefinition{
-					Nodes: []workflow.WorkflowNode{
+				InlineDefinition: &elcapitan.InlineWorkflowDefinition{
+					Nodes: []elcapitan.WorkflowNode{
 						integrationtest.WorkflowNode("root-a", ref, "{}"), integrationtest.WorkflowNode("root-b", ref, "{}"),
 						integrationtest.WorkflowNode("join", ref, "{}", "root-a", "root-b"),
 					},
@@ -92,13 +92,13 @@ func TestReliabilityWorkflowReplicaContinuesAfterProcessTermination(t *testing.T
 	first.stop(t, syscall.SIGKILL)
 	blocked.Kill(t)
 	for runID := range runs {
-		awaitReliabilityRun(t, ctx, clients[1], runID, workflow.WorkflowRunSucceeded, `{"sum":6}`)
-		nodes, err := clients[1].ListWorkflowNodes(ctx, runID, workflow.ListWorkflowNodesOptions{Limit: 5})
+		awaitReliabilityRun(t, ctx, clients[1], runID, elcapitan.WorkflowRunSucceeded, `{"sum":6}`)
+		nodes, err := clients[1].ListWorkflowNodes(ctx, runID, elcapitan.ListWorkflowNodesOptions{Limit: 5})
 		if err != nil || len(nodes.Items) != 3 || nodes.NextAfterKey != "" {
 			t.Fatalf("retained DAG for %s: %+v, %v", runID, nodes, err)
 		}
 	}
-	history, err := clients[1].ListTaskAttempts(ctx, initial.TaskID, workflow.ListTaskAttemptsOptions{})
+	history, err := clients[1].ListTaskAttempts(ctx, initial.TaskID, elcapitan.ListTaskAttemptsOptions{})
 	if err != nil || len(history.Items) != 2 || history.Items[0].ID != initial.AttemptID ||
 		history.Items[0].Status != "lease_expired" || history.Items[1].FencingToken != 2 || history.Items[1].Status != "succeeded" {
 		t.Fatalf("retained ownership after losing a replica: %+v, %v", history, err)
@@ -127,16 +127,16 @@ func TestReliabilityEngineAndWorkerReleaseResourcesAcrossSuspendedRestarts(t *te
 	for cycle := range 3 {
 		engine := startReliabilityEngine(t, ctx, binary, databaseURL.String(), fixture.brokerURL)
 		client := integrationtest.Client(t, engine.endpoint, fixture.actor.Key)
-		stop, joined := fixture.startWorker(t, ctx, engine.endpoint, "shutdown-worker", func(ctx context.Context, item workflow.Task) (workflow.HandlerResult, error) {
-			if err := item.Checkpoint(ctx, workflow.CheckpointRequest{State: input}); err != nil {
-				return workflow.HandlerResult{}, err
+		stop, joined := fixture.startWorker(t, ctx, engine.endpoint, "shutdown-worker", func(ctx context.Context, item elcapitan.Task) (elcapitan.HandlerResult, error) {
+			if err := item.Checkpoint(ctx, elcapitan.CheckpointRequest{State: input}); err != nil {
+				return elcapitan.HandlerResult{}, err
 			}
-			return workflow.Suspend(workflow.Suspension{Checkpoint: input, Request: input}), nil
+			return elcapitan.Suspend(elcapitan.Suspension{Checkpoint: input, Request: input}), nil
 		})
 		integrationtest.AwaitConsumers(t, ctx, fixture.brokerURL, queue, 1)
 		if cycle == 0 {
-			accepted, created, err := client.SubmitTask(ctx, workflow.SubmitTaskRequest{
-				IdempotencyKey: "suspended-across-shutdown", Definition: workflow.DefinitionReference{Name: fixture.taskName, Version: 1},
+			accepted, created, err := client.SubmitTask(ctx, elcapitan.SubmitTaskRequest{
+				IdempotencyKey: "suspended-across-shutdown", Definition: elcapitan.DefinitionReference{Name: fixture.taskName, Version: 1},
 				Input: input,
 			})
 			if err != nil || !created {
@@ -144,7 +144,7 @@ func TestReliabilityEngineAndWorkerReleaseResourcesAcrossSuspendedRestarts(t *te
 			}
 			taskID = accepted.ID
 		}
-		waiting := awaitReliabilityTask(t, ctx, client, taskID, workflow.TaskStatusSuspended)
+		waiting := awaitReliabilityTask(t, ctx, client, taskID, elcapitan.TaskStatusSuspended)
 		if waiting.ActiveSuspension == nil || waiting.AttemptCount != 1 || waiting.CheckpointRevision != 2 {
 			t.Fatalf("suspended state changed across restart: %+v", waiting)
 		}
@@ -202,14 +202,14 @@ func TestReliabilityWorkflowSurvivesLiveDatabasePartition(t *testing.T) {
 		"HTTP_REQUEST_TIMEOUT=2s", "DATABASE_TIMEOUT=1s", "ORCHESTRATION_EVENT_TIMEOUT_MS=500")
 	client := integrationtest.Client(t, engine.endpoint, fixture.actor.Key)
 	node := fixture.submit(t, ctx, engine.endpoint)
-	accepted := awaitReliabilityTask(t, ctx, client, node.TaskID, workflow.TaskStatusQueued)
+	accepted := awaitReliabilityTask(t, ctx, client, node.TaskID, elcapitan.TaskStatusQueued)
 
 	partition.SetOnline(false)
 	integrationtest.Await(t, ctx, "database outage reported by readiness endpoint", func() bool {
 		return reliabilityReadinessStatus(t, ctx, engine.endpoint) == http.StatusServiceUnavailable
 	})
 	fixture.startWorker(t, ctx, engine.endpoint, "worker-during-outage",
-		func(context.Context, workflow.Task) (workflow.HandlerResult, error) { return compositeResult(6), nil })
+		func(context.Context, elcapitan.Task) (elcapitan.HandlerResult, error) { return compositeResult(6), nil })
 	integrationtest.Await(t, ctx, "worker registration observes database outage", func() bool {
 		metrics := readReliabilityMetrics(t, ctx, engine.endpoint)
 		return strings.Contains(metrics, `workflow_http_requests_total{route="POST /v1/workers/register",status="503"}`)
@@ -218,8 +218,8 @@ func TestReliabilityWorkflowSurvivesLiveDatabasePartition(t *testing.T) {
 	integrationtest.Await(t, ctx, "database readiness after connection recovery", func() bool {
 		return reliabilityReadinessStatus(t, ctx, engine.endpoint) == http.StatusOK
 	})
-	finished := awaitReliabilityTask(t, ctx, client, node.TaskID, workflow.TaskStatusSucceeded)
-	awaitReliabilityRun(t, ctx, client, accepted.WorkflowRunID, workflow.WorkflowRunSucceeded, `{"sum":6}`)
+	finished := awaitReliabilityTask(t, ctx, client, node.TaskID, elcapitan.TaskStatusSucceeded)
+	awaitReliabilityRun(t, ctx, client, accepted.WorkflowRunID, elcapitan.WorkflowRunSucceeded, `{"sum":6}`)
 	if finished.AttemptCount != 1 || finished.FailureCount != 0 {
 		t.Fatalf("database outage changed execution history: %+v", finished)
 	}

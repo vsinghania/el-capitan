@@ -95,7 +95,7 @@ func TestDispatchThroughTwoWorkersWithLostResponses(t *testing.T) {
 	}
 	workerHTTP(t, ctx, server.URL, actor.key, http.MethodPost, workerwire.ClaimPath, incompatibleClaim, http.StatusNoContent, nil)
 
-	receivedTasks := make(chan workflow.Task, 4)
+	receivedTasks := make(chan elcapitan.Task, 4)
 	successWorkerDone := startIntegrationWorker(t, ctx, server.URL, actor.key, brokerURL, successTaskType, "first-worker", receivedTasks, json.RawMessage(`{"sum":6}`))
 	invalidOutputWorkerDone := startIntegrationWorker(t, ctx, server.URL, actor.key, brokerURL, invalidOutputTaskType, "second-worker", receivedTasks, json.RawMessage(`{"wrong":true}`))
 	defer func() {
@@ -108,7 +108,7 @@ func TestDispatchThroughTwoWorkersWithLostResponses(t *testing.T) {
 		}
 	}()
 
-	assignmentsByTaskType := make(map[string]workflow.Task)
+	assignmentsByTaskType := make(map[string]elcapitan.Task)
 	for range 2 {
 		select {
 		case assignment := <-receivedTasks:
@@ -311,9 +311,9 @@ func raceNamedClaims(t *testing.T, executionService execution.IService, scope te
 	return winningClaims[0].claim, winningClaims[0].assignment
 }
 
-type integrationTask = workflow.TaskExecution
-type integrationHistory = workflow.TaskAttemptPage
-type integrationAttempt = workflow.TaskAttempt
+type integrationTask = elcapitan.TaskExecution
+type integrationHistory = elcapitan.TaskAttemptPage
+type integrationAttempt = elcapitan.TaskAttempt
 
 type workerResponseLoss struct {
 	dropInteractions                bool
@@ -412,19 +412,19 @@ func integrationDefinition(taskType string) integrationContract {
 	return integrationtest.DefaultContract(taskType)
 }
 
-func startIntegrationWorker(t *testing.T, ctx context.Context, endpoint, apiKey, brokerURL, taskType, workerID string, receivedTasks chan<- workflow.Task, handlerResult json.RawMessage) <-chan error {
+func startIntegrationWorker(t *testing.T, ctx context.Context, endpoint, apiKey, brokerURL, taskType, workerID string, receivedTasks chan<- elcapitan.Task, handlerResult json.RawMessage) <-chan error {
 	t.Helper()
-	worker, err := workflow.NewWorker(workflow.WorkerOptions{
+	worker, err := elcapitan.NewWorker(elcapitan.WorkerOptions{
 		ServiceURL: endpoint, APIKey: apiKey, BrokerURL: brokerURL, WorkerID: workerID,
-		Handlers: map[workflow.DefinitionReference]workflow.HandlerRegistration{
-			{Name: taskType, Version: 1}: {Handler: func(ctx context.Context, assignment workflow.Task) (workflow.HandlerResult, error) {
+		Handlers: []elcapitan.TaskHandler{
+			integrationtest.NewHandler(elcapitan.DefinitionReference{Name: taskType, Version: 1}, func(ctx context.Context, assignment elcapitan.Task) (elcapitan.HandlerResult, error) {
 				select {
 				case receivedTasks <- assignment:
-					return workflow.Success(handlerResult), nil
+					return elcapitan.Success(handlerResult), nil
 				case <-ctx.Done():
-					return workflow.HandlerResult{}, ctx.Err()
+					return elcapitan.HandlerResult{}, ctx.Err()
 				}
-			}},
+			}),
 		},
 	})
 	if err != nil {

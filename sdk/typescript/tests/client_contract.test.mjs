@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
-  APIError, ConfigurationError, ExactJson, LosslessNumber, ProtocolError, RequestValidationError, WorkflowClient
+  APIError, ConfigurationError, ExactJson, LosslessNumber, ProtocolError, RequestValidationError, ElCapitanClient
 } from '../dist/index.js';
 
 import { assertCanonicalExchange, assertCompleteCoverage, canonicalOperations } from './canonical_http.mjs';
@@ -89,7 +89,7 @@ test('public client rejects the shared malformed success responses without retry
   for (const fixture of fixtures) {
     await t.test(fixture.name, async t => {
       const fetch = t.mock.method(globalThis, 'fetch', async () => json(fixture.body, fixture.status));
-      const client = WorkflowClient.create({ endpoint, api_key });
+      const client = ElCapitanClient.create({ endpoint, api_key });
       await assert.rejects(() => calls[fixture.operation](client), ProtocolError);
       assert.equal(fetch.mock.callCount(), 1);
     });
@@ -107,7 +107,7 @@ test('task timeout decoding preserves absence and checks exact bounded integers'
     }))
   ];
   t.mock.method(globalThis, 'fetch', async () => json(replies.shift(), 200));
-  const client = WorkflowClient.create({ endpoint, api_key });
+  const client = ElCapitanClient.create({ endpoint, api_key });
   assert.deepEqual((await client.tasks.get(task.id)).execution_policy, legacy);
   assert.equal((await client.tasks.get(task.id)).error_code, 'task_timeout');
   for (const reply of [...replies]) {
@@ -118,18 +118,18 @@ test('task timeout decoding preserves absence and checks exact bounded integers'
 test('construction validates endpoint, key and retry settings without I/O', t => {
   const fetch = t.mock.method(globalThis, 'fetch', () => assert.fail('construction initiated I/O'));
   for (const valid of [endpoint, 'https://other.invalid/', 'http://localhost:8080', 'http://127.0.0.2', 'http://[::1]']) {
-    assert.ok(WorkflowClient.create({ endpoint: valid, api_key }));
+    assert.ok(ElCapitanClient.create({ endpoint: valid, api_key }));
   }
   for (const invalid of ['http://external.invalid', 'ftp://localhost', 'https:localhost', 'https:///localhost',
     'https://@localhost', 'https://name:password@localhost', 'https://localhost?', 'https://localhost#',
     'https://localhost/has a space', 'http://127.0.0.2.external.invalid', 'https://localhost\\other.invalid']) {
-    assert.throws(() => WorkflowClient.create({ endpoint: invalid, api_key }), ConfigurationError, invalid);
+    assert.throws(() => ElCapitanClient.create({ endpoint: invalid, api_key }), ConfigurationError, invalid);
   }
   for (const key of ['', 'has a space', 'á', 'test\n', 'k'.repeat(257)]) {
-    assert.throws(() => WorkflowClient.create({ endpoint, api_key: key }), ConfigurationError);
+    assert.throws(() => ElCapitanClient.create({ endpoint, api_key: key }), ConfigurationError);
   }
   for (const retry of [{ max_retries: -1 }, { max_retries: 11 }, { initial_backoff_ms: 10, max_backoff_ms: 1 }]) {
-    assert.throws(() => WorkflowClient.create({ endpoint, api_key, retry }), ConfigurationError);
+    assert.throws(() => ElCapitanClient.create({ endpoint, api_key, retry }), ConfigurationError);
   }
   assert.equal(fetch.mock.callCount(), 0);
 });
@@ -262,7 +262,7 @@ test('every public operation uses its canonical route, payload and response cont
     }
     return next.status === 204 ? new Response(null, { status: 204 }) : json(next.response, next.status);
   });
-  const client = WorkflowClient.create(client_options);
+  const client = ElCapitanClient.create(client_options);
   for (next of cases) {
     await assert.doesNotReject(async () => assert.deepEqual(await next.invoke(client), next.expected), next.path);
   }
@@ -277,8 +277,8 @@ test('instances keep tenant credentials, endpoints and retry options independent
       : json({ items: [] }));
   const retry = { max_retries: 0 };
   const config = { endpoint, api_key: 'first', retry };
-  const first = WorkflowClient.create(config);
-  const second = WorkflowClient.create({ endpoint: 'https://second.invalid', api_key: 'second' });
+  const first = ElCapitanClient.create(config);
+  const second = ElCapitanClient.create({ endpoint: 'https://second.invalid', api_key: 'second' });
   config.api_key = 'mutated';
   retry.max_retries = 2;
   const [failed, passed] = await Promise.allSettled([first.tasks.list(), second.tasks.list()]);
@@ -294,7 +294,7 @@ test('invalid values never reach fetch and prototype-sensitive JSON keys remain 
     assert.equal(Object.getOwnPropertyDescriptor(submitted, '__proto__').value.polluted, true);
     return json({ ...task, input: submitted });
   });
-  const client = WorkflowClient.create({ endpoint, api_key });
+  const client = ElCapitanClient.create({ endpoint, api_key });
   const cyclic = {};
   cyclic.self = cyclic;
   const sparse = Array(1);
@@ -330,7 +330,7 @@ test('safe business validation reaches the engine and returns its API error', as
     bodies.push(JSON.parse(init.body));
     return json({ error: { code: 'invalid_request', message: 'engine rejected business data' } }, 400);
   });
-  const client = WorkflowClient.create({ endpoint, api_key });
+  const client = ElCapitanClient.create({ endpoint, api_key });
   const invalid = error => error instanceof APIError && error.status === 400 && error.code === 'invalid_request';
   await assert.rejects(client.task_definitions.register({
     idempotency_key: 'invalid-policy', name: 'demo.task', input_schema: true, output_schema: true,
@@ -351,7 +351,7 @@ test('schedule requests keep omitted, null and invalid members distinct', async 
     bodies.push(init.body);
     return json({ ...cron_schedule, input: null });
   });
-  const client = WorkflowClient.create({ endpoint, api_key });
+  const client = ElCapitanClient.create({ endpoint, api_key });
   for (const update of [{}, { input: null }, { starts_at: null }, { ends_at: null, name: 'renamed' }]) {
     await client.schedules.update('daily', update);
   }
@@ -375,7 +375,7 @@ test('schedule requests keep omitted, null and invalid members distinct', async 
 test('schedule mutations reject a response for another resource or transition', async t => {
   let reply;
   const fetch = t.mock.method(globalThis, 'fetch', async () => json(reply));
-  const client = WorkflowClient.create({ endpoint, api_key });
+  const client = ElCapitanClient.create({ endpoint, api_key });
   const active = { ...cron_schedule, input: null };
   const paused = { ...active, status: 'paused' };
   const create = () => client.schedules.create({
@@ -414,7 +414,7 @@ test('schedule mutations reject a response for another resource or transition', 
 test('schedule rejections keep their documented codes', async t => {
   let failure;
   t.mock.method(globalThis, 'fetch', async () => json({ error: { code: failure.code, message: 'rejected' } }, failure.status));
-  const client = WorkflowClient.create({ endpoint, api_key });
+  const client = ElCapitanClient.create({ endpoint, api_key });
   for (failure of [
     { status: 409, code: 'idempotency_conflict' }, { status: 409, code: 'schedule_limit_reached' },
     { status: 409, code: 'schedule_expired' }, { status: 409, code: 'schedule_activated' },
@@ -438,7 +438,7 @@ test('wire numbers map to bounded native numbers or exact tokens according to de
     negative_zero: -0
   };
   t.mock.method(globalThis, 'fetch', async () => json({ ...task, result: payload }));
-  const client = WorkflowClient.create({ endpoint, api_key });
+  const client = ElCapitanClient.create({ endpoint, api_key });
   const { result } = await client.tasks.get('task');
   for (const name of ['decimal', 'max', 'overflow', 'underflow']) {
     assert.ok(result[name] instanceof LosslessNumber);
@@ -468,7 +468,7 @@ test('reject malformed, oversized and incompatible complete responses without re
   ];
   let response;
   const fetch = t.mock.method(globalThis, 'fetch', async () => response);
-  const client = WorkflowClient.create({ endpoint, api_key });
+  const client = ElCapitanClient.create({ endpoint, api_key });
   for (const [label, body, type = 'application/json', status = 200] of cases) {
     response = new Response(body, { status, headers: { 'content-type': type } });
     await assert.rejects(client.tasks.list(), error => error instanceof ProtocolError && error.diagnostics.attempts === 1, label);

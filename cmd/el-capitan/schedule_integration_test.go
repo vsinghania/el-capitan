@@ -19,7 +19,7 @@ import (
 	"github.com/vsinghania/el-capitan/internal/platform/postgres"
 	"github.com/vsinghania/el-capitan/internal/platform/postgres/postgrestest"
 	"github.com/vsinghania/el-capitan/internal/task/taskpolicy"
-	workflow "github.com/vsinghania/el-capitan/sdk/go"
+	"github.com/vsinghania/el-capitan/sdk/go"
 )
 
 const testSchedulesPath = "/v1/schedules"
@@ -44,12 +44,12 @@ type scheduleBody struct {
 	Input         json.RawMessage
 }
 
-func registerScheduleWorkflow(t *testing.T, client *workflow.Client, name string) workflow.DefinitionReference {
+func registerScheduleWorkflow(t *testing.T, client *elcapitan.Client, name string) elcapitan.DefinitionReference {
 	t.Helper()
 	task := registerRunTestTask(t, client, name+".task", "true")
-	_, _, err := client.RegisterWorkflowDefinition(t.Context(), workflow.RegisterWorkflowDefinitionRequest{
+	_, _, err := client.RegisterWorkflowDefinition(t.Context(), elcapitan.RegisterWorkflowDefinitionRequest{
 		IdempotencyKey: name, Name: name, InputSchema: json.RawMessage(`{"type":"object"}`), Output: json.RawMessage("null"),
-		Nodes: []workflow.WorkflowNode{runTestNode("only", task, "null")},
+		Nodes: []elcapitan.WorkflowNode{runTestNode("only", task, "null")},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -199,16 +199,16 @@ func TestGoClientManagesSchedules(t *testing.T) {
 	registerScheduleWorkflow(t, client, "sdk.flow")
 	ctx := t.Context()
 
-	creation := workflow.CreateScheduleRequest{
-		IdempotencyKey: "cron", Name: "daily", Type: workflow.CronSchedule, CronExpression: "0 9 * * *", Timezone: "Asia/Kolkata",
-		Definition: workflow.ScheduleDefinitionReference{Name: "sdk.flow"}, Input: json.RawMessage(`{"a":1}`),
+	creation := elcapitan.CreateScheduleRequest{
+		IdempotencyKey: "cron", Name: "daily", Type: elcapitan.CronSchedule, CronExpression: "0 9 * * *", Timezone: "Asia/Kolkata",
+		Definition: elcapitan.ScheduleDefinitionReference{Name: "sdk.flow"}, Input: json.RawMessage(`{"a":1}`),
 	}
 	cron, created, err := client.CreateSchedule(ctx, creation)
-	if err != nil || !created || cron.Status != workflow.ScheduleActive || cron.Definition.Version != 0 || cron.NextRunAt == nil ||
-		cron.OverlapPolicy != workflow.ScheduleOverlapSkip || cron.MisfirePolicy != workflow.ScheduleMisfireSkip {
+	if err != nil || !created || cron.Status != elcapitan.ScheduleActive || cron.Definition.Version != 0 || cron.NextRunAt == nil ||
+		cron.OverlapPolicy != elcapitan.ScheduleOverlapSkip || cron.MisfirePolicy != elcapitan.ScheduleMisfireSkip {
 		t.Fatalf("created cron schedule: %+v, created=%t, %v", cron, created, err)
 	}
-	if _, err := client.UpdateSchedule(ctx, cron.ID, workflow.UpdateScheduleRequest{Name: "renamed"}); err != nil {
+	if _, err := client.UpdateSchedule(ctx, cron.ID, elcapitan.UpdateScheduleRequest{Name: "renamed"}); err != nil {
 		t.Fatal(err)
 	}
 	replay, created, err := client.CreateSchedule(ctx, creation)
@@ -220,9 +220,9 @@ func TestGoClientManagesSchedules(t *testing.T) {
 	integrationtest.CheckAPIError(t, err, http.StatusConflict, "idempotency_conflict")
 
 	startsAt := time.Date(2126, time.January, 1, 0, 0, 0, 0, time.UTC)
-	interval, created, err := client.CreateSchedule(ctx, workflow.CreateScheduleRequest{
-		IdempotencyKey: "interval", Name: "sync", Type: workflow.IntervalSchedule, Input: json.RawMessage(`{"b":2}`),
-		Definition: workflow.ScheduleDefinitionReference{Name: "sdk.flow", Version: 1},
+	interval, created, err := client.CreateSchedule(ctx, elcapitan.CreateScheduleRequest{
+		IdempotencyKey: "interval", Name: "sync", Type: elcapitan.IntervalSchedule, Input: json.RawMessage(`{"b":2}`),
+		Definition: elcapitan.ScheduleDefinitionReference{Name: "sdk.flow", Version: 1},
 		Interval:   (90 * time.Minute).String(), InitialDelay: "5m", StartsAt: &startsAt,
 	})
 	if err != nil || !created || interval.Interval != "1h30m" || interval.InitialDelay != "5m" || interval.Definition.Version != 1 ||
@@ -231,39 +231,39 @@ func TestGoClientManagesSchedules(t *testing.T) {
 	}
 
 	endsAt := startsAt.Add(time.Hour)
-	bounded, err := client.UpdateSchedule(ctx, interval.ID, workflow.UpdateScheduleRequest{
-		InitialDelay: "0s", EndsAt: workflow.SetScheduleBoundary(endsAt),
+	bounded, err := client.UpdateSchedule(ctx, interval.ID, elcapitan.UpdateScheduleRequest{
+		InitialDelay: "0s", EndsAt: elcapitan.SetScheduleBoundary(endsAt),
 	})
 	if err != nil || bounded.InitialDelay != "0s" || bounded.EndsAt == nil || !bounded.EndsAt.Equal(endsAt) ||
 		bounded.StartsAt == nil || bounded.Definition.Version != 1 || string(bounded.Input) != `{"b":2}` {
 		t.Fatalf("an update changed omitted fields: %+v, %v", bounded, err)
 	}
-	unbounded, err := client.UpdateSchedule(ctx, interval.ID, workflow.UpdateScheduleRequest{
-		Definition: &workflow.ScheduleDefinitionReference{Name: "sdk.flow"}, EndsAt: workflow.ClearScheduleBoundary(),
+	unbounded, err := client.UpdateSchedule(ctx, interval.ID, elcapitan.UpdateScheduleRequest{
+		Definition: &elcapitan.ScheduleDefinitionReference{Name: "sdk.flow"}, EndsAt: elcapitan.ClearScheduleBoundary(),
 	})
 	if err != nil || unbounded.EndsAt != nil || unbounded.StartsAt == nil || unbounded.Definition.Version != 0 {
 		t.Fatalf("cleared boundary: %+v, %v", unbounded, err)
 	}
-	_, err = client.UpdateSchedule(ctx, interval.ID, workflow.UpdateScheduleRequest{Input: json.RawMessage("null")})
+	_, err = client.UpdateSchedule(ctx, interval.ID, elcapitan.UpdateScheduleRequest{Input: json.RawMessage("null")})
 	integrationtest.CheckAPIError(t, err, http.StatusUnprocessableEntity, "invalid_workflow_input")
-	_, err = client.UpdateSchedule(ctx, interval.ID, workflow.UpdateScheduleRequest{})
+	_, err = client.UpdateSchedule(ctx, interval.ID, elcapitan.UpdateScheduleRequest{})
 	integrationtest.CheckAPIError(t, err, http.StatusBadRequest, "invalid_input")
 
 	for range 2 {
 		paused, err := client.PauseSchedule(ctx, interval.ID)
-		if err != nil || paused.Status != workflow.SchedulePaused || paused.NextRunAt != nil {
+		if err != nil || paused.Status != elcapitan.SchedulePaused || paused.NextRunAt != nil {
 			t.Fatalf("paused schedule: %+v, %v", paused, err)
 		}
 	}
 	for range 2 {
 		resumed, err := client.ResumeSchedule(ctx, interval.ID)
-		if err != nil || resumed.Status != workflow.ScheduleActive || resumed.NextRunAt == nil {
+		if err != nil || resumed.Status != elcapitan.ScheduleActive || resumed.NextRunAt == nil {
 			t.Fatalf("resumed schedule: %+v, %v", resumed, err)
 		}
 	}
 
 	var listed []string
-	options := workflow.ListSchedulesOptions{Limit: 1}
+	options := elcapitan.ListSchedulesOptions{Limit: 1}
 	for range 2 {
 		page, err := client.ListSchedules(ctx, options)
 		if err != nil || len(page.Items) != 1 {
@@ -301,20 +301,18 @@ func TestFixedDelayScheduleThroughWorkers(t *testing.T) {
 	task := registerScheduleWorkflow(t, client, "delayed.flow")
 
 	var executions atomic.Int64
-	integrationtest.StartWorker(t, ctx, workflow.WorkerOptions{
+	integrationtest.StartWorker(t, ctx, elcapitan.WorkerOptions{
 		ServiceURL: server.URL, APIKey: actor.key, BrokerURL: os.Getenv("TEST_BROKER_URL"), WorkerID: "schedule-worker",
-		Handlers: map[workflow.DefinitionReference]workflow.HandlerRegistration{task: {
-			Handler: func(_ context.Context, assignment workflow.Task) (workflow.HandlerResult, error) {
-				execution := executions.Add(1)
-				switch {
-				case assignment.PendingResume != nil:
-					return workflow.HandlerResult{}, workflow.Permanent(errors.New("rejected by test"))
-				case execution == 1:
-					return workflow.Suspend(workflow.Suspension{Checkpoint: json.RawMessage("null"), Request: json.RawMessage("null")}), nil
-				}
-				return workflow.Success(json.RawMessage("null")), nil
-			},
-		}},
+		Handlers: []elcapitan.TaskHandler{integrationtest.NewHandler(task, func(_ context.Context, assignment elcapitan.Task) (elcapitan.HandlerResult, error) {
+			execution := executions.Add(1)
+			switch {
+			case assignment.PendingResume != nil:
+				return elcapitan.HandlerResult{}, elcapitan.Permanent(errors.New("rejected by test"))
+			case execution == 1:
+				return elcapitan.Suspend(elcapitan.Suspension{Checkpoint: json.RawMessage("null"), Request: json.RawMessage("null")}), nil
+			}
+			return elcapitan.Success(json.RawMessage("null")), nil
+		})},
 	})
 	raw, _ := registryHTTP(t, server.URL, http.MethodPost, testSchedulesPath, actor.key, "delayed",
 		`{"name":"delayed","definition":{"name":"delayed.flow"},"type":"interval","interval":"1h","input":{}}`, http.StatusCreated)
@@ -322,20 +320,20 @@ func TestFixedDelayScheduleThroughWorkers(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &item); err != nil {
 		t.Fatal(err)
 	}
-	history := func() []workflow.WorkflowRunSummary {
-		page, err := client.ListWorkflowRuns(ctx, workflow.ListWorkflowRunsOptions{ScheduleID: item.ID})
+	history := func() []elcapitan.WorkflowRunSummary {
+		page, err := client.ListWorkflowRuns(ctx, elcapitan.ListWorkflowRunsOptions{ScheduleID: item.ID})
 		if err != nil {
 			t.Fatal(err)
 		}
-		slices.SortFunc(page.Items, func(first, second workflow.WorkflowRunSummary) int {
+		slices.SortFunc(page.Items, func(first, second elcapitan.WorkflowRunSummary) int {
 			return first.ScheduledAt.Compare(*second.ScheduledAt)
 		})
 		return page.Items
 	}
 
-	var suspended workflow.TaskExecution
+	var suspended elcapitan.TaskExecution
 	awaitWorkerCondition(t, ctx, "scheduled task suspension", func() bool {
-		tasks, err := client.ListTasks(ctx, workflow.ListTasksOptions{Status: "suspended"})
+		tasks, err := client.ListTasks(ctx, elcapitan.ListTasksOptions{Status: "suspended"})
 		if err != nil || len(tasks.Items) != 1 {
 			return false
 		}
@@ -350,7 +348,7 @@ func TestFixedDelayScheduleThroughWorkers(t *testing.T) {
 	if runs := history(); len(runs) != 1 || strings.Contains(raw, "next_run_at") || !strings.Contains(raw, runs[0].ID) {
 		t.Fatalf("suspended interval run: %+v, schedule %s", runs, raw)
 	}
-	if _, err := client.ResumeTask(ctx, suspended.ID, suspended.ActiveSuspension.ID, workflow.ResumeTaskRequest{
+	if _, err := client.ResumeTask(ctx, suspended.ID, suspended.ActiveSuspension.ID, elcapitan.ResumeTaskRequest{
 		IdempotencyKey: "resume", Input: json.RawMessage("true"),
 	}); err != nil {
 		t.Fatal(err)
@@ -359,7 +357,7 @@ func TestFixedDelayScheduleThroughWorkers(t *testing.T) {
 	awaitWorkerCondition(t, ctx, "three scheduled runs", func() bool { return len(history()) >= 3 })
 	registryHTTP(t, server.URL, http.MethodDelete, testSchedulesPath+"/"+item.ID, actor.key, "", "", http.StatusNoContent)
 	runs := history()
-	if runs[0].Status != workflow.WorkflowRunFailed || runs[1].Status != workflow.WorkflowRunSucceeded {
+	if runs[0].Status != elcapitan.WorkflowRunFailed || runs[1].Status != elcapitan.WorkflowRunSucceeded {
 		t.Fatalf("scheduled outcomes: %+v", runs)
 	}
 	for index := range 2 {

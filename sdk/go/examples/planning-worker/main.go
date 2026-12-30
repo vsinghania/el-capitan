@@ -10,7 +10,7 @@ import (
 	"os"
 	"time"
 
-	workflow "github.com/vsinghania/el-capitan/sdk/go"
+	"github.com/vsinghania/el-capitan/sdk/go"
 )
 
 type plan struct {
@@ -33,31 +33,31 @@ func run(ctx context.Context) error {
 		endpoint = "http://127.0.0.1:8080"
 	}
 	key := os.Getenv("WORKFLOW_API_KEY")
-	client, err := workflow.NewClient(workflow.ClientOptions{Endpoint: endpoint, APIKey: key})
+	client, err := elcapitan.NewClient(elcapitan.ClientOptions{Endpoint: endpoint, APIKey: key})
 	if err != nil {
 		return err
 	}
 
 	name := fmt.Sprintf("demo.plan-%d", time.Now().UnixNano())
-	version, _, err := client.RegisterTaskDefinition(ctx, workflow.RegisterTaskDefinitionRequest{
+	version, _, err := client.RegisterTaskDefinition(ctx, elcapitan.RegisterTaskDefinitionRequest{
 		IdempotencyKey: name, Name: name, InputSchema: json.RawMessage(`{"type":"object"}`),
 		OutputSchema:     json.RawMessage(`{"type":"object","required":["database","multi_region"]}`),
 		CheckpointSchema: json.RawMessage(`{"type":"object","required":["stage"]}`),
-		Suspension:       &workflow.SuspensionSchemas{RequestSchema: json.RawMessage(`{"type":"object","required":["question"]}`)},
+		Suspension:       &elcapitan.SuspensionSchemas{RequestSchema: json.RawMessage(`{"type":"object","required":["question"]}`)},
 	})
 	if err != nil {
 		return err
 	}
-	reference := workflow.DefinitionReference{Name: version.Name, Version: version.Version}
-	accepted, _, err := client.SubmitTask(ctx, workflow.SubmitTaskRequest{
+	reference := elcapitan.DefinitionReference{Name: version.Name, Version: version.Version}
+	accepted, _, err := client.SubmitTask(ctx, elcapitan.SubmitTaskRequest{
 		IdempotencyKey: name, Definition: reference, Input: json.RawMessage(`{"repository":"example"}`),
 	})
 	if err != nil {
 		return err
 	}
-	options := workflow.WorkerOptions{
+	options := elcapitan.WorkerOptions{
 		ServiceURL: endpoint, APIKey: key, BrokerURL: os.Getenv("BROKER_URL"),
-		Handlers: map[workflow.DefinitionReference]workflow.HandlerRegistration{reference: {Handler: planHandler}},
+		Handlers: []elcapitan.TaskHandler{planHandler{definition: reference}},
 	}
 
 	options.WorkerID = "planning-initial"
@@ -70,14 +70,14 @@ func run(ctx context.Context) error {
 		return err
 	}
 	fmt.Printf("Task %s first interaction %s: %s\n", accepted.ID, history.ID, history.Request)
-	_, err = client.ResumeTask(ctx, accepted.ID, history.ID, workflow.ResumeTaskRequest{
+	_, err = client.ResumeTask(ctx, accepted.ID, history.ID, elcapitan.ResumeTaskRequest{
 		IdempotencyKey: "region-choice", Input: json.RawMessage(`"invalid"`),
 	})
-	var apiError *workflow.APIError
+	var apiError *elcapitan.APIError
 	if !errors.As(err, &apiError) || apiError.Code != "invalid_resume_input" {
 		return fmt.Errorf("expected invalid resume input to be rejected, got %v", err)
 	}
-	if _, err := client.ResumeTask(ctx, accepted.ID, history.ID, workflow.ResumeTaskRequest{
+	if _, err := client.ResumeTask(ctx, accepted.ID, history.ID, elcapitan.ResumeTaskRequest{
 		IdempotencyKey: "region-choice", Input: json.RawMessage("true"),
 	}); err != nil {
 		return err
@@ -96,7 +96,7 @@ func run(ctx context.Context) error {
 		return errors.New("expected the first interaction to be acknowledged before the second")
 	}
 	fmt.Printf("Task %s second interaction %s: %s\n", accepted.ID, second.ActiveSuspension.ID, second.ActiveSuspension.Request)
-	if _, err := client.ResumeTask(ctx, accepted.ID, second.ActiveSuspension.ID, workflow.ResumeTaskRequest{
+	if _, err := client.ResumeTask(ctx, accepted.ID, second.ActiveSuspension.ID, elcapitan.ResumeTaskRequest{
 		IdempotencyKey: "database-choice", Input: json.RawMessage(`"postgresql"`),
 	}); err != nil {
 		return err
@@ -107,7 +107,7 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	attempts, err := client.ListTaskAttempts(ctx, accepted.ID, workflow.ListTaskAttemptsOptions{})
+	attempts, err := client.ListTaskAttempts(ctx, accepted.ID, elcapitan.ListTaskAttemptsOptions{})
 	if err != nil {
 		return err
 	}
@@ -118,26 +118,34 @@ func run(ctx context.Context) error {
 	return nil
 }
 
-func planHandler(ctx context.Context, task workflow.Task) (workflow.HandlerResult, error) {
+type planHandler struct {
+	definition elcapitan.DefinitionReference
+}
+
+func (handler planHandler) Metadata() elcapitan.HandlerMetadata {
+	return elcapitan.HandlerMetadata{Definition: handler.definition}
+}
+
+func (planHandler) Execute(ctx context.Context, task elcapitan.Task) (elcapitan.HandlerResult, error) {
 	var state plan
 	if len(task.CheckpointState) > 0 {
 		if err := json.Unmarshal(task.CheckpointState, &state); err != nil {
-			return workflow.HandlerResult{}, workflow.Permanent(err)
+			return elcapitan.HandlerResult{}, elcapitan.Permanent(err)
 		}
 	}
 	if state.Stage == "" {
 		state.Stage = "prepared"
 		if err := savePlan(ctx, task, state, false); err != nil {
-			return workflow.HandlerResult{}, err
+			return elcapitan.HandlerResult{}, err
 		}
 	}
 	if state.Stage == "waiting_region" {
 		if err := applyInput(task, &state.MultiRegion); err != nil {
-			return workflow.HandlerResult{}, err
+			return elcapitan.HandlerResult{}, err
 		}
 		state.Stage = "region_chosen"
 		if err := savePlan(ctx, task, state, true); err != nil {
-			return workflow.HandlerResult{}, err
+			return elcapitan.HandlerResult{}, err
 		}
 	}
 	switch state.Stage {
@@ -149,59 +157,59 @@ func planHandler(ctx context.Context, task workflow.Task) (workflow.HandlerResul
 		return ask(state, "Which database should the plan use?", `{"enum":["postgresql","sqlite"]}`)
 	case "waiting_database":
 		if err := applyInput(task, &state.Database); err != nil {
-			return workflow.HandlerResult{}, err
+			return elcapitan.HandlerResult{}, err
 		}
 		state.Stage = "finished"
 		if err := savePlan(ctx, task, state, true); err != nil {
-			return workflow.HandlerResult{}, err
+			return elcapitan.HandlerResult{}, err
 		}
 	case "finished":
 	default:
-		return workflow.HandlerResult{}, workflow.Permanent(errors.New("unknown planning stage"))
+		return elcapitan.HandlerResult{}, elcapitan.Permanent(errors.New("unknown planning stage"))
 	}
 	output, err := json.Marshal(state)
 	if err != nil {
-		return workflow.HandlerResult{}, err
+		return elcapitan.HandlerResult{}, err
 	}
-	return workflow.Success(output), nil
+	return elcapitan.Success(output), nil
 }
 
-func applyInput(task workflow.Task, target any) error {
+func applyInput(task elcapitan.Task, target any) error {
 	if task.PendingResume == nil {
-		return workflow.Permanent(errors.New("planning stage requires resume input"))
+		return elcapitan.Permanent(errors.New("planning stage requires resume input"))
 	}
 	if err := json.Unmarshal(task.PendingResume.Input, target); err != nil {
-		return workflow.Permanent(err)
+		return elcapitan.Permanent(err)
 	}
 	return nil
 }
 
-func savePlan(ctx context.Context, task workflow.Task, state plan, acknowledge bool) error {
+func savePlan(ctx context.Context, task elcapitan.Task, state plan, acknowledge bool) error {
 	checkpoint, err := json.Marshal(state)
 	if err != nil {
 		return err
 	}
-	return task.Checkpoint(ctx, workflow.CheckpointRequest{State: checkpoint, ConsumeResumeInput: acknowledge})
+	return task.Checkpoint(ctx, elcapitan.CheckpointRequest{State: checkpoint, ConsumeResumeInput: acknowledge})
 }
 
-func ask(state plan, question string, schema string) (workflow.HandlerResult, error) {
+func ask(state plan, question string, schema string) (elcapitan.HandlerResult, error) {
 	checkpoint, err := json.Marshal(state)
 	if err != nil {
-		return workflow.HandlerResult{}, err
+		return elcapitan.HandlerResult{}, err
 	}
 	request, err := json.Marshal(struct {
 		Question string `json:"question"`
 	}{Question: question})
 	if err != nil {
-		return workflow.HandlerResult{}, err
+		return elcapitan.HandlerResult{}, err
 	}
-	return workflow.Suspend(workflow.Suspension{Checkpoint: checkpoint, Request: request, ResumeInputSchema: json.RawMessage(schema)}), nil
+	return elcapitan.Suspend(elcapitan.Suspension{Checkpoint: checkpoint, Request: request, ResumeInputSchema: json.RawMessage(schema)}), nil
 }
 
-func runUntil(ctx context.Context, client *workflow.Client, taskID string, options workflow.WorkerOptions, want string) (workflow.TaskExecution, error) {
-	worker, err := workflow.NewWorker(options)
+func runUntil(ctx context.Context, client *elcapitan.Client, taskID string, options elcapitan.WorkerOptions, want string) (elcapitan.TaskExecution, error) {
+	worker, err := elcapitan.NewWorker(options)
 	if err != nil {
-		return workflow.TaskExecution{}, err
+		return elcapitan.TaskExecution{}, err
 	}
 	workerCtx, stop := context.WithCancel(ctx)
 	done := make(chan error, 1)
@@ -212,10 +220,10 @@ func runUntil(ctx context.Context, client *workflow.Client, taskID string, optio
 		select {
 		case err := <-done:
 			stop()
-			return workflow.TaskExecution{}, fmt.Errorf("worker exited before task reached %s: %v", want, err)
+			return elcapitan.TaskExecution{}, fmt.Errorf("worker exited before task reached %s: %v", want, err)
 		case <-ctx.Done():
 			stop()
-			return workflow.TaskExecution{}, errors.Join(ctx.Err(), <-done)
+			return elcapitan.TaskExecution{}, errors.Join(ctx.Err(), <-done)
 		case <-ticker.C:
 			task, err := client.GetTask(ctx, taskID)
 			if err != nil || task.Status == want || task.Status == "failed" {

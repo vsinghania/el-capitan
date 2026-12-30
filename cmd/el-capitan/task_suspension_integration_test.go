@@ -26,7 +26,7 @@ import (
 	"github.com/vsinghania/el-capitan/internal/task/taskpolicy"
 	"github.com/vsinghania/el-capitan/internal/taskdefinition"
 	"github.com/vsinghania/el-capitan/internal/workerwire"
-	workflow "github.com/vsinghania/el-capitan/sdk/go"
+	"github.com/vsinghania/el-capitan/sdk/go"
 )
 
 func TestCheckpointAndSuspensionTransactions(t *testing.T) {
@@ -398,8 +398,8 @@ func TestSuspensionSDKAcrossWorkersAndBrokerOutage(t *testing.T) {
 	definition := integrationDefinition(integrationTaskType())
 	fixture := newLifecycleHTTPFixture(t, options, definition, broker.URL)
 
-	credentials := workflow.ClientOptions{Endpoint: fixture.endpoint, APIKey: fixture.actor.key}
-	client, err := workflow.NewClient(credentials)
+	credentials := elcapitan.ClientOptions{Endpoint: fixture.endpoint, APIKey: fixture.actor.key}
+	client, err := elcapitan.NewClient(credentials)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -416,14 +416,14 @@ func TestSuspensionSDKAcrossWorkersAndBrokerOutage(t *testing.T) {
 	firstWorkerFixture := fixture
 	firstWorkerFixture.endpoint = proxy.URL
 
-	stop, drained := startLifecycleWorker(t, firstWorkerFixture, fixture.brokerURL, "initial-worker", time.Second, func(ctx context.Context, assignment workflow.Task) (workflow.HandlerResult, error) {
+	stop, drained := startLifecycleWorker(t, firstWorkerFixture, fixture.brokerURL, "initial-worker", time.Second, func(ctx context.Context, assignment elcapitan.Task) (elcapitan.HandlerResult, error) {
 		if string(assignment.Input) == `{"probe":true}` {
-			return workflow.Success(json.RawMessage(`{"sum":6}`)), nil
+			return elcapitan.Success(json.RawMessage(`{"sum":6}`)), nil
 		}
-		if err := assignment.Checkpoint(ctx, workflow.CheckpointRequest{State: json.RawMessage(`{"stage":1}`)}); err != nil {
-			return workflow.HandlerResult{}, err
+		if err := assignment.Checkpoint(ctx, elcapitan.CheckpointRequest{State: json.RawMessage(`{"stage":1}`)}); err != nil {
+			return elcapitan.HandlerResult{}, err
 		}
-		return workflow.Suspend(workflow.Suspension{
+		return elcapitan.Suspend(elcapitan.Suspension{
 			Checkpoint: json.RawMessage(`{"stage":2}`), Request: json.RawMessage(`{"question":"continue?"}`),
 			ResumeInputSchema: json.RawMessage(`{"type":"boolean"}`),
 		}), nil
@@ -436,8 +436,8 @@ func TestSuspensionSDKAcrossWorkersAndBrokerOutage(t *testing.T) {
 	awaitWorkerCondition(t, fixture.ctx, "checkpoint and suspension replay after dropped responses", func() bool {
 		return loss.successfulCheckpoints.Load() == 2 && loss.successfulSuspensions.Load() == 2 && loss.suspensionDroppedAfterHeartbeat.Load()
 	})
-	probe, _, err := client.SubmitTask(fixture.ctx, workflow.SubmitTaskRequest{
-		IdempotencyKey: "capacity-probe", Definition: workflow.DefinitionReference{Name: fixture.taskName, Version: 1},
+	probe, _, err := client.SubmitTask(fixture.ctx, elcapitan.SubmitTaskRequest{
+		IdempotencyKey: "capacity-probe", Definition: elcapitan.DefinitionReference{Name: fixture.taskName, Version: 1},
 		Input: json.RawMessage(`{"probe":true}`),
 	})
 	if err != nil {
@@ -447,7 +447,7 @@ func TestSuspensionSDKAcrossWorkersAndBrokerOutage(t *testing.T) {
 	fixture.awaitTaskStatus(t, accepted.ID, "suspended")
 	stop()
 	awaitCleanupSignal(t, drained)
-	page, err := client.ListTasks(fixture.ctx, workflow.ListTasksOptions{Status: "suspended"})
+	page, err := client.ListTasks(fixture.ctx, elcapitan.ListTasksOptions{Status: "suspended"})
 	if err != nil || len(page.Items) != 1 || page.Items[0].ID != accepted.ID {
 		t.Fatalf("suspended task filter: %+v, %v", page, err)
 	}
@@ -457,7 +457,7 @@ func TestSuspensionSDKAcrossWorkersAndBrokerOutage(t *testing.T) {
 		t.Fatalf("inspect suspension: %+v, %v", firstHistory, err)
 	}
 	broker.SetOnline(false)
-	resumption := workflow.ResumeTaskRequest{IdempotencyKey: "first-resume", Input: json.RawMessage("null")}
+	resumption := elcapitan.ResumeTaskRequest{IdempotencyKey: "first-resume", Input: json.RawMessage("null")}
 	_, err = client.ResumeTask(fixture.ctx, accepted.ID, firstID, resumption)
 	checkRegistryError(t, err, http.StatusUnprocessableEntity, "invalid_resume_input")
 	resumption.Input = json.RawMessage("true")
@@ -477,16 +477,16 @@ func TestSuspensionSDKAcrossWorkersAndBrokerOutage(t *testing.T) {
 	broker.SetOnline(true)
 	restarted := startLifecycleHTTPFixture(t, fixture.database, fixture.actor, options, definition, broker.URL)
 	credentials.Endpoint = restarted.endpoint
-	client, err = workflow.NewClient(credentials)
+	client, err = elcapitan.NewClient(credentials)
 	if err != nil {
 		t.Fatal(err)
 	}
-	stopSecond, secondDrained := startLifecycleWorker(t, restarted, restarted.brokerURL, "replacement-worker", time.Second, func(ctx context.Context, assignment workflow.Task) (workflow.HandlerResult, error) {
+	stopSecond, secondDrained := startLifecycleWorker(t, restarted, restarted.brokerURL, "replacement-worker", time.Second, func(ctx context.Context, assignment elcapitan.Task) (elcapitan.HandlerResult, error) {
 		if assignment.TaskID != accepted.ID || assignment.FencingToken != 2 || assignment.CheckpointRevision != 2 ||
 			assignment.PendingResume == nil || string(assignment.PendingResume.Input) != "true" || string(assignment.CheckpointState) != `{"stage":2}` {
-			return workflow.HandlerResult{}, workflow.Permanent(fmt.Errorf("incorrect replacement assignment"))
+			return elcapitan.HandlerResult{}, elcapitan.Permanent(fmt.Errorf("incorrect replacement assignment"))
 		}
-		return workflow.Suspend(workflow.Suspension{
+		return elcapitan.Suspend(elcapitan.Suspension{
 			Checkpoint: json.RawMessage(`{"stage":3}`), Request: json.RawMessage(`{"question":"provide a number"}`),
 			ResumeInputSchema: json.RawMessage(`{"type":"number"}`), ConsumeResumeInput: true,
 		}), nil
@@ -506,30 +506,30 @@ func TestSuspensionSDKAcrossWorkersAndBrokerOutage(t *testing.T) {
 		t.Fatalf("previous resume outcome changed: %+v, %v", replayed, err)
 	}
 	secondID := second.ActiveSuspension.ID
-	if _, err := client.ResumeTask(restarted.ctx, accepted.ID, secondID, workflow.ResumeTaskRequest{
+	if _, err := client.ResumeTask(restarted.ctx, accepted.ID, secondID, elcapitan.ResumeTaskRequest{
 		IdempotencyKey: "second-resume", Input: json.RawMessage("6"),
 	}); err != nil {
 		t.Fatal(err)
 	}
-	startLifecycleWorker(t, restarted, restarted.brokerURL, "final-worker", time.Second, func(ctx context.Context, assignment workflow.Task) (workflow.HandlerResult, error) {
+	startLifecycleWorker(t, restarted, restarted.brokerURL, "final-worker", time.Second, func(ctx context.Context, assignment elcapitan.Task) (elcapitan.HandlerResult, error) {
 		if assignment.TaskID != accepted.ID || assignment.FencingToken != 3 || assignment.PendingResume == nil ||
 			assignment.PendingResume.SuspensionID != secondID || string(assignment.PendingResume.Input) != "6" {
-			return workflow.HandlerResult{}, workflow.Permanent(fmt.Errorf("incorrect final assignment"))
+			return elcapitan.HandlerResult{}, elcapitan.Permanent(fmt.Errorf("incorrect final assignment"))
 		}
-		if err := assignment.Checkpoint(ctx, workflow.CheckpointRequest{State: json.RawMessage(`{"stage":4}`), ConsumeResumeInput: true}); err != nil {
-			return workflow.HandlerResult{}, err
+		if err := assignment.Checkpoint(ctx, elcapitan.CheckpointRequest{State: json.RawMessage(`{"stage":4}`), ConsumeResumeInput: true}); err != nil {
+			return elcapitan.HandlerResult{}, err
 		}
-		return workflow.Success(json.RawMessage(`{"sum":6}`)), nil
+		return elcapitan.Success(json.RawMessage(`{"sum":6}`)), nil
 	})
 	finished := restarted.awaitTaskStatus(t, accepted.ID, "succeeded")
 	if finished.AttemptCount != 3 || finished.CheckpointRevision != 4 || finished.HasPendingResume || finished.FailureCount != 0 {
 		t.Fatalf("completed counters: %+v", finished)
 	}
-	history, err := client.ListTaskSuspensions(restarted.ctx, accepted.ID, workflow.ListTaskSuspensionsOptions{Limit: 1})
+	history, err := client.ListTaskSuspensions(restarted.ctx, accepted.ID, elcapitan.ListTaskSuspensionsOptions{Limit: 1})
 	if err != nil || len(history.Items) != 1 || history.Items[0].ID != firstID || history.NextAfterNumber != 1 {
 		t.Fatalf("history pagination: %+v, %v", history, err)
 	}
-	history, err = client.ListTaskSuspensions(restarted.ctx, accepted.ID, workflow.ListTaskSuspensionsOptions{Limit: 1, AfterNumber: history.NextAfterNumber})
+	history, err = client.ListTaskSuspensions(restarted.ctx, accepted.ID, elcapitan.ListTaskSuspensionsOptions{Limit: 1, AfterNumber: history.NextAfterNumber})
 	if err != nil || len(history.Items) != 1 || history.Items[0].ID != secondID || history.NextAfterNumber != 0 {
 		t.Fatalf("history continuation: %+v, %v", history, err)
 	}
@@ -730,7 +730,7 @@ func TestCheckpointAndAcknowledgementSurviveWorkerProcessDeath(t *testing.T) {
 	definition := integrationDefinition(integrationTaskType())
 	definition.Policy.RetryBase, definition.Policy.RetryCap = 2*time.Millisecond, 2*time.Millisecond
 	fixture := newLifecycleHTTPFixture(t, options, definition, os.Getenv("TEST_BROKER_URL"))
-	client, err := workflow.NewClient(workflow.ClientOptions{Endpoint: fixture.endpoint, APIKey: fixture.actor.key})
+	client, err := elcapitan.NewClient(elcapitan.ClientOptions{Endpoint: fixture.endpoint, APIKey: fixture.actor.key})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -762,8 +762,8 @@ func TestCheckpointAndAcknowledgementSurviveWorkerProcessDeath(t *testing.T) {
 
 	accepted := submitLifecycleTask(t, fixture, "resume-ack-crash", http.StatusAccepted)
 	stopSuspender, drained := startLifecycleWorker(t, fixture, fixture.brokerURL, "create-interaction", time.Second,
-		func(context.Context, workflow.Task) (workflow.HandlerResult, error) {
-			return workflow.Suspend(workflow.Suspension{
+		func(context.Context, elcapitan.Task) (elcapitan.HandlerResult, error) {
+			return elcapitan.Suspend(elcapitan.Suspension{
 				Checkpoint: json.RawMessage(`{"waiting":true}`), Request: json.RawMessage("null"),
 			}), nil
 		})
@@ -771,7 +771,7 @@ func TestCheckpointAndAcknowledgementSurviveWorkerProcessDeath(t *testing.T) {
 	stopSuspender()
 	awaitCleanupSignal(t, drained)
 	suspensionID := snapshot.ActiveSuspension.ID
-	if _, err := client.ResumeTask(fixture.ctx, accepted.ID, suspensionID, workflow.ResumeTaskRequest{
+	if _, err := client.ResumeTask(fixture.ctx, accepted.ID, suspensionID, elcapitan.ResumeTaskRequest{
 		IdempotencyKey: "deliver-and-ack", Input: json.RawMessage("true"),
 	}); err != nil {
 		t.Fatal(err)
@@ -839,35 +839,35 @@ func TestHandlerCompletionSurvivesUnreconciledCheckpoint(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	reference := workflow.DefinitionReference{Name: fixture.taskName, Version: 1}
+	reference := elcapitan.DefinitionReference{Name: fixture.taskName, Version: 1}
 	var invocations atomic.Int64
-	worker, err := workflow.NewWorker(workflow.WorkerOptions{
+	worker, err := elcapitan.NewWorker(elcapitan.WorkerOptions{
 		ServiceURL: server.URL, APIKey: fixture.actor.key, BrokerURL: fixture.brokerURL,
 		WorkerID: "unreconciled-checkpoint-worker", ConcurrencyPerSubscription: 3,
-		Handlers: map[workflow.DefinitionReference]workflow.HandlerRegistration{
-			reference: {Handler: func(ctx context.Context, assignment workflow.Task) (workflow.HandlerResult, error) {
+		Handlers: []elcapitan.TaskHandler{
+			integrationtest.NewHandler(reference, func(ctx context.Context, assignment elcapitan.Task) (elcapitan.HandlerResult, error) {
 				invocations.Add(1)
-				err := assignment.Checkpoint(ctx, workflow.CheckpointRequest{State: json.RawMessage(`{"saved":true}`)})
-				if !errors.Is(err, workflow.ErrCheckpointUncertain) {
+				err := assignment.Checkpoint(ctx, elcapitan.CheckpointRequest{State: json.RawMessage(`{"saved":true}`)})
+				if !errors.Is(err, elcapitan.ErrCheckpointUncertain) {
 					message := fmt.Errorf("checkpoint returned %v, want uncertain revision", err)
 					t.Error(message)
-					return workflow.HandlerResult{}, workflow.Permanent(message)
+					return elcapitan.HandlerResult{}, elcapitan.Permanent(message)
 				}
 				var input struct {
 					Outcome string `json:"outcome"`
 				}
 				if err := json.Unmarshal(assignment.Input, &input); err != nil {
-					return workflow.HandlerResult{}, workflow.Permanent(err)
+					return elcapitan.HandlerResult{}, elcapitan.Permanent(err)
 				}
 				switch input.Outcome {
 				case "retry":
-					return workflow.HandlerResult{}, errors.New("retry this application operation")
+					return elcapitan.HandlerResult{}, errors.New("retry this application operation")
 				case "permanent":
-					return workflow.HandlerResult{}, workflow.Permanent(errors.New("stop this application operation"))
+					return elcapitan.HandlerResult{}, elcapitan.Permanent(errors.New("stop this application operation"))
 				default:
-					return workflow.Success(json.RawMessage(`{"sum":6}`)), nil
+					return elcapitan.Success(json.RawMessage(`{"sum":6}`)), nil
 				}
-			}},
+			}),
 		},
 	})
 	if err != nil {
@@ -883,7 +883,7 @@ func TestHandlerCompletionSurvivesUnreconciledCheckpoint(t *testing.T) {
 		}
 	})
 
-	client, err := workflow.NewClient(workflow.ClientOptions{Endpoint: fixture.endpoint, APIKey: fixture.actor.key})
+	client, err := elcapitan.NewClient(elcapitan.ClientOptions{Endpoint: fixture.endpoint, APIKey: fixture.actor.key})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -901,7 +901,7 @@ func TestHandlerCompletionSurvivesUnreconciledCheckpoint(t *testing.T) {
 	}
 	for index := range cases {
 		test := &cases[index]
-		accepted, _, err := client.SubmitTask(fixture.ctx, workflow.SubmitTaskRequest{
+		accepted, _, err := client.SubmitTask(fixture.ctx, elcapitan.SubmitTaskRequest{
 			IdempotencyKey: test.input, Definition: reference, Input: json.RawMessage(fmt.Sprintf(`{"outcome":%q}`, test.input)),
 		})
 		if err != nil {

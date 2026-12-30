@@ -13,7 +13,7 @@ import (
 
 	"github.com/vsinghania/el-capitan/internal/integrationtest"
 	"github.com/vsinghania/el-capitan/internal/platform/postgres"
-	workflow "github.com/vsinghania/el-capitan/sdk/go"
+	"github.com/vsinghania/el-capitan/sdk/go"
 )
 
 func TestReliabilityCompositeWorkflowRegisteredAndInline(t *testing.T) {
@@ -33,10 +33,10 @@ func TestReliabilityCompositeWorkflowRegisteredAndInline(t *testing.T) {
 	fixture.startWorker(t, ctx, engine.endpoint, "composite-executor", executeCompositeNode)
 	const result = `{"sum":16}`
 	const contractSchema = `{"type":"object","required":["sum"],"properties":{"sum":{"type":"integer"}}}`
-	ordinaryRef := workflow.DefinitionReference{Name: fixture.taskName, Version: 1}
-	reviewRef := workflow.DefinitionReference{Name: contract.Name, Version: 1}
+	ordinaryRef := elcapitan.DefinitionReference{Name: fixture.taskName, Version: 1}
+	reviewRef := elcapitan.DefinitionReference{Name: contract.Name, Version: 1}
 	output := json.RawMessage(`{"$ref":{"source":"node_output","node":"finalize","pointer":""}}`)
-	nodes := []workflow.WorkflowNode{
+	nodes := []elcapitan.WorkflowNode{
 		integrationtest.WorkflowNode("prepare", ordinaryRef, `{"$ref":{"source":"workflow_input","pointer":""}}`),
 		integrationtest.WorkflowNode("analyze-a", ordinaryRef, `{"sum":{"$ref":{"source":"node_output","node":"prepare","pointer":"/sum"}},"retry":true}`, "prepare"),
 		integrationtest.WorkflowNode("analyze-b", ordinaryRef, `{"sum":{"$ref":{"source":"node_output","node":"prepare","pointer":"/sum"}}}`, "prepare"),
@@ -45,7 +45,7 @@ func TestReliabilityCompositeWorkflowRegisteredAndInline(t *testing.T) {
 		integrationtest.WorkflowNode("verify", ordinaryRef, `{"$ref":{"source":"node_output","node":"analyze-b","pointer":""}}`, "analyze-b"),
 		integrationtest.WorkflowNode("finalize", ordinaryRef, `{"sum":{"$ref":{"source":"node_output","node":"implement","pointer":"/sum"}},"add":{"$ref":{"source":"node_output","node":"verify","pointer":"/sum"}}}`, "implement", "verify"),
 	}
-	version, created, err := client.RegisterWorkflowDefinition(ctx, workflow.RegisterWorkflowDefinitionRequest{
+	version, created, err := client.RegisterWorkflowDefinition(ctx, elcapitan.RegisterWorkflowDefinitionRequest{
 		IdempotencyKey: "composite-definition", Name: "reliability.composite",
 		InputSchema: json.RawMessage(contractSchema), OutputSchema: json.RawMessage(contractSchema),
 		Nodes: nodes, Output: output,
@@ -56,11 +56,11 @@ func TestReliabilityCompositeWorkflowRegisteredAndInline(t *testing.T) {
 
 	for _, name := range []string{"registered", "inline"} {
 		t.Run(name, func(t *testing.T) {
-			request := workflow.SubmitWorkflowRequest{IdempotencyKey: "composite-" + name, Input: json.RawMessage(`{"sum":3}`)}
+			request := elcapitan.SubmitWorkflowRequest{IdempotencyKey: "composite-" + name, Input: json.RawMessage(`{"sum":3}`)}
 			if name == "registered" {
-				request.Definition = &workflow.WorkflowDefinitionReference{Name: version.Name, Version: version.Version}
+				request.Definition = &elcapitan.WorkflowDefinitionReference{Name: version.Name, Version: version.Version}
 			} else {
-				request.InlineDefinition = &workflow.InlineWorkflowDefinition{
+				request.InlineDefinition = &elcapitan.InlineWorkflowDefinition{
 					InputSchema: json.RawMessage(contractSchema), OutputSchema: json.RawMessage(contractSchema), Nodes: nodes, Output: output,
 				}
 			}
@@ -89,17 +89,17 @@ func TestReliabilityCompositeWorkflowRegisteredAndInline(t *testing.T) {
 			stopReview, reviewDone := reviewFixture.startWorker(t, ctx, engine.endpoint, "review-replacement", continueCompositeReview)
 
 			for cycle := 1; cycle <= 2; cycle++ {
-				waiting := awaitReliabilityTask(t, ctx, client, review.TaskID, workflow.TaskStatusSuspended)
+				waiting := awaitReliabilityTask(t, ctx, client, review.TaskID, elcapitan.TaskStatusSuspended)
 				if waiting.ActiveSuspension == nil || waiting.SuspensionCount != cycle || waiting.FailureCount != 1 ||
 					waiting.AttemptCount != cycle+1 || waiting.CheckpointRevision != int64(cycle+1) {
 					t.Fatalf("review suspension cycle %d: %+v", cycle, waiting)
 				}
 				verify := mustReliabilityNode(t, ctx, client, run.ID, "verify")
-				awaitReliabilityTask(t, ctx, client, verify.TaskID, workflow.TaskStatusSucceeded)
-				requireReliabilityNodeStatus(t, ctx, client, run.ID, "finalize", workflow.TaskStatusBlocked)
-				requireReliabilityNodeStatus(t, ctx, client, run.ID, "implement", workflow.TaskStatusBlocked)
+				awaitReliabilityTask(t, ctx, client, verify.TaskID, elcapitan.TaskStatusSucceeded)
+				requireReliabilityNodeStatus(t, ctx, client, run.ID, "finalize", elcapitan.TaskStatusBlocked)
+				requireReliabilityNodeStatus(t, ctx, client, run.ID, "implement", elcapitan.TaskStatusBlocked)
 				input := json.RawMessage(fmt.Sprintf(`{"value":%d,"notes":[null,true]}`, cycle*5))
-				if _, err := client.ResumeTask(ctx, review.TaskID, waiting.ActiveSuspension.ID, workflow.ResumeTaskRequest{
+				if _, err := client.ResumeTask(ctx, review.TaskID, waiting.ActiveSuspension.ID, elcapitan.ResumeTaskRequest{
 					IdempotencyKey: fmt.Sprintf("review-resume-%d", cycle), Input: input,
 				}); err != nil {
 					t.Fatal(err)
@@ -113,7 +113,7 @@ func TestReliabilityCompositeWorkflowRegisteredAndInline(t *testing.T) {
 				})
 			}
 
-			finished := awaitReliabilityRun(t, ctx, client, run.ID, workflow.WorkflowRunSucceeded, result)
+			finished := awaitReliabilityRun(t, ctx, client, run.ID, elcapitan.WorkflowRunSucceeded, result)
 			replay, created, err := client.SubmitWorkflow(ctx, request)
 			if err != nil || created || replay.ID != run.ID || replay.Status != finished.Status {
 				t.Fatalf("composite replay changed identity or outcome: %+v, %t, %v", replay, created, err)
@@ -133,10 +133,10 @@ func TestReliabilityWorkflowFailureWaitsForIndependentSuspension(t *testing.T) {
 	fixture := newReliabilityFixture(t, os.Getenv("TEST_BROKER_URL"))
 	engine := startReliabilityEngine(t, ctx, binary, fixture.options.URL, fixture.brokerURL, "EXECUTION_RETRY_INTERVAL=25ms")
 	client := integrationtest.Client(t, engine.endpoint, fixture.actor.Key)
-	fixture.startWorker(t, ctx, engine.endpoint, "failure-branch-worker", func(_ context.Context, item workflow.Task) (workflow.HandlerResult, error) {
+	fixture.startWorker(t, ctx, engine.endpoint, "failure-branch-worker", func(_ context.Context, item elcapitan.Task) (elcapitan.HandlerResult, error) {
 		switch string(item.Input) {
 		case `{"kind":"retry"}`:
-			return workflow.HandlerResult{}, errors.New("retry until budget exhausted")
+			return elcapitan.HandlerResult{}, errors.New("retry until budget exhausted")
 		case `{"kind":"suspend"}`:
 			if item.PendingResume == nil {
 				return suspendReliabilityTask(ctx, item)
@@ -144,15 +144,15 @@ func TestReliabilityWorkflowFailureWaitsForIndependentSuspension(t *testing.T) {
 		}
 		return compositeResult(6), nil
 	})
-	ref := workflow.DefinitionReference{Name: fixture.taskName, Version: 1}
+	ref := elcapitan.DefinitionReference{Name: fixture.taskName, Version: 1}
 	reject := integrationtest.WorkflowNode("failed", ref, `{"kind":"retry"}`)
-	reject.ExecutionPolicy = &workflow.TaskDefinitionPolicyOverrides{
+	reject.ExecutionPolicy = &elcapitan.TaskDefinitionPolicyOverrides{
 		MaxAttempts: new(2), RetryBaseMS: new(int64(25)), RetryCapMS: new(int64(25)),
 	}
-	run, created, err := client.SubmitWorkflow(ctx, workflow.SubmitWorkflowRequest{
+	run, created, err := client.SubmitWorkflow(ctx, elcapitan.SubmitWorkflowRequest{
 		IdempotencyKey: "exhaust-and-suspend", Input: json.RawMessage("{}"),
-		InlineDefinition: &workflow.InlineWorkflowDefinition{
-			Nodes: []workflow.WorkflowNode{
+		InlineDefinition: &elcapitan.InlineWorkflowDefinition{
+			Nodes: []elcapitan.WorkflowNode{
 				reject, integrationtest.WorkflowNode("waiting", ref, `{"kind":"suspend"}`), integrationtest.WorkflowNode("independent", ref, "{}"),
 				integrationtest.WorkflowNode("shared", ref, "{}", "failed", "independent"), integrationtest.WorkflowNode("descendant", ref, "{}", "shared"),
 			},
@@ -164,30 +164,30 @@ func TestReliabilityWorkflowFailureWaitsForIndependentSuspension(t *testing.T) {
 	}
 
 	failed := mustReliabilityNode(t, ctx, client, run.ID, "failed")
-	rejected := awaitReliabilityTask(t, ctx, client, failed.TaskID, workflow.TaskStatusFailed)
+	rejected := awaitReliabilityTask(t, ctx, client, failed.TaskID, elcapitan.TaskStatusFailed)
 	if rejected.AttemptCount != 2 || rejected.FailureCount != 2 || rejected.ErrorCode != "attempts_exhausted" {
 		t.Fatalf("branch did not exhaust its retry budget: %+v", rejected)
 	}
 	for _, key := range []string{"shared", "descendant"} {
 		node := mustReliabilityNode(t, ctx, client, run.ID, key)
-		skipped := awaitReliabilityTask(t, ctx, client, node.TaskID, workflow.TaskStatusSkipped)
+		skipped := awaitReliabilityTask(t, ctx, client, node.TaskID, elcapitan.TaskStatusSkipped)
 		if skipped.AttemptCount != 0 || skipped.CheckpointRevision != 0 || skipped.ErrorCode != "dependency_failed" {
 			t.Fatalf("skipped descendant performed work: %+v", skipped)
 		}
 	}
 	independent := mustReliabilityNode(t, ctx, client, run.ID, "independent")
-	awaitReliabilityTask(t, ctx, client, independent.TaskID, workflow.TaskStatusSucceeded)
+	awaitReliabilityTask(t, ctx, client, independent.TaskID, elcapitan.TaskStatusSucceeded)
 	waiting := mustReliabilityNode(t, ctx, client, run.ID, "waiting")
-	suspended := awaitReliabilityTask(t, ctx, client, waiting.TaskID, workflow.TaskStatusSuspended)
+	suspended := awaitReliabilityTask(t, ctx, client, waiting.TaskID, elcapitan.TaskStatusSuspended)
 	pending, err := client.GetWorkflowRun(ctx, run.ID)
-	if err != nil || pending.Status != workflow.WorkflowRunRunning || suspended.ActiveSuspension == nil {
+	if err != nil || pending.Status != elcapitan.WorkflowRunRunning || suspended.ActiveSuspension == nil {
 		t.Fatalf("run failed before independent suspension resolved: %+v, %v", pending, err)
 	}
 	integrationtest.AssertDatabaseInvariants(t, fixture.database)
 	if _, err := client.ResumeTask(ctx, waiting.TaskID, suspended.ActiveSuspension.ID, reliabilityResumeRequest()); err != nil {
 		t.Fatal(err)
 	}
-	terminal := awaitReliabilityRun(t, ctx, client, run.ID, workflow.WorkflowRunFailed, "")
+	terminal := awaitReliabilityRun(t, ctx, client, run.ID, elcapitan.WorkflowRunFailed, "")
 	if terminal.ErrorCode != "task_failed" {
 		t.Fatalf("unexpected run failure: %s", terminal.ErrorCode)
 	}
@@ -199,65 +199,65 @@ func TestReliabilityWorkflowFailureWaitsForIndependentSuspension(t *testing.T) {
 		}
 		return pending == 0
 	})
-	afterAck := awaitReliabilityRun(t, ctx, client, run.ID, workflow.WorkflowRunFailed, "")
-	success := awaitReliabilityTask(t, ctx, client, independent.TaskID, workflow.TaskStatusSucceeded)
+	afterAck := awaitReliabilityRun(t, ctx, client, run.ID, elcapitan.WorkflowRunFailed, "")
+	success := awaitReliabilityTask(t, ctx, client, independent.TaskID, elcapitan.TaskStatusSucceeded)
 	if !afterAck.FinishedAt.Equal(*terminal.FinishedAt) || afterAck.ErrorCode != terminal.ErrorCode || string(success.Result) != `{"sum":6}` {
 		t.Fatal("acknowledging events changed the run outcome or independent result")
 	}
 	integrationtest.AssertDatabaseInvariants(t, fixture.database)
 }
 
-func executeCompositeNode(_ context.Context, item workflow.Task) (workflow.HandlerResult, error) {
+func executeCompositeNode(_ context.Context, item elcapitan.Task) (elcapitan.HandlerResult, error) {
 	var input struct {
 		Sum   int
 		Add   int
 		Retry bool
 	}
 	if err := json.Unmarshal(item.Input, &input); err != nil {
-		return workflow.HandlerResult{}, workflow.Permanent(err)
+		return elcapitan.HandlerResult{}, elcapitan.Permanent(err)
 	}
 	if input.Retry && item.FencingToken == 1 {
-		return workflow.HandlerResult{}, errors.New("retry first analysis attempt")
+		return elcapitan.HandlerResult{}, errors.New("retry first analysis attempt")
 	}
 	return compositeResult(input.Sum + input.Add), nil
 }
 
-func continueCompositeReview(ctx context.Context, item workflow.Task) (workflow.HandlerResult, error) {
+func continueCompositeReview(ctx context.Context, item elcapitan.Task) (elcapitan.HandlerResult, error) {
 	if item.FencingToken == 2 && item.FailureCount == 1 && item.CheckpointRevision == 1 && string(item.CheckpointState) == `{"committed":true}` {
-		return workflow.Suspend(workflow.Suspension{
+		return elcapitan.Suspend(elcapitan.Suspension{
 			Checkpoint: json.RawMessage(`{"stage":1}`), Request: json.RawMessage(`{"question":"first review"}`),
 		}), nil
 	}
 	if item.FailureCount != 1 || item.PendingResume == nil || item.FencingToken != int64(item.SuspensionCount+2) {
-		return workflow.HandlerResult{}, workflow.Permanent(errors.New("review did not receive the expected fenced resume"))
+		return elcapitan.HandlerResult{}, elcapitan.Permanent(errors.New("review did not receive the expected fenced resume"))
 	}
 	switch item.SuspensionCount {
 	case 1:
 		if string(item.CheckpointState) != `{"stage":1}` || string(item.PendingResume.Input) != `{"notes":[null,true],"value":5}` {
-			return workflow.HandlerResult{}, workflow.Permanent(errors.New("first review input and checkpoint did not survive"))
+			return elcapitan.HandlerResult{}, elcapitan.Permanent(errors.New("first review input and checkpoint did not survive"))
 		}
-		return workflow.Suspend(workflow.Suspension{
+		return elcapitan.Suspend(elcapitan.Suspension{
 			Checkpoint: json.RawMessage(`{"stage":2}`), Request: json.RawMessage(`{"question":"second review"}`), ConsumeResumeInput: true,
 		}), nil
 	case 2:
 		if string(item.CheckpointState) != `{"stage":2}` || string(item.PendingResume.Input) != `{"notes":[null,true],"value":10}` {
-			return workflow.HandlerResult{}, workflow.Permanent(errors.New("second review input and checkpoint did not survive"))
+			return elcapitan.HandlerResult{}, elcapitan.Permanent(errors.New("second review input and checkpoint did not survive"))
 		}
-		if err := item.Checkpoint(ctx, workflow.CheckpointRequest{State: json.RawMessage(`{"stage":3}`), ConsumeResumeInput: true}); err != nil {
-			return workflow.HandlerResult{}, err
+		if err := item.Checkpoint(ctx, elcapitan.CheckpointRequest{State: json.RawMessage(`{"stage":3}`), ConsumeResumeInput: true}); err != nil {
+			return elcapitan.HandlerResult{}, err
 		}
 		return compositeResult(10), nil
 	default:
-		return workflow.HandlerResult{}, workflow.Permanent(errors.New("unexpected review suspension count"))
+		return elcapitan.HandlerResult{}, elcapitan.Permanent(errors.New("unexpected review suspension count"))
 	}
 }
 
-func assertCompositeHistory(t *testing.T, ctx context.Context, client *workflow.Client, database *postgres.Database, runID, reviewID string) {
+func assertCompositeHistory(t *testing.T, ctx context.Context, client *elcapitan.Client, database *postgres.Database, runID, reviewID string) {
 	t.Helper()
 	for key, wantAttempts := range map[string]int{"prepare": 1, "analyze-a": 2, "analyze-b": 1, "review": 4, "implement": 1, "verify": 1, "finalize": 1} {
 		node := mustReliabilityNode(t, ctx, client, runID, key)
-		status := awaitReliabilityTask(t, ctx, client, node.TaskID, workflow.TaskStatusSucceeded)
-		attempts, err := client.ListTaskAttempts(ctx, node.TaskID, workflow.ListTaskAttemptsOptions{})
+		status := awaitReliabilityTask(t, ctx, client, node.TaskID, elcapitan.TaskStatusSucceeded)
+		attempts, err := client.ListTaskAttempts(ctx, node.TaskID, elcapitan.ListTaskAttemptsOptions{})
 		if err != nil || status.AttemptCount != wantAttempts || len(attempts.Items) != wantAttempts {
 			t.Fatalf("unexpected %s attempt count: %d task, %d history, want %d: %v", key, status.AttemptCount, len(attempts.Items), wantAttempts, err)
 		}

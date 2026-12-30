@@ -1,7 +1,7 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import { ExactJson, Sha256Handler, WorkflowClient, WorkflowWorker } from 'el-capitan-sdk';
+import { ElCapitanClient, ElCapitanWorker, ExactJson, Sha256Handler } from 'el-capitan-sdk';
 
 const [project, go_binary] = process.argv.slice(2);
 const endpoint = 'http://127.0.0.1:' + process.env.WORKFLOW_HTTP_PORT;
@@ -40,6 +40,8 @@ function fromNode(node, pointer = '') {
   return { $ref: { source: 'node_output', node, pointer } };
 }
 
+const checksum_handler = new Sha256Handler();
+
 async function registerWorkflow(client, signal) {
   const definitions = {};
   for (const [operation, input_schema, output_schema] of [
@@ -60,7 +62,7 @@ async function registerWorkflow(client, signal) {
     nodes: [
       node('validate', definitions.validate, { $ref: { source: 'workflow_input', pointer: '' } }),
       node('process', definitions.process, fromNode('validate'), ['validate']),
-      node('checksum', Sha256Handler.registration().definition, fromNode('validate'), ['validate']),
+      node('checksum', checksum_handler.definition, fromNode('validate'), ['validate']),
       node('aggregate', definitions.aggregate, {
         processed: fromNode('process', '/processed'),
         sha256: fromNode('checksum', '/sha256')
@@ -122,13 +124,13 @@ async function runDemo() {
   let node_worker;
   try {
     admin('builtin', 'install');
-    const client = WorkflowClient.create({ endpoint, api_key });
+    const client = ElCapitanClient.create({ endpoint, api_key });
     const definition = await registerWorkflow(client, budget);
 
     go_worker = startGoWorker(api_key, broker_url);
-    const worker = WorkflowWorker.create({
+    const worker = ElCapitanWorker.create({
       endpoint, api_key, broker_url, worker_id: 'demo-typescript',
-      handlers: [Sha256Handler.registration()]
+      handlers: [checksum_handler]
     });
     node_worker = worker.run(shutdown.signal);
     await Promise.race([

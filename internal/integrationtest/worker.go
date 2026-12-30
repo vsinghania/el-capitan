@@ -9,9 +9,30 @@ import (
 	"github.com/vsinghania/el-capitan/sdk/go"
 )
 
-func StartWorker(t *testing.T, parent context.Context, options workflow.WorkerOptions) (context.CancelFunc, <-chan struct{}) {
+// HandlerFunc is the body of a test handler.
+type HandlerFunc func(context.Context, elcapitan.Task) (elcapitan.HandlerResult, error)
+
+type functionHandler struct {
+	definition elcapitan.DefinitionReference
+	run        HandlerFunc
+}
+
+// NewHandler lets a test write a handler inline.
+func NewHandler(definition elcapitan.DefinitionReference, run HandlerFunc) elcapitan.TaskHandler {
+	return functionHandler{definition: definition, run: run}
+}
+
+func (handler functionHandler) Metadata() elcapitan.HandlerMetadata {
+	return elcapitan.HandlerMetadata{Definition: handler.definition}
+}
+
+func (handler functionHandler) Execute(ctx context.Context, task elcapitan.Task) (elcapitan.HandlerResult, error) {
+	return handler.run(ctx, task)
+}
+
+func StartWorker(t *testing.T, parent context.Context, options elcapitan.WorkerOptions) (context.CancelFunc, <-chan struct{}) {
 	t.Helper()
-	worker, err := workflow.NewWorker(options)
+	worker, err := elcapitan.NewWorker(options)
 	if err != nil {
 		t.Fatal(err)
 	}

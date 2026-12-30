@@ -1,4 +1,4 @@
-package workflow
+package elcapitan
 
 import (
 	"bytes"
@@ -170,21 +170,18 @@ func TestHandlerOutcomesAfterUnreconciledCheckpoint(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				started := time.Now()
-				reference := DefinitionReference{Name: "checkpoint-test", Version: 1}
+				reference := DefinitionReference{Scope: TenantScope, Name: "checkpoint-test", Version: 1}
 				checkpointAttempts := 0
 				var completions []protocol.Completion
 				worker := &Worker{
-					options: WorkerOptions{
-						WorkerID: "test-worker", Handlers: map[DefinitionReference]HandlerRegistration{
-							reference: {Handler: func(ctx context.Context, task Task) (HandlerResult, error) {
-								err := task.Checkpoint(ctx, CheckpointRequest{State: json.RawMessage("null")})
-								if !errors.Is(err, ErrCheckpointUncertain) {
-									t.Errorf("checkpoint returned %v, want uncertain revision", err)
-								}
-								return test.result, test.handlerErr
-							}},
-						},
-					},
+					options: WorkerOptions{WorkerID: "test-worker"},
+					registry: newTestRegistry(t, reference, func(ctx context.Context, task Task) (HandlerResult, error) {
+						err := task.Checkpoint(ctx, CheckpointRequest{State: json.RawMessage("null")})
+						if !errors.Is(err, ErrCheckpointUncertain) {
+							t.Errorf("checkpoint returned %v, want uncertain revision", err)
+						}
+						return test.result, test.handlerErr
+					}),
 					apiClient: workerAPIClient{engineHTTP: engineHTTP{baseURL: "http://worker.test", httpClient: &http.Client{
 						Transport: workerTestTransport(func(request *http.Request) (*http.Response, error) {
 							switch request.URL.Path {

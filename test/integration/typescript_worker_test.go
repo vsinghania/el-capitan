@@ -21,7 +21,7 @@ import (
 	"github.com/vsinghania/el-capitan/internal/task/taskpolicy"
 	"github.com/vsinghania/el-capitan/internal/taskdefinition"
 	"github.com/vsinghania/el-capitan/internal/workerwire"
-	workflow "github.com/vsinghania/el-capitan/sdk/go"
+	"github.com/vsinghania/el-capitan/sdk/go"
 	"github.com/vsinghania/el-capitan/sdk/go/stdlib"
 )
 
@@ -45,46 +45,52 @@ func TestTypeScriptWorkerIndependentConsumer(t *testing.T) {
 		"EXECUTION_LEASE=1200ms", "EXECUTION_HEARTBEAT_INTERVAL=200ms", "EXECUTION_RECOVERY_INTERVAL=25ms",
 		"EXECUTION_RETRY_INTERVAL=25ms")
 	client := integrationtest.Client(t, engine.endpoint, actor.Key)
-	version, created, err := client.RegisterTaskDefinition(ctx, workflow.RegisterTaskDefinitionRequest{
+	version, created, err := client.RegisterTaskDefinition(ctx, elcapitan.RegisterTaskDefinitionRequest{
 		IdempotencyKey: "worker-contract", Name: interopTaskName, InputSchema: json.RawMessage("true"),
 		OutputSchema: json.RawMessage("true"), CheckpointSchema: json.RawMessage("true"),
-		Suspension:             &workflow.SuspensionSchemas{RequestSchema: json.RawMessage("true"), ResumeInputSchema: json.RawMessage("true")},
-		DefaultExecutionPolicy: &workflow.TaskDefinitionPolicyOverrides{MaxAttempts: new(3), RetryBaseMS: new(int64(25)), RetryCapMS: new(int64(25))},
+		Suspension:             &elcapitan.SuspensionSchemas{RequestSchema: json.RawMessage("true"), ResumeInputSchema: json.RawMessage("true")},
+		DefaultExecutionPolicy: &elcapitan.TaskDefinitionPolicyOverrides{MaxAttempts: new(3), RetryBaseMS: new(int64(25)), RetryCapMS: new(int64(25))},
 	})
 	if err != nil || !created {
 		t.Fatalf("register worker contract: created=%t err=%v", created, err)
 	}
-	ref := workflow.DefinitionReference{Name: interopTaskName, Version: version.Version}
-	globalRef, globalHandler := stdlib.SHA256Registration()
+	ref := elcapitan.DefinitionReference{Name: interopTaskName, Version: version.Version}
+	globalRef := stdlib.SHA256Handler{}.Metadata().Definition
 	queue := workerwire.ReadyQueue(string(actor.Scope.TenantID), version.ID)
 	shaQueue := workerwire.ReadyQueue(string(actor.Scope.TenantID), globalVersion.ID)
 
-	node := startTypeScriptWorker(t, ctx, script, engine.endpoint, actor.Key, partition.URL, "node-first")
+	node := startTypeScriptWorker(t, ctx, script, engine.endpoint, actor.Key, partition.URL, "node-first",
+		"SDK_CONTENT_HASH="+version.ContentHash)
 	integrationtest.AwaitConsumers(t, ctx, broker, queue, 1)
 	integrationtest.AwaitConsumers(t, ctx, broker, shaQueue, 1)
 	nodeHash := submitTypeScriptWorkerTask(t, ctx, client, globalRef, "node-sha256", `{"value":"Workflow 🔧"}`)
-	hashResult := awaitReliabilityTask(t, ctx, client, nodeHash, workflow.TaskStatusSucceeded).Result
+	hashResult := awaitReliabilityTask(t, ctx, client, nodeHash, elcapitan.TaskStatusSucceeded).Result
 
-	taskID := submitTypeScriptFromNode(t, ctx, script, engine.endpoint, actor.Key, "node-retry", "retry")
-	retried := awaitReliabilityTask(t, ctx, client, taskID, workflow.TaskStatusSucceeded)
+	taskID := submitTypeScriptWorkerTask(t, ctx, client, ref, "node-dependency", `{"action":"dependency"}`)
+	if result := awaitReliabilityTask(t, ctx, client, taskID, elcapitan.TaskStatusSucceeded).Result; string(result) != `{"dependency":"injected"}` {
+		t.Fatalf("Node handler instance lost its injected dependency: %s", result)
+	}
+
+	taskID = submitTypeScriptFromNode(t, ctx, script, engine.endpoint, actor.Key, "node-retry", "retry")
+	retried := awaitReliabilityTask(t, ctx, client, taskID, elcapitan.TaskStatusSucceeded)
 	if retried.AttemptCount != 2 || retried.FailureCount != 1 || string(retried.Result) != `{"retried":true}` {
 		t.Fatalf("retryable Node handler failure: attempts=%d failures=%d", retried.AttemptCount, retried.FailureCount)
 	}
 	taskID = submitTypeScriptWorkerTask(t, ctx, client, ref, "node-permanent", `{"action":"permanent"}`)
-	failed := awaitReliabilityTask(t, ctx, client, taskID, workflow.TaskStatusFailed)
+	failed := awaitReliabilityTask(t, ctx, client, taskID, elcapitan.TaskStatusFailed)
 	if failed.AttemptCount != 1 || failed.ErrorCode != "permanent_failure" {
 		t.Fatalf("permanent Node handler failure: attempts=%d code=%s", failed.AttemptCount, failed.ErrorCode)
 	}
-	timed, created, err := client.SubmitTask(ctx, workflow.SubmitTaskRequest{
+	timed, created, err := client.SubmitTask(ctx, elcapitan.SubmitTaskRequest{
 		IdempotencyKey:  "node-timeout",
 		Definition:      ref,
 		Input:           json.RawMessage(`{"action":"task_timeout"}`),
-		ExecutionPolicy: &workflow.TaskDefinitionPolicyOverrides{TaskTimeoutMS: new(int64(800))},
+		ExecutionPolicy: &elcapitan.TaskDefinitionPolicyOverrides{TaskTimeoutMS: new(int64(800))},
 	})
 	if err != nil || !created {
 		t.Fatalf("submit timed task: %t %v", created, err)
 	}
-	timeout := awaitReliabilityTask(t, ctx, client, timed.ID, workflow.TaskStatusFailed)
+	timeout := awaitReliabilityTask(t, ctx, client, timed.ID, elcapitan.TaskStatusFailed)
 	if timeout.ErrorCode != "task_timeout" || timeout.AttemptCount != 1 {
 		t.Fatalf("Node timeout: %+v", timeout)
 	}
@@ -94,9 +100,9 @@ func TestTypeScriptWorkerIndependentConsumer(t *testing.T) {
 	})
 	// Split the broker connection while a committed assignment still owns its HTTP lease.
 	taskID = submitTypeScriptWorkerTask(t, ctx, client, ref, "node-broker-partition", `{"action":"delay","delay_ms":1700}`)
-	awaitReliabilityTask(t, ctx, client, taskID, workflow.TaskStatusRunning)
+	awaitReliabilityTask(t, ctx, client, taskID, elcapitan.TaskStatusRunning)
 	partition.SetOnline(false)
-	delayed := awaitReliabilityTask(t, ctx, client, taskID, workflow.TaskStatusSucceeded)
+	delayed := awaitReliabilityTask(t, ctx, client, taskID, elcapitan.TaskStatusSucceeded)
 	if delayed.AttemptCount != 1 || string(delayed.Result) != `{"delayed":true}` {
 		t.Fatalf("owned assignment did not survive a broker partition")
 	}
@@ -104,51 +110,51 @@ func TestTypeScriptWorkerIndependentConsumer(t *testing.T) {
 	integrationtest.AwaitConsumers(t, ctx, broker, queue, 1)
 
 	nodeSuspended := submitTypeScriptWorkerTask(t, ctx, client, ref, "node-suspended", `{"action":"suspend"}`)
-	nodeWaiting := awaitReliabilityTask(t, ctx, client, nodeSuspended, workflow.TaskStatusSuspended)
+	nodeWaiting := awaitReliabilityTask(t, ctx, client, nodeSuspended, elcapitan.TaskStatusSuspended)
 	checkpointTask := submitTypeScriptWorkerTask(t, ctx, client, ref, "node-checkpoint", `{"action":"checkpoint_hold"}`)
 	integrationtest.Await(t, ctx, "both Node checkpoints persisted", func() bool {
 		task, err := client.GetTask(ctx, checkpointTask)
-		return err == nil && task.Status == workflow.TaskStatusRunning && task.CheckpointRevision == 2
+		return err == nil && task.Status == elcapitan.TaskStatusRunning && task.CheckpointRevision == 2
 	})
 	node.stop(t, syscall.SIGKILL)
 	integrationtest.AwaitConsumers(t, ctx, broker, queue, 0)
 
-	goStop, goDone := integrationtest.StartWorker(t, ctx, workflow.WorkerOptions{
+	goStop, goDone := integrationtest.StartWorker(t, ctx, elcapitan.WorkerOptions{
 		ServiceURL: engine.endpoint, APIKey: actor.Key, BrokerURL: workerBroker, WorkerID: "go-replacement",
-		Handlers: map[workflow.DefinitionReference]workflow.HandlerRegistration{
-			ref: {Handler: executeTypeScriptInteropGo}, globalRef: globalHandler,
+		Handlers: []elcapitan.TaskHandler{
+			integrationtest.NewHandler(ref, executeTypeScriptInteropGo), stdlib.SHA256Handler{},
 		},
 	})
 	integrationtest.AwaitConsumers(t, ctx, broker, queue, 1)
-	recovered := awaitReliabilityTask(t, ctx, client, checkpointTask, workflow.TaskStatusSucceeded)
+	recovered := awaitReliabilityTask(t, ctx, client, checkpointTask, elcapitan.TaskStatusSucceeded)
 	if recovered.AttemptCount != 2 || string(recovered.Result) != `{"checkpoint":{"recovery":"second"}}` {
 		t.Fatalf("Go worker did not recover the TypeScript checkpoint")
 	}
-	history, err := client.ListTaskAttempts(ctx, checkpointTask, workflow.ListTaskAttemptsOptions{})
+	history, err := client.ListTaskAttempts(ctx, checkpointTask, elcapitan.ListTaskAttemptsOptions{})
 	if err != nil || len(history.Items) != 2 || history.Items[0].FencingToken != 1 || history.Items[1].FencingToken != 2 ||
 		history.Items[0].ID == history.Items[1].ID || history.Items[1].WorkerID != "go-replacement" {
 		t.Fatalf("checkpoint recovery kept the wrong attempt ownership: %+v %v", history, err)
 	}
 	resumeTypeScriptWorkerTask(t, ctx, client, nodeWaiting)
-	finished := awaitReliabilityTask(t, ctx, client, nodeSuspended, workflow.TaskStatusSucceeded)
+	finished := awaitReliabilityTask(t, ctx, client, nodeSuspended, elcapitan.TaskStatusSucceeded)
 	if string(finished.Result) != `{"checkpoint":{"suspended":"typescript"},"resumed":null}` {
 		t.Fatalf("Go worker received wrong TypeScript suspension state")
 	}
 	requireTypeScriptResumeAcknowledged(t, ctx, client, nodeWaiting)
 
 	goHash := submitTypeScriptWorkerTask(t, ctx, client, globalRef, "go-sha256", `{"value":"Workflow 🔧"}`)
-	if result := awaitReliabilityTask(t, ctx, client, goHash, workflow.TaskStatusSucceeded).Result; string(result) != string(hashResult) {
+	if result := awaitReliabilityTask(t, ctx, client, goHash, elcapitan.TaskStatusSucceeded).Result; string(result) != string(hashResult) {
 		t.Fatal("Go and TypeScript built-in SHA-256 results differ")
 	}
 	goSuspended := submitTypeScriptFromNode(t, ctx, script, engine.endpoint, actor.Key, "go-suspended", "suspend")
-	goWaiting := awaitReliabilityTask(t, ctx, client, goSuspended, workflow.TaskStatusSuspended)
+	goWaiting := awaitReliabilityTask(t, ctx, client, goSuspended, elcapitan.TaskStatusSuspended)
 	goStop()
 	<-goDone
 
 	node = startTypeScriptWorker(t, ctx, script, engine.endpoint, actor.Key, workerBroker, "node-replacement")
 	integrationtest.AwaitConsumers(t, ctx, broker, queue, 1)
 	resumeTypeScriptWorkerTask(t, ctx, client, goWaiting)
-	finished = awaitReliabilityTask(t, ctx, client, goSuspended, workflow.TaskStatusSucceeded)
+	finished = awaitReliabilityTask(t, ctx, client, goSuspended, elcapitan.TaskStatusSucceeded)
 	if string(finished.Result) != `{"checkpoint":{"suspended":"go"},"resumed":null}` {
 		t.Fatal("TypeScript worker received wrong Go suspension state")
 	}
@@ -169,20 +175,20 @@ func TestTypeScriptWorkerIndependentConsumer(t *testing.T) {
 	integrationtest.AssertDatabaseInvariants(t, database)
 }
 
-func executeTypeScriptInteropGo(ctx context.Context, task workflow.Task) (workflow.HandlerResult, error) {
+func executeTypeScriptInteropGo(ctx context.Context, task elcapitan.Task) (elcapitan.HandlerResult, error) {
 	if task.PendingResume != nil {
-		if err := task.Checkpoint(ctx, workflow.CheckpointRequest{State: json.RawMessage("true"), ConsumeResumeInput: true}); err != nil {
-			return workflow.HandlerResult{}, err
+		if err := task.Checkpoint(ctx, elcapitan.CheckpointRequest{State: json.RawMessage("true"), ConsumeResumeInput: true}); err != nil {
+			return elcapitan.HandlerResult{}, err
 		}
-		return workflow.Success(json.RawMessage(`{"checkpoint":` + string(task.CheckpointState) + `,"resumed":` + string(task.PendingResume.Input) + "}")), nil
+		return elcapitan.Success(json.RawMessage(`{"checkpoint":` + string(task.CheckpointState) + `,"resumed":` + string(task.PendingResume.Input) + "}")), nil
 	}
 	if task.CheckpointRevision == 2 && string(task.Input) == `{"action":"checkpoint_hold"}` {
-		return workflow.Success(json.RawMessage(`{"checkpoint":` + string(task.CheckpointState) + "}")), nil
+		return elcapitan.Success(json.RawMessage(`{"checkpoint":` + string(task.CheckpointState) + "}")), nil
 	}
 	if string(task.Input) == `{"action":"suspend"}` {
-		return workflow.Suspend(workflow.Suspension{Checkpoint: json.RawMessage(`{"suspended":"go"}`), Request: json.RawMessage("true")}), nil
+		return elcapitan.Suspend(elcapitan.Suspension{Checkpoint: json.RawMessage(`{"suspended":"go"}`), Request: json.RawMessage("true")}), nil
 	}
-	return workflow.HandlerResult{}, workflow.Permanent(errors.New("unexpected interoperability task"))
+	return elcapitan.HandlerResult{}, elcapitan.Permanent(errors.New("unexpected interoperability task"))
 }
 
 func installTypeScriptSHA256(t *testing.T, ctx context.Context, service taskdefinition.IService) taskdefinition.Version {
@@ -221,9 +227,9 @@ func provisionTypeScriptWorkerBroker(t *testing.T, ctx context.Context, containe
 	return restricted.String()
 }
 
-func submitTypeScriptWorkerTask(t *testing.T, ctx context.Context, client *workflow.Client, ref workflow.DefinitionReference, key, input string) string {
+func submitTypeScriptWorkerTask(t *testing.T, ctx context.Context, client *elcapitan.Client, ref elcapitan.DefinitionReference, key, input string) string {
 	t.Helper()
-	task, created, err := client.SubmitTask(ctx, workflow.SubmitTaskRequest{IdempotencyKey: key, Definition: ref, Input: json.RawMessage(input)})
+	task, created, err := client.SubmitTask(ctx, elcapitan.SubmitTaskRequest{IdempotencyKey: key, Definition: ref, Input: json.RawMessage(input)})
 	if err != nil || !created {
 		t.Fatalf("task submission: created=%t err=%v", created, err)
 	}
@@ -241,12 +247,12 @@ func submitTypeScriptFromNode(t *testing.T, ctx context.Context, script, endpoin
 	return strings.TrimSpace(string(output))
 }
 
-func resumeTypeScriptWorkerTask(t *testing.T, ctx context.Context, client *workflow.Client, task workflow.TaskExecution) {
+func resumeTypeScriptWorkerTask(t *testing.T, ctx context.Context, client *elcapitan.Client, task elcapitan.TaskExecution) {
 	t.Helper()
 	if task.ActiveSuspension == nil {
 		t.Fatal("missing active suspension")
 	}
-	_, err := client.ResumeTask(ctx, task.ID, task.ActiveSuspension.ID, workflow.ResumeTaskRequest{
+	_, err := client.ResumeTask(ctx, task.ID, task.ActiveSuspension.ID, elcapitan.ResumeTaskRequest{
 		IdempotencyKey: "resume-" + task.ID, Input: json.RawMessage("null"),
 	})
 	if err != nil {
@@ -254,7 +260,7 @@ func resumeTypeScriptWorkerTask(t *testing.T, ctx context.Context, client *workf
 	}
 }
 
-func requireTypeScriptResumeAcknowledged(t *testing.T, ctx context.Context, client *workflow.Client, task workflow.TaskExecution) {
+func requireTypeScriptResumeAcknowledged(t *testing.T, ctx context.Context, client *elcapitan.Client, task elcapitan.TaskExecution) {
 	t.Helper()
 	history, err := client.GetTaskSuspension(ctx, task.ID, task.ActiveSuspension.ID)
 	if err != nil || history.ResumeInputAcknowledgedAt == nil || string(history.ResumeInput) != "null" {

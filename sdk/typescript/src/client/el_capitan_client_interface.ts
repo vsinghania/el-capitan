@@ -6,7 +6,7 @@ import type { SuspensionClientInterface } from '../suspension/suspension_client_
 import type { ScheduleClientInterface } from '../schedule/schedule_client_interface.js';
 import type { TenantClientInterface } from '../tenant/tenant_client_interface.js';
 
-export interface WorkflowClientInterface {
+export interface ElCapitanClientInterface {
   readonly task_definitions: TaskDefinitionClientInterface;
   readonly workflow_definitions: WorkflowDefinitionClientInterface;
   readonly tasks: TaskClientInterface;

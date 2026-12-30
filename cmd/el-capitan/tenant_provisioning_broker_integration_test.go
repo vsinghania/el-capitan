@@ -20,7 +20,6 @@ import (
 	"github.com/vsinghania/el-capitan/internal/platform/rabbitmq"
 	"github.com/vsinghania/el-capitan/internal/tenant"
 	"github.com/vsinghania/el-capitan/internal/workerwire"
-	"github.com/vsinghania/el-capitan/sdk/go"
 )
 
 // Covers what the management test server cannot: real permissions, policies and
@@ -104,8 +103,7 @@ func TestTenantProvisioningAgainstRabbitMQ(t *testing.T) {
 	client := registryTestClient(t, server.URL, left.APIKey.Key)
 	definition := registerRunTestTask(t, client, "provisioned.task", "true")
 	startWorker := func(brokerURL string) {
-		worker := newBrokerTestWorker(t, server.URL, brokerURL, left.APIKey.Key,
-			map[workflow.DefinitionReference]workflow.HandlerRegistration{definition: privateResult(7)})
+		worker := newBrokerTestWorker(t, server.URL, brokerURL, left.APIKey.Key, privateResult(definition, 7))
 		workerCtx, cancel := context.WithCancel(ctx)
 		stopped := make(chan struct{})
 		go func() {

@@ -63,7 +63,7 @@ func TestSaturatedWorkersLeaveDispatchInBroker(t *testing.T) {
 	close(first.release)
 	close(second.release)
 	for taskID, workerID := range workerByTask {
-		fixture.awaitTaskStatus(t, taskID, workflow.TaskStatusSucceeded)
+		fixture.awaitTaskStatus(t, taskID, elcapitan.TaskStatusSucceeded)
 		if history := fixture.readHistory(t, taskID); len(history) != 1 || history[0].WorkerID != workerID {
 			t.Fatalf("task was not executed once by %s: %+v", workerID, history)
 		}
@@ -108,7 +108,7 @@ func TestSubscriptionsDoNotShareCapacity(t *testing.T) {
 	close(busy.release)
 	close(idle.release)
 	for _, task := range append(tasks, waiting) {
-		if finished := fixture.awaitTaskStatus(t, task.ID, workflow.TaskStatusSucceeded); finished.AttemptCount != 1 {
+		if finished := fixture.awaitTaskStatus(t, task.ID, elcapitan.TaskStatusSucceeded); finished.AttemptCount != 1 {
 			t.Fatalf("task ran more than once: %+v", finished)
 		}
 	}
@@ -154,7 +154,7 @@ func TestReconnectsKeepAssignmentsWithinSubscriptionCapacity(t *testing.T) {
 
 	close(handler.release)
 	for _, task := range append(tasks, waiting...) {
-		finished := fixture.awaitTaskStatus(t, task.ID, workflow.TaskStatusSucceeded)
+		finished := fixture.awaitTaskStatus(t, task.ID, elcapitan.TaskStatusSucceeded)
 		if finished.AttemptCount != 1 || finished.FailureCount != 0 {
 			t.Fatalf("broker redelivery created another attempt: %+v", finished)
 		}
@@ -186,7 +186,7 @@ func TestWorkerShutdownSettlesClaimedWorkAndLeavesTheRest(t *testing.T) {
 	case <-fixture.ctx.Done():
 		t.Fatal("worker did not stop after its assignment finished")
 	}
-	if finished := fixture.awaitTaskStatus(t, active.ID, workflow.TaskStatusSucceeded); finished.AttemptCount != 1 {
+	if finished := fixture.awaitTaskStatus(t, active.ID, elcapitan.TaskStatusSucceeded); finished.AttemptCount != 1 {
 		t.Fatalf("shutdown repeated a finished assignment: %+v", finished)
 	}
 	delivery, ready, err := channel.Get(fixture.queue, false)
@@ -204,17 +204,17 @@ func TestWorkerShutdownSettlesClaimedWorkAndLeavesTheRest(t *testing.T) {
 
 // gatedHandler holds each assignment until the test releases it.
 type gatedHandler struct {
-	started chan workflow.Task
+	started chan elcapitan.Task
 	release chan struct{}
 	active  atomic.Int32
 	peak    atomic.Int32
 }
 
 func newGatedHandler() *gatedHandler {
-	return &gatedHandler{started: make(chan workflow.Task, 16), release: make(chan struct{})}
+	return &gatedHandler{started: make(chan elcapitan.Task, 16), release: make(chan struct{})}
 }
 
-func (gate *gatedHandler) handle(ctx context.Context, task workflow.Task) (workflow.HandlerResult, error) {
+func (gate *gatedHandler) handle(ctx context.Context, task elcapitan.Task) (elcapitan.HandlerResult, error) {
 	active := gate.active.Add(1)
 	defer gate.active.Add(-1)
 	for peak := gate.peak.Load(); active > peak && !gate.peak.CompareAndSwap(peak, active); peak = gate.peak.Load() {
@@ -222,9 +222,9 @@ func (gate *gatedHandler) handle(ctx context.Context, task workflow.Task) (workf
 	gate.started <- task
 	select {
 	case <-ctx.Done():
-		return workflow.HandlerResult{}, ctx.Err()
+		return elcapitan.HandlerResult{}, ctx.Err()
 	case <-gate.release:
-		return workflow.Success(json.RawMessage(`{"sum":6}`)), nil
+		return elcapitan.Success(json.RawMessage(`{"sum":6}`)), nil
 	}
 }
 
@@ -237,18 +237,18 @@ func (gate *gatedHandler) requirePeak(t *testing.T, want int32) {
 
 func startCapacityWorker(t *testing.T, fixture lifecycleHTTPFixture, brokerURL, workerID string, concurrency int, handlers map[string]*gatedHandler) (context.CancelFunc, <-chan struct{}) {
 	t.Helper()
-	registrations := make(map[workflow.DefinitionReference]workflow.HandlerRegistration, len(handlers))
+	taskHandlers := make([]elcapitan.TaskHandler, 0, len(handlers))
 	for name, handler := range handlers {
-		registrations[workflow.DefinitionReference{Name: name, Version: 1}] = workflow.HandlerRegistration{Handler: handler.handle}
+		taskHandlers = append(taskHandlers, integrationtest.NewHandler(elcapitan.DefinitionReference{Name: name, Version: 1}, handler.handle))
 	}
-	return integrationtest.StartWorker(t, fixture.ctx, workflow.WorkerOptions{
+	return integrationtest.StartWorker(t, fixture.ctx, elcapitan.WorkerOptions{
 		ServiceURL:                 fixture.endpoint,
 		APIKey:                     fixture.actor.key,
 		BrokerURL:                  brokerURL,
 		WorkerID:                   workerID,
 		ConcurrencyPerSubscription: concurrency,
 		ShutdownDrain:              5 * time.Second,
-		Handlers:                   registrations,
+		Handlers:                   taskHandlers,
 	})
 }
 

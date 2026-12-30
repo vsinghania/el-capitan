@@ -1,5 +1,5 @@
 import { OperationId } from '../common/operation_id.js';
-import { ConfigurationError, WorkflowSdkError } from '../common/errors.js';
+import { ConfigurationError, ElCapitanSdkError } from '../common/errors.js';
 import { AssignmentExecutor } from './assignment_executor.js';
 import type { BrokerInterface, BrokerSession, WorkerDelivery, WorkerSubscription } from './broker/broker_interface.js';
 import { RabbitBroker } from './broker/rabbit_broker.js';
@@ -37,7 +37,7 @@ interface DeliveryContext {
 class WorkerRun {
   private readonly intake_controller = new AbortController();
   private readonly execution_controller = new AbortController();
-  private terminal: WorkflowSdkError | undefined;
+  private terminal: ElCapitanSdkError | undefined;
   private drain_timer: ReturnType<typeof setTimeout> | undefined;
   readonly intake_signal: AbortSignal;
   readonly execution_signal = this.execution_controller.signal;
@@ -62,7 +62,7 @@ class WorkerRun {
       }
       this.terminal = cause;
     } else {
-      this.terminal ??= new WorkflowSdkError('The worker assignment lifecycle failed');
+      this.terminal ??= new ElCapitanSdkError('The worker assignment lifecycle failed');
     }
     this.intake_controller.abort();
     this.execution_controller.abort();
@@ -92,7 +92,7 @@ class WorkerRun {
 }
 
 /** One tenant's exact capabilities and worker lifecycle. A worker runs once. */
-export class WorkflowWorker {
+export class ElCapitanWorker {
   #started = false;
 
   private constructor(
@@ -104,7 +104,7 @@ export class WorkflowWorker {
     private readonly diagnostics: WorkerDiagnostics
   ) {}
 
-  static create(options: WorkerOptions): WorkflowWorker {
+  static create(options: WorkerOptions): ElCapitanWorker {
     const settings = WorkerConfig.fromOptions(options);
     const clock = new Clock();
     const registry = WorkerRegistry.create(settings.worker_id, options.handlers);
@@ -112,7 +112,7 @@ export class WorkflowWorker {
     const api = WorkerApiClient.create(options, clock);
     const broker = RabbitBroker.create(options.broker_url);
     const diagnostics = new WorkerDiagnostics(settings.worker_id, options.logger);
-    return new WorkflowWorker(settings, registry, api, broker, clock, diagnostics);
+    return new ElCapitanWorker(settings, registry, api, broker, clock, diagnostics);
   }
 
   /** Stop intake on cancellation and drain already claimed assignments. */
@@ -145,7 +145,7 @@ export class WorkflowWorker {
       throw new ConfigurationError('A worker shutdown signal must be an AbortSignal');
     }
     if (this.#started) {
-      throw new WorkflowSdkError('The worker has already started');
+      throw new ElCapitanSdkError('The worker has already started');
     }
     this.#started = true;
   }
@@ -223,7 +223,7 @@ export class WorkflowWorker {
         on_delivery: delivery => pools.offer(delivery)
       });
       this.diagnostics.event('worker subscriptions opened');
-      await WorkflowWorker.awaitSessionEnd(AbortSignal.any([intake_signal, session.session_signal]));
+      await ElCapitanWorker.awaitSessionEnd(AbortSignal.any([intake_signal, session.session_signal]));
     } catch {
       // All subscriptions are rebuilt together after bounded broker failures.
     } finally {

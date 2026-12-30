@@ -20,7 +20,7 @@ import (
 	"time"
 
 	"github.com/vsinghania/el-capitan/internal/integrationtest"
-	workflow "github.com/vsinghania/el-capitan/sdk/go"
+	"github.com/vsinghania/el-capitan/sdk/go"
 )
 
 func verifySecureTypeScriptBroker(t *testing.T, ctx context.Context, fixture typeScriptWorkerFaultFixture) {
@@ -44,8 +44,8 @@ func verifySecureTypeScriptBroker(t *testing.T, ctx context.Context, fixture typ
 	}
 	workerIDs := make(map[string]bool)
 	for _, taskID := range tasks {
-		awaitReliabilityTask(t, ctx, fixture.client, taskID, workflow.TaskStatusSucceeded)
-		attempts, err := fixture.client.ListTaskAttempts(ctx, taskID, workflow.ListTaskAttemptsOptions{})
+		awaitReliabilityTask(t, ctx, fixture.client, taskID, elcapitan.TaskStatusSucceeded)
+		attempts, err := fixture.client.ListTaskAttempts(ctx, taskID, elcapitan.ListTaskAttemptsOptions{})
 		if err != nil || len(attempts.Items) != 1 {
 			t.Fatalf("missing execution history for the AMQPS task: %v", err)
 		}

@@ -11,23 +11,19 @@ import (
 	"strings"
 	"syscall"
 
-	workflow "github.com/vsinghania/el-capitan/sdk/go"
+	"github.com/vsinghania/el-capitan/sdk/go"
 )
 
 func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 
-	worker, err := workflow.NewWorker(workflow.WorkerOptions{
+	worker, err := elcapitan.NewWorker(elcapitan.WorkerOptions{
 		ServiceURL: os.Getenv("WORKFLOW_SERVICE_URL"),
 		APIKey:     os.Getenv("WORKFLOW_API_KEY"),
 		BrokerURL:  os.Getenv("BROKER_URL"),
 		WorkerID:   "demo-go",
-		Handlers: map[workflow.DefinitionReference]workflow.HandlerRegistration{
-			demoDefinition("demo.validate"):  {Handler: validate},
-			demoDefinition("demo.process"):   {Handler: process},
-			demoDefinition("demo.aggregate"): {Handler: aggregate},
-		},
+		Handlers:   []elcapitan.TaskHandler{validateHandler{}, processHandler{}, aggregateHandler{}},
 	})
 	if err != nil {
 		log.Fatal("configure demo worker: ", err)
@@ -37,34 +33,54 @@ func main() {
 	}
 }
 
-func demoDefinition(name string) workflow.DefinitionReference {
-	return workflow.DefinitionReference{Scope: workflow.TenantScope, Name: name, Version: 1}
+func demoMetadata(name string) elcapitan.HandlerMetadata {
+	return elcapitan.HandlerMetadata{
+		Definition: elcapitan.DefinitionReference{Scope: elcapitan.TenantScope, Name: name, Version: 1},
+	}
 }
 
-func validate(_ context.Context, task workflow.Task) (workflow.HandlerResult, error) {
+type validateHandler struct{}
+
+func (validateHandler) Metadata() elcapitan.HandlerMetadata {
+	return demoMetadata("demo.validate")
+}
+
+func (validateHandler) Execute(_ context.Context, task elcapitan.Task) (elcapitan.HandlerResult, error) {
 	var input struct {
 		Value string `json:"value"`
 	}
 	if err := json.Unmarshal(task.Input, &input); err != nil || strings.TrimSpace(input.Value) == "" {
-		return workflow.HandlerResult{}, workflow.Permanent(errors.New("value must be non-empty text"))
+		return elcapitan.HandlerResult{}, elcapitan.Permanent(errors.New("value must be non-empty text"))
 	}
-	return workflow.Success(task.Input), nil
+	return elcapitan.Success(task.Input), nil
 }
 
-func process(_ context.Context, task workflow.Task) (workflow.HandlerResult, error) {
+type processHandler struct{}
+
+func (processHandler) Metadata() elcapitan.HandlerMetadata {
+	return demoMetadata("demo.process")
+}
+
+func (processHandler) Execute(_ context.Context, task elcapitan.Task) (elcapitan.HandlerResult, error) {
 	var input struct {
 		Value string `json:"value"`
 	}
 	if err := json.Unmarshal(task.Input, &input); err != nil {
-		return workflow.HandlerResult{}, workflow.Permanent(err)
+		return elcapitan.HandlerResult{}, elcapitan.Permanent(err)
 	}
 	output, err := json.Marshal(map[string]string{"processed": strings.ToUpper(input.Value)})
 	if err != nil {
-		return workflow.HandlerResult{}, err
+		return elcapitan.HandlerResult{}, err
 	}
-	return workflow.Success(output), nil
+	return elcapitan.Success(output), nil
 }
 
-func aggregate(_ context.Context, task workflow.Task) (workflow.HandlerResult, error) {
-	return workflow.Success(task.Input), nil
+type aggregateHandler struct{}
+
+func (aggregateHandler) Metadata() elcapitan.HandlerMetadata {
+	return demoMetadata("demo.aggregate")
+}
+
+func (aggregateHandler) Execute(_ context.Context, task elcapitan.Task) (elcapitan.HandlerResult, error) {
+	return elcapitan.Success(task.Input), nil
 }

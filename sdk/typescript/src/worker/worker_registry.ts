@@ -4,24 +4,30 @@ import type { RegisteredSubscription, RegistrationResult } from './worker_api_in
 import { WorkerDocuments } from './worker_documents.js';
 import type { DefinitionReference } from '../task_definition/types/task_definition.types.js';
 import type { WorkerSubscription } from './broker/broker_interface.js';
-import type { WorkerHandlerRegistration } from './types/worker.types.js';
+import type { TaskHandler } from './types/worker.types.js';
 import { WorkerProtocolError } from './worker_errors.js';
 
-export class WorkerRegistry {
-  private constructor(private readonly handlers: readonly WorkerHandlerRegistration[]) {}
+interface RegisteredHandler {
+  readonly definition: DefinitionReference;
+  readonly execute: TaskHandler['execute'];
+  readonly expected_content_hash?: string;
+}
 
-  static create(worker_id: string, handlers: readonly WorkerHandlerRegistration[]): WorkerRegistry {
+export class WorkerRegistry {
+  private constructor(private readonly handlers: readonly RegisteredHandler[]) {}
+
+  static create(worker_id: string, handlers: readonly TaskHandler[]): WorkerRegistry {
     try {
       if (!Array.isArray(handlers)) {
         throw new TypeError();
       }
-      const copied: WorkerHandlerRegistration[] = [];
+      const registered: RegisteredHandler[] = [];
       for (let index = 0; index < handlers.length; index++) {
-        copied.push(this.normalizeHandlerRegistration(handlers[index]!));
+        registered.push(this.registerHandler(handlers[index]!));
       }
-      this.validateDistinctDefinitions(copied);
-      copied.sort((first, second) => this.compareDefinitions(first.definition, second.definition));
-      const registry = new WorkerRegistry(copied);
+      this.validateDistinctDefinitions(registered);
+      registered.sort((first, second) => this.compareDefinitions(first.definition, second.definition));
+      const registry = new WorkerRegistry(registered);
       WorkerDocuments.registrationFields({ worker_id, capabilities: registry.capabilities() });
       return registry;
     } catch {
@@ -51,15 +57,16 @@ export class WorkerRegistry {
         definition: configured.definition,
         definition_version_id: subscription.definition_version_id,
         queue: subscription.queue,
-        handler: configured.handler
+        execute: configured.execute
       });
     }
     return subscriptions;
   }
 
-  private static normalizeHandlerRegistration(entry: WorkerHandlerRegistration): WorkerHandlerRegistration {
-    const { definition, handler, expected_content_hash } = entry;
-    if (typeof handler !== 'function' || !this.isValidContentHash(expected_content_hash)) {
+  /** Snapshot the metadata and keep the instance as the receiver of `execute`. */
+  private static registerHandler(handler: TaskHandler): RegisteredHandler {
+    const { definition, execute, expected_content_hash } = handler;
+    if (typeof execute !== 'function' || !this.isValidContentHash(expected_content_hash)) {
       throw new TypeError();
     }
     const reference = Object.freeze({
@@ -68,7 +75,7 @@ export class WorkerRegistry {
     });
     return {
       definition: reference,
-      handler,
+      execute: execute.bind(handler),
       ...(expected_content_hash === undefined ? {} : { expected_content_hash })
     };
   }
@@ -77,7 +84,7 @@ export class WorkerRegistry {
     return hash === undefined || (typeof hash === 'string' && /^[0-9a-f]{64}$/.test(hash));
   }
 
-  private static validateDistinctDefinitions(handlers: readonly WorkerHandlerRegistration[]): void {
+  private static validateDistinctDefinitions(handlers: readonly RegisteredHandler[]): void {
     const seen = new Set<string>();
     for (const { definition } of handlers) {
       const key = this.definitionKey(definition);
@@ -89,7 +96,7 @@ export class WorkerRegistry {
   }
 
   private static matchesSubscription(
-    configured: WorkerHandlerRegistration,
+    configured: RegisteredHandler,
     subscription: RegisteredSubscription,
     tenant_id: string
   ): boolean {
@@ -100,7 +107,7 @@ export class WorkerRegistry {
   }
 
   private static matchesExpectedContentHash(
-    configured: WorkerHandlerRegistration,
+    configured: RegisteredHandler,
     subscription: RegisteredSubscription
   ): boolean {
     return configured.expected_content_hash === undefined ||

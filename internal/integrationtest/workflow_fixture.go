@@ -8,12 +8,12 @@ import (
 	"time"
 
 	"github.com/vsinghania/el-capitan/internal/platform/postgres"
-	workflow "github.com/vsinghania/el-capitan/sdk/go"
+	"github.com/vsinghania/el-capitan/sdk/go"
 )
 
-func WorkflowNode(key string, definition workflow.DefinitionReference, input string, dependencies ...string) workflow.WorkflowNode {
-	return workflow.WorkflowNode{
-		Key: key, Kind: workflow.WorkflowTaskNode, Definition: definition, Input: json.RawMessage(input), DependsOn: dependencies,
+func WorkflowNode(key string, definition elcapitan.DefinitionReference, input string, dependencies ...string) elcapitan.WorkflowNode {
+	return elcapitan.WorkflowNode{
+		Key: key, Kind: elcapitan.WorkflowTaskNode, Definition: definition, Input: json.RawMessage(input), DependsOn: dependencies,
 	}
 }
 

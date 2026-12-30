@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { setImmediate } from 'node:timers';
 import {
-  APIError, ConfigurationError, ProtocolError, RequestCancelledError, RequestTimeoutError, TransportError, WorkflowClient
+  APIError, ConfigurationError, ProtocolError, RequestCancelledError, RequestTimeoutError, TransportError, ElCapitanClient
 } from '../dist/index.js';
 import { Clock } from '../dist/common/clock.js';
 import { TaskClient } from '../dist/task/task_client.js';
@@ -38,7 +38,7 @@ test('both SDKs use the shared status, Retry-After and jitter contract', () => {
 });
 
 test('retry configuration identifies the invalid bound in validation order', () => {
-  const create = retry => () => WorkflowClient.create({ endpoint, api_key, retry });
+  const create = retry => () => ElCapitanClient.create({ endpoint, api_key, retry });
   const retry_error = { name: ConfigurationError.name, message: 'max_retries must be an integer between 0 and 10' };
   const backoff_error = {
     name: ConfigurationError.name,
@@ -56,11 +56,11 @@ test('retry configuration identifies the invalid bound in validation order', () 
 
 test('successful initial attempt and disabled retries each use one fetch', async t => {
   const fetch = t.mock.method(globalThis, 'fetch', async () => response({ items: [] }));
-  const client = WorkflowClient.create({ endpoint, api_key });
+  const client = ElCapitanClient.create({ endpoint, api_key });
   assert.deepEqual(await client.tasks.list(), { items: [] });
   assert.equal(fetch.mock.callCount(), 1);
   fetch.mock.mockImplementation(async () => response({ error: { code: 'unavailable', message: 'temporary' } }, 503));
-  const single = WorkflowClient.create({ endpoint, api_key, retry: { max_retries: 0 } });
+  const single = ElCapitanClient.create({ endpoint, api_key, retry: { max_retries: 0 } });
   await assert.rejects(single.tasks.list(), error => error instanceof APIError &&
     error.status === 503 && error.code === 'unavailable' && error.diagnostics.attempts === 1);
   assert.equal(fetch.mock.callCount(), 2);
@@ -88,7 +88,7 @@ test('retry snapshots URL, body, headers and operation identity across connectio
         return response(task);
     }
   });
-  const client = WorkflowClient.create({
+  const client = ElCapitanClient.create({
     endpoint, api_key, retry: { initial_backoff_ms: 1, max_backoff_ms: 1 },
     logger: { debug: fields => log.push(fields) }
   });
@@ -113,7 +113,7 @@ test('retry snapshots URL, body, headers and operation identity across connectio
 test('503 recovers, and exhausted or terminal responses retain typed diagnostics', async t => {
   const fetch = t.mock.method(globalThis, 'fetch', async () => response({ items: [] }));
   fetch.mock.mockImplementationOnce(async () => response(null, 503));
-  const client = WorkflowClient.create({ endpoint, api_key, retry: { initial_backoff_ms: 1, max_backoff_ms: 1 } });
+  const client = ElCapitanClient.create({ endpoint, api_key, retry: { initial_backoff_ms: 1, max_backoff_ms: 1 } });
   assert.deepEqual(await client.tasks.list(), { items: [] });
   assert.equal(fetch.mock.callCount(), 2);
 
@@ -135,12 +135,12 @@ test('503 recovers, and exhausted or terminal responses retain typed diagnostics
 
 test('Retry-After prevents a premature retry and caller cancellation interrupts the wait', async t => {
   const fetch = t.mock.method(globalThis, 'fetch', async () => response(null, 429, { 'retry-after': '1' }));
-  const client = WorkflowClient.create({ endpoint, api_key });
+  const client = ElCapitanClient.create({ endpoint, api_key });
   await assert.rejects(client.tasks.list({}, { timeout_ms: 100 }),
     error => error instanceof APIError && error.status === 429 && error.diagnostics.attempts === 1);
   const caller_controller = new AbortController();
   const delays = [];
-  const cancellable = WorkflowClient.create({
+  const cancellable = ElCapitanClient.create({
     endpoint, api_key, logger: { debug(fields) {
       delays.push(fields.next_delay_ms);
       setImmediate(() => caller_controller.abort(new Error(api_key)));
@@ -155,7 +155,7 @@ test('Retry-After prevents a premature retry and caller cancellation interrupts 
 
 test('overall deadline and caller abort stop in-flight requests, while attempt timeout may retry', async t => {
   const fetch = t.mock.method(globalThis, 'fetch', async (_url, { signal: attempt_signal }) => untilCancelled(attempt_signal));
-  const client = WorkflowClient.create({ endpoint, api_key, attempt_timeout_ms: 100, operation_timeout_ms: 15 });
+  const client = ElCapitanClient.create({ endpoint, api_key, attempt_timeout_ms: 100, operation_timeout_ms: 15 });
   await assert.rejects(client.tasks.list(), error => error instanceof RequestTimeoutError && error.diagnostics.attempts === 1);
   const caller_controller = new AbortController();
   fetch.mock.mockImplementation(async (_url, { signal: attempt_signal }) => {
@@ -164,7 +164,7 @@ test('overall deadline and caller abort stop in-flight requests, while attempt t
   });
   await assert.rejects(client.tasks.list({}, { signal: caller_controller.signal }), error => error instanceof RequestCancelledError &&
     error.diagnostics.attempts === 1);
-  const retry = WorkflowClient.create({
+  const retry = ElCapitanClient.create({
     endpoint, api_key, attempt_timeout_ms: 15, retry: { initial_backoff_ms: 1, max_backoff_ms: 1 }
   });
   fetch.mock.mockImplementation(async () => response({ items: [] }));
@@ -188,7 +188,7 @@ test('schedule operations retry only when a repeat is safe', async t => {
     }
     return reply;
   });
-  const client = WorkflowClient.create({ endpoint, api_key, retry: { initial_backoff_ms: 1, max_backoff_ms: 1 } });
+  const client = ElCapitanClient.create({ endpoint, api_key, retry: { initial_backoff_ms: 1, max_backoff_ms: 1 } });
   const creation = {
     idempotency_key: 'operation', name: 'daily', definition: { name: 'test.flow' }, type: 'cron',
     cron_expression: '0 9 * * *', input: null
@@ -243,7 +243,7 @@ test('a lost schedule response does not undo a concurrent change', async t => {
       input: null, created_at: date, updated_at: date
     });
   });
-  const { schedules } = WorkflowClient.create({ endpoint, api_key, retry: { initial_backoff_ms: 1, max_backoff_ms: 1 } });
+  const { schedules } = ElCapitanClient.create({ endpoint, api_key, retry: { initial_backoff_ms: 1, max_backoff_ms: 1 } });
   const creation = {
     idempotency_key: 'operation', name: 'daily', definition: { name: 'test.flow' }, type: 'cron',
     cron_expression: '0 9 * * *', input: null

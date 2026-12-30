@@ -100,7 +100,7 @@ envelope.
 ## Go client
 
 ```go
-client, err := workflow.NewClient(workflow.ClientOptions{
+client, err := elcapitan.NewClient(elcapitan.ClientOptions{
     Endpoint: "http://127.0.0.1:8080",
     APIKey:   os.Getenv("WORKFLOW_API_KEY"),
 })
@@ -108,13 +108,13 @@ if err != nil {
     return err
 }
 
-accepted, created, err := client.SubmitTask(ctx, workflow.SubmitTaskRequest{
+accepted, created, err := client.SubmitTask(ctx, elcapitan.SubmitTaskRequest{
     IdempotencyKey: "sha256-demo",
-    Definition: workflow.DefinitionReference{
-        Scope: workflow.GlobalScope, Name: "data.sha256", Version: 1,
+    Definition: elcapitan.DefinitionReference{
+        Scope: elcapitan.GlobalScope, Name: "data.sha256", Version: 1,
     },
     Input: json.RawMessage(`{"value":"hello"}`),
-    ExecutionPolicy: &workflow.TaskDefinitionPolicyOverrides{TaskTimeoutMS: new(int64(15000))},
+    ExecutionPolicy: &elcapitan.TaskDefinitionPolicyOverrides{TaskTimeoutMS: new(int64(15000))},
 })
 ```
 

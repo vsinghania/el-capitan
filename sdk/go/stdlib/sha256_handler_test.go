@@ -12,7 +12,8 @@ import (
 
 func TestSHA256HandlerMatchesManifest(t *testing.T) {
 	manifest := SHA256Manifest()
-	if manifest.Name != "data.sha256" || manifest.Version != 1 {
+	reference := SHA256Handler{}.Metadata().Definition
+	if manifest.Name != "data.sha256" || manifest.Version != 1 || reference.Name != manifest.Name || reference.Version != manifest.Version {
 		t.Fatal("unexpected manifest identity")
 	}
 	inputSchema, err := jsondocument.Decode(manifest.InputSchema)
@@ -46,7 +47,7 @@ func TestSHA256HandlerMatchesManifest(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		raw, err := SHA256(t.Context(), workflow.Task{Input: encoded})
+		raw, err := SHA256Handler{}.Execute(t.Context(), elcapitan.Task{Input: encoded})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -62,7 +63,7 @@ func TestSHA256HandlerMatchesManifest(t *testing.T) {
 		}
 	}
 	for _, raw := range []string{`{}`, `{"value":null}`, `{"value":"hello","extra":true}`} {
-		if _, err := SHA256(t.Context(), workflow.Task{Input: json.RawMessage(raw)}); err == nil {
+		if _, err := (SHA256Handler{}).Execute(t.Context(), elcapitan.Task{Input: json.RawMessage(raw)}); err == nil {
 			t.Errorf("invalid manifest input accepted: %s", raw)
 		}
 	}

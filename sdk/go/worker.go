@@ -1,4 +1,4 @@
-package workflow
+package elcapitan
 
 import (
 	"context"
@@ -26,14 +26,14 @@ const (
 // pool of execution slots per subscription.
 type Worker struct {
 	options    WorkerOptions
-	references []DefinitionReference
+	registry   handlerRegistry
 	apiClient  workerAPIClient
 	dialBroker func(ctx context.Context, network, address string) (net.Conn, error)
 	runStarted atomic.Bool
 }
 
-// NewWorker validates options and copies the handler registry without opening a
-// connection. Configure handlers before constructing the worker.
+// NewWorker validates options and reads each handler's metadata without opening a
+// connection. It keeps the handler instances that it receives.
 func NewWorker(options WorkerOptions) (*Worker, error) {
 	transport, err := newEngineHTTP(engineConnection{
 		endpoint:           options.ServiceURL,
@@ -43,13 +43,13 @@ func NewWorker(options WorkerOptions) (*Worker, error) {
 	if err != nil {
 		return nil, err
 	}
-	validatedOptions, references, err := options.validate()
+	validatedOptions, registry, err := options.validate()
 	if err != nil {
 		return nil, err
 	}
 	return &Worker{
 		options:    validatedOptions,
-		references: references,
+		registry:   registry,
 		apiClient:  workerAPIClient{engineHTTP: transport},
 		dialBroker: (&net.Dialer{}).DialContext,
 	}, nil
@@ -183,8 +183,8 @@ func (worker *Worker) consumeSubscriptions(intakeCtx context.Context, tenantID s
 }
 
 func (worker *Worker) registerCapabilities(ctx context.Context) (string, []protocol.Subscription, error) {
-	capabilities := make([]protocol.DefinitionReference, 0, len(worker.references))
-	for _, reference := range worker.references {
+	capabilities := make([]protocol.DefinitionReference, 0, len(worker.registry.references))
+	for _, reference := range worker.registry.references {
 		capabilities = append(capabilities, protocol.DefinitionReference{
 			Scope:   string(reference.Scope),
 			Name:    reference.Name,
@@ -207,15 +207,15 @@ func (worker *Worker) registerCapabilities(ctx context.Context) (string, []proto
 // which also keeps the registered capacity within the validated slot limit.
 func (worker *Worker) validateRegistration(result protocol.RegistrationResult) error {
 	if !identity.ValidDurableIdentifier(result.TenantID) || result.TenantID == "system" ||
-		len(result.Subscriptions) != len(worker.references) {
+		len(result.Subscriptions) != len(worker.registry.references) {
 		return errors.New("invalid worker subscription response")
 	}
 	seen := make(map[string]struct{}, len(result.Subscriptions))
 	for index, subscription := range result.Subscriptions {
-		if !validRegisteredSubscription(result.TenantID, worker.references[index], subscription) {
+		if !validRegisteredSubscription(result.TenantID, worker.registry.references[index], subscription) {
 			return errors.New("invalid worker subscription response")
 		}
-		expected := worker.options.Handlers[worker.references[index]].ExpectedContentHash
+		expected := worker.registry.handlers[worker.registry.references[index]].expectedContentHash
 		if expected != "" && expected != subscription.ContentHash {
 			return errors.New("registered definition content does not match the worker handler")
 		}
@@ -342,7 +342,7 @@ func (worker *Worker) runAssignmentHandler(attemptCtx context.Context, assignmen
 		handled <- handlerOutcome{err: err}
 		return
 	}
-	result, err := invokeHandler(attemptCtx, worker.options.Handlers[assignment.definition].Handler, assignment.task(checkpoints))
+	result, err := invokeHandler(attemptCtx, worker.registry.handlers[assignment.definition].handler, assignment.task(checkpoints))
 	checkpoints.closed.Store(true)
 	handled <- handlerOutcome{result: result, err: err}
 }
@@ -419,14 +419,14 @@ func validHandlerResult(result json.RawMessage) bool {
 	return err == nil
 }
 
-func invokeHandler(ctx context.Context, handler Handler, task Task) (result HandlerResult, err error) {
+func invokeHandler(ctx context.Context, handler TaskHandler, task Task) (result HandlerResult, err error) {
 	defer func() {
 		if recover() != nil {
 			slog.WarnContext(ctx, "task handler panicked", "task_id", task.TaskID, "attempt_id", task.AttemptID)
 			err = handlerPanic{}
 		}
 	}()
-	return handler(ctx, task)
+	return handler.Execute(ctx, task)
 }
 
 func (worker *Worker) suspendAssignment(executionCtx context.Context, owner protocol.Heartbeat, revision int64, outcome Suspension, invalid bool) {

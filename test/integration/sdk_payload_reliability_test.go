@@ -17,7 +17,7 @@ import (
 	"github.com/vsinghania/el-capitan/internal/integrationtest"
 	"github.com/vsinghania/el-capitan/internal/task"
 	"github.com/vsinghania/el-capitan/internal/workerwire"
-	workflow "github.com/vsinghania/el-capitan/sdk/go"
+	"github.com/vsinghania/el-capitan/sdk/go"
 )
 
 func TestReliabilitySDKPayloadLimitsAcrossExecutionAndInspection(t *testing.T) {
@@ -37,7 +37,7 @@ func TestReliabilitySDKPayloadLimitsAcrossExecutionAndInspection(t *testing.T) {
 	request := boundaryDocument(execution.MaxInteractionBytes, "request")
 	resume := boundaryDocument(execution.MaxInteractionBytes, "resume")
 	invocationErrors := make(chan error, pageSize+1)
-	fixture.startWorker(t, ctx, engine.endpoint, "payload-worker", func(ctx context.Context, item workflow.Task) (outcome workflow.HandlerResult, err error) {
+	fixture.startWorker(t, ctx, engine.endpoint, "payload-worker", func(ctx context.Context, item elcapitan.Task) (outcome elcapitan.HandlerResult, err error) {
 		defer func() {
 			if err != nil {
 				invocationErrors <- err
@@ -45,50 +45,50 @@ func TestReliabilitySDKPayloadLimitsAcrossExecutionAndInspection(t *testing.T) {
 		}()
 		switch string(item.Input) {
 		case string(directInput):
-			return workflow.Success(result), nil
+			return elcapitan.Success(result), nil
 		case string(input):
 		default:
-			return outcome, workflow.Permanent(errors.New("assignment changed the accepted input"))
+			return outcome, elcapitan.Permanent(errors.New("assignment changed the accepted input"))
 		}
 		if item.PendingResume == nil {
-			if err := item.Checkpoint(ctx, workflow.CheckpointRequest{State: checkpoint}); err != nil {
+			if err := item.Checkpoint(ctx, elcapitan.CheckpointRequest{State: checkpoint}); err != nil {
 				return outcome, err
 			}
-			return workflow.Suspend(workflow.Suspension{Checkpoint: checkpoint, Request: request}), nil
+			return elcapitan.Suspend(elcapitan.Suspension{Checkpoint: checkpoint, Request: request}), nil
 		}
 		if string(item.PendingResume.Input) != string(resume) || item.CheckpointRevision != 2 ||
 			string(item.CheckpointState) != string(checkpoint) {
-			return outcome, workflow.Permanent(errors.New("assignment changed the accepted resume or checkpoint"))
+			return outcome, elcapitan.Permanent(errors.New("assignment changed the accepted resume or checkpoint"))
 		}
-		if err := item.Checkpoint(ctx, workflow.CheckpointRequest{State: checkpoint, ConsumeResumeInput: true}); err != nil {
+		if err := item.Checkpoint(ctx, elcapitan.CheckpointRequest{State: checkpoint, ConsumeResumeInput: true}); err != nil {
 			return outcome, err
 		}
-		return workflow.Success(result), nil
+		return elcapitan.Success(result), nil
 	})
 
-	ref := workflow.DefinitionReference{Name: fixture.taskName, Version: 1}
-	interaction, created, err := client.SubmitTask(ctx, workflow.SubmitTaskRequest{
+	ref := elcapitan.DefinitionReference{Name: fixture.taskName, Version: 1}
+	interaction, created, err := client.SubmitTask(ctx, elcapitan.SubmitTaskRequest{
 		IdempotencyKey: "payload-interaction", Definition: ref, Input: input,
 	})
 	if err != nil || !created {
 		t.Fatalf("submit maximum input: created=%t, %v", created, err)
 	}
-	waiting := awaitReliabilityTask(t, ctx, client, interaction.ID, workflow.TaskStatusSuspended)
+	waiting := awaitReliabilityTask(t, ctx, client, interaction.ID, elcapitan.TaskStatusSuspended)
 	if waiting.ActiveSuspension == nil || string(waiting.ActiveSuspension.Request) != string(request) ||
 		string(waiting.Input) != string(input) {
 		t.Fatal("task inspection changed the accepted input or suspension request")
 	}
 	suspensionID := waiting.ActiveSuspension.ID
-	_, err = client.ResumeTask(ctx, interaction.ID, suspensionID, workflow.ResumeTaskRequest{
+	_, err = client.ResumeTask(ctx, interaction.ID, suspensionID, elcapitan.ResumeTaskRequest{
 		IdempotencyKey: "over-limit-resume", Input: boundaryDocument(execution.MaxInteractionBytes+1, "resume"),
 	})
 	integrationtest.CheckAPIError(t, err, http.StatusUnprocessableEntity, "invalid_resume_input")
-	if _, err := client.ResumeTask(ctx, interaction.ID, suspensionID, workflow.ResumeTaskRequest{
+	if _, err := client.ResumeTask(ctx, interaction.ID, suspensionID, elcapitan.ResumeTaskRequest{
 		IdempotencyKey: "payload-resume", Input: resume,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	finished := awaitReliabilityTask(t, ctx, client, interaction.ID, workflow.TaskStatusSucceeded)
+	finished := awaitReliabilityTask(t, ctx, client, interaction.ID, elcapitan.TaskStatusSucceeded)
 	if finished.CheckpointRevision != 3 || finished.HasPendingResume || string(finished.Result) != string(result) {
 		t.Fatal("maximum-size execution did not commit its result and acknowledged checkpoint")
 	}
@@ -99,20 +99,20 @@ func TestReliabilitySDKPayloadLimitsAcrossExecutionAndInspection(t *testing.T) {
 	}
 
 	for index := range pageSize {
-		accepted, created, err := client.SubmitTask(ctx, workflow.SubmitTaskRequest{
+		accepted, created, err := client.SubmitTask(ctx, elcapitan.SubmitTaskRequest{
 			IdempotencyKey: fmt.Sprintf("payload-page-%d", index), Definition: ref, Input: directInput,
 		})
 		if err != nil || !created {
 			t.Fatalf("submit payload page task %d: created=%t, %v", index, created, err)
 		}
-		awaitReliabilityTask(t, ctx, client, accepted.ID, workflow.TaskStatusSucceeded)
+		awaitReliabilityTask(t, ctx, client, accepted.ID, elcapitan.TaskStatusSucceeded)
 	}
-	page, err := client.ListTasks(ctx, workflow.ListTasksOptions{Status: workflow.TaskStatusSucceeded, Limit: pageSize})
+	page, err := client.ListTasks(ctx, elcapitan.ListTasksOptions{Status: elcapitan.TaskStatusSucceeded, Limit: pageSize})
 	if err != nil || len(page.Items) != pageSize || page.NextAfterID != page.Items[pageSize-1].ID {
 		t.Fatalf("read populated task page: items=%d cursor=%q: %v", len(page.Items), page.NextAfterID, err)
 	}
-	remainder, err := client.ListTasks(ctx, workflow.ListTasksOptions{
-		Status: workflow.TaskStatusSucceeded, Limit: pageSize, AfterID: page.NextAfterID,
+	remainder, err := client.ListTasks(ctx, elcapitan.ListTasksOptions{
+		Status: elcapitan.TaskStatusSucceeded, Limit: pageSize, AfterID: page.NextAfterID,
 	})
 	if err != nil || len(remainder.Items) != 1 || remainder.NextAfterID != "" {
 		t.Fatalf("read remaining task: items=%d cursor=%q: %v", len(remainder.Items), remainder.NextAfterID, err)

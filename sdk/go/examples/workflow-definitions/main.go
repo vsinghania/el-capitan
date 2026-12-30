@@ -9,7 +9,7 @@ import (
 	"os"
 	"time"
 
-	workflow "github.com/vsinghania/el-capitan/sdk/go"
+	"github.com/vsinghania/el-capitan/sdk/go"
 )
 
 func main() {
@@ -25,17 +25,17 @@ func run() error {
 	if endpoint == "" {
 		endpoint = "http://127.0.0.1:8080"
 	}
-	client, err := workflow.NewClient(workflow.ClientOptions{Endpoint: endpoint, APIKey: os.Getenv("WORKFLOW_API_KEY")})
+	client, err := elcapitan.NewClient(elcapitan.ClientOptions{Endpoint: endpoint, APIKey: os.Getenv("WORKFLOW_API_KEY")})
 	if err != nil {
 		return err
 	}
-	registration := workflow.RegisterWorkflowDefinitionRequest{
+	registration := elcapitan.RegisterWorkflowDefinitionRequest{
 		IdempotencyKey: "digest.workflow.example.v1",
 		Name:           "digest.bundle",
 		InputSchema:    json.RawMessage(`{"type":"object","required":["value"],"properties":{"value":{"type":"string"}}}`),
 		OutputSchema:   json.RawMessage(`{"type":"object"}`),
 		Output:         json.RawMessage(`{"bundle":{"$ref":{"source":"node_output","node":"bundle","pointer":"/sha256"}}}`),
-		Nodes: []workflow.WorkflowNode{
+		Nodes: []elcapitan.WorkflowNode{
 			digestNode("original", nil, `{"value":{"$ref":{"source":"workflow_input","pointer":"/value"}}}`),
 			digestNode("prefix", []string{"original"}, `{"value":{"$ref":{"source":"node_output","node":"original","pointer":"/sha256"}}}`),
 			digestNode("reference", []string{"original"}, `{"value":"reference document"}`),
@@ -54,9 +54,9 @@ func run() error {
 	return nil
 }
 
-func digestNode(key string, predecessors []string, input string) workflow.WorkflowNode {
-	return workflow.WorkflowNode{
-		Key: key, Kind: workflow.WorkflowTaskNode, DependsOn: predecessors, Input: json.RawMessage(input),
-		Definition: workflow.DefinitionReference{Scope: workflow.GlobalScope, Name: "data.sha256", Version: 1},
+func digestNode(key string, predecessors []string, input string) elcapitan.WorkflowNode {
+	return elcapitan.WorkflowNode{
+		Key: key, Kind: elcapitan.WorkflowTaskNode, DependsOn: predecessors, Input: json.RawMessage(input),
+		Definition: elcapitan.DefinitionReference{Scope: elcapitan.GlobalScope, Name: "data.sha256", Version: 1},
 	}
 }

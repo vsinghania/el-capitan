@@ -21,7 +21,7 @@ import (
 
 	"github.com/vsinghania/el-capitan/internal/integrationtest"
 	"github.com/vsinghania/el-capitan/internal/workerwire"
-	workflow "github.com/vsinghania/el-capitan/sdk/go"
+	"github.com/vsinghania/el-capitan/sdk/go"
 )
 
 const (
@@ -87,7 +87,7 @@ func TestEngineProcessRestartsAfterSuspensionAndResumeCommit(t *testing.T) {
 		_, err := resumeClient.ResumeTask(ctx, node.TaskID, suspension.SuspensionID, request)
 		resumeErr <- err
 	}()
-	resumed := receiveCommittedResponse[workflow.TaskSuspensionTransition](t, ctx, resumeResponse)
+	resumed := receiveCommittedResponse[elcapitan.TaskSuspensionTransition](t, ctx, resumeResponse)
 	fixture.requireQueuedResume(t, ctx, client, node.TaskID, resumed)
 	second.stop(t, syscall.SIGKILL)
 	resumeResponse.drop()
@@ -133,7 +133,7 @@ func TestRabbitMQRestartsWhileResumeTransactionIsOpen(t *testing.T) {
 	client := integrationtest.Client(t, engine.endpoint, fixture.actor.Key)
 	stop, done := fixture.startWorker(t, ctx, engine.endpoint, "suspending-worker", suspendReliabilityTask)
 	node := fixture.submit(t, ctx, engine.endpoint)
-	suspended := awaitReliabilityTask(t, ctx, client, node.TaskID, workflow.TaskStatusSuspended)
+	suspended := awaitReliabilityTask(t, ctx, client, node.TaskID, elcapitan.TaskStatusSuspended)
 	stop()
 	integrationtest.AwaitCleanup(t, done)
 
@@ -154,7 +154,7 @@ func TestRabbitMQRestartsWhileResumeTransactionIsOpen(t *testing.T) {
 	}
 
 	type resumeResult struct {
-		transition workflow.TaskSuspensionTransition
+		transition elcapitan.TaskSuspensionTransition
 		err        error
 	}
 	results := make(chan resumeResult, 1)
@@ -182,7 +182,7 @@ func TestRabbitMQRestartsWhileResumeTransactionIsOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var resumed workflow.TaskSuspensionTransition
+	var resumed elcapitan.TaskSuspensionTransition
 	select {
 	case result := <-results:
 		if result.err != nil {
@@ -209,14 +209,14 @@ func TestReliabilityResumeWaitingForTaskLockCannotOvertakeExpiration(t *testing.
 	client := integrationtest.Client(t, first.endpoint, fixture.actor.Key)
 	other := integrationtest.Client(t, second.endpoint, fixture.actor.Key)
 	stop, done := fixture.startWorker(t, ctx, second.endpoint, "timed-suspension-worker",
-		func(context.Context, workflow.Task) (workflow.HandlerResult, error) {
-			return workflow.Suspend(workflow.Suspension{
+		func(context.Context, elcapitan.Task) (elcapitan.HandlerResult, error) {
+			return elcapitan.Suspend(elcapitan.Suspension{
 				Checkpoint: json.RawMessage(reliabilityCheckpoint), Request: json.RawMessage("null"),
 				Timeout: new(4 * time.Second),
 			}), nil
 		})
 	node := fixture.submit(t, ctx, first.endpoint)
-	waiting := awaitReliabilityTask(t, ctx, client, node.TaskID, workflow.TaskStatusSuspended)
+	waiting := awaitReliabilityTask(t, ctx, client, node.TaskID, elcapitan.TaskStatusSuspended)
 	stop()
 	integrationtest.AwaitCleanup(t, done)
 	if waiting.ActiveSuspension == nil || waiting.ActiveSuspension.ExpiresAt == nil {
@@ -262,14 +262,14 @@ func TestReliabilityResumeWaitingForTaskLockCannotOvertakeExpiration(t *testing.
 	case <-ctx.Done():
 		t.Fatal("resume did not reconcile after the task lock was released")
 	}
-	failed := awaitReliabilityTask(t, ctx, client, node.TaskID, workflow.TaskStatusFailed)
+	failed := awaitReliabilityTask(t, ctx, client, node.TaskID, elcapitan.TaskStatusFailed)
 	history, err := client.GetTaskSuspension(ctx, node.TaskID, suspension.ID)
 	if err != nil || history.Status != "expired" || history.ResumeInput != nil || failed.ErrorCode != "suspension_timeout" ||
 		failed.SuspensionCount != 1 || failed.FailureCount != 0 || failed.AttemptCount != 1 {
 		t.Fatalf("expiration and resume did not resolve exclusively: %+v, %+v, %v", history, failed, err)
 	}
 	fixture.assertRecords(t, node.TaskID, 1, 1)
-	awaitReliabilityRun(t, ctx, client, failed.WorkflowRunID, workflow.WorkflowRunFailed, "")
+	awaitReliabilityRun(t, ctx, client, failed.WorkflowRunID, elcapitan.WorkflowRunFailed, "")
 	integrationtest.AssertDatabaseInvariants(t, fixture.database)
 }
 

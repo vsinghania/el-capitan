@@ -38,20 +38,20 @@ func TestWorkerRenewsAndRetryQueuesWhileBrokerDisconnected(t *testing.T) {
 	definition.Policy.RetryCap = 100 * time.Millisecond
 	fixture := newLifecycleHTTPFixture(t, options, definition, proxy.URL)
 
-	firstAttempt := make(chan workflow.Task, 1)
+	firstAttempt := make(chan elcapitan.Task, 1)
 	var offlineID atomic.Value
 	offlineID.Store("")
 	finish := make(chan struct{})
-	_, _ = startLifecycleWorker(t, fixture, proxy.URL, "partition-worker", time.Second, func(ctx context.Context, assignment workflow.Task) (workflow.HandlerResult, error) {
+	_, _ = startLifecycleWorker(t, fixture, proxy.URL, "partition-worker", time.Second, func(ctx context.Context, assignment elcapitan.Task) (elcapitan.HandlerResult, error) {
 		if assignment.FencingToken != 1 || assignment.TaskID == offlineID.Load() {
-			return workflow.Success(json.RawMessage(`{"sum":6}`)), nil
+			return elcapitan.Success(json.RawMessage(`{"sum":6}`)), nil
 		}
 		firstAttempt <- assignment
 		select {
 		case <-finish:
-			return workflow.HandlerResult{}, errors.New("transient dependency failure")
+			return elcapitan.HandlerResult{}, errors.New("transient dependency failure")
 		case <-ctx.Done():
-			return workflow.HandlerResult{}, ctx.Err()
+			return elcapitan.HandlerResult{}, ctx.Err()
 		}
 	})
 	accepted := submitIntegrationTask(t, fixture.ctx, fixture.endpoint, fixture.actor.key, definition.Name)
@@ -113,18 +113,18 @@ func TestWorkerDrainsWithRenewalsAndJoinsBeforeIgnoringHandlerReturns(t *testing
 	definition.Policy.RetryCap = 10 * time.Millisecond
 	fixture := newLifecycleHTTPFixture(t, options, definition, os.Getenv("TEST_BROKER_URL"))
 
-	started := make(chan workflow.Task, 2)
+	started := make(chan elcapitan.Task, 2)
 	cancelled := make(chan struct{}, 2)
 	releaseHandler := make(chan struct{})
 	cleanupHandler := sync.OnceFunc(func() { close(releaseHandler) })
 	defer cleanupHandler()
 	const drain = 1100 * time.Millisecond
-	stop, done := startLifecycleWorker(t, fixture, fixture.brokerURL, "draining-worker", drain, func(ctx context.Context, assignment workflow.Task) (workflow.HandlerResult, error) {
+	stop, done := startLifecycleWorker(t, fixture, fixture.brokerURL, "draining-worker", drain, func(ctx context.Context, assignment elcapitan.Task) (elcapitan.HandlerResult, error) {
 		started <- assignment
 		<-ctx.Done()
 		cancelled <- struct{}{}
 		<-releaseHandler
-		return workflow.Success(json.RawMessage(`{"sum":99}`)), nil
+		return elcapitan.Success(json.RawMessage(`{"sum":99}`)), nil
 	})
 
 	firstTask := submitIntegrationTask(t, fixture.ctx, fixture.endpoint, fixture.actor.key, definition.Name)
@@ -155,8 +155,8 @@ func TestWorkerDrainsWithRenewalsAndJoinsBeforeIgnoringHandlerReturns(t *testing
 	}
 	cleanupHandler()
 
-	_, _ = startLifecycleWorker(t, fixture, fixture.brokerURL, "replacement-worker", time.Second, func(context.Context, workflow.Task) (workflow.HandlerResult, error) {
-		return workflow.Success(json.RawMessage(`{"sum":6}`)), nil
+	_, _ = startLifecycleWorker(t, fixture, fixture.brokerURL, "replacement-worker", time.Second, func(context.Context, elcapitan.Task) (elcapitan.HandlerResult, error) {
+		return elcapitan.Success(json.RawMessage(`{"sum":6}`)), nil
 	})
 	recovered := fixture.awaitTaskStatus(t, firstTask.ID, "succeeded")
 	fixture.awaitTaskStatus(t, waiting.ID, "succeeded")
@@ -169,19 +169,19 @@ func TestWorkerReportsHandlerPanicAndReleasesItsSlot(t *testing.T) {
 	definition := integrationDefinition(integrationTaskType())
 	fixture := newLifecycleHTTPFixture(t, execution.DefaultLifecycleOptions(), definition, os.Getenv("TEST_BROKER_URL"))
 	var panicked atomic.Bool
-	_, _ = startLifecycleWorker(t, fixture, fixture.brokerURL, "panicking-worker", time.Second, func(context.Context, workflow.Task) (workflow.HandlerResult, error) {
+	_, _ = startLifecycleWorker(t, fixture, fixture.brokerURL, "panicking-worker", time.Second, func(context.Context, elcapitan.Task) (elcapitan.HandlerResult, error) {
 		if panicked.CompareAndSwap(false, true) {
 			panic("simulated handler failure")
 		}
-		return workflow.Success(json.RawMessage(`{"sum":6}`)), nil
+		return elcapitan.Success(json.RawMessage(`{"sum":6}`)), nil
 	})
 	first := submitLifecycleTask(t, fixture, "handler-panic", http.StatusAccepted)
-	failed := fixture.awaitTaskStatus(t, first.ID, workflow.TaskStatusFailed)
+	failed := fixture.awaitTaskStatus(t, first.ID, elcapitan.TaskStatusFailed)
 	if failed.ErrorCode != workerwire.HandlerPanicked || failed.AttemptCount != 1 {
 		t.Fatalf("worker did not report the handler panic: %+v", failed)
 	}
 	followup := submitLifecycleTask(t, fixture, "after-handler-panic", http.StatusAccepted)
-	fixture.awaitTaskStatus(t, followup.ID, workflow.TaskStatusSucceeded)
+	fixture.awaitTaskStatus(t, followup.ID, elcapitan.TaskStatusSucceeded)
 }
 
 func submitLifecycleTask(t *testing.T, fixture lifecycleHTTPFixture, key string, status int) integrationTask {
@@ -204,14 +204,14 @@ func submitDefinitionTask(t *testing.T, fixture lifecycleHTTPFixture, taskName, 
 	return snapshot
 }
 
-func receiveAssignment(t *testing.T, ctx context.Context, assignments <-chan workflow.Task) workflow.Task {
+func receiveAssignment(t *testing.T, ctx context.Context, assignments <-chan elcapitan.Task) elcapitan.Task {
 	t.Helper()
 	select {
 	case assignment := <-assignments:
 		return assignment
 	case <-ctx.Done():
 		t.Fatal("worker did not receive an assignment")
-		return workflow.Task{}
+		return elcapitan.Task{}
 	}
 }
 
@@ -221,23 +221,23 @@ func TestRevokedWorkerReturnsDeliveryToHealthyWorker(t *testing.T) {
 	fixture := newLifecycleHTTPFixture(t, options, definition, os.Getenv("TEST_BROKER_URL"))
 	channel := fixture.openBrokerChannel(t)
 
-	active := make(chan workflow.Task, 1)
+	active := make(chan elcapitan.Task, 1)
 	// A separate gate holds the healthy worker's only execution slot. Its
 	// unacknowledged notification also holds the consumer's delivery credit.
 	healthyGate := make(chan struct{})
 	releaseHealthy := sync.OnceFunc(func() { close(healthyGate) })
 	defer releaseHealthy()
 	var handlerStarted atomic.Bool
-	_, _ = startLifecycleWorker(t, fixture, fixture.brokerURL, "healthy-worker", time.Second, func(ctx context.Context, assignment workflow.Task) (workflow.HandlerResult, error) {
+	_, _ = startLifecycleWorker(t, fixture, fixture.brokerURL, "healthy-worker", time.Second, func(ctx context.Context, assignment elcapitan.Task) (elcapitan.HandlerResult, error) {
 		if handlerStarted.CompareAndSwap(false, true) {
 			active <- assignment
 			select {
 			case <-healthyGate:
 			case <-ctx.Done():
-				return workflow.HandlerResult{}, ctx.Err()
+				return elcapitan.HandlerResult{}, ctx.Err()
 			}
 		}
-		return workflow.Success(json.RawMessage(`{"sum":6}`)), nil
+		return elcapitan.Success(json.RawMessage(`{"sum":6}`)), nil
 	})
 	first := submitLifecycleTask(t, fixture, "occupy-healthy-worker", http.StatusAccepted)
 	if assignment := receiveAssignment(t, fixture.ctx, active); assignment.TaskID != first.ID {
@@ -255,14 +255,14 @@ func TestRevokedWorkerReturnsDeliveryToHealthyWorker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	revokedWorker, err := workflow.NewWorker(workflow.WorkerOptions{
+	revokedWorker, err := elcapitan.NewWorker(elcapitan.WorkerOptions{
 		ServiceURL: fixture.endpoint, APIKey: revokedKey.Token, BrokerURL: fixture.brokerURL,
 		WorkerID: "revoked-worker", ShutdownDrain: time.Second,
-		Handlers: map[workflow.DefinitionReference]workflow.HandlerRegistration{
-			{Name: fixture.taskName, Version: 1}: {Handler: func(context.Context, workflow.Task) (workflow.HandlerResult, error) {
+		Handlers: []elcapitan.TaskHandler{
+			integrationtest.NewHandler(elcapitan.DefinitionReference{Name: fixture.taskName, Version: 1}, func(context.Context, elcapitan.Task) (elcapitan.HandlerResult, error) {
 				t.Error("worker ran a handler after its API key was revoked")
-				return workflow.HandlerResult{}, workflow.Permanent(errors.New("revoked worker ran a handler"))
-			}},
+				return elcapitan.HandlerResult{}, elcapitan.Permanent(errors.New("revoked worker ran a handler"))
+			}),
 		},
 	})
 	if err != nil {
@@ -288,7 +288,7 @@ func TestRevokedWorkerReturnsDeliveryToHealthyWorker(t *testing.T) {
 	}
 	select {
 	case err := <-revokedResult:
-		if !errors.Is(err, workflow.ErrWorkerAuthentication) {
+		if !errors.Is(err, elcapitan.ErrWorkerAuthentication) {
 			t.Fatalf("revoked worker returned %v, want authentication error", err)
 		}
 	case <-fixture.ctx.Done():

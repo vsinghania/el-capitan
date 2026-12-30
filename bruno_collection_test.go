@@ -37,7 +37,7 @@ var (
 	brunoBody         = regexp.MustCompile(`(?m)^    type: json\n    data: \|-\n((?:      .*\n|\n)+)`)
 	brunoScript       = regexp.MustCompile(`(?m)^    - type: ([a-z-]+)\n      code: \|-\n((?:        .*\n|\n)+)`)
 	brunoUnguarded    = regexp.MustCompile(`(?m)^        bru\.setVar\([^\n]*res\.getBody\(\)`)
-	brunoSecret       = regexp.MustCompile(`expect\([^\n]*(?:\.api_key\b|broker_credentials|(?i:tenantKey|apiKey)\b)`)
+	brunoSecret       = regexp.MustCompile(`expect\([^\n]*(?:\.api_key\b|\bbroker_credentials|(?i:tenantKey|apiKey)\b)`)
 	pathParameter     = regexp.MustCompile(`^\{[^}]+\}$`)
 )
 

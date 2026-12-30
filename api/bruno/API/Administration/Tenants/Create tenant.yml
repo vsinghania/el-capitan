@@ -17,7 +17,8 @@ http:
     data: |-
       {
         "name": "bruno-example-tenant",
-        "initial_api_key_name": "initial"
+        "initial_api_key_name": "initial",
+        "initial_api_key_can_read_broker_credentials": false
       }
 
 runtime:
@@ -35,7 +36,9 @@ settings:
 
 docs: |-
   Choose the name and key once. Send the same request again after an error or a lost
-  response. The secrets appear only in the first 201 response, so store them at once.
+  response. The secrets appear only in the first 201 response, so store them at once. Set
+  initial_api_key_can_read_broker_credentials to true for a key that can read the current
+  broker credentials later. The value is part of the content that the key identifies.
 
   200 means that the tenant already exists. The credentials are absent. Send Issue tenant
   API key and Rotate broker credentials for new ones, then revoke the lost initial key.

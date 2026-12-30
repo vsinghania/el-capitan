@@ -26,6 +26,7 @@ runtime:
           for (const key of res.getBody().items) {
             expect(Object.hasOwn(key, "api_key")).to.equal(false);
             expect(Object.hasOwn(key, "secret_hash")).to.equal(false);
+            expect(key.can_read_broker_credentials).to.equal(false);
           }
         });
 

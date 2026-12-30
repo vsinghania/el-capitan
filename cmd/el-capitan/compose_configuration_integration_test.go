@@ -82,9 +82,12 @@ func TestComposeExposure(t *testing.T) {
 		shared map[string]string
 	}{
 		{
-			name:   "platform",
-			files:  []string{"compose.yaml"},
-			ports:  map[string][]string{"el-capitan": {"8080:8080"}},
+			name:  "platform",
+			files: []string{"compose.yaml"},
+			ports: map[string][]string{
+				"postgres":   {"54329:5432"},
+				"el-capitan": {"8080:8080"},
+			},
 			shared: map[string]string{"el-capitan": "el-capitan", "rabbitmq": "el-capitan-rabbitmq"},
 		},
 		{
@@ -153,6 +156,7 @@ func TestComposeRestartsOnlyLongRunningServices(t *testing.T) {
 
 func TestComposeAdvertisesTheBrokerItProvisions(t *testing.T) {
 	const (
+		key        = "BROKER_CREDENTIALS_ENCRYPTION_KEY=0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a\n"
 		local      = "RABBITMQ_MANAGEMENT_PASSWORD=local\nRABBITMQ_PORT=56001\n"
 		publisher  = "COMPOSE_BROKER_URL=amqps://engine:secret@broker.example:5671/team\n"
 		management = "COMPOSE_BROKER_MANAGEMENT_URL=https://manager:secret@broker.example:15671\n"
@@ -166,22 +170,26 @@ func TestComposeAdvertisesTheBrokerItProvisions(t *testing.T) {
 		management, worker, virtualHost string
 		failure                         string
 	}{
-		{name: "platform", files: platform, settings: local,
+		{name: "platform", files: platform, settings: key + local,
 			management: "http://el-capitan-private-rabbitmq:15672", worker: "amqp://el-capitan-rabbitmq:5672/", virtualHost: "/"},
-		{name: "host", files: host, settings: local,
+		{name: "host", files: host, settings: key + local,
 			management: "http://el-capitan-private-rabbitmq:15672", worker: "amqp://127.0.0.1:56001/", virtualHost: "/"},
 		{name: "platform without provisioning", files: platform},
 		{name: "host without provisioning", files: host},
-		{name: "platform with another broker", files: platform, settings: local + publisher + management + worker,
+		{name: "platform with another broker", files: platform, settings: key + local + publisher + management + worker,
 			management: "https://broker.example:15671", worker: "amqps://workers.example:5671/team", virtualHost: "team"},
-		{name: "host with another broker", files: host, settings: local + publisher + management + worker,
+		{name: "host with another broker", files: host, settings: key + local + publisher + management + worker,
 			management: "https://broker.example:15671", worker: "amqps://workers.example:5671/team", virtualHost: "team"},
-		{name: "another broker without local management", files: platform, settings: publisher + management,
+		{name: "another broker without local management", files: platform, settings: key + publisher + management,
 			management: "https://broker.example:15671", worker: "amqps://broker.example:5671/team", virtualHost: "team"},
-		{name: "platform with an unknown worker address", files: platform, settings: local + publisher + management,
+		{name: "platform with an unknown worker address", files: platform, settings: key + local + publisher + management,
 			failure: "COMPOSE_WORKER_BROKER_URL"},
-		{name: "host with an unknown worker address", files: host, settings: local + publisher + management,
+		{name: "host with an unknown worker address", files: host, settings: key + local + publisher + management,
 			failure: "COMPOSE_WORKER_BROKER_URL"},
+		{name: "local management without an encryption key", files: platform, settings: local,
+			failure: "BROKER_CREDENTIALS_ENCRYPTION_KEY"},
+		{name: "another broker without an encryption key", files: platform, settings: publisher + management,
+			failure: "BROKER_CREDENTIALS_ENCRYPTION_KEY"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			resolved, failure := resolveComposeConfiguration(t, test.files, test.settings)
@@ -194,7 +202,7 @@ func TestComposeAdvertisesTheBrokerItProvisions(t *testing.T) {
 			if failure != "" {
 				t.Fatal(failure)
 			}
-			for _, name := range []string{"BROKER_URL", "BROKER_MANAGEMENT_URL", "BROKER_MANAGEMENT_ALLOW_INSECURE", "WORKER_BROKER_URL"} {
+			for _, name := range []string{"BROKER_URL", "BROKER_MANAGEMENT_URL", "BROKER_MANAGEMENT_ALLOW_INSECURE", "WORKER_BROKER_URL", "BROKER_CREDENTIALS_ENCRYPTION_KEY"} {
 				t.Setenv(name, resolved.Services["el-capitan"].Environment[name])
 			}
 			provisioning, err := config.LoadProvisioning()

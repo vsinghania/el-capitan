@@ -1112,6 +1112,25 @@
         }
       }
     },
+    "/v1/tenants/me/broker-credentials": {
+      "get": {
+        "operationId": "getBrokerCredentials",
+        "description": "Return the broker credentials that were issued last to the tenant that owns the API key. The key needs can_read_broker_credentials. Reading never changes the credentials.",
+        "security": [{"TenantBearer": []}],
+        "responses": {
+          "200": {
+            "description": "The tenant's current broker credentials.",
+            "headers": {"Cache-Control": {"schema": {"type": "string", "const": "no-store"}}},
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TenantBrokerCredentials"}}}
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/BrokerCredentialsForbidden"},
+          "409": {"$ref": "#/components/responses/BrokerCredentialsNotStored"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "503": {"$ref": "#/components/responses/BrokerCredentialsUnavailable"}
+        }
+      }
+    },
     "/v1/admin/tenants": {
       "post": {
         "operationId": "createTenant",
@@ -2293,7 +2312,8 @@
             "maxLength": 128,
             "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
             "default": "initial"
-          }
+          },
+          "initial_api_key_can_read_broker_credentials": {"type": "boolean", "default": false, "description": "Let the key read the tenant's current broker credentials."}
         }
       },
       "TenantStatusChange": {
@@ -2377,10 +2397,11 @@
         "additionalProperties": false,
         "required": ["url"],
         "properties": {
-          "url": {"type": "string", "description": "AMQP URL for the tenant's workers, including the username and password."}
+          "url": {"type": "string", "minLength": 1, "description": "AMQP URL for the tenant's workers, including the username and password."}
         }
       },
-      "RotatedBrokerCredentials": {
+      "RotatedBrokerCredentials": {"$ref": "#/components/schemas/TenantBrokerCredentials"},
+      "TenantBrokerCredentials": {
         "type": "object",
         "additionalProperties": false,
         "required": ["tenant_id", "broker_credentials"],
@@ -2418,26 +2439,14 @@
         "required": ["name"],
         "properties": {
           "name": {"type": "string", "minLength": 1, "maxLength": 128},
-          "expires_at": {"type": ["string", "null"], "format": "date-time"}
+          "expires_at": {"type": ["string", "null"], "format": "date-time"},
+          "can_read_broker_credentials": {"type": "boolean", "default": false, "description": "Let the key read the tenant's current broker credentials."}
         }
       },
       "TenantApiKey": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "tenant_id", "name", "created_at", "expires_at", "revoked_at"],
-        "properties": {
-          "id": {"$ref": "#/components/schemas/ID"},
-          "tenant_id": {"$ref": "#/components/schemas/ID"},
-          "name": {"type": "string", "minLength": 1, "maxLength": 128},
-          "created_at": {"type": "string", "format": "date-time"},
-          "expires_at": {"type": ["string", "null"], "format": "date-time"},
-          "revoked_at": {"type": ["string", "null"], "format": "date-time"}
-        }
-      },
-      "IssuedTenantApiKey": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["id", "tenant_id", "name", "created_at", "expires_at", "revoked_at", "api_key"],
+        "required": ["id", "tenant_id", "name", "created_at", "expires_at", "revoked_at", "can_read_broker_credentials"],
         "properties": {
           "id": {"$ref": "#/components/schemas/ID"},
           "tenant_id": {"$ref": "#/components/schemas/ID"},
@@ -2445,6 +2454,21 @@
           "created_at": {"type": "string", "format": "date-time"},
           "expires_at": {"type": ["string", "null"], "format": "date-time"},
           "revoked_at": {"type": ["string", "null"], "format": "date-time"},
+          "can_read_broker_credentials": {"type": "boolean", "description": "Whether the key can read the tenant's current broker credentials."}
+        }
+      },
+      "IssuedTenantApiKey": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "tenant_id", "name", "created_at", "expires_at", "revoked_at", "can_read_broker_credentials", "api_key"],
+        "properties": {
+          "id": {"$ref": "#/components/schemas/ID"},
+          "tenant_id": {"$ref": "#/components/schemas/ID"},
+          "name": {"type": "string", "minLength": 1, "maxLength": 128},
+          "created_at": {"type": "string", "format": "date-time"},
+          "expires_at": {"type": ["string", "null"], "format": "date-time"},
+          "revoked_at": {"type": ["string", "null"], "format": "date-time"},
+          "can_read_broker_credentials": {"type": "boolean", "description": "Whether the key can read the tenant's current broker credentials."},
           "api_key": {"type": "string", "description": "Returned once. Store securely."}
         }
       },
@@ -2933,6 +2957,19 @@
       },
       "TenantSuspended": {
         "description": "The operator suspended the tenant (tenant_suspended). Accepted work continues.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+      },
+      "BrokerCredentialsForbidden": {
+        "description": "The key does not have can_read_broker_credentials (permission_denied) or the operator suspended the tenant (tenant_suspended).",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+      },
+      "BrokerCredentialsNotStored": {
+        "description": "The engine has no stored password for the tenant (broker_credentials_not_stored). An operator must rotate the tenant's broker credentials first.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+      },
+      "BrokerCredentialsUnavailable": {
+        "description": "The code is broker_credentials_pending while a change of the credentials is unfinished, broker_not_configured or temporarily_unavailable. An unfinished change that no request is working on stays pending until an operator repeats the rotation.",
+        "headers": {"Retry-After": {"schema": {"type": "integer", "minimum": 1}}},
         "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
       },
       "TenantProvisioning": {

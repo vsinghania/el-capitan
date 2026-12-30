@@ -14,6 +14,7 @@ ignored `.env`. See [the template](../.env.example) for defaults and units.
 | `BROKER_MANAGEMENT_ALLOW_INSECURE` | Permits plain HTTP to a management host other than loopback. Defaults to false. |
 | `BROKER_MANAGEMENT_TIMEOUT` | Limit for all broker requests of one creation or rotation. Default 3s, from 2s to 1m, and shorter than `HTTP_REQUEST_TIMEOUT`. A rotation takes at least one second of it. Raise it if RabbitMQ has many connections to close. |
 | `WORKER_BROKER_URL` | AMQP or AMQPS address returned to workers, without credentials. Defaults to the address of `BROKER_URL` and must use its virtual host. |
+| `BROKER_CREDENTIALS_ENCRYPTION_KEY` | Encrypts the broker passwords in PostgreSQL. Required with `BROKER_MANAGEMENT_URL`. 64 hexadecimal characters, for example from `openssl rand -hex 32`. See [how to keep it](#broker-credential-encryption-key). |
 | `HTTP_ADDRESS`, `HTTP_TLS_CERT_FILE`, `HTTP_TLS_KEY_FILE` | HTTP listener and direct TLS. Non-loopback addresses require a certificate and key by default. |
 | `HTTP_ALLOW_INSECURE` | Explicit opt-in for plain HTTP on a non-loopback address. Defaults to false. The development Compose service enables it and publishes the port on host loopback. |
 | `HTTP_REQUEST_TIMEOUT`, `HTTP_SHUTDOWN_TIMEOUT` | HTTP request and server drain bounds. |
@@ -85,16 +86,33 @@ MAX_ATTEMPT_TIMEOUT=1h sh scripts/worker-ack-timeout.sh /
   is installed, sets `consumer-timeout` above twice `MAX_ATTEMPT_TIMEOUT` and
   outranks every other queue policy of the virtual host.
 
+### Broker credential encryption key
+
+The engine stores each issued broker password encrypted with
+`BROKER_CREDENTIALS_ENCRYPTION_KEY`, so that a tenant can
+[read its credentials](../api/administration-v1.md#read-broker-credentials).
+
+- `make env` generates the key once and never replaces it.
+- Keep it in the secret manager, apart from the database and its backups. Both
+  together reveal the passwords.
+- Every replica and every `tenant create` command needs the same key. The engine
+  cannot detect a different one at startup.
+- If the key is lost or changed, workers keep running, but reading credentials that
+  were stored before returns 500. [Rotate](../api/administration-v1.md#rotate-broker-credentials)
+  each tenant's credentials to store them with the new key. This disconnects its workers.
+
 ## Run the server in Docker Compose
 
 | Mode | Start | Reachable from the host | On `dark-platform` |
 | --- | --- | --- | --- |
-| Platform, for other products in containers | `make env up` | The HTTP API at `127.0.0.1:8080` | `el-capitan:8080` and `el-capitan-rabbitmq:5672` |
+| Platform, for other products in containers | `make env up` | The HTTP API at `127.0.0.1:8080` and PostgreSQL at `127.0.0.1:$POSTGRES_PORT` | `el-capitan:8080` and `el-capitan-rabbitmq:5672` |
 | Host, for an engine, workers or tests on the host | `make env infra-up`, then `make migrate serve` | PostgreSQL at `POSTGRES_PORT`, AMQP at `RABBITMQ_PORT` and management at `RABBITMQ_MANAGEMENT_PORT`, all on `127.0.0.1` | Nothing |
 
 `make env` generates the credentials in `.env` once and keeps existing values. The
 generated passwords are hexadecimal. Others may need percent-encoding in the URLs,
 including `COMPOSE_DATABASE_URL` and `COMPOSE_BROKER_URL` for the containers.
+Run it again after an update. It adds settings that are missing, such as
+`BROKER_CREDENTIALS_ENCRYPTION_KEY`, without which Compose stops with an error.
 
 | Command | Effect |
 | --- | --- |
@@ -139,10 +157,13 @@ toolchain on the host.
 docker compose exec el-capitan el-capitan operator-key create --name platform-admin
 docker compose exec el-capitan el-capitan builtin install
 docker compose exec el-capitan el-capitan tenant create \
-  --name agentic-verse --idempotency-key agentic-verse
+  --name agentic-verse --idempotency-key agentic-verse \
+  --initial-api-key-can-read-broker-credentials
 ```
 
-`tenant create` prints `api_key.key` and `broker_credentials.url` once. The
+`tenant create` prints `api_key.key` and `broker_credentials.url` once. With the last
+flag the product needs only the API key and can
+[read the broker URL](../api/administration-v1.md#read-broker-credentials) itself. The
 [HTTP operation](../api/administration-v1.md#provision-a-tenant) with the operator
 key does the same. The built-in definitions are optional.
 
@@ -177,7 +198,7 @@ RabbitMQ and the engine restart after a crash or a Docker restart. The one-shot
 containers do not, but every `make up` runs them again with the current image.
 
 `make up` migrates the database while an earlier engine container is still running.
-If the [upgrade notes](#upgrade-to-schema-16) require stopped replicas, run
+If the [upgrade notes](#upgrade-to-schema-17) require stopped replicas, run
 `docker compose stop el-capitan` first. Migrations do not promise an upgrade
 without downtime.
 
@@ -239,6 +260,30 @@ The optional `task_timeout_ms` policy has no default. `MAX_TASK_TIMEOUT` bounds
 new definitions and admissions in whole milliseconds from 1ms through 24h.
 The default ceiling is 24h. Lowering it preserves accepted tasks and matching
 replays. See [overall task timeout](../api/tasks-v1.md#overall-task-timeout).
+
+## Upgrade to schema 17
+
+Migration 17 adds the encrypted broker password to each tenant's broker account and
+`can_read_broker_credentials` to its API keys. It changes no existing value. Tenants,
+API keys, broker users and connected workers continue as before.
+
+1. Add `BROKER_CREDENTIALS_ENCRYPTION_KEY` to the engine's settings if
+   `BROKER_MANAGEMENT_URL` is set. `make env` does this for the local setup. Without it
+   the new revision does not start.
+2. Back up PostgreSQL and stop all engine replicas. A schema 16 server does not start
+   against schema 17. Workers can keep running and reconnect.
+3. Run `make migrate startup-check`, then start the new revision.
+
+No existing key can read broker credentials, and no existing password is stored. To
+use the new operation for an existing tenant:
+
+1. Issue an API key with `can_read_broker_credentials`.
+2. [Rotate the broker credentials](../api/administration-v1.md#rotate-broker-credentials)
+   when its workers can be restarted. Until then the operation returns 409
+   `broker_credentials_not_stored`.
+
+The down migration deletes the stored passwords and the rights of the keys. No engine
+command runs it. Stop all replicas, apply the script by hand and set the version to 16.
 
 ## Upgrade to schema 16
 

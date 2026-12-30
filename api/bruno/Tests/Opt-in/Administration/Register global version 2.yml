@@ -1,7 +1,7 @@
 info:
   name: Register global version 2
   type: http
-  seq: 22
+  seq: 28
 
 http:
   method: POST

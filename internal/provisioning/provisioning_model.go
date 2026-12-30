@@ -31,6 +31,17 @@ var (
 	// ErrWorkerQueuePolicy means a ready queue could get an acknowledgement timeout
 	// that is too short for the longest attempt.
 	ErrWorkerQueuePolicy = errors.New("broker policy for worker ready queues is unsafe")
+
+	ErrCredentialsForbidden = errors.New("API key cannot read broker credentials")
+	// ErrCredentialsPending means a change of the broker user has not finished, so
+	// the stored credentials may already be revoked.
+	ErrCredentialsPending = errors.New("broker credentials are being changed")
+	// ErrCredentialsNotStored means the engine never stored the tenant's password.
+	// A rotation stores the next one.
+	ErrCredentialsNotStored = errors.New("broker credentials are not stored")
+	// ErrCredentialsUnreadable means the stored password does not match the
+	// encryption key, tenant or user.
+	ErrCredentialsUnreadable = errors.New("stored broker credentials cannot be decrypted")
 )
 
 // IncompleteError reports a failed attempt on a reserved tenant. Repeating the
@@ -51,11 +62,19 @@ type CreateRequest struct {
 	Name           string
 	// InitialKeyName defaults to DefaultInitialKeyName.
 	InitialKeyName string
+	// InitialKeyCanReadBrokerCredentials grants that right to the first key.
+	InitialKeyCanReadBrokerCredentials bool
 }
 
+// fingerprint adds the right only when it is granted, so requests from before it
+// existed keep their fingerprint.
 func (request CreateRequest) fingerprint() string {
 	digest := sha256.New()
-	for _, field := range []string{request.Name, request.InitialKeyName} {
+	fields := []string{request.Name, request.InitialKeyName}
+	if request.InitialKeyCanReadBrokerCredentials {
+		fields = append(fields, "can_read_broker_credentials")
+	}
+	for _, field := range fields {
 		digest.Write([]byte(field))
 		digest.Write([]byte{0})
 	}
@@ -112,4 +131,29 @@ type BrokerUser struct {
 	TenantID tenant.TenantID
 	Username string
 	Password string
+}
+
+// StoredCredentials is what the engine knows about a tenant's broker user.
+type StoredCredentials struct {
+	TenantStatus  tenant.Status
+	ChangePending bool
+	// Username is empty before the first issue.
+	Username string
+	// EncryptedPassword is empty for a user that was issued before passwords were
+	// stored.
+	EncryptedPassword []byte
+}
+
+// requireUsable reports why the credentials cannot be returned.
+func (stored StoredCredentials) requireUsable() error {
+	if err := stored.TenantStatus.RequireActive(); err != nil {
+		return err
+	}
+	if stored.ChangePending {
+		return ErrCredentialsPending
+	}
+	if stored.Username == "" || len(stored.EncryptedPassword) == 0 {
+		return ErrCredentialsNotStored
+	}
+	return nil
 }

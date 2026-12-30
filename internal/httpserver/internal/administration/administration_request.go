@@ -26,6 +26,8 @@ var (
 type createTenantRequest struct {
 	Name              string  `json:"name"`
 	InitialAPIKeyName *string `json:"initial_api_key_name"`
+
+	InitialAPIKeyCanReadBrokerCredentials bool `json:"initial_api_key_can_read_broker_credentials"`
 }
 
 // initialKeyName is empty when the request omits the name. An explicit empty
@@ -47,6 +49,8 @@ type changeTenantRequest struct {
 type createKeyRequest struct {
 	Name      string     `json:"name"`
 	ExpiresAt *time.Time `json:"expires_at"`
+
+	CanReadBrokerCredentials bool `json:"can_read_broker_credentials"`
 }
 
 func decodeBody(writer http.ResponseWriter, request *http.Request, target any, allowed ...string) error {

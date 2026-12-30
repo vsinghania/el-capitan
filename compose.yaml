@@ -1,8 +1,9 @@
 name: el-capitan
 
-# make up runs this file as it is. Only the engine's HTTP port is published, on
-# loopback. Other products on this host reach the engine and the broker by their
-# aliases on dark-platform. compose.host.yaml changes both for work on the host.
+# make up runs this file as it is. Only the engine's HTTP port and PostgreSQL are
+# published, both on loopback. Other products on this host reach the engine and the
+# broker by their aliases on dark-platform. compose.host.yaml publishes the broker
+# instead, for work on the host.
 #
 # Every container also answers to its service name on its networks, so another
 # product on dark-platform can own the names postgres or rabbitmq. The engine
@@ -36,6 +37,8 @@ services:
     networks:
       default:
         aliases: ["el-capitan-private-postgres"]
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-54329}:5432"
     healthcheck:
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "workflow", "-d", "workflow"]
       interval: 2s
@@ -103,6 +106,8 @@ services:
       BROKER_MANAGEMENT_ALLOW_INSECURE: "true"
       # The default is the local broker. Another one needs its own worker address.
       WORKER_BROKER_URL: "${COMPOSE_WORKER_BROKER_URL:-${COMPOSE_BROKER_MANAGEMENT_URL:+${RABBITMQ_MANAGEMENT_PASSWORD:+${COMPOSE_WORKER_BROKER_URL:?Set it to the address that workers use for the other broker}}}${RABBITMQ_MANAGEMENT_PASSWORD:+amqp://el-capitan-rabbitmq:5672/}}"
+      # Encrypts stored broker passwords. Provisioning needs it.
+      BROKER_CREDENTIALS_ENCRYPTION_KEY: "${BROKER_CREDENTIALS_ENCRYPTION_KEY:-${COMPOSE_BROKER_MANAGEMENT_URL:+${BROKER_CREDENTIALS_ENCRYPTION_KEY:?Run make env to add it}}${RABBITMQ_MANAGEMENT_PASSWORD:+${BROKER_CREDENTIALS_ENCRYPTION_KEY:?Run make env to add it}}}"
       HTTP_ADDRESS: "0.0.0.0:8080"
       HTTP_ALLOW_INSECURE: "true"
       HTTP_TLS_CERT_FILE: ""

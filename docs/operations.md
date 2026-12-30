@@ -53,7 +53,7 @@ investigating, then use the error code.
   example `create user: status 401`. They contain no credentials.
 - An interrupted attempt can leave a RabbitMQ user behind. The next attempt
   deletes it. RabbitMQ can also apply a request late and create such a user
-  again. Its password was never returned or stored, so it gives no access. To
+  again. Its password was never returned or committed, so it gives no access. To
   find leftovers, compare `rabbitmqctl list_users` with the `broker.username` of
   each tenant, and delete the others that start with `wfe-tenant-`.
 - `workflow_administration_total` counts operations by outcome.
@@ -62,6 +62,23 @@ investigating, then use the error code.
 
 During a RabbitMQ management outage existing tenants keep working. Only creation
 and rotation fail.
+
+## Broker credential read failures
+
+A tenant reads its broker URL with `GET /v1/tenants/me/broker-credentials`.
+[Response codes](../api/administration-v1.md#read-broker-credentials)
+
+- `broker_credentials_pending` lasts until the unfinished rotation succeeds. If the
+  tenant shows `change_pending` and nobody is rotating it, repeat the rotation.
+- `broker_credentials_not_stored` needs one rotation. The tenant has no engine-managed
+  user yet, or its password was issued before schema 17.
+- `internal_error` with the log event `broker credential read failed` and
+  `stored broker credentials cannot be decrypted` means that the replica has another
+  `BROKER_CREDENTIALS_ENCRYPTION_KEY` than the one that stored the password. Restore the
+  key, or rotate the tenant's credentials if it is lost.
+
+The event `broker credential read processed` records `tenant_id`, `api_key_id` and the
+`outcome` of each read. Logs never contain the URL.
 
 ## RabbitMQ acknowledgement timeout
 

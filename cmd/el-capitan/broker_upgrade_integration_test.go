@@ -223,6 +223,7 @@ func isolatedComposeEnvironment(t *testing.T, project, brokerPassword, managemen
 		"RABBITMQ_PORT=0",
 		"RABBITMQ_MANAGEMENT_PORT=0",
 		"RABBITMQ_MANAGEMENT_PASSWORD="+managementPassword,
+		"BROKER_CREDENTIALS_ENCRYPTION_KEY="+strings.Repeat("0a", 32),
 		"BROKER_NODE_HOST=",
 		"MAX_ATTEMPT_TIMEOUT=",
 	)

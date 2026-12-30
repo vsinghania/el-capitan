@@ -63,6 +63,9 @@ type cliKey struct {
 	CreatedAt time.Time       `json:"created_at"`
 	ExpiresAt *time.Time      `json:"expires_at"`
 	RevokedAt *time.Time      `json:"revoked_at"`
+
+	// Operator keys never have this right.
+	CanReadBrokerCredentials bool `json:"can_read_broker_credentials,omitempty"`
 }
 
 type cliIssuedKey struct {

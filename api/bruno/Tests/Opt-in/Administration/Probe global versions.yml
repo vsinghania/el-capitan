@@ -1,7 +1,7 @@
 info:
   name: Probe global versions
   type: http
-  seq: 30
+  seq: 36
 
 http:
   method: HEAD

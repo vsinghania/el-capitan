@@ -2,7 +2,8 @@
 
 Accepted. Replaces the manual broker setup of
 [ADR 0021](0021-tenant-standalone-execution.md) for new tenants and the per-run
-credentials of [ADR 0030](0030-development-demo.md).
+credentials of [ADR 0030](0030-development-demo.md). [ADR 0039](0039-tenant-broker-credential-retrieval.md)
+now stores the issued password encrypted.
 
 ## Context
 

@@ -18,9 +18,12 @@ export COMPOSE_FILE="compose.yaml:$scratch/override.yaml"
 export COMPOSE_PATH_SEPARATOR=:
 export WORKFLOW_COMPOSE_ENV_FILE="$scratch/env"
 export WORKFLOW_HTTP_PORT="${SMOKE_HTTP_PORT:-28096}"
+# Docker selects a free port.
+export POSTGRES_PORT=0
 export WORKFLOW_COMPOSE_IMAGE="${1:-$project}"
 unset POSTGRES_PASSWORD RABBITMQ_PASSWORD RABBITMQ_MANAGEMENT_PASSWORD COMPOSE_DATABASE_URL COMPOSE_BROKER_URL
 unset COMPOSE_BROKER_MANAGEMENT_URL COMPOSE_WORKER_BROKER_URL BROKER_NODE_HOST MAX_ATTEMPT_TIMEOUT
+unset BROKER_CREDENTIALS_ENCRYPTION_KEY
 
 compose() {
     docker compose --env-file "$scratch/env" "$@"
@@ -58,6 +61,7 @@ passed() {
     for name in POSTGRES_PASSWORD RABBITMQ_PASSWORD RABBITMQ_MANAGEMENT_PASSWORD; do
         printf '%s=%s\n' "$name" "$(openssl rand -hex 24)"
     done > "$scratch/env"
+    printf 'BROKER_CREDENTIALS_ENCRYPTION_KEY=%s\n' "$(openssl rand -hex 32)" >> "$scratch/env"
 )
 printf 'networks:\n  platform:\n    name: %s\n' "$network" > "$scratch/override.yaml"
 if [ -n "${SMOKE_SUBNET:-}" ]; then
@@ -93,8 +97,8 @@ done
 passed 'the stack is ready, with another product using the names postgres and rabbitmq'
 
 published=$(compose ps --all --quiet | xargs docker inspect --format \
-    '{{$name := index .Config.Labels "com.docker.compose.service"}}{{range $port, $bindings := .HostConfig.PortBindings}}{{range $bindings}}{{$name}} {{.HostIp}} {{$port}}{{"\n"}}{{end}}{{end}}' | sed '/^$/d')
-test "$published" = 'el-capitan 127.0.0.1 8080/tcp' || fail "unexpected published ports: $published"
+    '{{$name := index .Config.Labels "com.docker.compose.service"}}{{range $port, $bindings := .HostConfig.PortBindings}}{{range $bindings}}{{$name}} {{.HostIp}} {{$port}}{{"\n"}}{{end}}{{end}}' | sed '/^$/d' | sort | tr '\n' ',')
+test "$published" = 'el-capitan 127.0.0.1 8080/tcp,postgres 127.0.0.1 5432/tcp,' || fail "unexpected published ports: $published"
 members=$(docker network inspect --format '{{range .Containers}}{{.Name}}{{"\n"}}{{end}}' "$network" | sed '/^$/d' | sort | tr '\n' ' ')
 test "$members" = "$project-el-capitan-1 $neighbor $project-rabbitmq-1 " || fail "unexpected members of the shared network: $members"
 docker exec "$neighbor" wget -q -T 5 -O /dev/null http://el-capitan:8080/readyz || fail 'el-capitan:8080 is unreachable'
@@ -102,13 +106,20 @@ docker exec "$neighbor" nc -z -w 5 el-capitan-rabbitmq 5672 || fail 'el-capitan-
 if docker exec "$neighbor" nslookup el-capitan-private-postgres > /dev/null 2>&1; then
     fail 'the private database name resolves on the shared network'
 fi
-passed 'only the engine and the broker are on the shared network, and only HTTP is published, on loopback'
+passed 'only the engine and the broker are on the shared network, and only HTTP and PostgreSQL are published, on loopback'
 
 compose exec -T el-capitan el-capitan builtin install > /dev/null 2>&1
-created=$(compose exec -T el-capitan el-capitan tenant create --name smoke --idempotency-key smoke 2> /dev/null)
+created=$(compose exec -T el-capitan el-capitan tenant create --name smoke --idempotency-key smoke \
+    --initial-api-key-can-read-broker-credentials 2> /dev/null)
 tenant_key=$(printf '%s' "$created" | jq -er .api_key.key)
-broker_url=$(printf '%s' "$created" | jq -er .broker_credentials.url)
+issued_url=$(printf '%s' "$created" | jq -er .broker_credentials.url)
 unset created
+broker_url=$(docker exec "$neighbor" wget -q -T 5 -O - --header "Authorization: Bearer $tenant_key" \
+    http://el-capitan:8080/v1/tenants/me/broker-credentials | jq -er .broker_credentials.url) ||
+    fail 'the tenant could not read its broker credentials'
+test "$broker_url" = "$issued_url" || fail 'the tenant read other broker credentials than it was issued'
+unset issued_url
+passed 'another container read its broker credentials with its API key'
 case "$broker_url" in
     amqp://wfe-tenant-*@el-capitan-rabbitmq:5672/*) ;;
     *) fail 'the tenant did not receive restricted credentials for el-capitan-rabbitmq:5672' ;;

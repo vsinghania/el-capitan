@@ -53,6 +53,10 @@ type ScheduleHandlerDependencies struct {
 	Service schedule.IService
 }
 
+type TenantHandlerDependencies struct {
+	ProvisioningService provisioning.IService
+}
+
 type AdministrationHandlerDependencies struct {
 	TenantService       tenant.IService
 	ProvisioningService provisioning.IService
@@ -73,6 +77,7 @@ type HandlerFactory struct {
 	WorkflowDefinitions WorkflowDefinitionHandlerDependencies
 	WorkflowRuns        WorkflowRunHandlerDependencies
 	Schedules           ScheduleHandlerDependencies
+	Tenants             TenantHandlerDependencies
 	Administration      AdministrationHandlerDependencies
 	Authentication      AuthenticationDependencies
 	Readiness           httpserver.IReadiness
@@ -93,7 +98,11 @@ func (factory HandlerFactory) buildProtectedRoutes() ([]httpserver.IRoutes, erro
 	if err != nil {
 		return nil, err
 	}
-	routes := []httpserver.IRoutes{tenants.NewHandler(middleware)}
+	tenantHandler, err := tenants.NewHandler(factory.Tenants.ProvisioningService, middleware)
+	if err != nil {
+		return nil, err
+	}
+	routes := []httpserver.IRoutes{tenantHandler}
 	if factory.Tasks.TaskService != nil {
 		handler, err := tasks.NewHandler(factory.Tasks.TaskService, factory.Tasks.AttemptHistory, middleware)
 		if err != nil {

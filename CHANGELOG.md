@@ -9,9 +9,21 @@ and [Semantic Versioning](https://semver.org/).
 
 - The OpenAPI contract documents the `HEAD` operations that the engine already served.
 - `make test-bruno` runs the Bruno collection against its own disposable stack.
+- `GET /v1/tenants/me/broker-credentials` returns a tenant's current broker URL to an API
+  key with `can_read_broker_credentials`. Operators grant that right when they create a
+  tenant or issue a key, over HTTP or with the CLI. It is off by default and for all
+  existing keys. The SDKs add `GetBrokerCredentials` and `tenants.getBrokerCredentials()`.
+  See [Read broker credentials](api/administration-v1.md#read-broker-credentials).
 
 ### Changed
 
+- **Upgrade step:** an engine with `BROKER_MANAGEMENT_URL` needs
+  `BROKER_CREDENTIALS_ENCRYPTION_KEY` and does not start without it. `make env` adds one
+  to an existing `.env`. Migration 17 is additive. Existing tenants, keys and workers are
+  unaffected, but a tenant needs one broker credential rotation before it can read its
+  credentials. See the [schema 17 notes](docs/configuration.md#upgrade-to-schema-17).
+- Broker passwords are stored encrypted. They were not stored before. API key metadata
+  includes `can_read_broker_credentials`.
 - **Bruno collection:** requests are grouped by domain under `API`, and assertions moved to
   scenarios under `Tests`. Keys come from an ignored `api/bruno/.env` instead of secret
   environment variables. See the [collection guide](api/bruno/README.md).
@@ -21,6 +33,10 @@ and [Semantic Versioning](https://semver.org/).
   `COMPOSE_PROJECT_NAME=workflow-engine` and preserve the existing passwords.
   See the [upgrade notes](docs/configuration.md#upgrade-from-the-old-compose-project-name).
   API endpoints, worker credentials and SDK contracts are unchanged.
+- `make up` and `docker compose up` publish PostgreSQL on `127.0.0.1` at
+  `POSTGRES_PORT`, 54329 by default. Set another port if it is in use. The broker
+  still needs `compose.host.yaml`. See
+  [Docker Compose](docs/configuration.md#run-the-server-in-docker-compose).
 
 ## [0.6.0]
 

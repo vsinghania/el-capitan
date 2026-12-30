@@ -172,6 +172,9 @@ func publicResponseOperation(t *testing.T, ctx context.Context, client *Client, 
 	case "getCurrentTenant":
 		_, err := client.GetCurrentTenant(ctx)
 		return err
+	case "getBrokerCredentials":
+		_, err := client.GetBrokerCredentials(ctx)
+		return err
 	case "listSchedules":
 		_, err := client.ListSchedules(ctx, ListSchedulesOptions{})
 		return err

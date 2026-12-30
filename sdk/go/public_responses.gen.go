@@ -24,6 +24,9 @@ var publicResponseShapes = map[string]responseShape{
 		"finished_at":       {types: []string{"string"}},
 		"error_code":        {values: []string{"handler_failed", "retryable_failure", "permanent_failure", "invalid_result", "handler_panicked", "lease_expired", "timed_out"}},
 	}},
+	"BrokerCredentials": {types: []string{"object"}, required: []string{"url"}, fields: map[string]responseShape{
+		"url": {types: []string{"string"}, minLength: 1},
+	}},
 	"CurrentTenant": {types: []string{"object"}, required: []string{"id", "status"}, fields: map[string]responseShape{
 		"id":     {reference: "ID"},
 		"status": {types: []string{"string"}, values: []string{"active", "suspended"}},
@@ -189,6 +192,10 @@ var publicResponseShapes = map[string]responseShape{
 		"expired_at":                   {types: []string{"string"}},
 		"terminated_at":                {types: []string{"string"}},
 	}},
+	"TenantBrokerCredentials": {types: []string{"object"}, required: []string{"tenant_id", "broker_credentials"}, fields: map[string]responseShape{
+		"tenant_id":          {reference: "ID"},
+		"broker_credentials": {reference: "BrokerCredentials"},
+	}},
 	"WorkflowDefinition": {types: []string{"object"}, required: []string{"id", "name", "latest_version"}, fields: map[string]responseShape{
 		"id":             {types: []string{"string"}},
 		"name":           {reference: "TaskDefinitionName"},
@@ -299,6 +306,8 @@ func publicResponseName(destination any) string {
 		return "TaskSuspension"
 	case *TaskSuspensionPage:
 		return "TaskSuspensionPage"
+	case *TenantBrokerCredentials:
+		return "TenantBrokerCredentials"
 	case *WorkflowDefinitionPage:
 		return "WorkflowDefinitionPage"
 	case *WorkflowDefinitionVersion:

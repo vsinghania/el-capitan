@@ -21,6 +21,7 @@ const (
 	taskDefinitionsPath          = "/v1/task-definitions"
 	workflowDefinitionsPath      = "/v1/workflow-definitions"
 	currentTenantPath            = "/v1/tenants/me"
+	brokerCredentialsPath        = "/v1/tenants/me/broker-credentials"
 	defaultResponseLimit         = 1 << 20
 	workflowVersionResponseLimit = defaultResponseLimit + 256<<10
 )
@@ -69,6 +70,15 @@ func (client *Client) GetCurrentTenant(ctx context.Context) (CurrentTenant, erro
 	var current CurrentTenant
 	err := client.get(ctx, currentTenantPath, nil, &current, defaultResponseLimit)
 	return current, err
+}
+
+// GetBrokerCredentials reads the tenant's current RabbitMQ credentials without
+// changing them. The API key needs can_read_broker_credentials. Read them again
+// after a rotation.
+func (client *Client) GetBrokerCredentials(ctx context.Context) (TenantBrokerCredentials, error) {
+	var credentials TenantBrokerCredentials
+	err := client.get(ctx, brokerCredentialsPath, nil, &credentials, defaultResponseLimit)
+	return credentials, err
 }
 
 // RegisterTaskDefinition returns created=false when the engine replays a key.

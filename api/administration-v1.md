@@ -37,6 +37,10 @@ The file uses the [registry registration body](task-definitions-v1.md).
 prints the same response. It needs the
 [RabbitMQ management settings](../docs/configuration.md#automatic-tenant-provisioning).
 `--initial-api-key-name` is optional.
+`--initial-api-key-can-read-broker-credentials` lets the first key
+[read the broker credentials](#read-broker-credentials). For later keys, use
+`api-key create --can-read-broker-credentials`. The key metadata of the CLI shows
+`can_read_broker_credentials` only when it is true.
 
 The CLI emits a new `api_key` only in the creation response on stdout.
 Transfer it to the credential store used by that client and protect the
@@ -62,7 +66,9 @@ curl --fail-with-body -X POST "$ENGINE_URL/v1/admin/tenants" \
   -d '{"name":"acme","initial_api_key_name":"backend"}'
 ```
 
-`initial_api_key_name` defaults to `initial`. The response is 201 when this
+`initial_api_key_name` defaults to `initial`. Set
+`initial_api_key_can_read_broker_credentials` to true if this key may
+[read the broker credentials](#read-broker-credentials). It defaults to false. The response is 201 when this
 request activated the tenant:
 
 ```json
@@ -79,12 +85,13 @@ request activated the tenant:
     }
   },
   "api_key": {"id": "R256RQY3EZI6NWBXD3RVCEW7UG", "key": "<shown once>"},
-  "broker_credentials": {"url": "<AMQP URL with credentials, shown once>"}
+  "broker_credentials": {"url": "<AMQP URL with credentials>"}
 }
 ```
 
 Store `api_key.key` and `broker_credentials.url` at once. The engine keeps only
-a hash of the key and never stores the password. Give both to the tenant's workers
+a hash of the key. It stores the broker password encrypted, and only an API key with
+`can_read_broker_credentials` can read it again. Give both to the tenant's workers
 as `WORKFLOW_API_KEY` and `BROKER_URL`.
 
 Repeat the request with the same key and body after an error or a lost response:
@@ -93,7 +100,7 @@ Repeat the request with the same key and body after an error or a lost response:
 | --- | --- |
 | 201 | This request finished the creation. |
 | 200 | It had already finished. `api_key.key` and `broker_credentials` are absent. |
-| 409 `idempotency_conflict` | The key belongs to a request with another name or key name. |
+| 409 `idempotency_conflict` | The key belongs to a request with another name, key name or key right. |
 | 409 `tenant_name_conflict` | Another tenant has the name. |
 | 503 `provisioning_in_progress` | Another attempt is running, or one crashed. Its lease ends within the management timeout plus 10 seconds. |
 | 503 `broker_unavailable` | A management request failed or its outcome is unknown. |
@@ -103,8 +110,9 @@ Repeat the request with the same key and body after an error or a lost response:
 A 5xx response includes `tenant_id` once the tenant is reserved. The tenant stays
 `provisioning` and cannot get API keys, be suspended or rotate credentials until
 a repeated request succeeds. If the 201 response was lost, the repeat returns
-200. Then issue another API key, revoke `api_key.id` and rotate the broker
-credentials.
+200. Then issue another API key with `can_read_broker_credentials`, revoke
+`api_key.id` and read the broker credentials with the new key. If the lost response
+may have reached somebody else, rotate the broker credentials as well.
 
 ### Broker access
 
@@ -131,13 +139,49 @@ dead-letter exchange and purge their own ready queues. These permissions isolate
 access to resource names. Broker CPU, memory, disk and connection capacity
 remain shared across tenants.
 
+### Read broker credentials
+
+`GET /v1/tenants/me/broker-credentials` takes a tenant API key and returns the current
+broker URL of its tenant:
+
+```sh
+curl --fail-with-body "$ENGINE_URL/v1/tenants/me/broker-credentials" \
+  -H "Authorization: Bearer $WORKFLOW_API_KEY"
+```
+
+```json
+{"tenant_id": "<tenant-id>", "broker_credentials": {"url": "<AMQP URL with credentials>"}}
+```
+
+The request changes nothing, so repeat it at any time. The URL has the address of
+`WORKER_BROKER_URL`. The SDKs expose it as `GetBrokerCredentials` and
+`tenants.getBrokerCredentials()`. Workers still take a broker URL as an option and do
+not call it themselves.
+
+An operator grants the right per key, with `can_read_broker_credentials` when the key is
+issued. It cannot be added to an existing key. A worker does not need it. Give it only
+to the client that distributes the credentials.
+
+| Result | Meaning |
+| --- | --- |
+| 401 `unauthorized` | The key is missing, unknown, expired or revoked. |
+| 403 `permission_denied` | The key does not have the right. |
+| 403 `tenant_suspended` | The tenant is suspended. |
+| 409 `broker_credentials_not_stored` | The engine never stored the password: the tenant uses a manual broker user, or its credentials were issued before schema 17. An operator must rotate them once. |
+| 503 `broker_credentials_pending` | A rotation is running or did not finish, so the stored credentials may no longer work. Repeat the request. If it persists, an operator must repeat the rotation. |
+| 503 `broker_not_configured` | The engine has no management settings. |
+
+A key that has read the URL knows it until the next rotation. After such a key leaks,
+revoke it and rotate the broker credentials.
+[ADR 0039](../docs/decisions/0039-tenant-broker-credential-retrieval.md)
+
 ### Rotate broker credentials
 
 `POST /v1/admin/tenants/{id}/broker-credentials/rotate` takes no body and
 returns 200:
 
 ```json
-{"tenant_id": "<tenant-id>", "broker_credentials": {"url": "<shown once>"}}
+{"tenant_id": "<tenant-id>", "broker_credentials": {"url": "<AMQP URL with credentials>"}}
 ```
 
 The engine creates a new user with the same permissions, deletes the old one and
@@ -150,12 +194,14 @@ that had already sent the password. Its name is never used again.
 
 Connected workers lose their subscriptions. Running tasks keep their lease and
 finish over HTTP, and RabbitMQ redelivers their notifications. The workers retry
-the old credentials every second, so give them the new URL and restart them. Queued
-tasks wait in the meantime.
+the old credentials every second, so give them the new URL and restart them. An API key
+with `can_read_broker_credentials` can [read it](#read-broker-credentials). Queued tasks
+wait in the meantime.
 
 After an error, rotate again. The old credentials may already have stopped
 working, and `broker.change_pending` is true until a rotation succeeds. After a
-lost response, rotate again as well. Each success returns new credentials.
+lost response, read the credentials with a key that has the right, or rotate again.
+Each success returns new credentials.
 
 ### Adopt a tenant with a manual broker user
 
@@ -163,7 +209,7 @@ Tenants created before schema 15 have `"broker": null` and keep working with
 the user an operator made. To move one to the engine-managed user:
 
 1. Rotate its broker credentials. This creates an engine-managed user and
-   leaves the manual user alone.
+   leaves the manual user alone. From then on the tenant can read its credentials.
 2. Restart the workers with the returned URL.
 3. Delete the manual user with `rabbitmqctl delete_user`, and close its
    connections with `rabbitmqctl close_all_user_connections <user> "replaced"`.
@@ -212,7 +258,7 @@ Bearer credentials are separate.
 | `GET /v1/admin/tenants/{id}` | Read the tenant, its status and its broker user. |
 | `PATCH /v1/admin/tenants/{id}` | [Suspend or reactivate](#suspend-and-reactivate-a-tenant) the tenant. |
 | `POST /v1/admin/tenants/{id}/broker-credentials/rotate` | [Replace the RabbitMQ user](#rotate-broker-credentials). |
-| `POST /v1/admin/tenants/{id}/api-keys` | Issue a key from `{"name":"api-client"}`. A tenant that is still provisioning returns 409. Add `expires_at` to set expiration. The 201 response includes `api_key` once and uses `Cache-Control: no-store`. |
+| `POST /v1/admin/tenants/{id}/api-keys` | Issue a key from `{"name":"api-client"}`. A tenant that is still provisioning returns 409. Add `expires_at` to set expiration and `can_read_broker_credentials` to let the key [read the broker credentials](#read-broker-credentials). The 201 response includes `api_key` once and uses `Cache-Control: no-store`. |
 | `GET /v1/admin/tenants/{id}/api-keys` | List key metadata with `limit` and `after`. |
 | `DELETE /v1/admin/tenants/{id}/api-keys/{key_id}` | Revoke the key, returning 204 for repeated calls under the owning tenant. A missing key or mismatched tenant returns 404. |
 | `POST /v1/admin/task-definitions` | Register a global definition with the registry body and an `Idempotency-Key`. |

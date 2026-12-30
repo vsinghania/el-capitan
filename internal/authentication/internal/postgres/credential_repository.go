@@ -22,7 +22,10 @@ type credentialRecord struct {
 	CreatedAt  time.Time `gorm:"default:clock_timestamp()"`
 	ExpiresAt  *time.Time
 	RevokedAt  *time.Time
-	Active     bool `gorm:"->;-:migration"`
+	// Only api_keys has this column.
+	CanReadBrokerCredentials bool
+
+	Active bool `gorm:"->;-:migration"`
 
 	TenantStatus string `gorm:"->;-:migration"`
 }
@@ -31,6 +34,7 @@ func (record credentialRecord) metadata() authentication.KeyMetadata {
 	return authentication.KeyMetadata{
 		ID: record.ID, TenantID: tenant.TenantID(record.TenantID), Name: record.Name,
 		CreatedAt: record.CreatedAt.UTC(), ExpiresAt: utc(record.ExpiresAt), RevokedAt: utc(record.RevokedAt),
+		CanReadBrokerCredentials: record.CanReadBrokerCredentials,
 	}
 }
 
@@ -76,9 +80,10 @@ func (repository *repository) Create(ctx context.Context, class authentication.K
 	record := credentialRecord{
 		ID: key.ID, TenantID: string(key.TenantID), Name: key.Name,
 		SecretHash: key.SecretHash[:], ExpiresAt: key.ExpiresAt,
+		CanReadBrokerCredentials: key.CanReadBrokerCredentials,
 	}
 	if class == authentication.OperatorKey {
-		if err := repository.table(ctx, class).Omit("TenantID").Create(&record).Error; err != nil {
+		if err := repository.table(ctx, class).Omit("TenantID", "CanReadBrokerCredentials").Create(&record).Error; err != nil {
 			return authentication.KeyMetadata{}, storageError("create credential", err)
 		}
 		return record.metadata(), nil
@@ -123,7 +128,7 @@ func (repository *repository) List(ctx context.Context, class authentication.Key
 			return nil, authentication.ErrNotFound
 		}
 		database = database.Where("tenant_id = ?", owner)
-		fields = append(fields, "tenant_id")
+		fields = append(fields, "tenant_id", "can_read_broker_credentials")
 	}
 
 	var records []credentialRecord

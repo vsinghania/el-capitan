@@ -83,7 +83,8 @@ test('public client rejects the shared malformed success responses without retry
     resumeSchedule: client => client.schedules.resume('schedule-1'),
     getSchedule: client => client.schedules.get('schedule-1'),
     listSchedules: client => client.schedules.list(),
-    getCurrentTenant: client => client.tenants.current()
+    getCurrentTenant: client => client.tenants.current(),
+    getBrokerCredentials: client => client.tenants.getBrokerCredentials()
   };
   for (const fixture of fixtures) {
     await t.test(fixture.name, async t => {
@@ -219,6 +220,10 @@ test('every public operation uses its canonical route, payload and response cont
       c => c.schedules.create({ ...interval_creation, idempotency_key: key }),
       { schedule: { ...interval_schedule, input: false }, created: false }, { status: 200, body: interval_creation }),
     call('/v1/schedules/daily', { ...cron_schedule, input: null }, c => c.schedules.get('daily'), { ...cron_schedule, input: null }),
+    call('/v1/tenants/me/broker-credentials',
+      { tenant_id: 'tenant', broker_credentials: { url: 'amqps://user:secret@broker.example/', future: true } },
+      c => c.tenants.getBrokerCredentials(),
+      { tenant_id: 'tenant', broker_credentials: { url: 'amqps://user:secret@broker.example/' } }),
     call('/v1/tenants/me', { id: 'tenant', status: 'suspended', future: true }, c => c.tenants.current(),
       { id: 'tenant', status: 'suspended' }),
     call('/v1/schedules?limit=2&after_id=first', { items: [cron_schedule, interval_schedule], next_after_id: 'sync' },

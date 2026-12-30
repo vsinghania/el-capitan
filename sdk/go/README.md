@@ -53,6 +53,7 @@ option is empty by default and does not affect the broker URL.
 | Inspect and resume suspended work | `ListTaskSuspensions`, `GetTaskSuspension`, and `ResumeTask`. See the [planning worker example](examples/planning-worker/). |
 | Run a workflow on a schedule | `CreateSchedule`, `GetSchedule`, `ListSchedules`, `UpdateSchedule`, `PauseSchedule`, `ResumeSchedule` and `DeleteSchedule`. See [schedules](#schedules). |
 | Read the tenant that owns the API key | `GetCurrentTenant`. It also works while the tenant is suspended. |
+| Read the tenant's current broker credentials | `GetBrokerCredentials`. The API key needs `can_read_broker_credentials`. |
 
 Set `TaskTimeoutMS` on `TaskDefinitionPolicyOverrides` for an overall
 [task timeout](../../api/tasks-v1.md#overall-task-timeout). A nil field inherits
@@ -107,7 +108,8 @@ Provide the service URL, tenant API key, restricted tenant broker URL and a
 unique worker ID to `workflow.NewWorker`. Map each exact
 `workflow.DefinitionReference` to a `workflow.HandlerRegistration`. Run
 `worker.Run(ctx)` with a context canceled on SIGINT or SIGTERM and wait for
-it to return. The worker stops claiming and drains active handlers according
+it to return. The broker URL can come from your configuration or from
+`Client.GetBrokerCredentials`. The worker stops claiming and drains active handlers according
 to its shutdown configuration.
 
 Handlers return `workflow.Success(result)`, `workflow.Suspend(options)`, or

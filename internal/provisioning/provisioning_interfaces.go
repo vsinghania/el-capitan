@@ -14,6 +14,9 @@ type IService interface {
 	// RotateBrokerCredentials returns the URL of a new broker user after the
 	// previous user was deleted and its connections are closed.
 	RotateBrokerCredentials(context.Context, tenant.TenantID) (string, error)
+	// ReadBrokerCredentials returns the URL that was issued last to the key's
+	// tenant. It changes nothing and does not call the broker.
+	ReadBrokerCredentials(context.Context, authentication.TenantIdentity) (string, error)
 }
 
 // IProvisioningRepository keeps each operation in one short transaction.
@@ -31,12 +34,14 @@ type IProvisioningRepository interface {
 	// ForgetCandidate clears the attempt's PendingUsername after that user was
 	// deleted.
 	ForgetCandidate(context.Context, Attempt) error
-	// CompleteCreation makes the attempt's pending user current, issues the
-	// initial key and activates the tenant.
-	CompleteCreation(ctx context.Context, attempt Attempt, initialKeyName string) (tenant.Tenant, authentication.IssuedKey, error)
-	// CompleteRotation makes the attempt's pending user current. The previous one
-	// must be revoked.
-	CompleteRotation(context.Context, Attempt) error
+	// CompleteCreation makes the attempt's pending user current together with its
+	// encrypted password, issues the initial key and activates the tenant.
+	CompleteCreation(ctx context.Context, attempt Attempt, encryptedPassword []byte, initialKey authentication.CreateKeyRequest) (tenant.Tenant, authentication.IssuedKey, error)
+	// CompleteRotation makes the attempt's pending user current together with its
+	// encrypted password. The previous user must be revoked.
+	CompleteRotation(ctx context.Context, attempt Attempt, encryptedPassword []byte) error
+	// ReadCredentials reads the tenant's status and broker account in one snapshot.
+	ReadCredentials(context.Context, tenant.TenantID) (StoredCredentials, error)
 	// ReleaseAttempt ends the lease early. The change stays pending.
 	ReleaseAttempt(context.Context, Attempt) error
 }
@@ -57,4 +62,13 @@ type IBrokerAdministrator interface {
 	// remains.
 	RevokeUser(ctx context.Context, username string) error
 	WorkerURL(username, password string) string
+}
+
+// IPasswordCipher protects stored broker passwords. A ciphertext is bound to its
+// tenant and username.
+type IPasswordCipher interface {
+	Encrypt(BrokerUser) ([]byte, error)
+	// Decrypt returns ErrCredentialsUnreadable if the ciphertext was changed or
+	// belongs to another key, tenant or user.
+	Decrypt(owner tenant.TenantID, username string, ciphertext []byte) (string, error)
 }

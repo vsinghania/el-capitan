@@ -51,6 +51,11 @@ outside loopback. It needs no engine change. The engine source at this version u
 [schema 16](configuration.md#upgrade-to-schema-16) and names its executable
 `el-capitan`. Neither affects SDK users.
 
+The next release adds `GetBrokerCredentials` and `tenants.getBrokerCredentials()`,
+which need a [schema 17](configuration.md#upgrade-to-schema-17) engine and an API key
+with `can_read_broker_credentials`. Existing operations and the worker protocol do
+not change.
+
 ## Rehearse the release
 
 Run `npm ci --prefix sdk/typescript`, `make check test-race`, and the

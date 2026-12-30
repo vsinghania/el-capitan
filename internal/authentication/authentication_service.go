@@ -40,7 +40,9 @@ func (service *Service) AuthenticateTenant(ctx context.Context, token string) (T
 	if !principal.Valid() || key.TenantStatus != tenant.StatusActive && key.TenantStatus != tenant.StatusSuspended {
 		return TenantIdentity{}, ErrUnauthorized
 	}
-	return TenantIdentity{TenantContext: principal, Status: key.TenantStatus}, nil
+	return TenantIdentity{
+		TenantContext: principal, Status: key.TenantStatus, CanReadBrokerCredentials: key.CanReadBrokerCredentials,
+	}, nil
 }
 
 func (service *Service) AuthenticateOperator(ctx context.Context, token string) (OperatorIdentity, error) {
@@ -89,6 +91,9 @@ func (service *Service) CreateTenantKey(ctx context.Context, owner tenant.Tenant
 }
 
 func (service *Service) CreateOperatorKey(ctx context.Context, request CreateKeyRequest) (IssuedKey, error) {
+	if request.CanReadBrokerCredentials {
+		return IssuedKey{}, ErrInvalid
+	}
 	return service.create(ctx, OperatorKey, "", request)
 }
 
@@ -105,8 +110,11 @@ func (service *Service) create(ctx context.Context, class KeyClass, owner tenant
 		return IssuedKey{}, err
 	}
 	metadata, err := service.dependencies.Repository.Create(ctx, class, StoredKey{
-		KeyMetadata: KeyMetadata{ID: id, TenantID: owner, Name: request.Name, ExpiresAt: request.ExpiresAt},
-		SecretHash:  sha256.Sum256(secret[:]),
+		KeyMetadata: KeyMetadata{
+			ID: id, TenantID: owner, Name: request.Name, ExpiresAt: request.ExpiresAt,
+			CanReadBrokerCredentials: request.CanReadBrokerCredentials,
+		},
+		SecretHash: sha256.Sum256(secret[:]),
 	})
 	if err != nil {
 		return IssuedKey{}, err

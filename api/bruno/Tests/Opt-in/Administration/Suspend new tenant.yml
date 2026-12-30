@@ -1,7 +1,7 @@
 info:
   name: Suspend new tenant
   type: http
-  seq: 15
+  seq: 18
 
 http:
   method: PATCH

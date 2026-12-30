@@ -73,6 +73,7 @@ func buildProvisioningService(database *postgres.Database, configuration *config
 		VirtualHost:        configuration.VirtualHost,
 		Timeout:            configuration.Timeout,
 		MinimumAckTimeout:  2 * limits.MaxAttemptTimeout,
+		CredentialsKey:     configuration.CredentialsKey,
 	})
 }
 
@@ -121,6 +122,7 @@ func buildHandler(database *postgres.Database, options serverOptions, metrics *t
 		Administration: httpHandlerFactory.AdministrationHandlerDependencies{
 			TenantService: tenants, ProvisioningService: provisioningService, KeyService: credentials, Observer: metrics,
 		},
+		Tenants:        httpHandlerFactory.TenantHandlerDependencies{ProvisioningService: provisioningService},
 		Authentication: httpHandlerFactory.AuthenticationDependencies{Service: credentials, Observer: metrics},
 		Readiness:      readiness,
 		Options: httpserver.Options{

@@ -19,6 +19,9 @@ import (
 
 const managementPassword = "management-fixture"
 
+// CredentialsKey is a BROKER_CREDENTIALS_ENCRYPTION_KEY for tests.
+const CredentialsKey = "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"
+
 // WorkerQueuePolicies is what scripts/worker-ack-timeout.sh installs by default.
 const WorkerQueuePolicies = `[{"name":"el-capitan-worker-ack-timeout","pattern":"^workflow[.]v1[.]ready[.]",
 	"apply-to":"quorum_queues","priority":100,"definition":{"consumer-timeout":10800000}}]`
@@ -76,8 +79,9 @@ func (management *ManagementServer) Environment() map[string]string {
 	address, _ := url.Parse(management.server.URL)
 	address.User = url.UserPassword("management", managementPassword)
 	return map[string]string{
-		"BROKER_URL":            "amqp://publisher:unused@127.0.0.1:5672/",
-		"BROKER_MANAGEMENT_URL": address.String(),
+		"BROKER_URL":                        "amqp://publisher:unused@127.0.0.1:5672/",
+		"BROKER_MANAGEMENT_URL":             address.String(),
+		"BROKER_CREDENTIALS_ENCRYPTION_KEY": CredentialsKey,
 	}
 }
 

@@ -20,6 +20,8 @@ type OperatorIdentity struct {
 type TenantIdentity struct {
 	tenant.TenantContext
 	Status tenant.Status
+	// CanReadBrokerCredentials is a right of the key, not of the tenant.
+	CanReadBrokerCredentials bool
 }
 
 type KeyClass string
@@ -43,6 +45,8 @@ type KeyMetadata struct {
 	CreatedAt time.Time
 	ExpiresAt *time.Time
 	RevokedAt *time.Time
+	// CanReadBrokerCredentials is always false for operator keys.
+	CanReadBrokerCredentials bool
 }
 
 // IssuedKey carries a one-time credential response. Metadata reads never return it.
@@ -61,6 +65,9 @@ type StoredKey struct {
 type CreateKeyRequest struct {
 	Name      string
 	ExpiresAt *time.Time
+	// CanReadBrokerCredentials lets a tenant key read the tenant's current broker
+	// credentials. Operator keys cannot have it.
+	CanReadBrokerCredentials bool
 }
 
 type KeyQuery struct {

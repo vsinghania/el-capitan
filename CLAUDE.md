@@ -85,8 +85,11 @@ commit that requirement to the root `go.mod`.
   the admitting transaction. Execution, recovery and orchestration never check it,
   so accepted work of a suspended tenant finishes.
   Schedule triggers check it before they evaluate an occurrence.
-- Hold no transaction during a broker management call. Never log or return a tenant
-  secret after its first response.
+- Hold no transaction during a broker management call. Never log a tenant secret or
+  return it after its first response. The one exception is the current broker URL, for
+  an API key with `can_read_broker_credentials`.
+- Store a broker password only encrypted, in the commit that makes its user current.
+  Reading credentials never changes them and is refused while `change_pending` is true.
 - Never reuse or rewrite a tenant's broker user. Every attempt creates a new one,
   because a failed management request can still take effect later.
 - Registered versions are immutable. A run snapshots its exact version, schemas

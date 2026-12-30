@@ -26,11 +26,13 @@ schedules.
    set -a; . ./.env; set +a
    go run ./cmd/el-capitan builtin install
    go run ./cmd/el-capitan operator-key create --name bruno
-   go run ./cmd/el-capitan tenant create --name bruno --idempotency-key bruno
+   go run ./cmd/el-capitan tenant create --name bruno --idempotency-key bruno \
+     --initial-api-key-can-read-broker-credentials
    ```
 
    The commands print each secret once: `api_key` for the operator, and `api_key.key`
-   and `broker_credentials.url` for the tenant and its workers.
+   and `broker_credentials.url` for the tenant and its workers. The last flag lets the
+   tenant key send **Get broker credentials**. Without it the request returns 403.
 
 3. Copy `api/bruno/.env.example` to `api/bruno/.env` and set `TENANT_API_KEY`, and
    `OPERATOR_API_KEY` for administration. Git ignores `.env`. Never use production
@@ -69,8 +71,8 @@ Change the key, and the name if there is one, for a new resource.
 Two kinds of operation need more care after a lost response:
 
 - **Create tenant** and **Rotate broker credentials** return secrets once. A replay of
-  Create tenant has no credentials. Issue a new key, rotate the broker credentials and
-  revoke the lost initial key. The revoke request defaults to the captured initial key ID; confirm its `keyId` explicitly. Issuing a replacement does not overwrite that ID.
+  Create tenant has no credentials. Issue a new key and revoke the lost initial key. Read
+  the broker credentials with a key that has `can_read_broker_credentials`, or rotate them. The revoke request defaults to the captured initial key ID; confirm its `keyId` explicitly. Issuing a replacement does not overwrite that ID.
 - **Issue tenant API key**, **Rotate broker credentials** and every `PATCH` take no
   `Idempotency-Key`. Read the resource before you send them again.
 
@@ -130,7 +132,7 @@ proves nothing, so check the summary.
 
 | Opt-in scenario | Needs | Covers |
 | --- | --- | --- |
-| Administration | `OPERATOR_API_KEY` and [automatic provisioning](../../docs/configuration.md#automatic-tenant-provisioning) | Tenant creation and its recovery, suspension, rotation, keys, global definitions |
+| Administration | `OPERATOR_API_KEY` and [automatic provisioning](../../docs/configuration.md#automatic-tenant-provisioning) | Tenant creation and its recovery, suspension, broker credential reads and rotation, keys, global definitions |
 | Isolation | `SECOND_TENANT_API_KEY`, a key of another tenant | Resources of one tenant look missing to another |
 | Workflow Execution | SHA-256 worker | A successful run with its nodes, tasks and attempts |
 | Scheduled Execution | SHA-256 worker | Two runs of a two-second interval and the history after deletion |

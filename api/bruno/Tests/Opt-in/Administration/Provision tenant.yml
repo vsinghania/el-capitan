@@ -26,7 +26,7 @@ runtime:
       code: |-
         const suffix = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
         bru.setVar("administrationName", "bruno-" + suffix);
-        for (const name of ["administrationTenantId", "administrationInitialKeyId", "administrationKeyId", "administrationTenantKey", "administrationGlobalId", "administrationTenantIds", "administrationKeyIds", "administrationStart"]) bru.deleteVar(name);
+        for (const name of ["administrationTenantId", "administrationInitialKeyId", "administrationKeyId", "administrationTenantKey", "administrationReaderKeyId", "administrationReaderKey", "administrationBrokerUrl", "administrationGlobalId", "administrationTenantIds", "administrationKeyIds", "administrationStart"]) bru.deleteVar(name);
     - type: after-response
       code: |-
         if (res.getStatus() === 201) {

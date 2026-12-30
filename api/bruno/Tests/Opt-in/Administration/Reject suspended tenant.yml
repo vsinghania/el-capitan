@@ -1,7 +1,7 @@
 info:
   name: Reject suspended tenant
   type: http
-  seq: 16
+  seq: 19
 
 http:
   method: GET

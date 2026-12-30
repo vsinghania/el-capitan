@@ -16,10 +16,11 @@ request:
         // Folder and CLI runs leave out requests that change existing state destructively.
         const unattended = req.getExecutionMode() !== "standalone";
         const tags = req.getTags();
-        const optIn = bru.getProcessEnv("BRUNO_OPT_IN") === "true";
-        if (unattended && !optIn && tags.includes("destructive")) {
+        // Bruno shows a notice when a script reads an unset variable, so single sends do not.
+        const restricted = unattended && bru.getProcessEnv("BRUNO_OPT_IN") !== "true";
+        if (restricted && tags.includes("destructive")) {
           bru.runner.skipRequest();
-        } else if (unattended && !optIn && tags.includes("requires-suspension") && bru.interpolate(req.getUrl()).includes("{{")) {
+        } else if (restricted && tags.includes("requires-suspension") && bru.interpolate(req.getUrl()).includes("{{")) {
           // The unattended run skipped suspension creation, so there is no suspension to read.
           bru.runner.skipRequest();
         } else {

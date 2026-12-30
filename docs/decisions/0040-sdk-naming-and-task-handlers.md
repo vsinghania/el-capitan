@@ -18,7 +18,8 @@ dependencies needed a closure, and its contract was declared somewhere else.
 **Product names say El Capitan.** TypeScript exports `ElCapitanClient`,
 `ElCapitanClientInterface`, `ElCapitanWorker` and `ElCapitanSdkError`. The Go package is
 `elcapitan`, with `NewClient` and `NewWorker` as before. Workflow definitions, runs and
-schedules keep their names. Module path, package name and wire fields do not change.
+schedules keep their names. The Go module path, the npm package name and wire fields do
+not change.
 
 **A handler is an object that declares its contract.** `TaskHandler` has the exact
 definition, an optional content hash and an execute method. The worker takes a list of

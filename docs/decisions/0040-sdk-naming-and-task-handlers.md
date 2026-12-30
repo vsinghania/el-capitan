@@ -31,8 +31,8 @@ handler to another queue. It never copies the instance, because a copy would los
 prototype methods and private fields. TypeScript binds the execute method once.
 
 **Go metadata is one method.** `Metadata()` returns a struct, so a new optional field
-does not break existing handlers. A nil pointer in the list is rejected at
-construction, since it would otherwise fail on every task.
+does not break existing handlers. A nil handler, including a typed nil pointer or
+function, is rejected at construction, since it would otherwise fail on every task.
 
 **No aliases for the old names, and no function form.** Before 1.0 one clear break costs
 less than two ways to register a handler. The

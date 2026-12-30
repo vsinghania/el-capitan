@@ -189,14 +189,20 @@ func newHandlerRegistry(taskHandlers []TaskHandler) (handlerRegistry, error) {
 	return registry, nil
 }
 
-// isNilHandler also finds a nil pointer inside a non-nil interface value, which
-// would otherwise fail on every task.
+// isNilHandler also finds a nil value inside a non-nil interface, such as a nil
+// pointer or function, which would otherwise fail on every task. The kinds are all
+// those that can be nil and have methods.
 func isNilHandler(handler TaskHandler) bool {
 	if handler == nil {
 		return true
 	}
 	value := reflect.ValueOf(handler)
-	return value.Kind() == reflect.Pointer && value.IsNil()
+	switch value.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Map, reflect.Pointer, reflect.Slice:
+		return value.IsNil()
+	default:
+		return false
+	}
 }
 
 func validHandlerMetadata(reference DefinitionReference, expectedContentHash string) bool {

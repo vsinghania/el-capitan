@@ -31,6 +31,27 @@ func newCountingHandler(scope DefinitionScope, name string, version int64) *coun
 	return &countingHandler{metadata: HandlerMetadata{Definition: DefinitionReference{Scope: scope, Name: name, Version: version}}}
 }
 
+// These types can hold nil without being pointers. The worker must reject them
+// before it calls a method, so every method panics.
+type (
+	nilFuncHandler  func()
+	nilMapHandler   map[string]string
+	nilSliceHandler []string
+	nilChanHandler  chan string
+)
+
+func (nilFuncHandler) Metadata() HandlerMetadata                            { panic("called") }
+func (nilFuncHandler) Execute(context.Context, Task) (HandlerResult, error) { panic("called") }
+
+func (nilMapHandler) Metadata() HandlerMetadata                            { panic("called") }
+func (nilMapHandler) Execute(context.Context, Task) (HandlerResult, error) { panic("called") }
+
+func (nilSliceHandler) Metadata() HandlerMetadata                            { panic("called") }
+func (nilSliceHandler) Execute(context.Context, Task) (HandlerResult, error) { panic("called") }
+
+func (nilChanHandler) Metadata() HandlerMetadata                            { panic("called") }
+func (nilChanHandler) Execute(context.Context, Task) (HandlerResult, error) { panic("called") }
+
 func newWorkerWithHandlers(handlers ...TaskHandler) (*Worker, error) {
 	return NewWorker(WorkerOptions{
 		ServiceURL: "http://127.0.0.1",
@@ -90,6 +111,10 @@ func TestWorkerRejectsInvalidHandlers(t *testing.T) {
 		{"too many handlers", tooMany, "between 1 and 32"},
 		{"nil interface", []TaskHandler{valid, nil}, "non-nil"},
 		{"nil pointer", []TaskHandler{valid, nilPointer}, "non-nil"},
+		{"nil function", []TaskHandler{valid, nilFuncHandler(nil)}, "non-nil"},
+		{"nil map", []TaskHandler{valid, nilMapHandler(nil)}, "non-nil"},
+		{"nil slice", []TaskHandler{valid, nilSliceHandler(nil)}, "non-nil"},
+		{"nil channel", []TaskHandler{valid, nilChanHandler(nil)}, "non-nil"},
 		{"empty reference", []TaskHandler{&countingHandler{}}, "valid exact definition reference"},
 		{"zero version", []TaskHandler{newCountingHandler("", "test.zero", 0)}, "valid exact definition reference"},
 		{"unknown scope", []TaskHandler{newCountingHandler("other", "test.scope", 1)}, "valid exact definition reference"},

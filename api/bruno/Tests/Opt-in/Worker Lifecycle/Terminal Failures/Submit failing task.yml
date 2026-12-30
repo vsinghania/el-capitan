@@ -27,11 +27,6 @@ http:
 
 runtime:
   scripts:
-    - type: before-request
-      code: |-
-        const codes = bru.getVar("failureCodes") || ["permanent_failure", "handler_failed", "handler_panicked", "invalid_result"];
-        bru.setVar("failureCode", codes[0]);
-        bru.setVar("failureCodes", codes.slice(1));
     - type: after-response
       code: |-
         if (res.getStatus() === 202) bru.setVar("failureTaskId", res.getBody().id);

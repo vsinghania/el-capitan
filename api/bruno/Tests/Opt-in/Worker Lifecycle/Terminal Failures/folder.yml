@@ -8,6 +8,8 @@ request:
 
 docs:
   content: |-
-    Repeats the last four requests for every code that ends the task without a retry:
+    Repeats the sequence for every code that ends the task without a retry:
     permanent_failure, handler_failed, handler_panicked and invalid_result.
+    Every code has its own definition and queue, because a claim over HTTP leaves the
+    notification in the queue.
   type: text/markdown

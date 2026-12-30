@@ -44,7 +44,10 @@ func startReliabilityEngine(t *testing.T, ctx context.Context, binary, databaseU
 		t.Fatal(err)
 	}
 	command := exec.CommandContext(ctx, binary, "serve")
+	// The caller's .env can hold management settings. These tests never provision, and
+	// the management timeout would limit the request timeouts that they can choose.
 	command.Env = append(os.Environ(), "DATABASE_URL="+databaseURL, "BROKER_URL="+brokerURL,
+		"BROKER_MANAGEMENT_URL=",
 		"HTTP_ADDRESS=127.0.0.1:0", "HTTP_TLS_CERT_FILE=", "HTTP_TLS_KEY_FILE=",
 		"HTTP_REQUEST_TIMEOUT=30s", "HTTP_SHUTDOWN_TIMEOUT=3s", "ORCHESTRATION_POLL_INTERVAL_MS=25")
 	command.Env = append(command.Env, overrides...)

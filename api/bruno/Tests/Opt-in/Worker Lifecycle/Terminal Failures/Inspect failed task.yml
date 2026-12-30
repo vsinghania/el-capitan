@@ -13,7 +13,11 @@ runtime:
     - type: after-response
       code: |-
         // The next code repeats the sequence. An empty list ends it.
-        if (bru.getVar("failureCodes").length > 0) bru.runner.setNextRequest("Submit failing task");
+        const codes = bru.getVar("failureCodes");
+        if (codes.length > 0) {
+          bru.setVar("failureNextCodes", codes);
+          bru.runner.setNextRequest("Register terminal failures definition");
+        }
     - type: tests
       code: |-
         test("The task failed without another attempt", function () {

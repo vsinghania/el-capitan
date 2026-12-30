@@ -61,7 +61,11 @@ runtime:
       code: |-
         const suffix = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
         bru.setVar("failureName", "bruno.failure." + suffix);
-        for (const name of ["failureQueue", "failureVersionId", "failureTaskId", "failureDispatchId", "failureRequestId", "failureAttemptId", "failureFencingToken", "failureCodes", "failureCode"]) bru.deleteVar(name);
+        // Only a repetition sets this list, so a new run starts with every code.
+        const codes = bru.getVar("failureNextCodes") || ["permanent_failure", "handler_failed", "handler_panicked", "invalid_result"];
+        for (const name of ["failureQueue", "failureVersionId", "failureTaskId", "failureDispatchId", "failureRequestId", "failureAttemptId", "failureFencingToken", "failureNextCodes"]) bru.deleteVar(name);
+        bru.setVar("failureCode", codes[0]);
+        bru.setVar("failureCodes", codes.slice(1));
     - type: after-response
       code: |-
         if (res.getStatus() === 201) bru.setVar("failureVersionId", res.getBody().id);

@@ -1245,7 +1245,7 @@
           "200": {
             "description": "The new credentials. No connection that used the previous password remains.",
             "headers": {"Cache-Control": {"schema": {"type": "string", "const": "no-store"}}},
-            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TenantBrokerCredentials"}}}
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RotatedBrokerCredentials"}}}
           },
           "400": {"$ref": "#/components/responses/InvalidAdministration"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
@@ -2400,6 +2400,7 @@
           "url": {"type": "string", "minLength": 1, "description": "AMQP URL for the tenant's workers, including the username and password."}
         }
       },
+      "RotatedBrokerCredentials": {"$ref": "#/components/schemas/TenantBrokerCredentials"},
       "TenantBrokerCredentials": {
         "type": "object",
         "additionalProperties": false,

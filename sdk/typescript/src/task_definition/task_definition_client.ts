@@ -8,15 +8,18 @@ import type {
   ListTaskDefinitionsQuery,
   RegisterTaskDefinitionRequest,
   RegisterTaskDefinitionResult,
+  TaskDefinition,
   TaskDefinitionPage,
   TaskDefinitionVersion,
   TaskDefinitionVersionPage,
   TaskDefinitionVersionQuery,
-  TaskDefinitionVersionSummary
+  TaskDefinitionVersionSummary,
+  UpdateTaskDefinitionRequest
 } from './types/task_definition.types.js';
 
 const MAX_SCHEMA_BYTES = 64 << 10;
 const REGISTRATION_BODY_BYTES = 5 * MAX_SCHEMA_BYTES + (8 << 10);
+const UPDATE_BODY_BYTES = 4 << 10;
 
 export class TaskDefinitionClient implements TaskDefinitionClientInterface {
   constructor(private readonly api: PublicApiClient) {}
@@ -28,6 +31,7 @@ export class TaskDefinitionClient implements TaskDefinitionClientInterface {
           input,
           'idempotency_key',
           'name',
+          'display_name',
           'input_schema',
           'output_schema',
           'checkpoint_schema',
@@ -48,6 +52,21 @@ export class TaskDefinitionClient implements TaskDefinitionClientInterface {
           decode: (status, json) => ({ version: Response.taskDefinitionVersionSummary(json), created: status === 201 })
         };
       },
+      options
+    );
+  }
+
+  update(name: string, input: UpdateTaskDefinitionRequest, options?: RequestOptions): Promise<TaskDefinition> {
+    return this.api.execute(
+      () => ({
+        method: 'PATCH',
+        path: this.definitionPath(name),
+        body: Request.body(Request.fields(input, 'display_name'), UPDATE_BODY_BYTES, 1),
+        // A repeated update can overwrite a concurrent change.
+        replayable: false,
+        success_statuses: [200],
+        decode: (_status, json) => Response.updatedTaskDefinition(json, name)
+      }),
       options
     );
   }
@@ -86,6 +105,10 @@ export class TaskDefinitionClient implements TaskDefinitionClientInterface {
   }
 
   private versionsPath(name: string): string {
-    return '/v1/task-definitions/' + Request.nameSegment(name) + '/versions';
+    return this.definitionPath(name) + '/versions';
+  }
+
+  private definitionPath(name: string): string {
+    return '/v1/task-definitions/' + Request.nameSegment(name);
   }
 }

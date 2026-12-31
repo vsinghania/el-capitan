@@ -4,6 +4,7 @@ package workflowdefinition
 import (
 	"time"
 
+	"github.com/vsinghania/el-capitan/internal/displayname"
 	"github.com/vsinghania/el-capitan/internal/task/taskpolicy"
 	"github.com/vsinghania/el-capitan/internal/taskdefinition"
 	"github.com/vsinghania/el-capitan/internal/tenant"
@@ -50,16 +51,27 @@ type ValidatedSpec struct {
 	Output       Mapping
 }
 
+// Definition is a logical definition. DisplayName is empty when none is set.
 type Definition struct {
 	ID            string
 	Name          string
+	DisplayName   string
 	LatestVersion int64
 }
 
+// DefinitionUpdate changes metadata of a logical definition.
+type DefinitionUpdate struct {
+	Name        string
+	DisplayName displayname.Change
+}
+
+// VersionSummary describes an immutable version. DisplayName is the exception:
+// it is the current display name of the logical definition.
 type VersionSummary struct {
 	ID                   string
 	WorkflowDefinitionID string
 	Name                 string
+	DisplayName          string
 	Version              int64
 	ContentHash          string
 	CreatedAt            time.Time
@@ -71,13 +83,15 @@ type Version struct {
 }
 
 type RegisterRequest struct {
-	Key  string
-	Name string
-	Spec Spec
+	Key         string
+	Name        string
+	DisplayName displayname.Change
+	Spec        Spec
 }
 
 type Registration struct {
 	DefinitionID string
+	DisplayName  displayname.Change
 	Key          string
 	Fingerprint  string
 	Version      Version

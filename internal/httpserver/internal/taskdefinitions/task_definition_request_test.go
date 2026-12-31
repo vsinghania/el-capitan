@@ -1,6 +1,7 @@
 package taskdefinitions
 
 import (
+	"cmp"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -31,6 +32,13 @@ func TestStrictRegistrationRequest(t *testing.T) {
 		{"null policy", required + `,"default_execution_policy":null}`, taskdefinition.ErrInvalidRequest},
 		{"fractional policy", required + `,"default_execution_policy":{"retry_base_ms":1.5}}`, taskpolicy.ErrInvalidPolicy},
 		{"duration overflow", required + `,"default_execution_policy":{"attempt_timeout_ms":9223372036854775807}}`, taskpolicy.ErrInvalidPolicy},
+		{"display name", required + `,"display_name":" Parse "}`, nil},
+		{"null display name", required + `,"display_name":null}`, nil},
+		{"blank display name", required + `,"display_name":"  "}`, taskdefinition.ErrInvalidRequest},
+		{"display name type", required + `,"display_name":1}`, taskdefinition.ErrInvalidRequest},
+		{"duplicate display name", required + `,"display_name":"a","display_name":"b"}`, taskdefinition.ErrInvalidRequest},
+		{"display name case variant", required + `,"Display_Name":"a"}`, taskdefinition.ErrInvalidRequest},
+		{"null required field", `{"name":"one","input_schema":null,"output_schema":true}`, taskdefinition.ErrInvalidRequest},
 		{"too large", strings.Repeat(" ", maxBodyBytes) + `{}`, errBodyTooLarge},
 	}
 	for _, test := range tests {
@@ -69,5 +77,37 @@ func TestRegistryQuerySyntax(t *testing.T) {
 	}
 	if version, err := parsePositiveInteger("9223372036854775807", 64); err != nil || version != 9223372036854775807 {
 		t.Fatalf("expected full 64-bit version range: %d, %v", version, err)
+	}
+}
+
+func TestDefinitionUpdateRequest(t *testing.T) {
+	for _, test := range []struct {
+		name, target, mediaType, body string
+		displayName                   string
+		err                           error
+	}{
+		{name: "set", body: `{"display_name":" Größe 🚀 "}`, displayName: "Größe 🚀"},
+		{name: "clear", body: `{"display_name":null}`},
+		{name: "empty object", body: `{}`, err: taskdefinition.ErrInvalidRequest},
+		{name: "empty body", err: taskdefinition.ErrInvalidRequest},
+		{name: "null document", body: `null`, err: taskdefinition.ErrInvalidRequest},
+		{name: "empty name", body: `{"display_name":""}`, err: taskdefinition.ErrInvalidRequest},
+		{name: "control character", body: `{"display_name":"a\nb"}`, err: taskdefinition.ErrInvalidRequest},
+		{name: "wrong type", body: `{"display_name":["a"]}`, err: taskdefinition.ErrInvalidRequest},
+		{name: "unknown field", body: `{"display_name":"a","name":"b"}`, err: taskdefinition.ErrInvalidRequest},
+		{name: "unknown null field", body: `{"display_name":"a","description":null}`, err: taskdefinition.ErrInvalidRequest},
+		{name: "duplicate field", body: `{"display_name":"a","display_name":"b"}`, err: taskdefinition.ErrInvalidRequest},
+		{name: "query", target: "?scope=global", body: `{"display_name":"a"}`, err: taskdefinition.ErrInvalidRequest},
+		{name: "media type", mediaType: "text/plain", body: `{"display_name":"a"}`, err: errMediaType},
+		{name: "too large", body: strings.Repeat(" ", maxUpdateBytes) + `{}`, err: errBodyTooLarge},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			incoming := httptest.NewRequest(http.MethodPatch, "/v1/definitions/name"+test.target, strings.NewReader(test.body))
+			incoming.Header.Set("Content-Type", cmp.Or(test.mediaType, "application/json"))
+			change, err := decodeUpdate(httptest.NewRecorder(), incoming)
+			if !errors.Is(err, test.err) || change.Supplied() != (test.err == nil) || change.Name() != test.displayName {
+				t.Fatalf("got %+v, %v, want %q, %v", change, err, test.displayName, test.err)
+			}
+		})
 	}
 }

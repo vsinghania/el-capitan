@@ -18,7 +18,7 @@ the Go or TypeScript SDK. PostgreSQL is authoritative. Broker messages are hints
 | Path | Owns |
 | --- | --- |
 | `cmd/el-capitan` | Commands (`serve`, `migrate`, `check`, administration) and process assembly in `server_wiring.go` and `serve.go`. |
-| `internal/taskdefinition`, `internal/workflowdefinition` | Immutable, versioned contracts and DAGs. |
+| `internal/taskdefinition`, `internal/workflowdefinition` | Immutable, versioned contracts and DAGs. `internal/displayname` has the rules of their mutable display names. |
 | `internal/task`, `internal/workflowrun` | Admission and inspection of tasks and runs. |
 | `internal/schedule` | Cron and fixed-delay schedules. `schedule_service.go` manages them and `schedule_timing.go` holds pure timing. `scheduler_service.go` runs the loops in `schedule_trigger.go` and `schedule_reconciliation.go`. |
 | `internal/orchestration` | Terminal task events, DAG progress and run completion. |
@@ -94,6 +94,8 @@ commit that requirement to the root `go.mod`.
   because a failed management request can still take effect later.
 - Registered versions are immutable. A run snapshots its exact version, schemas
   and policies at admission.
+- A display name belongs to the logical definition and never enters a content hash. It is in
+  the registration fingerprint only when supplied, and a replay never applies it again.
 - Admission writes the run, nodes, tasks and outbox records in one transaction.
   `Idempotency-Key` replays return the original resource.
 - Task execution is at least once. Fencing tokens reject superseded attempts.

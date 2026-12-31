@@ -17,17 +17,7 @@ import (
 func openSchemaFifteen(t *testing.T) (*postgres.Database, postgres.Options) {
 	t.Helper()
 	database, options := postgrestest.New(t, false)
-	files, err := filepath.Glob("migrations/*.up.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	slices.Sort(files)
-	for _, file := range files {
-		if filepath.Base(file) >= "000016" {
-			break
-		}
-		execFile(t, database, file)
-	}
+	execMigrationsBefore(t, database, "000016")
 	if err := database.ORM().Exec(`
 		CREATE TABLE schema_migrations (version BIGINT NOT NULL PRIMARY KEY, dirty BOOLEAN NOT NULL);
 		INSERT INTO schema_migrations VALUES (15, false);
@@ -51,6 +41,21 @@ func openSchemaFifteen(t *testing.T) (*postgres.Database, postgres.Options) {
 		t.Fatal(err)
 	}
 	return database, options
+}
+
+func execMigrationsBefore(t *testing.T, database *postgres.Database, version string) {
+	t.Helper()
+	files, err := filepath.Glob("migrations/*.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(files)
+	for _, file := range files {
+		if filepath.Base(file) >= version {
+			return
+		}
+		execFile(t, database, file)
+	}
 }
 
 func execFile(t *testing.T, database *postgres.Database, path string) {

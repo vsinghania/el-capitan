@@ -206,7 +206,9 @@ test('schedule operations retry only when a repeat is safe', async t => {
   requests.length = 0;
   for (const invoke of [
     () => client.schedules.create(creation), () => client.schedules.update('daily', { interval: '1m' }),
-    () => client.schedules.pause('daily'), () => client.schedules.resume('daily')
+    () => client.schedules.pause('daily'), () => client.schedules.resume('daily'),
+    () => client.task_definitions.update('test.task', { display_name: 'Label' }),
+    () => client.workflow_definitions.update('test.flow', { display_name: null })
   ]) {
     for (const failure of [connection('ECONNRESET'), response(null, 503)]) {
       replies = [failure, response(schedule)];

@@ -1,0 +1,31 @@
+info:
+  name: Reject global edit as tenant
+  type: http
+  seq: 29
+
+http:
+  method: PATCH
+  url: "{{baseUrl}}/v1/task-definitions/data.sha256"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "display_name": "taken"
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("A tenant cannot change a global definition", function () {
+          expect(res.getStatus()).to.equal(404);
+          expect(res.getBody().error.code).to.equal("not_found");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

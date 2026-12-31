@@ -8,10 +8,10 @@ consumer can use each independently, alongside workers using the
 ## Installation
 
 The package is distributed as a GitHub release tarball and is not on the npm
-registry. After the 0.7.0 release is published, install it with:
+registry. After the 0.8.0 release is published, install it with:
 
 ```sh
-npm install https://github.com/vsinghania/el-capitan/releases/download/typescript-sdk-v0.7.0/el-capitan-sdk-0.7.0.tgz
+npm install https://github.com/vsinghania/el-capitan/releases/download/typescript-sdk-v0.8.0/el-capitan-sdk-0.8.0.tgz
 ```
 
 Release 0.4.0 renamed the worker's `concurrency` option and needs a longer
@@ -85,8 +85,8 @@ affect the broker URL.
 
 | Capability | Methods |
 | --- | --- |
-| `task_definitions` | `register`, `list`, `listVersions`, `getVersion` |
-| `workflow_definitions` | `register`, `list`, `listVersions`, `getVersion` |
+| `task_definitions` | `register`, `update`, `list`, `listVersions`, `getVersion` |
+| `workflow_definitions` | `register`, `update`, `list`, `listVersions`, `getVersion` |
 | `tasks` | `submit`, `get`, `list`, `listAttempts` |
 | `workflow_runs` | `submit`, `get`, `list`, `listNodes`, `getNode` |
 | `suspensions` | `list`, `get`, `resume`, `terminate` |
@@ -97,6 +97,21 @@ Task definitions register in the authenticated tenant's scope. Use
 `scope: 'global'` for discovery and exact references to operator-installed
 definitions. Workflow submission takes either an exact `definition` reference
 or an `inline_definition` and requires an `input` value.
+
+## Display names
+
+A task or workflow definition can have an optional
+[display name](../../api/task-definitions-v1.md#display-names). It needs an engine with
+schema 18. Pass `display_name` to `register`, or change it later without a new version:
+
+```typescript
+await client.workflow_definitions.update('reports.daily', { display_name: 'Daily report' });
+```
+
+`null` removes it, and omitting it in a registration keeps the current one. `display_name`
+in responses is the current name, also for older versions and replays, and is absent when
+none is set. A tenant cannot change a global definition. Adding a display name to a
+registration that was already sent with the same key is a conflict, so use `update`.
 
 ## Schedules
 
@@ -182,6 +197,9 @@ the logical operation must survive a process restart. An exhausted HTTP
 request can leave a committed mutation, and `diagnostics.outcome_unknown`
 reports that possibility. Engine task retry policy governs durable execution
 attempts separately.
+
+`task_definitions.update` and `workflow_definitions.update` are never retried, because a
+repeat can overwrite a newer display name.
 
 `schedules.create`, `update`, `pause` and `resume` are never retried. A repeat
 can recreate a schedule that another client deleted, restart an interval or

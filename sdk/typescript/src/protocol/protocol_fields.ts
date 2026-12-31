@@ -47,6 +47,11 @@ export class ProtocolFields {
     return name;
   }
 
+  /** Unicode text whose length is counted in code points. */
+  static displayName(value: unknown): string {
+    return this.string(value, /^[\s\S]{1,128}(?![\s\S])/u);
+  }
+
   static hash(value: unknown): string {
     return this.string(value, /^[0-9a-f]{64}(?![\s\S])/);
   }

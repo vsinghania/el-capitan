@@ -103,6 +103,30 @@ func (client *Client) RegisterTaskDefinition(ctx context.Context, request Regist
 	return version, status == http.StatusCreated && err == nil, err
 }
 
+// UpdateTaskDefinition changes metadata without registering a version. It cannot
+// change global definitions.
+// It is never retried, because a repeat can overwrite a concurrent change. After
+// an uncertain outcome, read the definition before updating it again.
+func (client *Client) UpdateTaskDefinition(ctx context.Context, name string, update UpdateTaskDefinitionRequest) (TaskDefinition, error) {
+	ctx, cancel := context.WithTimeout(ctx, client.retry.operationTimeout)
+	defer cancel()
+
+	body, err := json.Marshal(update)
+	if err != nil {
+		return TaskDefinition{}, fmt.Errorf("encode task definition update: %w", err)
+	}
+	request, err := client.newRequest(ctx, http.MethodPatch, taskDefinitionsPath+"/"+url.PathEscape(name), body)
+	if err != nil {
+		return TaskDefinition{}, err
+	}
+	var definition TaskDefinition
+	response := expectMutationResponse(&definition, func(reply TaskDefinition) bool {
+		return reply.Name == name && reply.Scope == TenantScope
+	})
+	_, err = client.send(request, replayNever, response, defaultResponseLimit, http.StatusOK)
+	return definition, err
+}
+
 func (client *Client) ListTaskDefinitions(ctx context.Context, options ListTaskDefinitionsOptions) (TaskDefinitionPage, error) {
 	query := pageParameters(options.Scope, options.Limit)
 	if options.AfterName != "" {
@@ -373,6 +397,29 @@ func (client *Client) RegisterWorkflowDefinition(ctx context.Context, registrati
 	})
 	status, err := client.send(request, replayMutation, response, defaultResponseLimit, http.StatusCreated, http.StatusOK)
 	return version, status == http.StatusCreated && err == nil, err
+}
+
+// UpdateWorkflowDefinition changes metadata without registering a version.
+// It is never retried, because a repeat can overwrite a concurrent change. After
+// an uncertain outcome, read the definition before updating it again.
+func (client *Client) UpdateWorkflowDefinition(ctx context.Context, name string, update UpdateWorkflowDefinitionRequest) (WorkflowDefinition, error) {
+	ctx, cancel := context.WithTimeout(ctx, client.retry.operationTimeout)
+	defer cancel()
+
+	body, err := json.Marshal(update)
+	if err != nil {
+		return WorkflowDefinition{}, fmt.Errorf("encode workflow definition update: %w", err)
+	}
+	request, err := client.newRequest(ctx, http.MethodPatch, workflowDefinitionsPath+"/"+url.PathEscape(name), body)
+	if err != nil {
+		return WorkflowDefinition{}, err
+	}
+	var definition WorkflowDefinition
+	response := expectMutationResponse(&definition, func(reply WorkflowDefinition) bool {
+		return reply.Name == name
+	})
+	_, err = client.send(request, replayNever, response, defaultResponseLimit, http.StatusOK)
+	return definition, err
 }
 
 func (client *Client) ListWorkflowDefinitions(ctx context.Context, options ListWorkflowDefinitionsOptions) (WorkflowDefinitionPage, error) {

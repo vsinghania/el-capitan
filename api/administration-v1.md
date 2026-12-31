@@ -20,6 +20,7 @@ The CLI uses trusted PostgreSQL access. With `DATABASE_URL` configured, build
 ./el-capitan builtin install
 ./el-capitan global-definition list
 ./el-capitan global-definition get --name data.sha256 --version 1
+./el-capitan global-definition update --name data.sha256 --display-name "SHA-256 Digest"
 ```
 
 For the Compose stack, run the same commands in the engine's container, for
@@ -246,6 +247,24 @@ until workers return or their timeouts pass.
 `{"id":"<tenant-id>","status":"active"}`. The status is `active` or
 `suspended`. The SDKs expose it as `GetCurrentTenant` and `tenants.current()`.
 
+## Name a global definition
+
+Only an operator can change the [display name](task-definitions-v1.md#display-names) of a
+global definition. Every tenant sees the change. A tenant's own definition with the same
+`name` is separate and keeps its display name.
+
+Use `PATCH /v1/admin/task-definitions/{name}` with `{"display_name":"SHA-256 Digest"}`, or
+null to clear it. With the CLI, use one of:
+
+```sh
+./el-capitan global-definition update --name data.sha256 --display-name "SHA-256 Digest"
+./el-capitan global-definition update --name data.sha256 --clear-display-name
+```
+
+A registration file for `global-definition register` can also contain `display_name`.
+`builtin install` names a built-in only when it first creates the definition. It never
+changes a name afterwards, and it does not name a built-in from an earlier release.
+
 ## Operator HTTP API
 
 Send `Authorization: Bearer <operator_api_key>`. The tenant and operator
@@ -263,6 +282,7 @@ Bearer credentials are separate.
 | `DELETE /v1/admin/tenants/{id}/api-keys/{key_id}` | Revoke the key, returning 204 for repeated calls under the owning tenant. A missing key or mismatched tenant returns 404. |
 | `POST /v1/admin/task-definitions` | Register a global definition with the registry body and an `Idempotency-Key`. |
 | `GET /v1/admin/task-definitions` | List global definitions. |
+| `PATCH /v1/admin/task-definitions/{name}` | [Change the display name](#name-a-global-definition) of a global definition. |
 | `GET /v1/admin/task-definitions/{name}/versions` | List global versions. |
 | `GET /v1/admin/task-definitions/{name}/versions/{version}` | Retrieve the exact global version. |
 

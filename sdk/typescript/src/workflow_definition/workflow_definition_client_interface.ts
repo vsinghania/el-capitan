@@ -4,6 +4,8 @@ import type {
   ListWorkflowDefinitionsQuery,
   RegisterWorkflowDefinitionRequest,
   RegisterWorkflowDefinitionResult,
+  UpdateWorkflowDefinitionRequest,
+  WorkflowDefinition,
   WorkflowDefinitionPage,
   WorkflowDefinitionVersion,
   WorkflowDefinitionVersionPage
@@ -14,6 +16,11 @@ export interface WorkflowDefinitionClientInterface {
     input: RegisterWorkflowDefinitionRequest,
     options?: RequestOptions
   ): Promise<RegisterWorkflowDefinitionResult>;
+  /**
+   * Change metadata without registering a version. Updates are never retried.
+   * Read the definition before repeating one whose outcome is unknown.
+   */
+  update(name: string, input: UpdateWorkflowDefinitionRequest, options?: RequestOptions): Promise<WorkflowDefinition>;
   list(query?: ListWorkflowDefinitionsQuery, options?: RequestOptions): Promise<WorkflowDefinitionPage>;
   listVersions(
     name: string,

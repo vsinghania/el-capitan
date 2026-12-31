@@ -1,0 +1,32 @@
+info:
+  name: Reject operator edit with tenant key
+  type: http
+  seq: 41
+
+http:
+  method: PATCH
+  url: "{{baseUrl}}/v1/admin/task-definitions/{{administrationName}}.a"
+  auth:
+    type: bearer
+    token: "{{administrationTenantKey}}"
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "display_name": "taken"
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("A tenant key cannot change a global definition", function () {
+          expect(res.getStatus()).to.equal(401);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

@@ -193,7 +193,7 @@ function publicResponseNames() {
   const references = new Set()
   for (const [path, routes] of Object.entries(openAPI.paths)) {
     if (!/^\/v1\/(?:tasks|task-definitions|workflow-definitions|workflow-runs|schedules|tenants)(?:\/|$)/.test(path)) continue
-    for (const method of ['get', 'post']) {
+    for (const method of ['get', 'post', 'patch']) {
       const operation = routes[method]
       if (!operation) continue
       for (const [status, documented] of Object.entries(operation.responses)) {

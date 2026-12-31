@@ -1,0 +1,32 @@
+info:
+  name: Clear task display name
+  type: http
+  seq: 25
+
+http:
+  method: PATCH
+  url: "{{baseUrl}}/v1/task-definitions/{{definitionsName}}"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "display_name": null
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("null removes the name", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody()).to.not.have.property("display_name");
+          expect(res.getBody().latest_version).to.equal(2);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

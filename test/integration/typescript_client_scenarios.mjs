@@ -71,6 +71,22 @@ function isNotFound(error) {
   return error instanceof APIError && error.status === 404 && error.code === 'not_found';
 }
 
+async function displayNames() {
+  const read_task = () => client.task_definitions.getVersion(task_name, 1n, {}, options);
+  const read_workflow = () => client.workflow_definitions.getVersion(workflow_name, 1n, options);
+  for (const [definitions, name, read] of [
+    [client.task_definitions, task_name, read_task], [client.workflow_definitions, workflow_name, read_workflow]
+  ]) {
+    const named = await definitions.update(name, { display_name: '  Écho 🚀 ' }, options);
+    assert.equal(named.display_name, 'Écho 🚀');
+    assert.equal(named.latest_version, 1n);
+    assert.equal((await read()).display_name, 'Écho 🚀');
+    const cleared = await definitions.update(name, { display_name: null }, options);
+    assert.equal('display_name' in cleared, false);
+  }
+  await assert.rejects(other.workflow_definitions.update(workflow_name, { display_name: 'taken' }, options), isNotFound);
+}
+
 async function execute(definition_id, go_run_id) {
   const { version, created: definition_created } = await client.workflow_definitions.register({
     idempotency_key: 'go-definition', name: workflow_name, ...workflow_definition
@@ -83,6 +99,7 @@ async function execute(definition_id, go_run_id) {
   assert.equal((await client.workflow_definitions.list({}, options)).items[0].latest_version, 1n);
   assert.equal((await client.workflow_definitions.listVersions(workflow_name, {}, options)).items.length, 1);
   await assert.rejects(other.workflow_definitions.getVersion(workflow_name, 1n, options), isNotFound);
+  await displayNames();
 
   const submission = await client.tasks.submit({
     idempotency_key: 'ts-task', correlation_id: 'ts-task-trace', definition, input: payload,

@@ -12,12 +12,16 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/vsinghania/el-capitan/internal/displayname"
 	"github.com/vsinghania/el-capitan/internal/platform/jsondocument"
 	"github.com/vsinghania/el-capitan/internal/task/taskpolicy"
 	"github.com/vsinghania/el-capitan/internal/taskdefinition"
 )
 
-const maxBodyBytes = 5*taskdefinition.MaxSchemaBytes + 8*1024
+const (
+	maxBodyBytes   = 5*taskdefinition.MaxSchemaBytes + 8*1024
+	maxUpdateBytes = 4 * 1024
+)
 
 var (
 	errBodyTooLarge = errors.New("task definition request exceeded size limit")
@@ -71,28 +75,22 @@ func (policy policyRequest) overrides() (taskdefinition.PolicyOverrides, error) 
 }
 
 func decodeRegistration(writer http.ResponseWriter, request *http.Request) (taskdefinition.RegisterRequest, error) {
-	if request.URL.RawQuery != "" {
-		return taskdefinition.RegisterRequest{}, taskdefinition.ErrInvalidRequest
-	}
-	mediaType, _, err := mime.ParseMediaType(request.Header.Get("Content-Type"))
-	if err != nil || mediaType != "application/json" {
-		return taskdefinition.RegisterRequest{}, errMediaType
+	if err := requireJSONRequest(request); err != nil {
+		return taskdefinition.RegisterRequest{}, err
 	}
 	keys := request.Header.Values("Idempotency-Key")
 	if len(keys) != 1 {
 		return taskdefinition.RegisterRequest{}, taskdefinition.ErrInvalidRequest
 	}
-	raw, err := io.ReadAll(http.MaxBytesReader(writer, request.Body, maxBodyBytes))
+	raw, fields, err := readObject(writer, request, maxBodyBytes)
 	if err != nil {
-		var limit *http.MaxBytesError
-		if errors.As(err, &limit) {
-			return taskdefinition.RegisterRequest{}, errBodyTooLarge
-		}
-		return taskdefinition.RegisterRequest{}, taskdefinition.ErrInvalidRequest
+		return taskdefinition.RegisterRequest{}, err
 	}
-	document, err := jsondocument.Decode(raw)
-	fields, object := document.(map[string]any)
-	if err != nil || !object || !onlyFields(fields, "name", "input_schema", "output_schema", "default_execution_policy", "checkpoint_schema", "suspension") {
+	displayName, err := takeDisplayName(fields)
+	if err != nil {
+		return taskdefinition.RegisterRequest{}, err
+	}
+	if !onlyFields(fields, "name", "input_schema", "output_schema", "default_execution_policy", "checkpoint_schema", "suspension") {
 		return taskdefinition.RegisterRequest{}, taskdefinition.ErrInvalidRequest
 	}
 	if suspension, supplied := fields["suspension"]; supplied {
@@ -112,6 +110,7 @@ func decodeRegistration(writer http.ResponseWriter, request *http.Request) (task
 	return taskdefinition.RegisterRequest{
 		Key:          keys[0],
 		Name:         body.Name,
+		DisplayName:  displayName,
 		InputSchema:  body.InputSchema,
 		OutputSchema: body.OutputSchema,
 		Policy:       policy,
@@ -120,6 +119,63 @@ func decodeRegistration(writer http.ResponseWriter, request *http.Request) (task
 			ResumeInputSchema: body.Suspension.ResumeInputSchema,
 		},
 	}, nil
+}
+
+func decodeUpdate(writer http.ResponseWriter, request *http.Request) (displayname.Change, error) {
+	if err := requireJSONRequest(request); err != nil {
+		return displayname.Change{}, err
+	}
+	_, fields, err := readObject(writer, request, maxUpdateBytes)
+	if err != nil {
+		return displayname.Change{}, err
+	}
+	change, err := takeDisplayName(fields)
+	if err != nil {
+		return displayname.Change{}, err
+	}
+	if !change.Supplied() || len(fields) != 0 {
+		return displayname.Change{}, taskdefinition.ErrInvalidRequest
+	}
+	return change, nil
+}
+
+func requireJSONRequest(request *http.Request) error {
+	if request.URL.RawQuery != "" {
+		return taskdefinition.ErrInvalidRequest
+	}
+	mediaType, _, err := mime.ParseMediaType(request.Header.Get("Content-Type"))
+	if err != nil || mediaType != "application/json" {
+		return errMediaType
+	}
+	return nil
+}
+
+func readObject(writer http.ResponseWriter, request *http.Request, limit int64) ([]byte, map[string]any, error) {
+	raw, err := io.ReadAll(http.MaxBytesReader(writer, request.Body, limit))
+	if err != nil {
+		var exceeded *http.MaxBytesError
+		if errors.As(err, &exceeded) {
+			return nil, nil, errBodyTooLarge
+		}
+		return nil, nil, taskdefinition.ErrInvalidRequest
+	}
+	document, err := jsondocument.Decode(raw)
+	fields, object := document.(map[string]any)
+	if err != nil || !object {
+		return nil, nil, taskdefinition.ErrInvalidRequest
+	}
+	return raw, fields, nil
+}
+
+// takeDisplayName removes the only member that can be null, so that the
+// remaining members can be checked together.
+func takeDisplayName(fields map[string]any) (displayname.Change, error) {
+	change, err := displayname.FromMember(fields, "display_name")
+	if err != nil {
+		return displayname.Change{}, taskdefinition.ErrInvalidRequest
+	}
+	delete(fields, "display_name")
+	return change, nil
 }
 
 func decodePolicy(document map[string]any, raw json.RawMessage) (taskdefinition.PolicyOverrides, error) {

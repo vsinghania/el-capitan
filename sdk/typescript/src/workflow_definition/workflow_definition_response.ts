@@ -13,11 +13,23 @@ import type {
 export class WorkflowDefinitionResponse {
   static workflowDefinition(value: JSONValue | undefined): WorkflowDefinition {
     const fields = Fields.object(value);
-    return {
+    const result: WorkflowDefinition = {
       id: Fields.id(fields.id),
       name: Fields.name(fields.name),
       latest_version: Fields.int64(fields.latest_version, 1n),
     };
+    if (fields.display_name !== undefined) {
+      result.display_name = Fields.displayName(fields.display_name);
+    }
+    return result;
+  }
+
+  static updatedWorkflowDefinition(value: JSONValue | undefined, name: string): WorkflowDefinition {
+    const definition = this.workflowDefinition(value);
+    if (definition.name !== name) {
+      throw new TypeError('Response does not match the updated definition');
+    }
+    return definition;
   }
 
   static workflowDefinitionPage(value: JSONValue | undefined): WorkflowDefinitionPage {
@@ -33,7 +45,7 @@ export class WorkflowDefinitionResponse {
 
   static workflowDefinitionVersionSummary(value: JSONValue | undefined): WorkflowDefinitionVersionSummary {
     const fields = Fields.object(value);
-    return {
+    const result: WorkflowDefinitionVersionSummary = {
       id: Fields.id(fields.id),
       name: Fields.name(fields.name),
       workflow_definition_id: Fields.id(fields.workflow_definition_id),
@@ -41,6 +53,10 @@ export class WorkflowDefinitionResponse {
       content_hash: Fields.hash(fields.content_hash),
       created_at: Fields.timestamp(fields.created_at),
     };
+    if (fields.display_name !== undefined) {
+      result.display_name = Fields.displayName(fields.display_name);
+    }
+    return result;
   }
 
   static workflowDefinitionVersionPage(value: JSONValue | undefined): WorkflowDefinitionVersionPage {

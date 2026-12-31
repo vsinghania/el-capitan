@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vsinghania/el-capitan/internal/displayname"
 	"github.com/vsinghania/el-capitan/internal/platform/identity"
 	"github.com/vsinghania/el-capitan/internal/platform/jsonschema"
 	platformpostgres "github.com/vsinghania/el-capitan/internal/platform/postgres"
@@ -22,6 +23,7 @@ import (
 	taskDefinitionServiceFactory "github.com/vsinghania/el-capitan/internal/taskdefinition/factory"
 	"github.com/vsinghania/el-capitan/internal/taskdefinition/internal/postgres"
 	"github.com/vsinghania/el-capitan/internal/tenant"
+	"gorm.io/gorm"
 )
 
 func TestRegistryVersionsPersistAndReplayAcrossServiceRestart(t *testing.T) {
@@ -282,6 +284,45 @@ func TestRegistryPagesAreBoundedAndSorted(t *testing.T) {
 	if _, err := service.ListDefinitions(t.Context(), tenant.TenantContext{TenantID: tenant.MigrationID}, taskdefinition.DefinitionQuery{Limit: 101}); !errors.Is(err, taskdefinition.ErrInvalidRequest) {
 		t.Fatalf("unbounded request was not rejected: %v", err)
 	}
+}
+
+func TestVersionListPairsVersionsWithTheirCommittedDisplayName(t *testing.T) {
+	database, _ := postgrestest.New(t, true)
+	service := openRegistry(t, database, taskpolicy.DefaultPolicy(), taskpolicy.DefaultPolicyLimits())
+	original := registration("repository.parse", "first")
+	original.DisplayName = displayNameChange(t, "Original")
+	registerVersion(t, service, original, 1)
+	renamed := registration("repository.parse", "second")
+	renamed.DisplayName = displayNameChange(t, "Renamed")
+
+	// Publish version 2 with its new name right after the first query of the list.
+	var published atomic.Bool
+	err := database.ORM().Callback().Query().After("gorm:query").Register("test:publish_version", func(*gorm.DB) {
+		if published.CompareAndSwap(false, true) {
+			registerVersion(t, service, renamed, 2)
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := service.ListVersions(t.Context(), tenant.TenantContext{TenantID: tenant.MigrationID}, taskdefinition.VersionQuery{Name: original.Name})
+	if err != nil || !published.Load() || len(page.Items) != 2 {
+		t.Fatalf("list versions during a registration: %+v, %v", page, err)
+	}
+	for _, item := range page.Items {
+		if item.Name != original.Name || item.DisplayName != "Renamed" {
+			t.Fatalf("version %d was paired with the name %q (%s)", item.Version, item.DisplayName, item.Name)
+		}
+	}
+}
+
+func displayNameChange(t *testing.T, name string) displayname.Change {
+	t.Helper()
+	change, err := displayname.Set(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return change
 }
 
 func openRegistry(t *testing.T, database *platformpostgres.Database, defaults taskpolicy.Policy, limits taskpolicy.PolicyLimits) taskdefinition.IService {

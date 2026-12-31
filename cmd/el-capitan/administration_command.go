@@ -13,6 +13,7 @@ import (
 	"github.com/vsinghania/el-capitan/internal/authentication"
 	authenticationServiceFactory "github.com/vsinghania/el-capitan/internal/authentication/factory"
 	"github.com/vsinghania/el-capitan/internal/config"
+	"github.com/vsinghania/el-capitan/internal/displayname"
 	"github.com/vsinghania/el-capitan/internal/platform/postgres"
 	"github.com/vsinghania/el-capitan/internal/provisioning"
 	"github.com/vsinghania/el-capitan/internal/task/taskpolicy"
@@ -38,6 +39,8 @@ type adminCommand struct {
 	initialKeyName string
 	// canReadBrokerCredentials applies to the key that the command creates.
 	canReadBrokerCredentials bool
+	displayName              *string
+	clearDisplayName         bool
 }
 
 const usage = "usage: el-capitan migrate|check|serve|tenant|api-key|operator-key|global-definition|builtin"
@@ -87,6 +90,13 @@ func parseAdminCommand(arguments []string) (adminCommand, error) {
 	case "global-definition get":
 		flags.StringVar(&command.name, "name", "", "")
 		flags.Int64Var(&command.version, "version", 0, "")
+	case "global-definition update":
+		flags.StringVar(&command.name, "name", "", "")
+		flags.Func("display-name", "", func(value string) error {
+			command.displayName = &value
+			return nil
+		})
+		flags.BoolVar(&command.clearDisplayName, "clear-display-name", false, "")
 	case "builtin install":
 	default:
 		return adminCommand{}, errors.New(usage)
@@ -134,6 +144,16 @@ func runAdministration(ctx context.Context, configuration config.Config, command
 	}
 	slog.InfoContext(ctx, "administrative command completed", "resource", command.resource, "operation", command.action)
 	return nil
+}
+
+func (command adminCommand) displayNameChange() (displayname.Change, error) {
+	if (command.displayName != nil) == command.clearDisplayName {
+		return displayname.Change{}, errDisplayNameChange
+	}
+	if command.clearDisplayName {
+		return displayname.Clear(), nil
+	}
+	return displayname.Set(*command.displayName)
 }
 
 func (command adminCommand) provisionsTenant() bool {
@@ -225,7 +245,7 @@ func safeAdministrationError(err error) error {
 		authentication.ErrInvalid, authentication.ErrNotFound, authentication.ErrUnavailable,
 		taskdefinition.ErrInvalidRequest, taskdefinition.ErrInvalidSchema, taskdefinition.ErrSchemaTooLarge,
 		taskdefinition.ErrNotFound, taskdefinition.ErrRegistrationConflict, taskdefinition.ErrUnexpectedVersion, taskdefinition.ErrUnavailable,
-		errInvalidDefinitionFile, taskpolicy.ErrInvalidPolicy,
+		displayname.ErrInvalid, errDisplayNameChange, errInvalidDefinitionFile, taskpolicy.ErrInvalidPolicy,
 	} {
 		if errors.Is(err, public) {
 			return &commandError{message: public.Error(), cause: err}

@@ -17,6 +17,7 @@ http:
     data: |-
       {
         "name": "{{workflowName}}",
+        "display_name": "Digest twice",
         "input_schema": {
           "type": "object",
           "required": [
@@ -96,3 +97,4 @@ settings:
 docs: |-
   201 registers a version and 200 replays the same key and body. Change the key to
   register the next version.
+  display_name is optional. Omit it to keep the current name, or send null to clear it.

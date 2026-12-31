@@ -53,7 +53,7 @@ class ClientExample {
       output: { $ref: { source: 'node_output', node: 'sum', pointer: '' } }
     };
     const { version } = await this.client.workflow_definitions.register({
-      idempotency_key: this.operation_id + ':definition', name: 'demo.sum-workflow', ...spec
+      idempotency_key: this.operation_id + ':definition', name: 'demo.sum-workflow', display_name: 'Sum workflow', ...spec
     }, this.options);
     const registered = await this.client.workflow_runs.submit({
       idempotency_key: this.operation_id + ':registered', definition: { name: version.name, version: version.version }, input

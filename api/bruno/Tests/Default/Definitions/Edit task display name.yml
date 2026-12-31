@@ -1,0 +1,32 @@
+info:
+  name: Edit task display name
+  type: http
+  seq: 22
+
+http:
+  method: PATCH
+  url: "{{baseUrl}}/v1/task-definitions/{{definitionsName}}"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "display_name": "Größe prüfen"
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The name changes without a new version", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().display_name).to.equal("Größe prüfen");
+          expect(res.getBody().latest_version).to.equal(1);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

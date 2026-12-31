@@ -198,7 +198,7 @@ RabbitMQ and the engine restart after a crash or a Docker restart. The one-shot
 containers do not, but every `make up` runs them again with the current image.
 
 `make up` migrates the database while an earlier engine container is still running.
-If the [upgrade notes](#upgrade-to-schema-17) require stopped replicas, run
+If the [upgrade notes](#upgrade-to-schema-18) require stopped replicas, run
 `docker compose stop el-capitan` first. Migrations do not promise an upgrade
 without downtime.
 
@@ -260,6 +260,24 @@ The optional `task_timeout_ms` policy has no default. `MAX_TASK_TIMEOUT` bounds
 new definitions and admissions in whole milliseconds from 1ms through 24h.
 The default ceiling is 24h. Lowering it preserves accepted tasks and matching
 replays. See [overall task timeout](../api/tasks-v1.md#overall-task-timeout).
+
+## Upgrade to schema 18
+
+Migration 18 adds an optional [display name](../api/task-definitions-v1.md#display-names)
+to task and workflow definitions. Existing definitions have none until someone sets it.
+Versions, content hashes, registration keys and fingerprints stay as they are, so earlier
+registrations still replay. Clients and workers need no change.
+
+1. Back up PostgreSQL and stop all engine replicas. A schema 17 server does not start
+   against schema 18. Workers can keep running and reconnect.
+2. Run `make migrate startup-check`, then start the new revision.
+
+`builtin install` does not name a built-in that is already installed. An operator can
+[name it](../api/administration-v1.md#name-a-global-definition).
+
+The down migration deletes the display names. No engine command runs it. Stop all
+replicas, apply the script by hand and set the version to 17. A registration that supplied
+a display name then conflicts when its key is sent again without one.
 
 ## Upgrade to schema 17
 

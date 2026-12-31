@@ -80,12 +80,24 @@ export class TaskDefinitionResponse {
 
   static taskDefinition(value: JSONValue | undefined): TaskDefinition {
     const fields = Fields.object(value);
-    return {
+    const result: TaskDefinition = {
       id: Fields.id(fields.id),
       name: Fields.name(fields.name),
       scope: Fields.oneOf(fields.scope, 'tenant', 'global'),
       latest_version: Fields.int64(fields.latest_version, 1n),
     };
+    if (fields.display_name !== undefined) {
+      result.display_name = Fields.displayName(fields.display_name);
+    }
+    return result;
+  }
+
+  static updatedTaskDefinition(value: JSONValue | undefined, name: string): TaskDefinition {
+    const definition = this.taskDefinition(value);
+    if (definition.name !== name || definition.scope !== 'tenant') {
+      throw new TypeError('Response does not match the updated definition');
+    }
+    return definition;
   }
 
   static taskDefinitionPage(value: JSONValue | undefined): TaskDefinitionPage {
@@ -101,7 +113,7 @@ export class TaskDefinitionResponse {
 
   static taskDefinitionVersionSummary(value: JSONValue | undefined): TaskDefinitionVersionSummary {
     const fields = Fields.object(value);
-    return {
+    const result: TaskDefinitionVersionSummary = {
       id: Fields.id(fields.id),
       task_definition_id: Fields.id(fields.task_definition_id),
       name: Fields.name(fields.name),
@@ -111,6 +123,10 @@ export class TaskDefinitionResponse {
       default_execution_policy: this.taskDefinitionPolicy(fields.default_execution_policy),
       created_at: Fields.timestamp(fields.created_at),
     };
+    if (fields.display_name !== undefined) {
+      result.display_name = Fields.displayName(fields.display_name);
+    }
+    return result;
   }
 
   static taskDefinitionVersionPage(value: JSONValue | undefined): TaskDefinitionVersionPage {

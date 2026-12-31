@@ -15,11 +15,11 @@ go mod edit -replace=github.com/vsinghania/el-capitan/sdk/go=/absolute/path/to/e
 GOWORK=off go mod tidy
 ```
 
-Use the replacement only in the local consumer. After the 0.7.0
+Use the replacement only in the local consumer. After the 0.8.0
 release is published, install the tagged nested module through normal Go tooling.
 
 ```sh
-go get github.com/vsinghania/el-capitan/sdk/go@v0.7.0
+go get github.com/vsinghania/el-capitan/sdk/go@v0.8.0
 ```
 
 ## HTTP client
@@ -50,6 +50,7 @@ option is empty by default and does not affect the broker URL.
 | --- | --- |
 | Register a task version and submit a task | `RegisterTaskDefinition` and `SubmitTask`. See [sum client and worker](examples/sum-worker/). |
 | Register a versioned DAG | `RegisterWorkflowDefinition`. Specify each node's exact task definition, dependencies, input mapping, and the workflow output mapping. See [workflow definitions](examples/workflow-definitions/). |
+| Name a definition for people | `UpdateTaskDefinition` and `UpdateWorkflowDefinition`. See [display names](#display-names). |
 | Start and inspect a workflow | `SubmitWorkflow` accepts a registered version or inline definition. Poll `GetWorkflowRun` for a terminal status. See [workflow execution](examples/workflow-runs/). |
 | Inspect and resume suspended work | `ListTaskSuspensions`, `GetTaskSuspension`, and `ResumeTask`. See the [planning worker example](examples/planning-worker/). |
 | Run a workflow on a schedule | `CreateSchedule`, `GetSchedule`, `ListSchedules`, `UpdateSchedule`, `PauseSchedule`, `ResumeSchedule` and `DeleteSchedule`. See [schedules](#schedules). |
@@ -175,6 +176,23 @@ and waits for their shutdown. Handlers must honor cancellation. An
 authentication rejection cancels intake and execution immediately and
 returns `ErrWorkerAuthentication`.
 
+## Display names
+
+A task or workflow definition can have an optional
+[display name](../../api/task-definitions-v1.md#display-names). It needs an engine with
+schema 18. Set `DisplayName` in a registration, or change it later without a new version:
+
+```go
+definition, err := client.UpdateWorkflowDefinition(ctx, "reports.daily", elcapitan.UpdateWorkflowDefinitionRequest{
+    DisplayName: elcapitan.SetDisplayName("Daily report"),
+})
+```
+
+`ClearDisplayName` removes it, and the zero value keeps the current one. `DisplayName` in
+responses is the current name, also for older versions and replays, and is empty when none
+is set. A tenant cannot change a global definition. Adding a display name to a
+registration that was already sent with the same key is a conflict, so use an update.
+
 ## Public HTTP retries
 
 `NewClient` and `NewWorker` use the same HTTP infrastructure. The public
@@ -188,6 +206,9 @@ to two retries, full-jitter backoff from 200 ms capped at 2 seconds, a
 5-second HTTP attempt timeout and a 15-second operation timeout. A valid
 `Retry-After` is honored within the operation budget. A caller context with an
 earlier deadline takes precedence.
+
+`UpdateTaskDefinition` and `UpdateWorkflowDefinition` are never retried, because a repeat
+can overwrite a newer display name.
 
 `CreateSchedule`, `UpdateSchedule`, `PauseSchedule` and `ResumeSchedule` are
 never retried. A repeat can recreate a schedule that another client deleted,

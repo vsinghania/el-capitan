@@ -69,6 +69,9 @@ func TestPublicClientRejectsMismatchedMutationResponses(t *testing.T) {
 		{"duplicate identity", "submitTask", strings.Replace(submittedTaskReply("task-1"), `"input":null`, `"id":"task-2","input":null`, 1)},
 		{"unrelated task registration", "registerTaskDefinition", taskDefinitionVersionReply("version-1", 1, "")},
 		{"unrelated workflow registration", "registerWorkflowDefinition", fmt.Sprintf(`{"id":"version-1","workflow_definition_id":"definition-1","name":"other","version":1,"content_hash":%q,"created_at":%q}`, strings.Repeat("a", 64), responseTestTimestamp)},
+		{"unrelated updated task definition", "updateTaskDefinition", definitionReply("other", `"scope":"tenant",`)},
+		{"updated global task definition", "updateTaskDefinition", definitionReply("sum", `"scope":"global",`)},
+		{"unrelated updated workflow definition", "updateWorkflowDefinition", definitionReply("other", "")},
 		{"unrelated workflow definition", "submitWorkflow", strings.Replace(run, `"name":"sum"`, `"name":"other"`, 1)},
 		{"missing registered version identity", "submitWorkflow", strings.Replace(run, `,"definition_version_id":"version-1"`, "", 1)},
 		{"unrelated suspension", "resumeTaskSuspension", `{"suspension_id":"different","status":"resumed","dispatch_id":"dispatch-1"}`},
@@ -136,6 +139,12 @@ func publicResponseOperation(t *testing.T, ctx context.Context, client *Client, 
 		_, _, err := client.RegisterWorkflowDefinition(ctx, RegisterWorkflowDefinitionRequest{
 			IdempotencyKey: key, Name: "sum", Output: null,
 		})
+		return err
+	case "updateTaskDefinition":
+		_, err := client.UpdateTaskDefinition(ctx, "sum", UpdateTaskDefinitionRequest{DisplayName: SetDisplayName("Sum")})
+		return err
+	case "updateWorkflowDefinition":
+		_, err := client.UpdateWorkflowDefinition(ctx, "sum", UpdateWorkflowDefinitionRequest{DisplayName: ClearDisplayName()})
 		return err
 	case "submitWorkflow":
 		_, _, err := client.SubmitWorkflow(ctx, SubmitWorkflowRequest{

@@ -20,6 +20,7 @@ curl -i http://127.0.0.1:8080/v1/task-definitions \
   -H 'Idempotency-Key: register-repository-parse-001' \
   -d '{
     "name": "repository.parse",
+    "display_name": "Parse repository",
     "input_schema": {
       "type": "object",
       "properties": {"source_artifact":{"type":"string"}},
@@ -45,7 +46,7 @@ create another version, including for identical content.
 
 Registration accepts one JSON object of at most 328 KiB. Unknown envelope and
 policy properties, duplicate JSON keys, and explicit `null` policy values are
-rejected. Both schemas are required and must be Draft 2020-12 objects or
+rejected. A null `display_name` is valid. Both schemas are required and must be Draft 2020-12 objects or
 booleans, at most 64 KiB each before and after canonicalization. Local
 references work. External resources are disabled. Schema object key order and
 whitespace do not affect identity. Array order and numeric tokens do, so
@@ -65,11 +66,53 @@ policy fields affect the registration fingerprint even when they match an
 operator default. The content hash represents the resolved executable
 contract and may be shared by multiple versions.
 
+## Display names
+
+A definition can have an optional `display_name` for people to read. It belongs to the
+logical definition, so all versions share it. `name` stays the identifier in references,
+paths, cursors and routing. Display names are not unique, and lists stay ordered by `name`.
+
+The service removes surrounding Unicode whitespace and stores the rest as it is, without
+Unicode normalization. The result must have 1 to 128 Unicode code points and no control
+characters, such as line breaks. Anything else returns 400 `invalid_input`.
+
+| `display_name` in a registration | Effect when a version is created |
+| --- | --- |
+| Omitted | Keeps the current name. |
+| A string | Sets it. |
+| `null` | Clears it. |
+
+To change it without a new version:
+
+```sh
+curl -X PATCH http://127.0.0.1:8080/v1/task-definitions/repository.parse \
+  -H "Authorization: Bearer ${WORKFLOW_TENANT_API_KEY}" \
+  -H 'Content-Type: application/json' \
+  -d '{"display_name": "Parse source repository"}'
+```
+
+The response is 200 with the same fields as a list item. `display_name` is the only
+member, so an empty object or another member returns 400. A missing definition returns
+404. So does a global one, which only an [operator](administration-v1.md#name-a-global-definition)
+can change. PATCH takes no `Idempotency-Key`. After an uncertain response, read the
+definition before you send the change again, because a repeat can overwrite a newer one.
+
+Every response with definition metadata shows the current display name, or omits the
+member when there is none. This includes older versions and replayed registrations, so it
+is not a snapshot of what a registration sent.
+
+- A replay never applies its display name again. A rename made in between stays.
+- A supplied display name, or `null`, is part of the registration fingerprint after
+  whitespace is removed. Adding, changing or removing it under the same key returns 409.
+  Registrations without one keep the fingerprint they had before this field existed.
+- A registration that fails changes no display name.
+- The content hash never includes it, so versions, pins and workers are unaffected.
+
 ## Discover and retrieve versions
 
 | Request | Result |
 | --- | --- |
-| `GET /v1/task-definitions?limit=25&after_name=repository.clone` | Definitions ordered by case-sensitive ASCII name. Each item has `id`, `name`, `scope` and `latest_version`. Use the returned `next_after_name` for the next page. |
+| `GET /v1/task-definitions?limit=25&after_name=repository.clone` | Definitions ordered by case-sensitive ASCII name. Each item has `id`, `name`, `scope`, `latest_version` and any `display_name`. Use the returned `next_after_name` for the next page. |
 | `GET /v1/task-definitions/repository.parse/versions?limit=25&after_version=1` | Version metadata in ascending version order, after the given version. Use the returned `next_after_version` for the next page. |
 | `GET /v1/task-definitions/repository.parse/versions/1` | Exact contract with both schemas, both IDs, name, version, content hash, resolved policy and creation timestamp. |
 
@@ -137,7 +180,8 @@ func main() {
 Set `Scope: elcapitan.GlobalScope` in the read options to select the global registry.
 Use `ListTaskDefinitions` with `ListTaskDefinitionsOptions.AfterName` and
 `ListTaskDefinitionVersions` with `ListTaskDefinitionVersionsOptions.AfterVersion`
-to advance through pages. HTTP failures are available as `*elcapitan.APIError`
+to advance through pages. `UpdateTaskDefinition` changes the [display name](#display-names)
+with `SetDisplayName` or `ClearDisplayName`. HTTP failures are available as `*elcapitan.APIError`
 via `errors.As`. If a registration response is lost, retry the same request and
 idempotency key with a fresh context. The client returns the current request
 error to the caller.

@@ -20,27 +20,40 @@ type WorkflowNode struct {
 }
 
 type RegisterWorkflowDefinitionRequest struct {
-	IdempotencyKey string          `json:"-"`
-	Name           string          `json:"name"`
-	InputSchema    json.RawMessage `json:"input_schema,omitempty"`
-	OutputSchema   json.RawMessage `json:"output_schema,omitempty"`
-	Nodes          []WorkflowNode  `json:"nodes"`
-	Output         json.RawMessage `json:"output"`
+	IdempotencyKey string `json:"-"`
+	Name           string `json:"name"`
+	// DisplayName is not part of the version. Omit it to keep the current name
+	// when registering another version.
+	DisplayName  DisplayNameChange `json:"display_name,omitzero"`
+	InputSchema  json.RawMessage   `json:"input_schema,omitempty"`
+	OutputSchema json.RawMessage   `json:"output_schema,omitempty"`
+	Nodes        []WorkflowNode    `json:"nodes"`
+	Output       json.RawMessage   `json:"output"`
+}
+
+// UpdateWorkflowDefinitionRequest changes metadata of a logical definition. At
+// least one field must be set.
+type UpdateWorkflowDefinitionRequest struct {
+	DisplayName DisplayNameChange `json:"display_name,omitzero"`
 }
 
 type WorkflowDefinition struct {
 	ID            string `json:"id"`
 	Name          string `json:"name"`
+	DisplayName   string `json:"display_name,omitempty"`
 	LatestVersion int64  `json:"latest_version"`
 }
 
 type WorkflowDefinitionVersionSummary struct {
-	ID                   string    `json:"id"`
-	WorkflowDefinitionID string    `json:"workflow_definition_id"`
-	Name                 string    `json:"name"`
-	Version              int64     `json:"version"`
-	ContentHash          string    `json:"content_hash"`
-	CreatedAt            time.Time `json:"created_at"`
+	ID                   string `json:"id"`
+	WorkflowDefinitionID string `json:"workflow_definition_id"`
+	Name                 string `json:"name"`
+	// DisplayName is the current name of the logical definition, not a snapshot
+	// from registration. It is empty when none is set.
+	DisplayName string    `json:"display_name,omitempty"`
+	Version     int64     `json:"version"`
+	ContentHash string    `json:"content_hash"`
+	CreatedAt   time.Time `json:"created_at"`
 }
 
 type WorkflowDefinitionNode struct {

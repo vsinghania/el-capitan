@@ -157,6 +157,7 @@ func TestTaskTimeoutUpgradeFromSchema12(t *testing.T) {
 	anchor := storedTaskDeadline(t, db, item.ID)
 	// Admission needs the tenant status, so the current schema stays until the upgrade.
 	removeTenantProvisioningSchema(t, db)
+	removeDefinitionDisplayNames(t, db)
 	if err := postgres.Migrate(ctx, fixture.dbOptions, 5*time.Second); err != nil {
 		t.Fatal(err)
 	}

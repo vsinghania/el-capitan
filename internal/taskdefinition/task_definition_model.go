@@ -4,6 +4,7 @@ package taskdefinition
 import (
 	"time"
 
+	"github.com/vsinghania/el-capitan/internal/displayname"
 	"github.com/vsinghania/el-capitan/internal/task/taskpolicy"
 	"github.com/vsinghania/el-capitan/internal/tenant"
 )
@@ -22,18 +23,29 @@ func ScopeOf(owner tenant.TenantID) Scope {
 	return TenantScope
 }
 
+// Definition is a logical definition. DisplayName is empty when none is set.
 type Definition struct {
 	Owner         tenant.TenantID
 	ID            string
 	Name          string
+	DisplayName   string
 	LatestVersion int64
 }
 
+// DefinitionUpdate changes metadata of a logical definition.
+type DefinitionUpdate struct {
+	Name        string
+	DisplayName displayname.Change
+}
+
+// VersionSummary describes an immutable version. DisplayName is the exception:
+// it is the current display name of the logical definition.
 type VersionSummary struct {
 	Owner            tenant.TenantID
 	ID               string
 	TaskDefinitionID string
 	Name             string
+	DisplayName      string
 	Version          int64
 	ContentHash      string
 	Policy           taskpolicy.Policy
@@ -52,6 +64,7 @@ type PolicyOverrides = taskpolicy.Overrides
 type RegisterRequest struct {
 	Key          string
 	Name         string
+	DisplayName  displayname.Change
 	InputSchema  []byte
 	OutputSchema []byte
 	InteractionSchemas
@@ -91,6 +104,7 @@ type VersionPage struct {
 type Registration struct {
 	ExpectedVersion int64
 	DefinitionID    string
+	DisplayName     displayname.Change
 	Version         Version
 	Key             string
 	Fingerprint     string

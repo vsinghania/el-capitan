@@ -10,13 +10,17 @@ import (
 	"os"
 	"time"
 
+	"github.com/vsinghania/el-capitan/internal/displayname"
 	"github.com/vsinghania/el-capitan/internal/platform/jsondocument"
 	"github.com/vsinghania/el-capitan/internal/task/taskpolicy"
 	"github.com/vsinghania/el-capitan/internal/taskdefinition"
 	"github.com/vsinghania/el-capitan/internal/tenant"
 )
 
-var errInvalidDefinitionFile = errors.New("provide a valid task definition JSON file")
+var (
+	errInvalidDefinitionFile = errors.New("provide a valid task definition JSON file")
+	errDisplayNameChange     = errors.New("provide either --display-name or --clear-display-name")
+)
 
 func manageGlobalDefinitions(ctx context.Context, command adminCommand, service taskdefinition.IService) (any, error) {
 	owner := tenant.TenantContext{TenantID: tenant.SystemID}
@@ -32,9 +36,16 @@ func manageGlobalDefinitions(ctx context.Context, command adminCommand, service 
 		page, err := service.ListDefinitions(ctx, owner, taskdefinition.DefinitionQuery{AfterName: command.after, Limit: command.limit})
 		items := make([]cliDefinition, 0, len(page.Items))
 		for _, definition := range page.Items {
-			items = append(items, cliDefinition{ID: definition.ID, Name: definition.Name, LatestVersion: definition.LatestVersion, Scope: taskdefinition.GlobalScope})
+			items = append(items, definitionOutput(definition))
 		}
 		return cliDefinitionPage{Items: items, NextAfterName: page.NextAfterName}, err
+	case "global-definition update":
+		change, err := command.displayNameChange()
+		if err != nil {
+			return nil, err
+		}
+		definition, err := service.UpdateDefinition(ctx, owner, taskdefinition.DefinitionUpdate{Name: command.name, DisplayName: change})
+		return definitionOutput(definition), err
 	case "global-definition versions":
 		page, err := service.ListVersions(ctx, owner, taskdefinition.VersionQuery{Name: command.name, AfterVersion: command.afterVersion, Limit: command.limit})
 		items := make([]cliVersion, 0, len(page.Items))
@@ -59,8 +70,12 @@ func manageGlobalDefinitions(ctx context.Context, command adminCommand, service 
 
 func installBuiltin(ctx context.Context, service taskdefinition.IService) (cliRegistration, error) {
 	const versionNumber = 1
+	displayName, err := displayname.Set("SHA-256 Digest")
+	if err != nil {
+		return cliRegistration{}, err
+	}
 	request := taskdefinition.RegisterRequest{
-		Key: "builtin:data.sha256:1", Name: "data.sha256",
+		Key: "builtin:data.sha256:1", Name: "data.sha256", DisplayName: displayName,
 		InputSchema:  []byte(`{"type":"object","properties":{"value":{"type":"string"}},"required":["value"],"additionalProperties":false}`),
 		OutputSchema: []byte(`{"type":"object","properties":{"sha256":{"type":"string","pattern":"^[0-9a-f]{64}$"}},"required":["sha256"],"additionalProperties":false}`),
 		Policy: taskdefinition.PolicyOverrides{
@@ -96,6 +111,10 @@ func readDefinitionFile(path, key string) (taskdefinition.RegisterRequest, error
 	if err != nil {
 		return taskdefinition.RegisterRequest{}, err
 	}
+	displayName, err := cliDisplayName(input.DisplayName)
+	if err != nil {
+		return taskdefinition.RegisterRequest{}, err
+	}
 	schemas := taskdefinition.InteractionSchemas{CheckpointSchema: input.CheckpointSchema}
 	if input.Suspension != nil {
 		schemas.SuspensionRequestSchema = input.Suspension.RequestSchema
@@ -103,8 +122,23 @@ func readDefinitionFile(path, key string) (taskdefinition.RegisterRequest, error
 	}
 	return taskdefinition.RegisterRequest{
 		InteractionSchemas: schemas,
-		Key:                key, Name: input.Name, InputSchema: input.InputSchema, OutputSchema: input.OutputSchema, Policy: policy,
+		Key:                key, Name: input.Name, DisplayName: displayName, InputSchema: input.InputSchema, OutputSchema: input.OutputSchema, Policy: policy,
 	}, nil
+}
+
+// cliDisplayName distinguishes an omitted member from null, which clears the name.
+func cliDisplayName(member json.RawMessage) (displayname.Change, error) {
+	if member == nil {
+		return displayname.Change{}, nil
+	}
+	var name *string
+	if err := json.Unmarshal(member, &name); err != nil {
+		return displayname.Change{}, displayname.ErrInvalid
+	}
+	if name == nil {
+		return displayname.Clear(), nil
+	}
+	return displayname.Set(*name)
 }
 
 func cliPolicy(input *cliPolicyOverrides) (taskdefinition.PolicyOverrides, error) {
@@ -137,6 +171,7 @@ type cliVersion struct {
 	ID                     string               `json:"id"`
 	TaskDefinitionID       string               `json:"task_definition_id"`
 	Name                   string               `json:"name"`
+	DisplayName            string               `json:"display_name,omitempty"`
 	Version                int64                `json:"version"`
 	ContentHash            string               `json:"content_hash"`
 	DefaultExecutionPolicy cliExecutionPolicy   `json:"default_execution_policy"`
@@ -161,6 +196,7 @@ type cliDefinitionRequest struct {
 	CheckpointSchema       json.RawMessage       `json:"checkpoint_schema,omitempty"`
 	Suspension             *cliSuspensionSchemas `json:"suspension,omitempty"`
 	Name                   string                `json:"name"`
+	DisplayName            json.RawMessage       `json:"display_name,omitempty"`
 	InputSchema            json.RawMessage       `json:"input_schema"`
 	OutputSchema           json.RawMessage       `json:"output_schema"`
 	DefaultExecutionPolicy *cliPolicyOverrides   `json:"default_execution_policy,omitempty"`
@@ -170,7 +206,15 @@ type cliDefinition struct {
 	Scope         taskdefinition.Scope `json:"scope"`
 	ID            string               `json:"id"`
 	Name          string               `json:"name"`
+	DisplayName   string               `json:"display_name,omitempty"`
 	LatestVersion int64                `json:"latest_version"`
+}
+
+func definitionOutput(definition taskdefinition.Definition) cliDefinition {
+	return cliDefinition{
+		Scope: taskdefinition.GlobalScope, ID: definition.ID, Name: definition.Name,
+		DisplayName: definition.DisplayName, LatestVersion: definition.LatestVersion,
+	}
 }
 
 type cliExecutionPolicy struct {
@@ -202,7 +246,7 @@ type cliContract struct {
 
 func versionOutput(summary taskdefinition.VersionSummary) cliVersion {
 	return cliVersion{
-		ID: summary.ID, TaskDefinitionID: summary.TaskDefinitionID, Name: summary.Name, Version: summary.Version,
+		ID: summary.ID, TaskDefinitionID: summary.TaskDefinitionID, Name: summary.Name, DisplayName: summary.DisplayName, Version: summary.Version,
 		Scope: taskdefinition.GlobalScope, ContentHash: summary.ContentHash, CreatedAt: summary.CreatedAt,
 		DefaultExecutionPolicy: cliExecutionPolicy{
 			MaxAttempts: summary.Policy.MaxAttempts, MaxSuspensions: summary.Policy.MaxSuspensions, AttemptTimeoutMS: summary.Policy.AttemptTimeout.Milliseconds(),

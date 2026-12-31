@@ -27,6 +27,11 @@ export interface SuspensionSchemas {
 export interface RegisterTaskDefinitionRequest {
   idempotency_key: string;
   name: string;
+  /**
+   * Null clears the name. Omit it to keep the current name when registering
+   * another version, because it is not part of the version.
+   */
+  display_name?: string | null;
   input_schema: JsonSchema;
   output_schema: JsonSchema;
   default_execution_policy?: TaskDefinitionPolicyOverrides;
@@ -34,9 +39,16 @@ export interface RegisterTaskDefinitionRequest {
   suspension?: SuspensionSchemas;
 }
 
+export interface UpdateTaskDefinitionRequest {
+  /** Null clears the name. */
+  display_name: string | null;
+}
+
 export interface TaskDefinition {
   id: string;
   name: string;
+  /** Absent when none is set. */
+  display_name?: string;
   scope: DefinitionScope;
   latest_version: bigint;
 }
@@ -45,6 +57,8 @@ export interface TaskDefinitionVersionSummary {
   id: string;
   task_definition_id: string;
   name: string;
+  /** Current name of the logical definition, not a snapshot. Absent when none is set. */
+  display_name?: string;
   scope: DefinitionScope;
   version: bigint;
   content_hash: string;

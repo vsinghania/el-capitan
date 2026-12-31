@@ -21,13 +21,22 @@ type SuspensionSchemas struct {
 }
 
 type RegisterTaskDefinitionRequest struct {
-	CheckpointSchema       json.RawMessage                `json:"checkpoint_schema,omitempty"`
-	Suspension             *SuspensionSchemas             `json:"suspension,omitempty"`
-	IdempotencyKey         string                         `json:"-"`
-	Name                   string                         `json:"name"`
+	CheckpointSchema json.RawMessage    `json:"checkpoint_schema,omitempty"`
+	Suspension       *SuspensionSchemas `json:"suspension,omitempty"`
+	IdempotencyKey   string             `json:"-"`
+	Name             string             `json:"name"`
+	// DisplayName is not part of the version. Omit it to keep the current name
+	// when registering another version.
+	DisplayName            DisplayNameChange              `json:"display_name,omitzero"`
 	InputSchema            json.RawMessage                `json:"input_schema"`
 	OutputSchema           json.RawMessage                `json:"output_schema"`
 	DefaultExecutionPolicy *TaskDefinitionPolicyOverrides `json:"default_execution_policy,omitempty"`
+}
+
+// UpdateTaskDefinitionRequest changes metadata of a logical definition. At least
+// one field must be set.
+type UpdateTaskDefinitionRequest struct {
+	DisplayName DisplayNameChange `json:"display_name,omitzero"`
 }
 
 type DefinitionScope string
@@ -41,6 +50,7 @@ type TaskDefinition struct {
 	Scope         DefinitionScope `json:"scope"`
 	ID            string          `json:"id"`
 	Name          string          `json:"name"`
+	DisplayName   string          `json:"display_name,omitempty"`
 	LatestVersion int64           `json:"latest_version"`
 }
 
@@ -54,10 +64,13 @@ type TaskDefinitionPolicy struct {
 }
 
 type TaskDefinitionVersionSummary struct {
-	Scope                  DefinitionScope      `json:"scope"`
-	ID                     string               `json:"id"`
-	TaskDefinitionID       string               `json:"task_definition_id"`
-	Name                   string               `json:"name"`
+	Scope            DefinitionScope `json:"scope"`
+	ID               string          `json:"id"`
+	TaskDefinitionID string          `json:"task_definition_id"`
+	Name             string          `json:"name"`
+	// DisplayName is the current name of the logical definition, not a snapshot
+	// from registration. It is empty when none is set.
+	DisplayName            string               `json:"display_name,omitempty"`
 	Version                int64                `json:"version"`
 	ContentHash            string               `json:"content_hash"`
 	DefaultExecutionPolicy TaskDefinitionPolicy `json:"default_execution_policy"`

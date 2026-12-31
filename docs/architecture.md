@@ -84,8 +84,9 @@ reports that their original commit ended the attempt.
 | Capability | Responsibility |
 | --- | --- |
 | `internal/task` | Canonical submission identity, input validation, admission policy, and task inspection. |
-| `internal/taskdefinition` | Tenant-private and system-owned immutable contracts, registry replay and exact version resolution. |
-| `internal/workflowdefinition` | Tenant-private immutable DAGs, pinned task contracts, structural validation and pure mapping resolution. |
+| `internal/taskdefinition` | Tenant-private and system-owned immutable contracts, registry replay and exact version resolution. Also the mutable display name of a definition. |
+| `internal/workflowdefinition` | Tenant-private immutable DAGs, pinned task contracts, structural validation and pure mapping resolution. Also the mutable display name of a definition. |
+| `internal/displayname` | The text rule for display names and their part in a registration fingerprint. |
 | `internal/workflowrun` | Exact-version and inline admission, immutable runtime snapshots, eager graph persistence and tenant-scoped inspection. |
 | `internal/orchestration` | Durable terminal event processing, dependency eligibility and activation, branch failure and workflow finalization. |
 | `internal/schedule` | Tenant-scoped cron and fixed-delay schedules, durable due times, atomic scheduled admission and completion reconciliation. |
@@ -182,6 +183,10 @@ stores the graph. The logical definition row serializes registrations for the
 same name. Tenant and version foreign keys constrain nodes and edges. The
 workflow definition registry has no dependency on execution or RabbitMQ.
 [Workflow definition ADR](decisions/0022-workflow-definition-management.md)
+
+The logical rows of both registries also hold an optional display name. It is outside the
+content hash and can change without a version.
+[Display name ADR](decisions/0041-definition-display-names.md)
 
 ## Durable task interactions
 

@@ -12,7 +12,15 @@ type definitionResponse struct {
 	Scope         taskdefinition.Scope `json:"scope"`
 	ID            string               `json:"id"`
 	Name          string               `json:"name"`
+	DisplayName   string               `json:"display_name,omitempty"`
 	LatestVersion int64                `json:"latest_version"`
+}
+
+func toDefinition(definition taskdefinition.Definition) definitionResponse {
+	return definitionResponse{
+		Scope: taskdefinition.ScopeOf(definition.Owner), ID: definition.ID, Name: definition.Name,
+		DisplayName: definition.DisplayName, LatestVersion: definition.LatestVersion,
+	}
 }
 
 type definitionPageResponse struct {
@@ -34,6 +42,7 @@ type versionSummaryResponse struct {
 	ID               string               `json:"id"`
 	TaskDefinitionID string               `json:"task_definition_id"`
 	Name             string               `json:"name"`
+	DisplayName      string               `json:"display_name,omitempty"`
 	Version          int64                `json:"version"`
 	ContentHash      string               `json:"content_hash"`
 	Policy           policyResponse       `json:"default_execution_policy"`
@@ -59,6 +68,7 @@ func toVersionSummary(version taskdefinition.VersionSummary) versionSummaryRespo
 		ID:               version.ID,
 		TaskDefinitionID: version.TaskDefinitionID,
 		Name:             version.Name,
+		DisplayName:      version.DisplayName,
 		Version:          version.Version,
 		ContentHash:      version.ContentHash,
 		CreatedAt:        version.CreatedAt,

@@ -20,6 +20,7 @@ http:
           "type": "object"
         },
         "name": "{{idempotencyName}}",
+        "display_name": "Original",
         "default_execution_policy": {
           "max_attempts": 2
         },

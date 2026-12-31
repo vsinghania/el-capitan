@@ -130,5 +130,13 @@ type versionView struct {
 }
 
 func (view versionView) contract() taskdefinition.Version {
-	return view.Record.contract(newDefinitionLabels(view.Name, view.DisplayName))
+	return view.Record.contract(view.labels())
+}
+
+func (view versionView) summary() taskdefinition.VersionSummary {
+	return view.Record.summary(view.labels())
+}
+
+func (view versionView) labels() definitionLabels {
+	return newDefinitionLabels(view.Name, view.DisplayName)
 }

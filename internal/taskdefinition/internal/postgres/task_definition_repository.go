@@ -140,7 +140,7 @@ func (repository *repository) ListDefinitions(ctx context.Context, owner tenant.
 
 func (repository *repository) ListVersions(ctx context.Context, owner tenant.TenantContext, query taskdefinition.VersionQuery) ([]taskdefinition.VersionSummary, error) {
 	var definition definitionRecord
-	result := repository.database.WithContext(ctx).Select("id", "name", "display_name").Where("tenant_id = ? AND name = ?", owner.TenantID, query.Name).Take(&definition)
+	result := repository.database.WithContext(ctx).Select("id").Where("tenant_id = ? AND name = ?", owner.TenantID, query.Name).Take(&definition)
 	if errors.Is(result.Error, gorm.ErrRecordNotFound) {
 		return nil, taskdefinition.ErrNotFound
 	}
@@ -148,18 +148,22 @@ func (repository *repository) ListVersions(ctx context.Context, owner tenant.Ten
 		return nil, persistenceError("find task definition for version list", result.Error)
 	}
 
-	var records []versionRecord
-	result = repository.database.WithContext(ctx).
-		Select("id", "tenant_id", "task_definition_id", "version", "max_attempts", "max_suspensions", "attempt_timeout_ms", "task_timeout_ms",
-			"retry_base_ms", "retry_cap_ms", "content_hash", "created_at").
-		Where("tenant_id = ? AND task_definition_id = ? AND version > ?", owner.TenantID, definition.ID, query.AfterVersion).
-		Order("version").Limit(query.Limit).Find(&records)
+	// The names come from the statement that reads the versions, so a concurrent
+	// registration cannot pair its version with the previous display name.
+	var rows []versionView
+	result = repository.versionViews(ctx, owner).
+		Select(`
+			v.id, v.tenant_id, v.task_definition_id, v.version, v.max_attempts, v.max_suspensions, v.attempt_timeout_ms,
+			v.task_timeout_ms, v.retry_base_ms, v.retry_cap_ms, v.content_hash, v.created_at, d.name, d.display_name
+		`).
+		Where("v.task_definition_id = ? AND v.version > ?", definition.ID, query.AfterVersion).
+		Order("v.version").Limit(query.Limit).Find(&rows)
 	if result.Error != nil {
 		return nil, persistenceError("list task definition versions", result.Error)
 	}
-	items := make([]taskdefinition.VersionSummary, 0, len(records))
-	for _, record := range records {
-		items = append(items, record.summary(definition.labels()))
+	items := make([]taskdefinition.VersionSummary, 0, len(rows))
+	for _, row := range rows {
+		items = append(items, row.summary())
 	}
 	return items, nil
 }

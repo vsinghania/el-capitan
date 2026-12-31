@@ -67,11 +67,13 @@ func (handler *Handler) discoveryScope(value string) (taskdefinition.Scope, erro
 func (handler *Handler) RegisterRoutes(router chi.Router) {
 	router = router.With(handler.authenticate)
 	registerMethodFallback(router, handler.path, "GET, HEAD, POST")
+	registerMethodFallback(router, handler.path+"/{name}", "PATCH")
 	registerMethodFallback(router, handler.path+"/{name}/versions", "GET, HEAD")
 	registerMethodFallback(router, handler.path+"/{name}/versions/{version}", "GET, HEAD")
 	router.Post(handler.path, handler.register)
 	router.Get(handler.path, handler.listDefinitions)
 	router.Head(handler.path, handler.listDefinitions)
+	router.Patch(handler.path+"/{name}", handler.updateDefinition)
 	router.Get(handler.path+"/{name}/versions", handler.listVersions)
 	router.Head(handler.path+"/{name}/versions", handler.listVersions)
 	router.Get(handler.path+"/{name}/versions/{version}", handler.getVersion)
@@ -114,6 +116,30 @@ func (handler *Handler) register(writer http.ResponseWriter, request *http.Reque
 	writeJSON(writer, status, toVersionSummary(version.VersionSummary))
 }
 
+func (handler *Handler) updateDefinition(writer http.ResponseWriter, request *http.Request) {
+	name, err := pathValue(request, "name")
+	if err != nil {
+		writeOperationError(writer, request, err)
+		return
+	}
+	displayName, err := decodeUpdate(writer, request)
+	if err != nil {
+		writeOperationError(writer, request, err)
+		return
+	}
+	ctx := request.Context()
+	actor := handler.actor(ctx)
+	definition, err := handler.service.UpdateDefinition(ctx, actor, taskdefinition.DefinitionUpdate{Name: name, DisplayName: displayName})
+	if err != nil {
+		writeOperationError(writer, request, err)
+		return
+	}
+	slog.InfoContext(ctx, "task definition updated",
+		"tenant_id", actor.TenantID, "api_key_id", actor.APIKeyID,
+		"operator_api_key_id", httpauth.OperatorFrom(ctx).APIKeyID, "task_definition_id", definition.ID)
+	writeJSON(writer, http.StatusOK, toDefinition(definition))
+}
+
 func (handler *Handler) listDefinitions(writer http.ResponseWriter, request *http.Request) {
 	query, limit, err := readPageQuery(request, "after_name")
 	if err != nil {
@@ -136,7 +162,7 @@ func (handler *Handler) listDefinitions(writer http.ResponseWriter, request *htt
 		Items: make([]definitionResponse, 0, len(page.Items)), NextAfterName: page.NextAfterName,
 	}
 	for _, item := range page.Items {
-		response.Items = append(response.Items, definitionResponse{ID: item.ID, Name: item.Name, LatestVersion: item.LatestVersion, Scope: taskdefinition.ScopeOf(item.Owner)})
+		response.Items = append(response.Items, toDefinition(item))
 	}
 	logRegistryOutcome(request, slog.LevelDebug, "read")
 	writeJSON(writer, http.StatusOK, response)
@@ -235,7 +261,7 @@ func writeOperationError(writer http.ResponseWriter, request *http.Request, err 
 		writeError(writer, http.StatusForbidden, httpauth.TenantSuspendedCode, httpauth.TenantSuspendedMessage)
 		return httpauth.TenantSuspendedCode
 	case errors.Is(err, errBodyTooLarge):
-		writeError(writer, http.StatusRequestEntityTooLarge, "payload_too_large", "request body exceeded 256 KiB")
+		writeError(writer, http.StatusRequestEntityTooLarge, "payload_too_large", "request body exceeded its size limit")
 		return "body_too_large"
 	case errors.Is(err, taskdefinition.ErrSchemaTooLarge):
 		writeError(writer, http.StatusRequestEntityTooLarge, "payload_too_large", "schema exceeded 64 KiB")

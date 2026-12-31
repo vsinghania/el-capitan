@@ -385,3 +385,10 @@ func removeTenantProvisioningSchema(t *testing.T, database *postgres.Database) {
 	integrationtest.ExecSQL(t, database, "ALTER TABLE tenants DROP COLUMN status")
 	integrationtest.ExecSQL(t, database, "ALTER TABLE api_keys DROP COLUMN IF EXISTS can_read_broker_credentials")
 }
+
+func removeDefinitionDisplayNames(t *testing.T, database *postgres.Database) {
+	t.Helper()
+	// Dropping the columns also drops their constraints.
+	integrationtest.ExecSQL(t, database, "ALTER TABLE task_definitions DROP COLUMN display_name")
+	integrationtest.ExecSQL(t, database, "ALTER TABLE workflow_definitions DROP COLUMN display_name")
+}

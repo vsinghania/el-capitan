@@ -1,0 +1,49 @@
+info:
+  name: Replay task definition after rename
+  type: http
+  seq: 18
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/task-definitions"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{idempotencyKey}}"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "{{idempotencyName}}",
+        "display_name": "Original",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "artifact": {
+              "type": "string"
+            }
+          }
+        },
+        "output_schema": {
+          "type": "object"
+        },
+        "default_execution_policy": {
+          "max_attempts": 2
+        }
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The replay keeps the new name", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().id).to.equal(bru.getVar("idempotencyDefinitionId"));
+          expect(res.getBody().display_name).to.equal("Renamed");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

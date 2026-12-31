@@ -1,6 +1,6 @@
 # Workflow definition API v1
 
-Workflow definitions are immutable, tenant-private DAGs. Each task node pins an
+Workflow definition versions are immutable, tenant-private DAGs. Each task node pins an
 exact task definition version. The registry uses PostgreSQL and can operate
 during a RabbitMQ outage.
 
@@ -11,6 +11,7 @@ scope. Specify `global` explicitly for a system-owned task contract.
 | --- | --- | --- |
 | POST | `/v1/workflow-definitions` | 201 for a new version, 200 for a replay. `Location` points to the exact version. |
 | GET | `/v1/workflow-definitions` | Logical definitions ordered by name. |
+| PATCH | `/v1/workflow-definitions/{name}` | Change the display name. 200 with the logical definition. |
 | GET | `/v1/workflow-definitions/{name}/versions` | Summaries ordered by version. |
 | GET | `/v1/workflow-definitions/{name}/versions/{version}` | Graph, schemas, mappings, and pinned task version IDs and hashes. |
 
@@ -20,6 +21,15 @@ Logical definitions page with `limit` and `after_name`. Versions page with
 Pass `next_after_name` or `next_after_version` as the next exclusive cursor.
 An inaccessible exact reference returns 404, and conflicting key reuse returns
 409. Register the same request and key again after an interrupted response.
+
+## Display names
+
+A workflow definition can have an optional `display_name`. Set it in a registration or
+with `PATCH /v1/workflow-definitions/{name}` and a body such as
+`{"display_name": "Analyze repository"}`. `null` clears it. The rules, limits and replay
+behavior are those of [task definitions](task-definitions-v1.md#display-names). Every
+workflow definition belongs to one tenant, so there is no operator variant. Runs and
+schedules do not include the display name.
 
 ## Graphs and mapping values
 
@@ -59,6 +69,8 @@ duration value in nanoseconds in this internal representation. Omitted overrides
 are null tuple elements. The reference tuple has scope, name and version.
 Content hashing adds the pinned task content hash to each reference tuple.
 Canonical JSON sorts object keys and preserves array order and numeric tokens.
+A supplied display name extends only the fingerprint, which becomes the SHA-256 of the
+tuple of the original fingerprint and the name, or null when it is cleared.
 
 A registration is limited to 1 MiB, 100 nodes and 1,000 edges. Each schema and
 mapping is limited to 64 KiB. Strict JSON rejects duplicate keys and limits

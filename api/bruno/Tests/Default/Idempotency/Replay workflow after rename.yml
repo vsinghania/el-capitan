@@ -1,0 +1,59 @@
+info:
+  name: Replay workflow after rename
+  type: http
+  seq: 21
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workflow-definitions"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{idempotencyKey}}"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "{{idempotencyName}}",
+        "display_name": "Original",
+        "nodes": [
+          {
+            "key": "digest",
+            "kind": "task",
+            "definition": {
+              "scope": "global",
+              "name": "data.sha256",
+              "version": 1
+            },
+            "input": {
+              "$ref": {
+                "source": "workflow_input",
+                "pointer": ""
+              }
+            }
+          }
+        ],
+        "output": {
+          "$ref": {
+            "source": "node_output",
+            "node": "digest",
+            "pointer": ""
+          }
+        }
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The replay keeps the new name", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().id).to.equal(bru.getVar("idempotencyWorkflowId"));
+          expect(res.getBody().display_name).to.equal("Renamed");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

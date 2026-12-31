@@ -1,0 +1,26 @@
+info:
+  name: Update workflow definition
+  type: http
+  seq: 8
+
+http:
+  method: PATCH
+  url: "{{baseUrl}}/v1/workflow-definitions/{{workflowName}}"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "display_name": "Digest twice"
+      }
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false
+
+docs: |-
+  Changes the display name without registering a version. null clears it. PATCH takes no
+  Idempotency-Key, so read the definition after an uncertain response.

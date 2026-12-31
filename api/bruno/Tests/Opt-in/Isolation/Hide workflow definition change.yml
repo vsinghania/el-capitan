@@ -1,0 +1,33 @@
+info:
+  name: Hide workflow definition change
+  type: http
+  seq: 16
+
+http:
+  method: PATCH
+  url: "{{baseUrl}}/v1/workflow-definitions/{{isolationName}}"
+  auth:
+    type: bearer
+    token: "{{secondTenantApiKey}}"
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "display_name": "taken"
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Another tenant gets not found", function () {
+          expect(res.getStatus()).to.equal(404);
+          expect(res.getBody().error.code).to.equal("not_found");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

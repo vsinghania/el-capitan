@@ -5,6 +5,33 @@ and [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.0]
+
+Go and TypeScript SDK release. It is compatible with 0.7.0. The engine source at this
+version is released without binaries or a container image. The worker protocol is unchanged.
+
+### Added
+
+- Task and workflow definitions can have an optional `display_name` for people to read. Set
+  it in a registration, or change it without a new version with
+  `PATCH /v1/task-definitions/{name}` and `PATCH /v1/workflow-definitions/{name}`. Lists,
+  versions and registration results show the current one. Identifiers, versions, content
+  hashes, pins and execution are unaffected. See
+  [Display names](api/task-definitions-v1.md#display-names).
+- Operators name global definitions with `PATCH /v1/admin/task-definitions/{name}` or
+  `el-capitan global-definition update`. A new installation of `data.sha256` is named
+  "SHA-256 Digest".
+- The SDKs add `UpdateTaskDefinition`, `UpdateWorkflowDefinition`, `SetDisplayName` and
+  `ClearDisplayName` in Go, and `task_definitions.update` and `workflow_definitions.update`
+  in TypeScript. They need an engine with schema 18. A TypeScript test double that
+  implements a definition client interface must add `update`.
+
+### Changed
+
+- **Upgrade step:** migration 18 is additive, but all engine replicas must stop for it.
+  Existing definitions have no display name, and their registrations still replay. See the
+  [schema 18 notes](docs/configuration.md#upgrade-to-schema-18).
+
 ## [0.7.0]
 
 Go and TypeScript SDK release with breaking changes. Follow the

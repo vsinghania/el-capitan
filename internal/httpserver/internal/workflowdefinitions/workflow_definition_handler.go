@@ -33,6 +33,7 @@ func (handler *Handler) RegisterRoutes(router chi.Router) {
 	router.Post(definitionsPath, handler.register)
 	router.Get(definitionsPath, handler.list)
 	router.Head(definitionsPath, handler.list)
+	router.Patch(definitionsPath+"/{name}", handler.update)
 	router.Get(definitionsPath+"/{name}/versions", handler.listVersions)
 	router.Head(definitionsPath+"/{name}/versions", handler.listVersions)
 	router.Get(definitionsPath+"/{name}/versions/{version}", handler.getVersion)
@@ -60,6 +61,29 @@ func (handler *Handler) register(writer http.ResponseWriter, request *http.Reque
 	}
 	writer.Header().Set("Location", fmt.Sprintf("%s/%s/versions/%d", definitionsPath, version.Name, version.Version))
 	writeJSON(writer, status, summarize(version))
+}
+
+func (handler *Handler) update(writer http.ResponseWriter, request *http.Request) {
+	name, err := workflowName(request)
+	if err != nil {
+		handleError(writer, request, err)
+		return
+	}
+	displayName, err := decodeUpdate(writer, request)
+	if err != nil {
+		handleError(writer, request, err)
+		return
+	}
+	ctx := request.Context()
+	owner := httpauth.TenantFrom(ctx)
+	definition, err := handler.service.UpdateDefinition(ctx, owner, workflowdefinition.DefinitionUpdate{Name: name, DisplayName: displayName})
+	if err != nil {
+		handleError(writer, request, err)
+		return
+	}
+	slog.InfoContext(ctx, "workflow definition updated", "tenant_id", owner.TenantID, "api_key_id", owner.APIKeyID,
+		"workflow_definition_id", definition.ID)
+	writeJSON(writer, http.StatusOK, definitionResponse(definition))
 }
 
 func (handler *Handler) list(writer http.ResponseWriter, request *http.Request) {

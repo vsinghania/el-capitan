@@ -31,6 +31,7 @@ var publicResponseShapes = map[string]responseShape{
 		"id":     {reference: "ID"},
 		"status": {types: []string{"string"}, values: []string{"active", "suspended"}},
 	}},
+	"DefinitionDisplayName": {types: []string{"string"}, minLength: 1, maxLength: 128},
 	"DefinitionReference": {types: []string{"object"}, required: []string{"name", "version"}, fields: map[string]responseShape{
 		"scope":   {reference: "TaskDefinitionScope"},
 		"name":    {reference: "TaskDefinitionName"},
@@ -92,6 +93,7 @@ var publicResponseShapes = map[string]responseShape{
 	"TaskDefinition": {types: []string{"object"}, required: []string{"id", "name", "latest_version", "scope"}, fields: map[string]responseShape{
 		"id":             {reference: "ID"},
 		"name":           {reference: "TaskDefinitionName"},
+		"display_name":   {reference: "DefinitionDisplayName"},
 		"scope":          {reference: "TaskDefinitionScope"},
 		"latest_version": {reference: "TaskDefinitionVersionNumber"},
 	}},
@@ -125,6 +127,7 @@ var publicResponseShapes = map[string]responseShape{
 		"id":                       {reference: "ID"},
 		"task_definition_id":       {reference: "ID"},
 		"name":                     {reference: "TaskDefinitionName"},
+		"display_name":             {reference: "DefinitionDisplayName"},
 		"scope":                    {reference: "TaskDefinitionScope"},
 		"version":                  {reference: "TaskDefinitionVersionNumber"},
 		"content_hash":             {types: []string{"string"}, pattern: regexp.MustCompile("^[0-9a-f]{64}$")},
@@ -199,6 +202,7 @@ var publicResponseShapes = map[string]responseShape{
 	"WorkflowDefinition": {types: []string{"object"}, required: []string{"id", "name", "latest_version"}, fields: map[string]responseShape{
 		"id":             {types: []string{"string"}},
 		"name":           {reference: "TaskDefinitionName"},
+		"display_name":   {reference: "DefinitionDisplayName"},
 		"latest_version": {reference: "TaskDefinitionVersionNumber"},
 	}},
 	"WorkflowDefinitionNode": {types: []string{"object"}, required: []string{"key", "kind", "definition", "input", "id", "definition_version_id", "definition_content_hash", "depends_on"}, fields: map[string]responseShape{
@@ -229,6 +233,7 @@ var publicResponseShapes = map[string]responseShape{
 	"WorkflowDefinitionVersionSummary": {types: []string{"object"}, required: []string{"id", "name", "workflow_definition_id", "version", "content_hash", "created_at"}, fields: map[string]responseShape{
 		"id":                     {types: []string{"string"}},
 		"name":                   {reference: "TaskDefinitionName"},
+		"display_name":           {reference: "DefinitionDisplayName"},
 		"workflow_definition_id": {types: []string{"string"}},
 		"version":                {reference: "TaskDefinitionVersionNumber"},
 		"content_hash":           {types: []string{"string"}, pattern: regexp.MustCompile("^[0-9a-f]{64}$")},
@@ -290,6 +295,8 @@ func publicResponseName(destination any) string {
 		return "SuspensionTransition"
 	case *TaskAttemptPage:
 		return "TaskAttemptPage"
+	case *TaskDefinition:
+		return "TaskDefinition"
 	case *TaskDefinitionPage:
 		return "TaskDefinitionPage"
 	case *TaskDefinitionVersion:
@@ -308,6 +315,8 @@ func publicResponseName(destination any) string {
 		return "TaskSuspensionPage"
 	case *TenantBrokerCredentials:
 		return "TenantBrokerCredentials"
+	case *WorkflowDefinition:
+		return "WorkflowDefinition"
 	case *WorkflowDefinitionPage:
 		return "WorkflowDefinitionPage"
 	case *WorkflowDefinitionVersion:

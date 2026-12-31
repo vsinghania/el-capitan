@@ -17,6 +17,7 @@ http:
     data: |-
       {
         "name": "{{idempotencyName}}",
+        "display_name": "Original",
         "input_schema": {
           "type": "object",
           "properties": {

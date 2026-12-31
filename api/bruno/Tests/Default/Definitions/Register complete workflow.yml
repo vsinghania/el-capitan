@@ -17,6 +17,7 @@ http:
     data: |-
       {
         "name": "{{definitionsName}}",
+        "display_name": " Complete workflow ",
         "input_schema": {
           "type": "object",
           "required": [
@@ -87,6 +88,7 @@ runtime:
         test("The workflow is registered", function () {
           expect(res.getStatus()).to.equal(201);
           expect(res.getBody().version).to.equal(1);
+          expect(res.getBody().display_name).to.equal("Complete workflow");
         });
 
 settings:

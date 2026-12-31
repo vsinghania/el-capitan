@@ -27,7 +27,7 @@ func NewRepository(database *gorm.DB) workflowdefinition.IDefinitionRepository {
 
 func (repository *repository) FindRegistration(ctx context.Context, owner tenant.TenantContext, key string) (workflowdefinition.RegisteredVersion, bool, error) {
 	var row versionView
-	result := repository.versionViews(ctx, owner).Select("v.id, v.workflow_definition_id, v.version, v.content_hash, v.registration_fingerprint, v.created_at, d.name").
+	result := repository.versionViews(ctx, owner).Select("v.id, v.workflow_definition_id, v.version, v.content_hash, v.registration_fingerprint, v.created_at, d.name, d.display_name").
 		Where("v.registration_key = ?", key).Take(&row)
 	if errors.Is(result.Error, gorm.ErrRecordNotFound) {
 		return workflowdefinition.RegisteredVersion{}, false, nil
@@ -35,7 +35,7 @@ func (repository *repository) FindRegistration(ctx context.Context, owner tenant
 	if result.Error != nil {
 		return workflowdefinition.RegisteredVersion{}, false, persistenceError("find workflow registration", result.Error)
 	}
-	return workflowdefinition.RegisteredVersion{Summary: row.Record.summary(row.Name), Fingerprint: row.Record.RegistrationFingerprint}, true, nil
+	return workflowdefinition.RegisteredVersion{Summary: row.summary(), Fingerprint: row.Record.RegistrationFingerprint}, true, nil
 }
 
 func (repository *repository) Register(ctx context.Context, owner tenant.TenantContext, registration workflowdefinition.Registration) (workflowdefinition.VersionSummary, error) {
@@ -49,11 +49,13 @@ func (repository *repository) Register(ctx context.Context, owner tenant.TenantC
 	if err != nil {
 		return workflowdefinition.VersionSummary{}, err
 	}
+	var displayName *string
 	err = repository.database.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := admission.RequireActive(tx, owner.TenantID); err != nil {
 			return err
 		}
-		if err := allocateVersion(tx, registration, &record); err != nil {
+		var err error
+		if displayName, err = allocateVersion(tx, registration, &record); err != nil {
 			return err
 		}
 		result := tx.Clauses(clause.OnConflict{
@@ -77,24 +79,54 @@ func (repository *repository) Register(ctx context.Context, owner tenant.TenantC
 	if err != nil {
 		return workflowdefinition.VersionSummary{}, persistenceError("register workflow definition", err)
 	}
-	return record.summary(version.Name), nil
+	return record.summary(version.Name, displayName), nil
 }
 
-func allocateVersion(tx *gorm.DB, registration workflowdefinition.Registration, record *versionRecord) error {
+// allocateVersion assigns the next version and returns the current display name.
+func allocateVersion(tx *gorm.DB, registration workflowdefinition.Registration, record *versionRecord) (*string, error) {
 	if err := tx.Exec(`
 		INSERT INTO workflow_definitions (id, tenant_id, name)
 		VALUES (?, ?, ?)
 		ON CONFLICT (tenant_id, name) DO NOTHING
 	`, registration.DefinitionID, record.TenantID, registration.Version.Name).Error; err != nil {
-		return err
+		return nil, err
 	}
+	var displayName *string
 	// The update owns the logical row lock until the entire DAG commits.
-	return tx.Raw(`
+	err := tx.Raw(`
 		UPDATE workflow_definitions
-		SET latest_version = latest_version + 1, updated_at = clock_timestamp()
+		SET latest_version = latest_version + 1,
+			display_name = CASE WHEN ? THEN NULLIF(?, '') ELSE display_name END,
+			updated_at = clock_timestamp()
 		WHERE tenant_id = ? AND name = ?
-		RETURNING id, latest_version
-	`, record.TenantID, registration.Version.Name).Row().Scan(&record.WorkflowDefinitionID, &record.Version)
+		RETURNING id, latest_version, display_name
+	`, registration.DisplayName.Supplied(), registration.DisplayName.Name(), record.TenantID, registration.Version.Name).
+		Row().Scan(&record.WorkflowDefinitionID, &record.Version, &displayName)
+	return displayName, err
+}
+
+// UpdateDefinition sets one column, so a concurrent registration keeps its version.
+func (repository *repository) UpdateDefinition(ctx context.Context, owner tenant.TenantContext, update workflowdefinition.DefinitionUpdate) (workflowdefinition.Definition, error) {
+	var definition workflowdefinition.Definition
+	err := repository.database.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := admission.RequireActive(tx, owner.TenantID); err != nil {
+			return err
+		}
+		result := tx.Raw(`
+			UPDATE workflow_definitions
+			SET display_name = NULLIF(?, ''), updated_at = clock_timestamp()
+			WHERE tenant_id = ? AND name = ?
+			RETURNING id, name, COALESCE(display_name, '') AS display_name, latest_version
+		`, update.DisplayName.Name(), owner.TenantID, update.Name).Scan(&definition)
+		if result.Error == nil && result.RowsAffected == 0 {
+			return workflowdefinition.ErrNotFound
+		}
+		return result.Error
+	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return workflowdefinition.Definition{}, persistenceError("update workflow definition", err)
+	}
+	return definition, nil
 }
 
 func graphRecords(owner tenant.TenantID, version workflowdefinition.Version) ([]nodeRecord, []edgeRecord, error) {
@@ -127,7 +159,7 @@ func graphRecords(owner tenant.TenantID, version workflowdefinition.Version) ([]
 
 func (repository *repository) ListDefinitions(ctx context.Context, owner tenant.TenantContext, query workflowdefinition.DefinitionQuery) ([]workflowdefinition.Definition, error) {
 	var items []workflowdefinition.Definition
-	result := repository.database.WithContext(ctx).Table("workflow_definitions").Select("id, name, latest_version").
+	result := repository.database.WithContext(ctx).Table("workflow_definitions").Select("id, name, COALESCE(display_name, '') AS display_name, latest_version").
 		Where("tenant_id = ? AND name > ?", owner.TenantID, query.AfterName).Order("name").Limit(query.Limit).Find(&items)
 	if result.Error != nil {
 		return nil, persistenceError("list workflow definitions", result.Error)
@@ -142,7 +174,7 @@ func (repository *repository) ListVersions(ctx context.Context, owner tenant.Ten
 		return nil, persistenceError("find workflow definition for version list", err)
 	}
 	var items []workflowdefinition.VersionSummary
-	result := repository.versionViews(ctx, owner).Select("v.id, v.workflow_definition_id, v.version, v.content_hash, v.created_at, d.name").
+	result := repository.versionViews(ctx, owner).Select("v.id, v.workflow_definition_id, v.version, v.content_hash, v.created_at, d.name, COALESCE(d.display_name, '') AS display_name").
 		Where("v.workflow_definition_id = ? AND v.version > ?", definition.ID, query.AfterVersion).
 		Order("v.version").Limit(query.Limit).Find(&items)
 	if result.Error != nil {
@@ -171,7 +203,7 @@ func (repository *repository) loadVersion(ctx context.Context, owner tenant.Tena
 		return workflowdefinition.Version{}, persistenceError("load workflow graph", err)
 	}
 	return workflowdefinition.Version{
-		VersionSummary: row.Record.summary(row.Name),
+		VersionSummary: row.summary(),
 		ValidatedSpec: workflowdefinition.ValidatedSpec{
 			InputSchema: []byte(row.Record.InputSchema), OutputSchema: []byte(row.Record.OutputSchema),
 			Output: workflowdefinition.Mapping(row.Record.OutputMapping), Nodes: nodes,
@@ -181,7 +213,7 @@ func (repository *repository) loadVersion(ctx context.Context, owner tenant.Tena
 
 func (repository *repository) versionViews(ctx context.Context, owner tenant.TenantContext) *gorm.DB {
 	return repository.database.WithContext(ctx).Table("workflow_definition_versions v").
-		Select("v.*, d.name").Joins("JOIN workflow_definitions d ON d.tenant_id = v.tenant_id AND d.id = v.workflow_definition_id").
+		Select("v.*, d.name, d.display_name").Joins("JOIN workflow_definitions d ON d.tenant_id = v.tenant_id AND d.id = v.workflow_definition_id").
 		Where("v.tenant_id = ?", owner.TenantID)
 }
 

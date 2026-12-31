@@ -48,6 +48,10 @@ func (service *definitionService) Register(ctx context.Context, owner tenant.Ten
 	if err != nil {
 		return VersionSummary{}, false, err
 	}
+	fingerprint, err = request.DisplayName.ExtendFingerprint(fingerprint)
+	if err != nil {
+		return VersionSummary{}, false, err
+	}
 	existing, found, err := service.findReplay(ctx, owner, request.Key, fingerprint)
 	if err != nil || found {
 		return existing, false, err
@@ -66,6 +70,7 @@ func (service *definitionService) Register(ctx context.Context, owner tenant.Ten
 	}
 	registered, err := service.dependencies.Repository.Register(ctx, owner, Registration{
 		DefinitionID: service.dependencies.NewID(),
+		DisplayName:  request.DisplayName,
 		Key:          request.Key,
 		Fingerprint:  fingerprint,
 		Version: Version{
@@ -191,6 +196,13 @@ func referenceOwnerMatches(owner tenant.TenantID, scope taskdefinition.Scope, re
 		return referenced == tenant.SystemID
 	}
 	return referenced == owner
+}
+
+func (service *definitionService) UpdateDefinition(ctx context.Context, owner tenant.TenantContext, update DefinitionUpdate) (Definition, error) {
+	if !owner.ValidExecutionTenant() || !validName(update.Name) || !update.DisplayName.Supplied() {
+		return Definition{}, ErrInvalidRequest
+	}
+	return service.dependencies.Repository.UpdateDefinition(ctx, owner, update)
 }
 
 func (service *definitionService) ListDefinitions(ctx context.Context, owner tenant.TenantContext, query DefinitionQuery) (DefinitionPage, error) {

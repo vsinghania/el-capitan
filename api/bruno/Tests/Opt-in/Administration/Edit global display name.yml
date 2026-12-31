@@ -1,0 +1,32 @@
+info:
+  name: Edit global display name
+  type: http
+  seq: 39
+
+http:
+  method: PATCH
+  url: "{{baseUrl}}/v1/admin/task-definitions/{{administrationName}}.a"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "display_name": "Shared contract"
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The operator changes the name without a new version", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().display_name).to.equal("Shared contract");
+          expect(res.getBody().latest_version).to.equal(2);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

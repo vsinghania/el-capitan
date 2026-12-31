@@ -63,8 +63,10 @@ For a development server without the sample workflow, run `make env up`. Contain
 Both SDKs implement the same public contracts. The guides cover installation
 from a checkout and from a release.
 
-SDK 0.7.0 renames the client and worker types and turns task handlers into objects. To
-upgrade existing code, follow the [migration guide](docs/sdk-0.7-migration.md). Reading a
+SDK 0.8.0 adds display names for definitions, which need an engine with
+[schema 18](docs/configuration.md#upgrade-to-schema-18). SDK 0.7.0 renamed the client and
+worker types and turned task handlers into objects. To upgrade from an earlier version,
+follow the [migration guide](docs/sdk-0.7-migration.md). Reading a
 tenant's broker credentials needs an engine with
 [schema 17](docs/configuration.md#upgrade-to-schema-17). The lookup of the tenant that owns an API key needs an engine
 built from the `v0.5.0` source or later. The other operations also work with engine
@@ -73,11 +75,11 @@ follow the [0.4.0 upgrade steps](docs/operations.md#upgrade-workers-to-per-subsc
 After the release is published, install the SDKs with:
 
 ```sh
-go get github.com/vsinghania/el-capitan/sdk/go@v0.7.0
-npm install https://github.com/vsinghania/el-capitan/releases/download/typescript-sdk-v0.7.0/el-capitan-sdk-0.7.0.tgz
+go get github.com/vsinghania/el-capitan/sdk/go@v0.8.0
+npm install https://github.com/vsinghania/el-capitan/releases/download/typescript-sdk-v0.8.0/el-capitan-sdk-0.8.0.tgz
 ```
 
-See the [release guide](docs/release.md) and [schema 17 upgrade](docs/configuration.md#upgrade-to-schema-17).
+See the [release guide](docs/release.md) and [schema 18 upgrade](docs/configuration.md#upgrade-to-schema-18).
 To onboard a tenant, see [tenant administration](api/administration-v1.md#provision-a-tenant).
 
 ## Execution guarantees

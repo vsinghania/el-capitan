@@ -1,0 +1,31 @@
+info:
+  name: Rename task definition
+  type: http
+  seq: 17
+
+http:
+  method: PATCH
+  url: "{{baseUrl}}/v1/task-definitions/{{idempotencyName}}"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "display_name": "Renamed"
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The definition has the new name", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().display_name).to.equal("Renamed");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

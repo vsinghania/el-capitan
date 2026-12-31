@@ -1,0 +1,58 @@
+info:
+  name: Conflict with workflow display name
+  type: http
+  seq: 22
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workflow-definitions"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{idempotencyKey}}"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "{{idempotencyName}}",
+        "display_name": "Renamed",
+        "nodes": [
+          {
+            "key": "digest",
+            "kind": "task",
+            "definition": {
+              "scope": "global",
+              "name": "data.sha256",
+              "version": 1
+            },
+            "input": {
+              "$ref": {
+                "source": "workflow_input",
+                "pointer": ""
+              }
+            }
+          }
+        ],
+        "output": {
+          "$ref": {
+            "source": "node_output",
+            "node": "digest",
+            "pointer": ""
+          }
+        }
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("A changed name cannot reuse the registration key", function () {
+          expect(res.getStatus()).to.equal(409);
+          expect(res.getBody().error.code).to.equal("idempotency_conflict");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

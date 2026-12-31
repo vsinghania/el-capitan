@@ -119,9 +119,9 @@ so they are runtime variables with the scenario name as prefix.
 | --- | --- |
 | Smoke | Service endpoints, tenant, admission with a policy, worker subscriptions |
 | Validation | Malformed, incomplete, unauthenticated and inaccessible requests |
-| Idempotency | Replay and conflict of every keyed tenant operation |
+| Idempotency | Replay and conflict of every keyed tenant operation, also after a definition is renamed |
 | Pagination | Two pages of every tenant list with the returned cursor, except attempts and suspensions, which Worker Lifecycle covers |
-| Definitions | Every definition member, exact versions, runs, nodes and `HEAD` |
+| Definitions | Every definition member, exact versions, display name edits, runs, nodes and `HEAD` |
 | Schedules | Cron and interval changes, pause, resume and deletion |
 | Failed Branch | A failed node and the skipped node that depends on it |
 

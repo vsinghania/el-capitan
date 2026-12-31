@@ -2,6 +2,8 @@
   {"name":"null task submission","operation":"submitTask","status":202,"body":null},
   {"name":"empty task submission","operation":"submitTask","status":200,"body":{}},
   {"name":"null required version","operation":"registerTaskDefinition","status":201,"body":{"id":"version-1","task_definition_id":"definition-1","name":"sum","scope":"tenant","version":null}},
+  {"name":"null task display name","operation":"updateTaskDefinition","status":200,"body":{"id":"definition-1","name":"sum","scope":"tenant","latest_version":1,"display_name":null}},
+  {"name":"empty workflow display name","operation":"updateWorkflowDefinition","status":200,"body":{"id":"definition-1","name":"sum","latest_version":1,"display_name":""}},
   {"name":"missing workflow registration identity","operation":"registerWorkflowDefinition","status":201,"body":{}},
   {"name":"missing workflow run identity","operation":"submitWorkflow","status":202,"body":{}},
   {"name":"missing suspension status","operation":"resumeTaskSuspension","status":200,"body":{"suspension_id":"suspension-1","dispatch_id":"dispatch-1"}},

@@ -46,11 +46,17 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	// The display name can change at any time without a new version.
+	if _, err := client.UpdateWorkflowDefinition(ctx, registered.Name, elcapitan.UpdateWorkflowDefinitionRequest{
+		DisplayName: elcapitan.SetDisplayName("Digest bundle"),
+	}); err != nil {
+		return err
+	}
 	contract, err := client.GetWorkflowDefinitionVersion(ctx, registered.Name, registered.Version)
 	if err != nil {
 		return err
 	}
-	fmt.Printf("%s v%d has %d nodes (created=%t)\n", contract.Name, contract.Version, len(contract.Nodes), created)
+	fmt.Printf("%s (%s) v%d has %d nodes (created=%t)\n", contract.DisplayName, contract.Name, contract.Version, len(contract.Nodes), created)
 	return nil
 }
 

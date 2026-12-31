@@ -1,0 +1,36 @@
+info:
+  name: Register version without display name
+  type: http
+  seq: 23
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/task-definitions"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{definitionsName}}.2"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "{{definitionsName}}",
+        "input_schema": true,
+        "output_schema": true
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The next version keeps the edited name", function () {
+          expect(res.getStatus()).to.equal(201);
+          expect(res.getBody().version).to.equal(2);
+          expect(res.getBody().display_name).to.equal("Größe prüfen");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

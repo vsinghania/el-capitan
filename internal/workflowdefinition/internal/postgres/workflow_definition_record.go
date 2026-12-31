@@ -25,16 +25,25 @@ type versionRecord struct {
 
 func (versionRecord) TableName() string { return "workflow_definition_versions" }
 
-func (record versionRecord) summary(name string) workflowdefinition.VersionSummary {
-	return workflowdefinition.VersionSummary{
+func (record versionRecord) summary(name string, displayName *string) workflowdefinition.VersionSummary {
+	summary := workflowdefinition.VersionSummary{
 		ID: record.ID, WorkflowDefinitionID: record.WorkflowDefinitionID, Name: name,
 		Version: record.Version, ContentHash: record.ContentHash, CreatedAt: record.CreatedAt,
 	}
+	if displayName != nil {
+		summary.DisplayName = *displayName
+	}
+	return summary
 }
 
 type versionView struct {
-	Record versionRecord `gorm:"embedded"`
-	Name   string
+	Record      versionRecord `gorm:"embedded"`
+	Name        string
+	DisplayName *string
+}
+
+func (view versionView) summary() workflowdefinition.VersionSummary {
+	return view.Record.summary(view.Name, view.DisplayName)
 }
 
 type nodeRecord struct {

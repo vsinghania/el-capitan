@@ -9,6 +9,8 @@ import type {
   ListWorkflowDefinitionsQuery,
   RegisterWorkflowDefinitionRequest,
   RegisterWorkflowDefinitionResult,
+  UpdateWorkflowDefinitionRequest,
+  WorkflowDefinition,
   WorkflowDefinitionPage,
   WorkflowDefinitionVersion,
   WorkflowDefinitionVersionPage,
@@ -17,6 +19,7 @@ import type {
 
 const MAX_DEFINITION_BYTES = 1 << 20;
 const GET_DEFINITION_RESPONSE_BYTES = MAX_DEFINITION_BYTES + (256 << 10);
+const UPDATE_BODY_BYTES = 4 << 10;
 
 export class WorkflowDefinitionClient implements WorkflowDefinitionClientInterface {
   constructor(private readonly api: PublicApiClient) {}
@@ -27,7 +30,16 @@ export class WorkflowDefinitionClient implements WorkflowDefinitionClientInterfa
   ): Promise<RegisterWorkflowDefinitionResult> {
     return this.api.execute(
       () => {
-        const fields = Request.fields(input, 'idempotency_key', 'name', 'input_schema', 'output_schema', 'nodes', 'output');
+        const fields = Request.fields(
+          input,
+          'idempotency_key',
+          'name',
+          'display_name',
+          'input_schema',
+          'output_schema',
+          'nodes',
+          'output'
+        );
         WorkflowDefinitionRequest.encodeNodes(fields);
         WorkflowDefinitionRequest.checkDocuments(fields);
         return {
@@ -39,6 +51,21 @@ export class WorkflowDefinitionClient implements WorkflowDefinitionClientInterfa
           decode: (status, json) => ({ version: Response.workflowDefinitionVersionSummary(json), created: status === 201 })
         };
       },
+      options
+    );
+  }
+
+  update(name: string, input: UpdateWorkflowDefinitionRequest, options?: RequestOptions): Promise<WorkflowDefinition> {
+    return this.api.execute(
+      () => ({
+        method: 'PATCH',
+        path: this.definitionPath(name),
+        body: Request.body(Request.fields(input, 'display_name'), UPDATE_BODY_BYTES, 1),
+        // A repeated update can overwrite a concurrent change.
+        replayable: false,
+        success_statuses: [200],
+        decode: (_status, json) => Response.updatedWorkflowDefinition(json, name)
+      }),
       options
     );
   }
@@ -73,6 +100,10 @@ export class WorkflowDefinitionClient implements WorkflowDefinitionClientInterfa
   }
 
   private versionsPath(name: string): string {
-    return '/v1/workflow-definitions/' + Request.nameSegment(name) + '/versions';
+    return this.definitionPath(name) + '/versions';
+  }
+
+  private definitionPath(name: string): string {
+    return '/v1/workflow-definitions/' + Request.nameSegment(name);
   }
 }

@@ -15,6 +15,7 @@ runtime:
         test("The version returns its graph", function () {
           expect(res.getStatus()).to.equal(200);
           expect(res.getBody().name).to.equal(bru.getVar("definitionsName"));
+          expect(res.getBody().display_name).to.equal("Complete workflow");
           expect(res.getBody().input_schema.required[0]).to.equal("value");
           expect(res.getBody().output_schema.required[0]).to.equal("sha256");
           const nodes = Object.fromEntries(res.getBody().nodes.map((node) => [node.key, node]));

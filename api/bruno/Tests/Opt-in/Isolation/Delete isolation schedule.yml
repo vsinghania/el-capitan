@@ -1,7 +1,7 @@
 info:
   name: Delete isolation schedule
   type: http
-  seq: 16
+  seq: 18
 
 http:
   method: DELETE

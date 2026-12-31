@@ -8,10 +8,13 @@ import (
 	"net/url"
 	"strconv"
 
+	"github.com/vsinghania/el-capitan/internal/displayname"
 	"github.com/vsinghania/el-capitan/internal/httpserver/internal/workflowspec"
 	"github.com/vsinghania/el-capitan/internal/platform/jsondocument"
 	"github.com/vsinghania/el-capitan/internal/workflowdefinition"
 )
+
+const maxUpdateBytes = 4 * 1024
 
 var errMediaType = errors.New("unsupported content type")
 
@@ -20,23 +23,15 @@ func decodeRegistration(writer http.ResponseWriter, request *http.Request) (work
 	if request.URL.RawQuery != "" || len(keys) != 1 {
 		return workflowdefinition.RegisterRequest{}, workflowdefinition.ErrInvalidRequest
 	}
-	mediaType, _, err := mime.ParseMediaType(request.Header.Get("Content-Type"))
-	if err != nil || mediaType != "application/json" {
-		return workflowdefinition.RegisterRequest{}, errMediaType
-	}
-	raw, err := io.ReadAll(http.MaxBytesReader(writer, request.Body, workflowdefinition.MaxDefinitionBytes))
+	raw, members, err := readObject(writer, request, workflowdefinition.MaxDefinitionBytes)
 	if err != nil {
-		var limit *http.MaxBytesError
-		if errors.As(err, &limit) {
-			return workflowdefinition.RegisterRequest{}, workflowdefinition.ErrTooLarge
-		}
-		return workflowdefinition.RegisterRequest{}, workflowdefinition.ErrInvalidRequest
+		return workflowdefinition.RegisterRequest{}, err
 	}
-	document, err := jsondocument.Decode(raw)
+	displayName, err := takeDisplayName(members)
 	if err != nil {
-		return workflowdefinition.RegisterRequest{}, workflowdefinition.ErrInvalidRequest
+		return workflowdefinition.RegisterRequest{}, err
 	}
-	fields, ok := workflowspec.Fields(document, "name")
+	fields, ok := workflowspec.Fields(members, "name")
 	if !ok {
 		return workflowdefinition.RegisterRequest{}, workflowdefinition.ErrInvalidRequest
 	}
@@ -48,7 +43,57 @@ func decodeRegistration(writer http.ResponseWriter, request *http.Request) (work
 	if err != nil {
 		return workflowdefinition.RegisterRequest{}, err
 	}
-	return workflowdefinition.RegisterRequest{Key: keys[0], Name: name, Spec: spec}, nil
+	return workflowdefinition.RegisterRequest{Key: keys[0], Name: name, DisplayName: displayName, Spec: spec}, nil
+}
+
+func decodeUpdate(writer http.ResponseWriter, request *http.Request) (displayname.Change, error) {
+	if request.URL.RawQuery != "" {
+		return displayname.Change{}, workflowdefinition.ErrInvalidRequest
+	}
+	_, members, err := readObject(writer, request, maxUpdateBytes)
+	if err != nil {
+		return displayname.Change{}, err
+	}
+	change, err := takeDisplayName(members)
+	if err != nil {
+		return displayname.Change{}, err
+	}
+	if !change.Supplied() || len(members) != 0 {
+		return displayname.Change{}, workflowdefinition.ErrInvalidRequest
+	}
+	return change, nil
+}
+
+func readObject(writer http.ResponseWriter, request *http.Request, limit int64) ([]byte, map[string]any, error) {
+	mediaType, _, err := mime.ParseMediaType(request.Header.Get("Content-Type"))
+	if err != nil || mediaType != "application/json" {
+		return nil, nil, errMediaType
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(writer, request.Body, limit))
+	if err != nil {
+		var exceeded *http.MaxBytesError
+		if errors.As(err, &exceeded) {
+			return nil, nil, workflowdefinition.ErrTooLarge
+		}
+		return nil, nil, workflowdefinition.ErrInvalidRequest
+	}
+	document, err := jsondocument.Decode(raw)
+	members, object := document.(map[string]any)
+	if err != nil || !object {
+		return nil, nil, workflowdefinition.ErrInvalidRequest
+	}
+	return raw, members, nil
+}
+
+// takeDisplayName removes the member, which the shared workflow declaration
+// does not know.
+func takeDisplayName(members map[string]any) (displayname.Change, error) {
+	change, err := displayname.FromMember(members, "display_name")
+	if err != nil {
+		return displayname.Change{}, workflowdefinition.ErrInvalidRequest
+	}
+	delete(members, "display_name")
+	return change, nil
 }
 
 func parsePage(request *http.Request, cursor string) (url.Values, int, error) {

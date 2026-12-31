@@ -1,0 +1,32 @@
+info:
+  name: Clear workflow display name
+  type: http
+  seq: 28
+
+http:
+  method: PATCH
+  url: "{{baseUrl}}/v1/workflow-definitions/{{definitionsName}}"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "display_name": null
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("null removes the name", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody()).to.not.have.property("display_name");
+          expect(res.getBody().latest_version).to.equal(1);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

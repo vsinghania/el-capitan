@@ -12,6 +12,7 @@ import (
 type definitionResponse struct {
 	ID            string `json:"id"`
 	Name          string `json:"name"`
+	DisplayName   string `json:"display_name,omitempty"`
 	LatestVersion int64  `json:"latest_version"`
 }
 
@@ -24,6 +25,7 @@ type versionSummaryResponse struct {
 	ID                   string    `json:"id"`
 	WorkflowDefinitionID string    `json:"workflow_definition_id"`
 	Name                 string    `json:"name"`
+	DisplayName          string    `json:"display_name,omitempty"`
 	Version              int64     `json:"version"`
 	ContentHash          string    `json:"content_hash"`
 	CreatedAt            time.Time `json:"created_at"`

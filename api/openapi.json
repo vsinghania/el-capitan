@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Workflow Engine v1 API",
-    "version": "0.7.0",
+    "version": "0.8.0",
     "description": "Manage task and workflow definitions, admit and schedule workflow runs, and inspect durable task execution."
   },
   "externalDocs": {"description": "Worker protocol v1", "url": "worker-v1.md"},
@@ -680,6 +680,33 @@
         }
       }
     },
+    "/v1/workflow-definitions/{name}": {
+      "parameters": [{"$ref": "#/components/parameters/TaskDefinitionName"}],
+      "patch": {
+        "operationId": "updateWorkflowDefinition",
+        "description": "Change the display name of a workflow definition. It creates no version and changes no version number, content hash, pin or accepted work. Takes no Idempotency-Key. After an uncertain outcome, read the definition before you send it again.",
+        "requestBody": {
+          "required": true,
+          "description": "One JSON object of at most 4 KiB. Duplicate and unknown members are rejected.",
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/DefinitionUpdate"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "The logical definition after the update.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WorkflowDefinition"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidWorkflowDefinition"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/TenantSuspended"},
+          "404": {"$ref": "#/components/responses/WorkflowDefinitionNotFound"},
+          "413": {"$ref": "#/components/responses/WorkflowDefinitionTooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "503": {"$ref": "#/components/responses/WorkflowDefinitionUnavailable"}
+        },
+        "security": [{"TenantBearer": []}]
+      }
+    },
     "/v1/workflow-definitions/{name}/versions": {
       "parameters": [
         {
@@ -854,6 +881,33 @@
         }
       }
     },
+    "/v1/task-definitions/{name}": {
+      "parameters": [{"$ref": "#/components/parameters/TaskDefinitionName"}],
+      "patch": {
+        "operationId": "updateTaskDefinition",
+        "description": "Change the display name of a tenant-private definition. It creates no version and changes no version number, content hash, pin or accepted work. Takes no Idempotency-Key. After an uncertain outcome, read the definition before you send it again. A name that exists only as a global definition returns 404.",
+        "requestBody": {
+          "required": true,
+          "description": "One JSON object of at most 4 KiB. Duplicate and unknown members are rejected.",
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/DefinitionUpdate"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "The logical definition after the update.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TaskDefinition"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidTaskDefinition"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/TenantSuspended"},
+          "404": {"$ref": "#/components/responses/TaskDefinitionNotFound"},
+          "413": {"$ref": "#/components/responses/TaskDefinitionTooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "503": {"$ref": "#/components/responses/TaskDefinitionUnavailable"}
+        },
+        "security": [{"TenantBearer": []}]
+      }
+    },
     "/v1/task-definitions/{name}/versions": {
       "parameters": [{"$ref": "#/components/parameters/TaskDefinitionName"}],
       "get": {
@@ -1011,6 +1065,32 @@
           "500": {"$ref": "#/components/responses/HeadError"},
           "503": {"$ref": "#/components/responses/HeadError"}
         }
+      }
+    },
+    "/v1/admin/task-definitions/{name}": {
+      "parameters": [{"$ref": "#/components/parameters/TaskDefinitionName"}],
+      "patch": {
+        "operationId": "updateGlobalTaskDefinition",
+        "description": "Operator-only global registry. Change the display name of a global definition, which every tenant can read. It creates no version and changes no version number, content hash, pin or accepted work. Takes no Idempotency-Key. After an uncertain outcome, read the definition before you send it again.",
+        "requestBody": {
+          "required": true,
+          "description": "One JSON object of at most 4 KiB. Duplicate and unknown members are rejected.",
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/DefinitionUpdate"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "The logical definition after the update.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TaskDefinition"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidTaskDefinition"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/TaskDefinitionNotFound"},
+          "413": {"$ref": "#/components/responses/TaskDefinitionTooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "503": {"$ref": "#/components/responses/TaskDefinitionUnavailable"}
+        },
+        "security": [{"OperatorBearer": []}]
       }
     },
     "/v1/admin/task-definitions/{name}/versions": {
@@ -2172,6 +2252,7 @@
         "type": "object",
         "properties": {
           "name": {"$ref": "#/components/schemas/TaskDefinitionName"},
+          "display_name": {"$ref": "#/components/schemas/DefinitionDisplayNameChange"},
           "input_schema": {"type": ["object", "boolean"], "default": true},
           "output_schema": {"type": ["object", "boolean"], "default": true},
           "nodes": {
@@ -2235,6 +2316,7 @@
         "properties": {
           "id": {"type": "string"},
           "name": {"$ref": "#/components/schemas/TaskDefinitionName"},
+          "display_name": {"$ref": "#/components/schemas/DefinitionDisplayName"},
           "latest_version": {"$ref": "#/components/schemas/TaskDefinitionVersionNumber"}
         },
         "required": ["id", "name", "latest_version"]
@@ -2244,6 +2326,7 @@
         "properties": {
           "id": {"type": "string"},
           "name": {"$ref": "#/components/schemas/TaskDefinitionName"},
+          "display_name": {"$ref": "#/components/schemas/DefinitionDisplayName"},
           "workflow_definition_id": {"type": "string"},
           "version": {"$ref": "#/components/schemas/TaskDefinitionVersionNumber"},
           "content_hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
@@ -2485,6 +2568,27 @@
         "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
         "not": {"pattern": "\\.[vV][0-9]+$"}, "examples": ["repository.parse"]
       },
+      "DefinitionDisplayName": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128,
+        "description": "Current display name of the logical definition. It is presentation metadata, can change after a version is created and need not be unique. Absent when none is set.",
+        "examples": ["Send User Invitation"]
+      },
+      "DefinitionDisplayNameChange": {
+        "type": ["string", "null"],
+        "pattern": "\\S",
+        "description": "Surrounding Unicode whitespace is removed. The rest must have 1 to 128 Unicode code points and no control characters. Null clears the display name. An omitted member keeps it.",
+        "examples": ["Send User Invitation"]
+      },
+      "DefinitionUpdate": {
+        "type": "object",
+        "additionalProperties": false,
+        "minProperties": 1,
+        "properties": {
+          "display_name": {"$ref": "#/components/schemas/DefinitionDisplayNameChange"}
+        }
+      },
       "TaskDefinitionVersionNumber": {"type": "integer", "format": "int64", "minimum": 1},
       "TaskDefinitionSchema": {
         "description": "Draft 2020-12 schema. Includes local references and has no external resource loading.",
@@ -2514,6 +2618,7 @@
         "required": ["name", "input_schema", "output_schema"],
         "properties": {
           "name": {"$ref": "#/components/schemas/TaskDefinitionName"},
+          "display_name": {"$ref": "#/components/schemas/DefinitionDisplayNameChange"},
           "input_schema": {"$ref": "#/components/schemas/TaskDefinitionSchema"},
           "output_schema": {"$ref": "#/components/schemas/TaskDefinitionSchema"},
           "default_execution_policy": {"$ref": "#/components/schemas/TaskDefinitionPolicyOverrides"},
@@ -2528,6 +2633,7 @@
         "properties": {
           "id": {"$ref": "#/components/schemas/ID"},
           "name": {"$ref": "#/components/schemas/TaskDefinitionName"},
+          "display_name": {"$ref": "#/components/schemas/DefinitionDisplayName"},
           "scope": {"$ref": "#/components/schemas/TaskDefinitionScope"},
           "latest_version": {"$ref": "#/components/schemas/TaskDefinitionVersionNumber"}
         }
@@ -2548,6 +2654,7 @@
           "id": {"$ref": "#/components/schemas/ID"},
           "task_definition_id": {"$ref": "#/components/schemas/ID"},
           "name": {"$ref": "#/components/schemas/TaskDefinitionName"},
+          "display_name": {"$ref": "#/components/schemas/DefinitionDisplayName"},
           "scope": {"$ref": "#/components/schemas/TaskDefinitionScope"},
           "version": {"$ref": "#/components/schemas/TaskDefinitionVersionNumber"},
           "content_hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},

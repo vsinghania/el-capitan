@@ -69,6 +69,8 @@ test('public client rejects the shared malformed success responses without retry
     registerWorkflowDefinition: client => client.workflow_definitions.register({
       idempotency_key, name: workflow_version.name, ...workflow_definition
     }),
+    updateTaskDefinition: client => client.task_definitions.update(definition.name, { display_name: 'Label' }),
+    updateWorkflowDefinition: client => client.workflow_definitions.update(workflow_version.name, { display_name: 'Label' }),
     submitWorkflow: client => client.workflow_runs.submit({
       idempotency_key, definition: { name: workflow_version.name, version: max_int64 }, input: null
     }),
@@ -152,6 +154,8 @@ test('every public operation uses its canonical route, payload and response cont
     initial_delay: '0s', starts_at: date, ends_at: null, input: false
   };
   const schedule_update = { definition: { name: workflow_version.name }, input: null, starts_at: null, ends_at: date };
+  const task_summary = { id: 'definition', scope: 'tenant', name: 'test.echo', latest_version: max_int64 };
+  const workflow_summary = { id: 'definition', name: 'test.pipeline', latest_version: max_int64 };
   const key = 'logical-operation';
   const call = (path, response, invoke, expected, details = {}) => ({ path, response, invoke, expected, ...details });
   const cases = [
@@ -159,6 +163,13 @@ test('every public operation uses its canonical route, payload and response cont
       { version, created: true }, { status: 201, body: task_registration }),
     call('/v1/task-definitions', version, c => c.task_definitions.register({ ...task_registration, idempotency_key: key }),
       { version, created: false }, { status: 200, body: task_registration }),
+    call('/v1/task-definitions', { ...version, display_name: 'Écho 🚀' },
+      c => c.task_definitions.register({ ...task_registration, display_name: ' Écho 🚀 ', idempotency_key: key }),
+      { version: { ...version, display_name: 'Écho 🚀' }, created: true },
+      { status: 201, body: { ...task_registration, display_name: ' Écho 🚀 ' } }),
+    call('/v1/task-definitions/test.echo', { ...task_summary, display_name: 'Echo' },
+      c => c.task_definitions.update('test.echo', { display_name: 'Echo' }), { ...task_summary, display_name: 'Echo' },
+      { method: 'PATCH', keyless: true, body: { display_name: 'Echo' } }),
     call('/v1/task-definitions?limit=1&after_name=test.cursor&scope=global', { items: [], next_after_name: 'test.next' },
       c => c.task_definitions.list({ limit: 1, after_name: 'test.cursor', scope: 'global' }), { items: [], next_after_name: 'test.next' }),
     call('/v1/task-definitions/test.echo/versions?limit=1&after_version=9223372036854775807&scope=global',
@@ -172,6 +183,9 @@ test('every public operation uses its canonical route, payload and response cont
     call('/v1/workflow-definitions', workflow_version,
       c => c.workflow_definitions.register({ ...workflow_registration, idempotency_key: key }),
       { version: workflow_version, created: false }, { status: 200, body: workflow_registration }),
+    call('/v1/workflow-definitions/test.pipeline', workflow_summary,
+      c => c.workflow_definitions.update('test.pipeline', { display_name: null }), workflow_summary,
+      { method: 'PATCH', keyless: true, body: { display_name: null } }),
     call('/v1/workflow-definitions?limit=1&after_name=test.cursor', { items: [] },
       c => c.workflow_definitions.list({ after_name: 'test.cursor', limit: 1 }), { items: [] }),
     call('/v1/workflow-definitions/test.pipeline/versions?limit=1&after_version=9223372036854775807', { items: [workflow_version] },
@@ -343,6 +357,35 @@ test('safe business validation reaches the engine and returns its API error', as
   }), invalid);
   assert.deepEqual(bodies[0].default_execution_policy, { max_attempts: 0, max_suspensions: 101 });
   assert.deepEqual(bodies[1].nodes[0].depends_on, ['echo', 'echo']);
+});
+
+test('definition updates reject invalid requests and responses for another definition', async t => {
+  let reply;
+  const fetch = t.mock.method(globalThis, 'fetch', async () => json(reply));
+  const client = ElCapitanClient.create({ endpoint, api_key });
+  const summary = { id: 'definition', name: 'test.flow', latest_version: 1n };
+  const update_task = () => client.task_definitions.update('test.flow', { display_name: 'Label' });
+  const update_workflow = () => client.workflow_definitions.update('test.flow', { display_name: 'Label' });
+  for (const invalid of [{ name: 'other' }, { display_name: undefined }, { display_name: 'x', idempotency_key: 'key' }]) {
+    await assert.rejects(client.task_definitions.update('test.flow', invalid), RequestValidationError);
+    await assert.rejects(client.workflow_definitions.update('test.flow', invalid), RequestValidationError);
+  }
+  await assert.rejects(client.task_definitions.update('../tasks', { display_name: 'x' }), RequestValidationError);
+  assert.equal(fetch.mock.callCount(), 0);
+
+  const mismatches = [
+    [update_task, { ...summary, scope: 'tenant', name: 'other' }], [update_task, { ...summary, scope: 'global' }],
+    [update_task, { ...summary, scope: 'tenant', display_name: 'x'.repeat(129) }],
+    [update_workflow, { ...summary, name: 'other' }], [update_workflow, { ...summary, display_name: null }]
+  ];
+  for (const [invoke, mismatch] of mismatches) {
+    reply = mismatch;
+    await assert.rejects(invoke(), error => error instanceof ProtocolError &&
+      error.diagnostics.attempts === 1 && error.diagnostics.outcome_unknown);
+  }
+  // Length counts code points, not UTF-16 units.
+  reply = { ...summary, display_name: '🚀'.repeat(128) };
+  assert.equal((await update_workflow()).display_name, reply.display_name);
 });
 
 test('schedule requests keep omitted, null and invalid members distinct', async t => {

@@ -11,10 +11,35 @@ import (
 type definitionRecord struct {
 	ID            string
 	Name          string
+	DisplayName   *string
 	LatestVersion int64
 }
 
 func (definitionRecord) TableName() string { return "task_definitions" }
+
+func (record definitionRecord) definition(owner tenant.TenantID) taskdefinition.Definition {
+	return taskdefinition.Definition{
+		Owner: owner, ID: record.ID, Name: record.Name, DisplayName: record.labels().displayName, LatestVersion: record.LatestVersion,
+	}
+}
+
+func (record definitionRecord) labels() definitionLabels {
+	return newDefinitionLabels(record.Name, record.DisplayName)
+}
+
+// definitionLabels are the names that a version takes from its logical definition.
+type definitionLabels struct {
+	name        string
+	displayName string
+}
+
+func newDefinitionLabels(name string, displayName *string) definitionLabels {
+	labels := definitionLabels{name: name}
+	if displayName != nil {
+		labels.displayName = *displayName
+	}
+	return labels
+}
 
 type versionRecord struct {
 	TenantID                string
@@ -40,7 +65,7 @@ type versionRecord struct {
 
 func (versionRecord) TableName() string { return "task_definition_versions" }
 
-func (record versionRecord) summary(name string) taskdefinition.VersionSummary {
+func (record versionRecord) summary(labels definitionLabels) taskdefinition.VersionSummary {
 	var timeout time.Duration
 	if record.TaskTimeoutMS != nil {
 		timeout = time.Duration(*record.TaskTimeoutMS) * time.Millisecond
@@ -49,7 +74,8 @@ func (record versionRecord) summary(name string) taskdefinition.VersionSummary {
 		Owner:            tenant.TenantID(record.TenantID),
 		ID:               record.ID,
 		TaskDefinitionID: record.TaskDefinitionID,
-		Name:             name,
+		Name:             labels.name,
+		DisplayName:      labels.displayName,
 		Version:          record.Version,
 		ContentHash:      record.ContentHash,
 		Policy: taskpolicy.Policy{
@@ -64,9 +90,9 @@ func (record versionRecord) summary(name string) taskdefinition.VersionSummary {
 	}
 }
 
-func (record versionRecord) contract(name string) taskdefinition.Version {
+func (record versionRecord) contract(labels definitionLabels) taskdefinition.Version {
 	return taskdefinition.Version{
-		VersionSummary: record.summary(name),
+		VersionSummary: record.summary(labels),
 		InputSchema:    []byte(record.InputSchema),
 		OutputSchema:   []byte(record.OutputSchema),
 		InteractionSchemas: taskdefinition.InteractionSchemas{
@@ -98,6 +124,11 @@ func newVersionRecord(owner tenant.TenantID, registration taskdefinition.Registr
 }
 
 type versionView struct {
-	Record versionRecord `gorm:"embedded"`
-	Name   string
+	Record      versionRecord `gorm:"embedded"`
+	Name        string
+	DisplayName *string
+}
+
+func (view versionView) contract() taskdefinition.Version {
+	return view.Record.contract(newDefinitionLabels(view.Name, view.DisplayName))
 }

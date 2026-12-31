@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vsinghania/el-capitan/internal/displayname"
 	"github.com/vsinghania/el-capitan/internal/platform/jsonschema"
 	"github.com/vsinghania/el-capitan/internal/task/taskpolicy"
 	"github.com/vsinghania/el-capitan/internal/tenant"
@@ -122,6 +123,62 @@ func TestRequestFingerprintAndContentHash(t *testing.T) {
 	formatted.InputSchema = []byte(`{"type":"integer","const":9223372036854775807.0}`)
 	if _, _, err := service.Register(t.Context(), tenant.TenantContext{TenantID: "test-owner"}, formatted); !errors.Is(err, ErrRegistrationConflict) {
 		t.Fatalf("number token change did not conflict: %v", err)
+	}
+}
+
+func TestDisplayNameChangesRequestIdentityButNotContent(t *testing.T) {
+	// Both hashes come from a registration made before display names existed.
+	const (
+		contentHash = "e7b02e94cfb50afadb1eaa3cd05e72d24cf62f1ce94b4cc3e85cae3929dd4d4e"
+		fingerprint = "f6040f939c7ea099211562d7335b9c90a9959ca96d6b6b5c06060ec60b230d16"
+	)
+	owner := tenant.TenantContext{TenantID: "test-owner"}
+	label, err := displayname.Set("Parse repository")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &registrationStore{}
+	service := definitionTestService(t, store)
+	for key, change := range map[string]displayname.Change{"omitted": {}, "cleared": displayname.Clear(), "set": label} {
+		request := definitionRequest()
+		request.Key, request.DisplayName = key, change
+		version, created, err := service.Register(t.Context(), owner, request)
+		if err != nil || !created || version.ContentHash != contentHash {
+			t.Fatalf("%s: %+v, %t, %v", key, version, created, err)
+		}
+		if unchanged := store.entries[key].Fingerprint == fingerprint; unchanged != (key == "omitted") {
+			t.Fatalf("%s: fingerprint %s", key, store.entries[key].Fingerprint)
+		}
+	}
+	for _, test := range []struct {
+		key    string
+		change displayname.Change
+		want   error
+	}{
+		{"omitted", displayname.Change{}, nil},
+		{"set", label, nil},
+		{"omitted", displayname.Clear(), ErrRegistrationConflict},
+		{"cleared", displayname.Change{}, ErrRegistrationConflict},
+		{"set", displayname.Clear(), ErrRegistrationConflict},
+	} {
+		request := definitionRequest()
+		request.Key, request.DisplayName = test.key, test.change
+		if _, created, err := service.Register(t.Context(), owner, request); created || !errors.Is(err, test.want) {
+			t.Fatalf("repeat of %s: created=%t, %v, want %v", test.key, created, err, test.want)
+		}
+	}
+}
+
+func TestDefinitionUpdateRequiresAChange(t *testing.T) {
+	service := definitionTestService(t, &registrationStore{})
+	owner := tenant.TenantContext{TenantID: "test-owner"}
+	for _, update := range []DefinitionUpdate{
+		{Name: "repo.parse"},
+		{Name: "../repo", DisplayName: displayname.Clear()},
+	} {
+		if _, err := service.UpdateDefinition(t.Context(), owner, update); !errors.Is(err, ErrInvalidRequest) {
+			t.Fatalf("accepted %+v: %v", update, err)
+		}
 	}
 }
 

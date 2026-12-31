@@ -23,17 +23,31 @@ export interface InlineWorkflowDefinition {
 export interface RegisterWorkflowDefinitionRequest extends InlineWorkflowDefinition {
   idempotency_key: string;
   name: string;
+  /**
+   * Null clears the name. Omit it to keep the current name when registering
+   * another version, because it is not part of the version.
+   */
+  display_name?: string | null;
+}
+
+export interface UpdateWorkflowDefinitionRequest {
+  /** Null clears the name. */
+  display_name: string | null;
 }
 
 export interface WorkflowDefinition {
   id: string;
   name: string;
+  /** Absent when none is set. */
+  display_name?: string;
   latest_version: bigint;
 }
 
 export interface WorkflowDefinitionVersionSummary {
   id: string;
   name: string;
+  /** Current name of the logical definition, not a snapshot. Absent when none is set. */
+  display_name?: string;
   workflow_definition_id: string;
   version: bigint;
   content_hash: string;

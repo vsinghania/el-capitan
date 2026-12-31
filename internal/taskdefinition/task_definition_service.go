@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/vsinghania/el-capitan/internal/displayname"
 	"github.com/vsinghania/el-capitan/internal/task/taskpolicy"
 	"github.com/vsinghania/el-capitan/internal/tenant"
 )
@@ -55,7 +56,10 @@ func (service *definitionService) register(ctx context.Context, owner tenant.Ten
 	if err != nil {
 		return Version{}, false, fmt.Errorf("encode registration policy: %w", err)
 	}
-	fingerprint := hashContract(version, explicitPolicy)
+	fingerprint, err := request.DisplayName.ExtendFingerprint(hashContract(version, explicitPolicy))
+	if err != nil {
+		return Version{}, false, fmt.Errorf("encode registration metadata: %w", err)
+	}
 	existing, found, err := service.findReplay(ctx, owner, request.Key, fingerprint)
 	if err != nil || found {
 		return existing, false, err
@@ -70,6 +74,7 @@ func (service *definitionService) register(ctx context.Context, owner tenant.Ten
 	registered, err := service.dependencies.Repository.Register(ctx, owner, Registration{
 		ExpectedVersion: expectedVersion,
 		DefinitionID:    service.dependencies.NewID(),
+		DisplayName:     request.DisplayName,
 		Version:         version,
 		Key:             request.Key,
 		Fingerprint:     fingerprint,
@@ -150,6 +155,13 @@ func hashContract(version Version, encodedPolicy []byte) string {
 		_, _ = hash.Write([]byte{0})
 	}
 	return hex.EncodeToString(hash.Sum(nil))
+}
+
+func (service *definitionService) UpdateDefinition(ctx context.Context, owner tenant.TenantContext, update DefinitionUpdate) (Definition, error) {
+	if !owner.Valid() || !validName(update.Name) || !update.DisplayName.Supplied() {
+		return Definition{}, ErrInvalidRequest
+	}
+	return service.dependencies.Repository.UpdateDefinition(ctx, owner, update)
 }
 
 func (service *definitionService) ListDefinitions(ctx context.Context, actor tenant.TenantContext, query DefinitionQuery) (DefinitionPage, error) {
@@ -247,6 +259,10 @@ func (service *definitionService) InstallGlobal(ctx context.Context, request Reg
 	}
 	if !errors.Is(err, ErrNotFound) {
 		return Version{}, false, err
+	}
+	if expectedVersion > 1 {
+		// A manifest labels only a new definition. Operators own the name afterwards.
+		request.DisplayName = displayname.Change{}
 	}
 	registered, created, err := service.register(ctx, system, request, expectedVersion)
 	if errors.Is(err, ErrUnexpectedVersion) {

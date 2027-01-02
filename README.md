@@ -63,11 +63,10 @@ For a development server without the sample workflow, run `make env up`. Contain
 Both SDKs implement the same public contracts. The guides cover installation
 from a checkout and from a release.
 
-One-time schedules are not in a release yet. They need the SDKs from this checkout and an engine
-with [schema 19](docs/configuration.md#upgrade-to-schema-19).
-
-SDK 0.8.0 adds display names for definitions, which need an engine with
-[schema 18](docs/configuration.md#upgrade-to-schema-18). SDK 0.7.0 renamed the client and
+SDK 0.9.0 adds one-time schedules, which need an engine with
+[schema 19](docs/configuration.md#upgrade-to-schema-19), and display names for definitions,
+which need [schema 18](docs/configuration.md#upgrade-to-schema-18). Upgrade every client that
+reads schedules before you create a one-time schedule. SDK 0.7.0 renamed the client and
 worker types and turned task handlers into objects. To upgrade from an earlier version,
 follow the [migration guide](docs/sdk-0.7-migration.md). Reading a
 tenant's broker credentials needs an engine with
@@ -78,8 +77,8 @@ follow the [0.4.0 upgrade steps](docs/operations.md#upgrade-workers-to-per-subsc
 After the release is published, install the SDKs with:
 
 ```sh
-go get github.com/vsinghania/el-capitan/sdk/go@v0.8.0
-npm install https://github.com/vsinghania/el-capitan/releases/download/typescript-sdk-v0.8.0/el-capitan-sdk-0.8.0.tgz
+go get github.com/vsinghania/el-capitan/sdk/go@v0.9.0
+npm install https://github.com/vsinghania/el-capitan/releases/download/typescript-sdk-v0.9.0/el-capitan-sdk-0.9.0.tgz
 ```
 
 See the [release guide](docs/release.md) and [schema 19 upgrade](docs/configuration.md#upgrade-to-schema-19).

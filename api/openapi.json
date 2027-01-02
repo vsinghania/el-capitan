@@ -2217,6 +2217,17 @@
       "ScheduleSummary": {
         "type": "object",
         "required": ["id", "name", "definition", "type", "status", "created_at", "updated_at"],
+        "allOf": [
+          {
+            "if": {"properties": {"type": {"const": "once"}}},
+            "then": {"required": ["run_at"]},
+            "else": {"properties": {"status": {"enum": ["active", "paused", "expired"]}}}
+          },
+          {
+            "if": {"properties": {"status": {"const": "completed"}}},
+            "then": {"required": ["last_run_id"]}
+          }
+        ],
         "properties": {
           "id": {"$ref": "#/components/schemas/ID"},
           "name": {

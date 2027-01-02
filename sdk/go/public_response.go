@@ -21,6 +21,10 @@ type responseShape struct {
 	minInteger, maxInteger   *int64
 	minLength, maxLength     int
 	maxItems                 int
+
+	// A value that matches condition must match consequence, and any other value
+	// must match alternative. A nil branch accepts everything.
+	condition, consequence, alternative *responseShape
 }
 
 var errInvalidPublicResponse = errors.New("invalid engine API success response")
@@ -54,6 +58,9 @@ func (shape responseShape) valid(value any) bool {
 			return false
 		}
 	}
+	if !shape.validCondition(value) {
+		return false
+	}
 	if len(shape.types) > 0 && !slices.Contains(shape.types, responseValueType(value)) {
 		return false
 	}
@@ -78,6 +85,17 @@ func (shape responseShape) valid(value any) bool {
 		}
 	}
 	return true
+}
+
+func (shape responseShape) validCondition(value any) bool {
+	if shape.condition == nil {
+		return true
+	}
+	branch := shape.alternative
+	if shape.condition.valid(value) {
+		branch = shape.consequence
+	}
+	return branch == nil || branch.valid(value)
 }
 
 func (shape responseShape) validObject(object map[string]any) bool {

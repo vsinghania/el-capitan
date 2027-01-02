@@ -77,7 +77,13 @@ var publicResponseShapes = map[string]responseShape{
 		"last_error":      {values: []string{"invalid_workflow_input", "workflow_not_found", "invalid_policy", "invalid_cron"}},
 		"created_at":      {types: []string{"string"}},
 		"updated_at":      {types: []string{"string"}},
-	}},
+	}, allOf: []responseShape{{condition: &responseShape{fields: map[string]responseShape{
+		"type": {values: []string{"once"}},
+	}}, consequence: &responseShape{required: []string{"run_at"}}, alternative: &responseShape{fields: map[string]responseShape{
+		"status": {values: []string{"active", "paused", "expired"}},
+	}}}, {condition: &responseShape{fields: map[string]responseShape{
+		"status": {values: []string{"completed"}},
+	}}, consequence: &responseShape{required: []string{"last_run_id"}}}}},
 	"SuspensionSchemaOptions": {types: []string{"object"}, required: []string{}, fields: map[string]responseShape{
 		"request_schema":      {reference: "TaskDefinitionSchema"},
 		"resume_input_schema": {reference: "TaskDefinitionSchema"},

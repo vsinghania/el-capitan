@@ -240,6 +240,9 @@ function goPublicResponseShapes() {
         .map(([name, property]) => literal(name) + ': ' + shape(property) + ',\n').join('') + '}')
     }
     if (schema.items) fields.push('items: &responseShape' + shape(schema.items))
+    for (const [key, field] of [['if', 'condition'], ['then', 'consequence'], ['else', 'alternative']]) {
+      if (schema[key]) fields.push(field + ': &responseShape' + shape(schema[key]))
+    }
     if (schema.allOf) fields.push('allOf: []responseShape{' + schema.allOf.map(shape).join(', ') + '}')
     return '{' + fields.join(', ') + '}'
   }

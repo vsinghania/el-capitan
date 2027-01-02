@@ -440,6 +440,7 @@ test('schedule mutations reject a response for another resource or transition', 
   const client = ElCapitanClient.create({ endpoint, api_key });
   const active = { ...cron_schedule, input: null };
   const paused = { ...active, status: 'paused' };
+  const completed = { ...completed_schedule, input: null };
   const create = () => client.schedules.create({
     idempotency_key: 'key', name: 'Daily report', definition: { name: workflow_version.name }, type: 'cron',
     cron_expression: '0 9 * * *', input: { original: true }
@@ -451,7 +452,7 @@ test('schedule mutations reject a response for another resource or transition', 
     [create, { ...active, definition: { name: 'other.flow' } }], [create, { ...active, type: 'interval' }],
     [update, { ...active, id: 'other' }],
     [pause, { ...paused, id: 'other' }], [pause, active], [pause, { ...active, status: 'expired' }],
-    [pause, { ...active, status: 'completed' }], [resume, { ...active, status: 'completed' }],
+    [pause, { ...completed, id: 'daily' }], [resume, { ...completed, id: 'daily' }],
     [resume, { ...active, id: 'other' }], [resume, paused], [resume, { ...active, status: 'expired' }]
   ];
   for (const [invoke, mismatch] of mismatches) {

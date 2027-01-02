@@ -31,6 +31,7 @@ export class ScheduleResponse {
     };
     this.assignTiming(result, value);
     this.assignProgress(result, value);
+    this.checkLifecycle(result);
     return result;
   }
 
@@ -71,6 +72,15 @@ export class ScheduleResponse {
       result.next_after_id = Fields.id(fields.next_after_id);
     }
     return result;
+  }
+
+  private static checkLifecycle(schedule: ScheduleSummary): void {
+    if (schedule.type === 'once' && schedule.run_at === undefined) {
+      throw new TypeError('One-time schedule has no run time');
+    }
+    if (schedule.status === 'completed' && (schedule.type !== 'once' || schedule.last_run_id === undefined)) {
+      throw new TypeError('Completed schedule is not a one-time schedule with a run');
+    }
   }
 
   private static assignTiming(result: ScheduleSummary, value: JSONValue | undefined): void {

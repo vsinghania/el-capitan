@@ -1,0 +1,46 @@
+info:
+  name: Create one-time schedule after a delay
+  type: http
+  seq: 4
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/schedules"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "bruno-once-after-schedule-1"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "bruno-example-once-after",
+        "definition": {
+          "name": "{{workflowName}}"
+        },
+        "type": "once",
+        "delay": "8760h",
+        "input": {
+          "value": "scheduled checksum"
+        }
+      }
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if ([200, 201].includes(res.getStatus())) {
+          bru.setVar("lastScheduleId", res.getBody().id);
+          bru.setVar("lastOnceScheduleId", res.getBody().id);
+        }
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false
+
+docs: |-
+  The server resolves the delay to run_at when it creates the schedule. Sending the request
+  again with the same key returns that time and does not restart the delay. Use a new key for
+  another schedule.

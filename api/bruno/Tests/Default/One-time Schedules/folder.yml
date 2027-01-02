@@ -1,0 +1,13 @@
+info:
+  name: One-time Schedules
+  type: folder
+  seq: 8
+
+request:
+  auth: inherit
+
+docs:
+  content: |-
+    Creates one-time schedules that never become due, and deletes them. One-time Execution
+    covers the run.
+  type: text/markdown

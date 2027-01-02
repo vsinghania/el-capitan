@@ -1,0 +1,49 @@
+info:
+  name: Create once after a delay
+  type: http
+  seq: 5
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/schedules"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{onceName}}.after"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "bruno-once-after",
+        "definition": {
+          "name": "{{onceName}}"
+        },
+        "type": "once",
+        "delay": "8760h",
+        "input": {
+          "value": "scheduled checksum"
+        }
+      }
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 201) {
+          bru.setVar("onceAfterId", res.getBody().id);
+          bru.setVar("onceAfterRunAt", res.getBody().run_at);
+        }
+    - type: tests
+      code: |-
+        test("The delay counts from the creation time", function () {
+          expect(res.getStatus()).to.equal(201);
+          const delay = Date.parse(res.getBody().run_at) - Date.parse(res.getBody().created_at);
+          expect(delay).to.be.closeTo(8760 * 3600 * 1000, 1);
+          expect(res.getBody()).to.not.have.property("delay");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

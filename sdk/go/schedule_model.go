@@ -10,6 +10,7 @@ type ScheduleType string
 const (
 	CronSchedule     ScheduleType = "cron"
 	IntervalSchedule ScheduleType = "interval"
+	OnceSchedule     ScheduleType = "once"
 )
 
 type ScheduleStatus string
@@ -18,6 +19,9 @@ const (
 	ScheduleActive  ScheduleStatus = "active"
 	SchedulePaused  ScheduleStatus = "paused"
 	ScheduleExpired ScheduleStatus = "expired"
+	// ScheduleCompleted means that a one-time schedule created its run. The run
+	// can still be active or can have failed.
+	ScheduleCompleted ScheduleStatus = "completed"
 )
 
 // ScheduleOverlapPolicy decides whether a cron occurrence starts while an
@@ -45,10 +49,14 @@ type ScheduleDefinitionReference struct {
 	Version int64  `json:"version,omitempty"`
 }
 
-// CreateScheduleRequest declares a cron or interval schedule. Set only the
-// timing fields of its Type. Input may be any JSON value, including null.
+// CreateScheduleRequest declares a cron, interval or one-time schedule. Set only
+// the timing fields of its Type. Input may be any JSON value, including null.
 //
-// Interval and InitialDelay are Go-style durations in whole milliseconds, such
+// A one-time schedule needs either RunAt or Delay and has no StartsAt or EndsAt.
+// The engine resolves Delay against its own clock when it creates the schedule
+// and returns the result as RunAt.
+//
+// Interval, InitialDelay and Delay are Go-style durations in whole milliseconds, such
 // as "30m" or the result of time.Duration.String.
 type CreateScheduleRequest struct {
 	IdempotencyKey string                      `json:"-"`
@@ -62,6 +70,8 @@ type CreateScheduleRequest struct {
 	MisfirePolicy  ScheduleMisfirePolicy       `json:"misfire_policy,omitempty"`
 	Interval       string                      `json:"interval,omitempty"`
 	InitialDelay   string                      `json:"initial_delay,omitempty"`
+	RunAt          *time.Time                  `json:"run_at,omitempty"`
+	Delay          string                      `json:"delay,omitempty"`
 	StartsAt       *time.Time                  `json:"starts_at,omitempty"`
 	EndsAt         *time.Time                  `json:"ends_at,omitempty"`
 }
@@ -71,7 +81,7 @@ type CreateScheduleRequest struct {
 //
 // Set Input to json.RawMessage("null") to supply a JSON null. A Definition
 // without a Version selects the latest version. Set "0s" to remove an initial
-// delay.
+// delay. RunAt moves a one-time schedule that has not created its run.
 type UpdateScheduleRequest struct {
 	Name           string                       `json:"name,omitempty"`
 	Definition     *ScheduleDefinitionReference `json:"definition,omitempty"`
@@ -82,6 +92,7 @@ type UpdateScheduleRequest struct {
 	MisfirePolicy  ScheduleMisfirePolicy        `json:"misfire_policy,omitempty"`
 	Interval       string                       `json:"interval,omitempty"`
 	InitialDelay   string                       `json:"initial_delay,omitempty"`
+	RunAt          *time.Time                   `json:"run_at,omitempty"`
 	StartsAt       ScheduleBoundaryChange       `json:"starts_at,omitzero"`
 	EndsAt         ScheduleBoundaryChange       `json:"ends_at,omitzero"`
 }
@@ -109,7 +120,7 @@ func (change ScheduleBoundaryChange) MarshalJSON() ([]byte, error) {
 }
 
 // ScheduleSummary describes a schedule without its input. Timing fields that
-// belong to the other schedule type are empty.
+// belong to another schedule type are empty.
 type ScheduleSummary struct {
 	ID             string                      `json:"id"`
 	Name           string                      `json:"name"`
@@ -122,8 +133,10 @@ type ScheduleSummary struct {
 	MisfirePolicy  ScheduleMisfirePolicy       `json:"misfire_policy,omitempty"`
 	Interval       string                      `json:"interval,omitempty"`
 	InitialDelay   string                      `json:"initial_delay,omitempty"`
-	StartsAt       *time.Time                  `json:"starts_at,omitempty"`
-	EndsAt         *time.Time                  `json:"ends_at,omitempty"`
+	// RunAt is the planned time of a one-time schedule in every state.
+	RunAt    *time.Time `json:"run_at,omitempty"`
+	StartsAt *time.Time `json:"starts_at,omitempty"`
+	EndsAt   *time.Time `json:"ends_at,omitempty"`
 	// NextRunAt is nil when no occurrence is due, including while an interval
 	// schedule waits for LastRunID to finish.
 	NextRunAt *time.Time `json:"next_run_at,omitempty"`

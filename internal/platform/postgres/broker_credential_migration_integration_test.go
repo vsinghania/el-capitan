@@ -37,6 +37,7 @@ func TestSchemaSixteenUpgradeGrantsAndStoresNothing(t *testing.T) {
 		t.Fatal("a password without a user was accepted")
 	}
 
+	execFile(t, database, "migrations/000019_one_time_schedules.down.sql")
 	execFile(t, database, "migrations/000018_definition_display_names.down.sql")
 	execFile(t, database, "migrations/000017_broker_credential_retrieval.down.sql")
 	if after := readText(t, database, columns); after != schema || readText(t, database, retainedProvisioningRows) != retained {

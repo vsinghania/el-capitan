@@ -1,0 +1,40 @@
+info:
+  name: Update one-time schedule
+  type: http
+  seq: 11
+
+http:
+  method: PATCH
+  url: "{{baseUrl}}/v1/schedules/{{onceScheduleId}}"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "bruno-example-once",
+        "definition": {
+          "name": "{{workflowName}}",
+          "version": 1
+        },
+        "run_at": "2099-06-01T00:00:00Z",
+        "input": {
+          "value": "updated checksum"
+        }
+      }
+
+runtime:
+  variables:
+    - name: onceScheduleId
+      value: "{{lastOnceScheduleId}}"
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false
+
+docs: |-
+  Send only the members to change. PATCH takes no Idempotency-Key, so inspect the schedule
+  after an uncertain response. run_at must be in the future, and delay is accepted only on
+  creation. A completed schedule returns 409 schedule_completed.

@@ -68,7 +68,8 @@ Existing v1 workers can use the capped assignment deadline.
 ## Schedules
 
 A [schedule](../../api/schedules-v1.md) starts a registered workflow on a cron
-expression or a fixed delay. It requires an engine with schema 14 or later.
+expression, on a fixed delay or once. It requires an engine with schema 14 or later,
+or schema 19 for one-time schedules.
 
 ```go
 schedule, created, err := client.CreateSchedule(ctx, elcapitan.CreateScheduleRequest{
@@ -100,9 +101,28 @@ schedule, err = client.UpdateSchedule(ctx, schedule.ID, elcapitan.UpdateSchedule
 })
 ```
 
+A one-time schedule needs either `RunAt` or `Delay`:
+
+```go
+once, _, err := client.CreateSchedule(ctx, elcapitan.CreateScheduleRequest{
+    IdempotencyKey: "one-off-report-schedule",
+    Name:           "one-off-report",
+    Definition:     elcapitan.ScheduleDefinitionReference{Name: "reports.daily"},
+    Type:           elcapitan.OnceSchedule,
+    Delay:          (30 * time.Minute).String(),
+    Input:          json.RawMessage(`{}`),
+})
+```
+
+The engine resolves `Delay` with its own clock and returns `RunAt`, which an update can
+move. The status becomes `ScheduleCompleted` when the run is created. Follow the run
+itself with `LastRunID`. SDK 0.8.0 and earlier reject responses that contain a one-time
+schedule, including a whole `ListSchedules` page, so upgrade those clients first.
+
 `ListSchedules` returns summaries without the input. List a schedule's runs with
 `ListWorkflowRunsOptions.ScheduleID`. Rejections are `*elcapitan.APIError` values
-with a `Code` such as `schedule_expired` or `invalid_workflow_input`.
+with a `Code` such as `schedule_expired`, `schedule_completed` or
+`invalid_workflow_input`.
 
 ## Worker
 

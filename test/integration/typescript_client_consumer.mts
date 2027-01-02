@@ -23,6 +23,17 @@ const schedule: CreateScheduleRequest = {
 };
 // @ts-expect-error An interval schedule cannot carry cron timing.
 const mixed: CreateScheduleRequest = { ...schedule, type: 'interval', interval: '1m' };
+const once = { idempotency_key: 'outside-repository', name: 'report', definition: { name: 'workflow.test' }, type: 'once', input: null } as const;
+const at: CreateScheduleRequest = { ...once, run_at: '2126-01-01T00:00:00Z' };
+const after: CreateScheduleRequest = { ...once, delay: '30m' };
+// @ts-expect-error A one-time schedule has either a time or a delay.
+const ambiguous: CreateScheduleRequest = { ...once, run_at: '2126-01-01T00:00:00Z', delay: '30m' };
+// @ts-expect-error A one-time schedule needs a time or a delay.
+const untimed: CreateScheduleRequest = { ...once };
+// @ts-expect-error A one-time schedule has no activation window.
+const windowed: CreateScheduleRequest = { ...once, delay: '30m', ends_at: null };
+// @ts-expect-error Only creation accepts a delay.
+const postponed: UpdateScheduleRequest = { delay: '30m' };
 const cleared: UpdateScheduleRequest = { starts_at: null, ends_at: null, input: null };
 // @ts-expect-error Only the boundaries and the input accept null.
 const invalid: UpdateScheduleRequest = { timezone: null };
@@ -39,6 +50,12 @@ const manage = async (): Promise<void> => {
 };
 void manage;
 void mixed;
+void at;
+void after;
+void ambiguous;
+void untimed;
+void windowed;
+void postponed;
 void invalid;
 void unnamed;
 void typecheck;

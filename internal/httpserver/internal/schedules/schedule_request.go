@@ -36,6 +36,8 @@ type scheduleBody struct {
 	MisfirePolicy  *schedule.MisfirePolicy `json:"misfire_policy"`
 	Interval       *string                 `json:"interval"`
 	InitialDelay   *string                 `json:"initial_delay"`
+	RunAt          *time.Time              `json:"run_at"`
+	Delay          *string                 `json:"delay"`
 	StartsAt       *time.Time              `json:"starts_at"`
 	EndsAt         *time.Time              `json:"ends_at"`
 	supplied       map[string]json.RawMessage
@@ -57,6 +59,10 @@ func decodeCreate(writer http.ResponseWriter, request *http.Request) (schedule.C
 		return schedule.CreateRequest{}, err
 	}
 	if body.Name == nil || body.Definition == nil || body.Type == nil || len(body.Input) == 0 {
+		return schedule.CreateRequest{}, schedule.ErrInvalidRequest
+	}
+	if *body.Type == schedule.TypeOnce && (body.has("starts_at") || body.has("ends_at")) {
+		// The core cannot tell a null boundary from an omitted one.
 		return schedule.CreateRequest{}, schedule.ErrInvalidRequest
 	}
 	definition, err := body.Definition.reference()
@@ -160,6 +166,10 @@ func (body scheduleBody) timing() (schedule.Timing, error) {
 	if err != nil {
 		return schedule.Timing{}, err
 	}
+	delay, err := parseDuration(body.Delay)
+	if err != nil {
+		return schedule.Timing{}, err
+	}
 	return schedule.Timing{
 		CronExpression: body.CronExpression,
 		Timezone:       body.Timezone,
@@ -167,6 +177,8 @@ func (body scheduleBody) timing() (schedule.Timing, error) {
 		Misfire:        body.MisfirePolicy,
 		Interval:       interval,
 		InitialDelay:   initialDelay,
+		RunAt:          body.RunAt,
+		Delay:          delay,
 	}, nil
 }
 

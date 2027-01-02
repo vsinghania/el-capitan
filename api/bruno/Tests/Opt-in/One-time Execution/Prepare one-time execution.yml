@@ -1,0 +1,61 @@
+info:
+  name: Prepare one-time execution
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/workflow-definitions"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{onceRunName}}"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "{{onceRunName}}",
+        "nodes": [
+          {
+            "key": "digest",
+            "kind": "task",
+            "definition": {
+              "scope": "global",
+              "name": "data.sha256",
+              "version": 1
+            },
+            "input": {
+              "$ref": {
+                "source": "workflow_input",
+                "pointer": ""
+              }
+            }
+          }
+        ],
+        "output": {
+          "$ref": {
+            "source": "node_output",
+            "node": "digest",
+            "pointer": ""
+          }
+        }
+      }
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        const suffix = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
+        bru.setVar("onceRunName", "bruno.oncerun." + suffix);
+        for (const name of ["onceRunScheduleId", "onceRunAt", "onceRunId", "onceRunPolls"]) bru.deleteVar(name);
+    - type: tests
+      code: |-
+        test("The workflow is registered", function () {
+          expect(res.getStatus()).to.equal(201);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

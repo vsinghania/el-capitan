@@ -1,0 +1,42 @@
+info:
+  name: Wait for one-time run
+  type: http
+  seq: 4
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/workflow-runs/{{onceRunId}}"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        const finished = res.getStatus() !== 200 || res.getBody().status !== "running";
+        const polls = Number(bru.getVar("onceRunPolls") || 0) + 1;
+        const pending = !finished && polls < 20;
+        bru.setVar("onceRunPolls", pending ? polls : 0);
+        if (pending) {
+          await bru.sleep(1000);
+          bru.runner.setNextRequest("Wait for one-time run");
+        }
+    - type: tests
+      code: |-
+        // Assert once polling has stopped, on success or on its limit.
+        if (!bru.getVar("onceRunPolls")) {
+          test("The run succeeded and records the planned time", function () {
+            expect(res.getStatus()).to.equal(200);
+            expect(res.getBody().status, "is the SHA-256 worker running?").to.equal("succeeded");
+            expect(res.getBody().schedule_id).to.equal(bru.getVar("onceRunScheduleId"));
+            expect(Date.parse(res.getBody().scheduled_at)).to.equal(Date.parse(bru.getVar("onceRunAt")));
+            expect(Date.parse(res.getBody().created_at)).to.be.at.least(Date.parse(bru.getVar("onceRunAt")));
+          });
+        }
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false
+
+docs: |-
+  A folder run repeats this request up to 20 times, one second apart. Repeat it by hand when
+  sending requests individually.

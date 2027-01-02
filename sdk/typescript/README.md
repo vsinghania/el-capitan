@@ -116,7 +116,8 @@ registration that was already sent with the same key is a conflict, so use `upda
 ## Schedules
 
 A [schedule](../../api/schedules-v1.md) starts a registered workflow on a cron
-expression or a fixed delay. It requires an engine with schema 14 or later.
+expression, on a fixed delay or once. It requires an engine with schema 14 or later,
+or schema 19 for one-time schedules.
 
 ```typescript
 const { schedule, created } = await client.schedules.create({
@@ -141,11 +142,29 @@ milliseconds, such as `30m`. A replayed key returns `created: false` with the
 schedule's current state. Deleting a schedule releases its key, so the same
 request then creates another schedule.
 
+A one-time schedule needs either `run_at` or `delay`:
+
+```typescript
+const { schedule: once } = await client.schedules.create({
+  idempotency_key: 'one-off-report-schedule',
+  name: 'one-off-report',
+  definition: { name: 'reports.daily' },
+  type: 'once',
+  delay: '30m',
+  input: {}
+});
+```
+
+The engine resolves `delay` with its own clock and returns `run_at`, which `update` can
+move. The status becomes `completed` when the run is created. Follow the run itself with
+`last_run_id`. SDK 0.8.0 and earlier reject responses that contain a one-time schedule,
+including a whole `list` page, so upgrade those clients first.
+
 `update` sends only the properties you supply. `null` removes `starts_at` or
 `ends_at`, and stores a JSON null for `input`. `list` returns summaries without
 the input. List a schedule's runs with `workflow_runs.list({ schedule_id })`.
-Rejections are `APIError` values with a `code` such as `schedule_expired` or
-`invalid_workflow_input`.
+Rejections are `APIError` values with a `code` such as `schedule_expired`,
+`schedule_completed` or `invalid_workflow_input`.
 
 ## Validation
 

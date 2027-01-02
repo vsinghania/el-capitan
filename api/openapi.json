@@ -416,7 +416,7 @@
     "/v1/schedules": {
       "post": {
         "operationId": "createSchedule",
-        "description": "Create an active schedule for a registered workflow. The tenant limit counts paused and expired schedules. Body at most 128 KiB. Workflow input at most 64 KiB.",
+        "description": "Create an active schedule for a registered workflow. The tenant limit counts paused, expired and completed schedules. Body at most 128 KiB. Workflow input at most 64 KiB.",
         "security": [{"TenantBearer": []}],
         "externalDocs": {"url": "schedules-v1.md"},
         "parameters": [{"name": "Idempotency-Key", "in": "header", "required": true, "schema": {"type": "string", "pattern": "^[!-~]{1,128}$"}}],
@@ -579,7 +579,7 @@
       "parameters": [{"$ref": "#/components/parameters/ScheduleID"}],
       "post": {
         "operationId": "resumeSchedule",
-        "description": "Resume from the current time without repaying paused occurrences. Clears last_error. Resuming an active schedule changes nothing.",
+        "description": "Resume from the current time without repaying paused occurrences. A one-time schedule keeps run_at and creates its run promptly if that time has passed. Clears last_error. Resuming an active schedule changes nothing.",
         "security": [{"TenantBearer": []}],
         "responses": {
           "200": {
@@ -2084,13 +2084,26 @@
           {
             "required": ["cron_expression"],
             "properties": {"type": {"const": "cron"}},
-            "not": {"anyOf": [{"required": ["interval"]}, {"required": ["initial_delay"]}]}
+            "not": {"anyOf": [{"required": ["interval"]}, {"required": ["initial_delay"]}, {"required": ["run_at"]}, {"required": ["delay"]}]}
           },
           {
             "required": ["interval"],
             "properties": {"type": {"const": "interval"}},
             "not": {
-              "anyOf": [{"required": ["cron_expression"]}, {"required": ["timezone"]}, {"required": ["overlap_policy"]}, {"required": ["misfire_policy"]}]
+              "anyOf": [
+                {"required": ["cron_expression"]}, {"required": ["timezone"]}, {"required": ["overlap_policy"]}, {"required": ["misfire_policy"]},
+                {"required": ["run_at"]}, {"required": ["delay"]}
+              ]
+            }
+          },
+          {
+            "properties": {"type": {"const": "once"}},
+            "oneOf": [{"required": ["run_at"]}, {"required": ["delay"]}],
+            "not": {
+              "anyOf": [
+                {"required": ["cron_expression"]}, {"required": ["timezone"]}, {"required": ["overlap_policy"]}, {"required": ["misfire_policy"]},
+                {"required": ["interval"]}, {"required": ["initial_delay"]}, {"required": ["starts_at"]}, {"required": ["ends_at"]}
+              ]
             }
           }
         ],
@@ -2102,7 +2115,7 @@
             "description": "Printable text without surrounding whitespace. Names need not be unique."
           },
           "definition": {"$ref": "#/components/schemas/ScheduleDefinitionReference"},
-          "type": {"enum": ["cron", "interval"]},
+          "type": {"enum": ["cron", "interval", "once"]},
           "input": {},
           "cron_expression": {
             "type": "string",
@@ -2131,6 +2144,17 @@
             "description": "Go-style duration before the first run. Applies to first activation only.",
             "examples": ["5m"]
           },
+          "run_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Run time of a one-time schedule, with an explicit UTC offset. Must be in the future when the schedule is created. Stored in UTC with microsecond precision.",
+            "examples": ["2027-01-03T00:00:00+05:30"]
+          },
+          "delay": {
+            "type": "string",
+            "description": "Go-style duration of at least 1s in whole milliseconds until a one-time schedule runs. The server resolves it to run_at once, when it creates the schedule.",
+            "examples": ["30m"]
+          },
           "starts_at": {
             "type": ["string", "null"],
             "format": "date-time",
@@ -2143,7 +2167,7 @@
         "type": "object",
         "additionalProperties": false,
         "minProperties": 1,
-        "description": "Timing members must match the schedule's type. The type and workflow name are immutable. initial_delay can change only before first activation.",
+        "description": "Timing members must match the schedule's type. The type and workflow name are immutable. initial_delay can change only before first activation. A one-time schedule can change until it is completed and accepts no activation window.",
         "properties": {
           "name": {
             "type": "string",
@@ -2177,6 +2201,11 @@
             "description": "Go-style duration before the first run. Applies to first activation only.",
             "examples": ["5m"]
           },
+          "run_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "New run time of a one-time schedule, with an explicit UTC offset. Must be in the future."
+          },
           "starts_at": {
             "type": ["string", "null"],
             "format": "date-time",
@@ -2197,7 +2226,7 @@
             "description": "Printable text without surrounding whitespace. Names need not be unique."
           },
           "definition": {"$ref": "#/components/schemas/ScheduleDefinitionReference"},
-          "type": {"enum": ["cron", "interval"]},
+          "type": {"enum": ["cron", "interval", "once"]},
           "cron_expression": {
             "type": "string",
             "description": "Five fields for minute, hour, day of month, month and day of week.",
@@ -2222,13 +2251,21 @@
             "description": "Go-style duration before the first run. Applies to first activation only.",
             "examples": ["5m"]
           },
-          "status": {"enum": ["active", "paused", "expired"]},
+          "run_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Planned time of a one-time schedule in every state. Absent for other types."
+          },
+          "status": {
+            "enum": ["active", "paused", "expired", "completed"],
+            "description": "completed means that a one-time schedule created its run, whatever the outcome of that run."
+          },
           "starts_at": {"type": "string", "format": "date-time", "description": "Inclusive start of the activation window."},
           "ends_at": {"type": "string", "format": "date-time", "description": "Exclusive end of the activation window."},
           "next_run_at": {
             "type": "string",
             "format": "date-time",
-            "description": "Next due time. Absent while paused or expired, while an interval waits for last_run_id to finish, or when the window ends first."
+            "description": "Next due time. Absent while paused, expired or completed, while an interval waits for last_run_id to finish, or when the window ends first."
           },
           "last_run_id": {"$ref": "#/components/schemas/ID", "description": "Most recently created run."},
           "last_error": {
@@ -3014,7 +3051,7 @@
         "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
       },
       "ScheduleConflict": {
-        "description": "The current state rejects the request (idempotency_conflict, schedule_limit_reached, schedule_expired, schedule_activated or schedule_changed).",
+        "description": "The current state rejects the request (idempotency_conflict, schedule_limit_reached, schedule_expired, schedule_completed, schedule_activated or schedule_changed).",
         "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
       },
       "InvalidScheduleTarget": {

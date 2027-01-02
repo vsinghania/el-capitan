@@ -177,6 +177,10 @@ func (loop *triggerLoop) evaluateTrigger(ctx context.Context, tx ITransaction, c
 		result.Outcome = OutcomeCreated
 	}
 	advanced.LastRunID = runID
+	if advanced.Type == TypeOnce {
+		// The schedule's work ends with admission, whatever the run's outcome.
+		advanced.Status = StatusCompleted
+	}
 	return advanced, result, nil
 }
 

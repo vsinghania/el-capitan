@@ -1,0 +1,48 @@
+info:
+  name: Create once at a time
+  type: http
+  seq: 2
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/schedules"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{onceName}}.at"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "bruno-once-at",
+        "definition": {
+          "name": "{{onceName}}"
+        },
+        "type": "once",
+        "run_at": "2099-01-01T05:30:00+05:30",
+        "input": {
+          "value": "scheduled checksum"
+        }
+      }
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 201) bru.setVar("onceAtId", res.getBody().id);
+    - type: tests
+      code: |-
+        test("The time is normalized to UTC", function () {
+          expect(res.getStatus()).to.equal(201);
+          expect(res.getBody().type).to.equal("once");
+          expect(res.getBody().status).to.equal("active");
+          expect(res.getBody().run_at).to.equal("2099-01-01T00:00:00Z");
+          expect(res.getBody().next_run_at).to.equal(res.getBody().run_at);
+          expect(res.getBody()).to.not.have.any.keys("delay", "cron_expression", "interval", "last_run_id");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

@@ -1,0 +1,41 @@
+info:
+  name: Replay after the move
+  type: http
+  seq: 8
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/schedules"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{onceName}}.after"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "bruno-once-after",
+        "definition": {
+          "name": "{{onceName}}"
+        },
+        "type": "once",
+        "delay": "8760h",
+        "input": {
+          "value": "scheduled checksum"
+        }
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("A replay returns the current time", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().run_at).to.equal("2099-06-01T00:00:00Z");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

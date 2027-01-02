@@ -194,6 +194,8 @@ func scheduleError(err error) (int, errorDetail) {
 		return http.StatusConflict, errorDetail{"schedule_limit_reached", "tenant has reached its schedule limit"}
 	case errors.Is(err, schedule.ErrExpired):
 		return http.StatusConflict, errorDetail{"schedule_expired", "an expired schedule cannot be changed"}
+	case errors.Is(err, schedule.ErrCompleted):
+		return http.StatusConflict, errorDetail{"schedule_completed", "a completed schedule cannot be changed"}
 	case errors.Is(err, schedule.ErrActivated):
 		return http.StatusConflict, errorDetail{"schedule_activated", "initial delay cannot change after first activation"}
 	case errors.Is(err, schedule.ErrChanged):

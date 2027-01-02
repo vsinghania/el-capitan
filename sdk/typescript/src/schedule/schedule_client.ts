@@ -28,6 +28,7 @@ const UPDATABLE_FIELDS = [
   'misfire_policy',
   'interval',
   'initial_delay',
+  'run_at',
   'starts_at',
   'ends_at'
 ] as const;
@@ -38,7 +39,7 @@ export class ScheduleClient implements ScheduleClientInterface {
   create(input: CreateScheduleRequest, options?: RequestOptions): Promise<CreateScheduleResult> {
     return this.api.execute(
       () => {
-        const fields = Request.fields(input, 'idempotency_key', 'type', ...UPDATABLE_FIELDS);
+        const fields = Request.fields(input, 'idempotency_key', 'type', 'delay', ...UPDATABLE_FIELDS);
         Request.checkJsonSize(fields.input, MAX_SCHEDULE_INPUT_BYTES);
         const definition = this.encodeDefinition(fields.definition);
         fields.definition = definition;

@@ -1,0 +1,48 @@
+info:
+  name: Create short delay schedule
+  type: http
+  seq: 2
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/schedules"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{onceRunName}}"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "bruno-once-execution",
+        "definition": {
+          "name": "{{onceRunName}}"
+        },
+        "type": "once",
+        "delay": "2s",
+        "input": {
+          "value": "scheduled checksum"
+        }
+      }
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 201) {
+          bru.setVar("onceRunScheduleId", res.getBody().id);
+          bru.setVar("onceRunAt", res.getBody().run_at);
+        }
+    - type: tests
+      code: |-
+        test("The run is pending", function () {
+          expect(res.getStatus()).to.equal(201);
+          expect(res.getBody().status).to.equal("active");
+          expect(res.getBody().next_run_at).to.equal(res.getBody().run_at);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

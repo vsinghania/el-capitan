@@ -14,7 +14,8 @@ const (
 )
 
 // decision is the outcome of evaluating one due time. Next is nil when an
-// interval schedule must wait for the run it creates.
+// interval schedule must wait for the run it creates, and for a one-time
+// schedule, which has no other occurrence.
 type decision struct {
 	action      action
 	scheduledAt time.Time
@@ -28,23 +29,46 @@ type timetable struct {
 	parseCron ParseCron
 }
 
-// activate starts a new schedule, resumes a cron schedule, or gives an
-// interval schedule the first activation it never reached.
+// scheduleOnce fixes the run time of a new one-time schedule. A delay is
+// resolved here only, so a later replay or edit never moves it.
+func (table timetable) scheduleOnce(draft Schedule, delay *time.Duration, now time.Time) (Schedule, error) {
+	if delay != nil {
+		draft.RunAt = new(now.Add(*delay))
+	}
+	if err := draft.validate(); err != nil {
+		return Schedule{}, err
+	}
+	if !draft.RunAt.After(now) {
+		return Schedule{}, ErrInvalidRequest
+	}
+	return table.activate(draft, now)
+}
+
+// activate starts a new schedule, resumes a cron or one-time schedule, or gives
+// an interval schedule the first activation it never reached. A one-time
+// schedule keeps its run time, so one that is overdue fires on the next poll.
 func (table timetable) activate(schedule Schedule, now time.Time) (Schedule, error) {
 	schedule.Status = StatusActive
 	schedule.LastError = ""
-	if schedule.Type == TypeCron {
+	switch schedule.Type {
+	case TypeCron:
 		return table.scheduleUpcoming(schedule, now)
+	case TypeInterval:
+		schedule.ActivatedAt = new(notBefore(now, schedule.StartsAt))
+		schedule.NextRunAt = new(schedule.ActivatedAt.Add(schedule.Interval.InitialDelay))
+		return schedule, nil
+	case TypeOnce:
+		schedule.NextRunAt = new(*schedule.RunAt)
+		return schedule, nil
+	default:
+		return Schedule{}, ErrInvalidRequest
 	}
-	schedule.ActivatedAt = new(notBefore(now, schedule.StartsAt))
-	schedule.NextRunAt = new(schedule.ActivatedAt.Add(schedule.Interval.InitialDelay))
-	return schedule, nil
 }
 
 // resume restarts an activated interval from now, or keeps waiting for a run
 // that is still in flight. Time spent paused is never treated as a misfire.
 func (table timetable) resume(schedule Schedule, now time.Time, lastRunActive bool) (Schedule, error) {
-	if schedule.Type == TypeCron || schedule.ActivatedAt == nil {
+	if schedule.Type != TypeInterval || schedule.ActivatedAt == nil {
 		return table.activate(schedule, now)
 	}
 	schedule.Status = StatusActive
@@ -79,6 +103,9 @@ func (table timetable) revise(before, after Schedule, now time.Time, lastFinishe
 	if after.Type == TypeCron {
 		return table.reviseCron(before, after, now)
 	}
+	if after.Type == TypeOnce {
+		return reviseOnce(before, after, now)
+	}
 	if after.Status != StatusActive {
 		return after, nil
 	}
@@ -100,6 +127,18 @@ func (table timetable) reviseCron(before, after Schedule, now time.Time) (Schedu
 		return after, nil
 	}
 	return upcoming, nil
+}
+
+// reviseOnce accepts only a future time when the time changes. Any other change
+// keeps the intended time, even when it is overdue.
+func reviseOnce(before, after Schedule, now time.Time) (Schedule, error) {
+	if !sameTime(before.RunAt, after.RunAt) && !after.RunAt.After(now) {
+		return Schedule{}, ErrInvalidRequest
+	}
+	if after.Status == StatusActive {
+		after.NextRunAt = new(*after.RunAt)
+	}
+	return after, nil
 }
 
 func (table timetable) reviseInterval(before, after Schedule, now time.Time, lastFinishedAt *time.Time) (Schedule, error) {
@@ -145,13 +184,14 @@ func (table timetable) startInterval(schedule Schedule, from time.Time) Schedule
 
 // decide evaluates the due time once. An occurrence is timely while its lag is
 // at most misfireGrace. Later occurrences that are already due coalesce
-// into the most recent one, so an outage never produces a backlog.
+// into the most recent one, so an outage never produces a backlog. Only cron
+// occurrences can misfire. The others fire however late they are.
 func (table timetable) decide(schedule Schedule, now time.Time, misfireGrace time.Duration) (decision, error) {
 	if !schedule.eligible(now) {
 		return decision{}, nil
 	}
 	due := *schedule.NextRunAt
-	if schedule.Type == TypeInterval {
+	if schedule.Type != TypeCron {
 		return decision{action: actionFire, scheduledAt: due}, nil
 	}
 	expression, err := table.expression(schedule)

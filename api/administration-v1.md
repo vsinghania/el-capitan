@@ -234,8 +234,9 @@ nothing.
 | Credentials | API keys and the broker user stay valid. The operator can still issue and revoke keys and rotate broker credentials. |
 
 The status is checked again in the transaction that admits work, so nothing is
-admitted after the PATCH returns. On reactivation, schedules follow their
-[misfire policy](schedules-v1.md#timing).
+admitted after the PATCH returns. On reactivation, cron schedules
+follow their [misfire policy](schedules-v1.md#timing). Due interval and one-time
+schedules start one run.
 
 Suspension does not cut access. To do that, also revoke the API keys and rotate
 the broker credentials without handing out the new URL. Accepted tasks then wait

@@ -1,7 +1,7 @@
 info:
   name: Pause schedule
   type: http
-  seq: 9
+  seq: 12
   tags:
     - destructive
 

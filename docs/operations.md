@@ -15,7 +15,7 @@ workflow events. Use readiness, metrics and authenticated inspection together.
 | `workflow_orchestration_events_total` | Check `processing_failed`, `retry_write_failed`, `run_lock_contended`, `processed` and terminal run outcomes. Some contention is expected with replicas. Use the duration histogram and age together to diagnose prolonged contention or degraded PostgreSQL. |
 | `workflow_execution_scan_errors_total` and scan lag | Inspect repeated scan failures and due-candidate age when expired leases, eligible retries or overdue suspensions remain visible. |
 | `workflow_schedule_decisions_total` | Trigger decisions by outcome. A coalesced skip or catch-up counts once. Watch `misfire_skipped` for scheduler outages or saturation and `paused_by_failure` for schedules that need correction. |
-| `workflow_schedule_lag_seconds` | Delay from the intended time to run creation. Sustained growth means due schedules exceed trigger capacity. Check poll duration, then raise the batch size or add replicas. |
+| `workflow_schedule_lag_seconds` | Delay from the intended time to run creation. A one-time schedule that was paused, or whose tenant was suspended, reports that time too. Sustained growth means due schedules exceed trigger capacity. Check poll duration, then raise the batch size or add replicas. |
 | `workflow_schedule_failures_total` and `workflow_schedule_poll_errors_total` | Failed triggers by category and failed discovery by loop. `storage_unavailable` and `operation_timeout` retry with backoff. |
 | `workflow_schedule_poll_duration_seconds` | Its count should keep increasing for both the `trigger` and `reconciliation` loops. |
 | `workflow_schedule_events_total` | Expiries, interval restarts and admission deferrals. |
@@ -23,8 +23,15 @@ workflow events. Use readiness, metrics and authenticated inspection together.
 
 When a schedule stops creating runs, read it through the API. `paused` with a
 `last_error` needs a correction and a resume. `active` without `next_run_at` is
-waiting for `last_run_id` to finish, so inspect that run. Logs carry the tenant,
+waiting for `last_run_id` to finish, so inspect that run. `completed` is the normal
+end of a one-time schedule, and `last_run_id` shows its run. Logs carry the tenant,
 schedule and run IDs for each decision.
+
+Completed one-time schedules stay until their tenant deletes them, and count toward
+`SCHEDULER_MAX_SCHEDULES_PER_TENANT`. A tenant that creates many of them and gets
+`schedule_limit_reached` should delete the completed ones. Raise the limit only if
+it needs more at the same time. Deletion keeps the runs but releases the creation key,
+so a late retry of that creation makes a new schedule.
 
 After a lost task submission, completion, suspension or resume response,
 reconcile through the supported API and replay with the original identity and

@@ -1,0 +1,41 @@
+info:
+  name: Conflict with a delay
+  type: http
+  seq: 4
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/schedules"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{onceName}}.at"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "bruno-once-at",
+        "definition": {
+          "name": "{{onceName}}"
+        },
+        "type": "once",
+        "delay": "24h",
+        "input": {
+          "value": "scheduled checksum"
+        }
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("A delay is another request than a time", function () {
+          expect(res.getStatus()).to.equal(409);
+          expect(res.getBody().error.code).to.equal("idempotency_conflict");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

@@ -1,7 +1,7 @@
 info:
   name: Delete schedule
   type: http
-  seq: 11
+  seq: 14
   tags:
     - destructive
 

@@ -2,7 +2,7 @@
 
 Accepted. Extends [workflow run admission](0024-workflow-run-admission.md) and
 relies on [workflow orchestration](0025-durable-workflow-orchestration.md) for
-terminal run timestamps.
+terminal run timestamps. Extended by [one-time schedules](0042-one-time-schedules.md).
 
 ## Decision
 

@@ -9,7 +9,7 @@ An open-source, durable, multi-tenant workflow orchestration engine for distribu
 El Capitan coordinates tasks that need to survive worker crashes, delayed dependencies, and temporary infrastructure failures. Your workers supply the business logic. The server stores which steps are ready, who owns each attempt, and what to do after a failure. One workflow can use handlers written in both Go and TypeScript.
 
 - Submit standalone tasks or DAGs from immutable, versioned task contracts. Register workflow definitions or submit an inline graph.
-- Schedule workflows with cron or fixed-delay intervals. Runs use the same execution path and history as submitted workflows.
+- Schedule workflows with cron, fixed-delay intervals or a single time or delay. Runs use the same execution path and history as submitted workflows.
 - Isolate task and run state by tenant. Authenticate HTTP calls and scope RabbitMQ worker credentials to tenant queues.
 - Admit work and record pending dispatch in a single PostgreSQL transaction. Publish notifications through a transactional outbox.
 - Use leases, heartbeats, and fencing for ownership. Persist retry eligibility, checkpoints, suspensions, and external resume input.
@@ -63,6 +63,9 @@ For a development server without the sample workflow, run `make env up`. Contain
 Both SDKs implement the same public contracts. The guides cover installation
 from a checkout and from a release.
 
+One-time schedules are not in a release yet. They need the SDKs from this checkout and an engine
+with [schema 19](docs/configuration.md#upgrade-to-schema-19).
+
 SDK 0.8.0 adds display names for definitions, which need an engine with
 [schema 18](docs/configuration.md#upgrade-to-schema-18). SDK 0.7.0 renamed the client and
 worker types and turned task handlers into objects. To upgrade from an earlier version,
@@ -79,7 +82,7 @@ go get github.com/vsinghania/el-capitan/sdk/go@v0.8.0
 npm install https://github.com/vsinghania/el-capitan/releases/download/typescript-sdk-v0.8.0/el-capitan-sdk-0.8.0.tgz
 ```
 
-See the [release guide](docs/release.md) and [schema 18 upgrade](docs/configuration.md#upgrade-to-schema-18).
+See the [release guide](docs/release.md) and [schema 19 upgrade](docs/configuration.md#upgrade-to-schema-19).
 To onboard a tenant, see [tenant administration](api/administration-v1.md#provision-a-tenant).
 
 ## Execution guarantees

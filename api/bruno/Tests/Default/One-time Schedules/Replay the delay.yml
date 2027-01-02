@@ -1,0 +1,42 @@
+info:
+  name: Replay the delay
+  type: http
+  seq: 6
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/schedules"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{onceName}}.after"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "bruno-once-after",
+        "definition": {
+          "name": "{{onceName}}"
+        },
+        "type": "once",
+        "delay": "525600m",
+        "input": {
+          "value": "scheduled checksum"
+        }
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("A replay does not restart the delay", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().id).to.equal(bru.getVar("onceAfterId"));
+          expect(res.getBody().run_at).to.equal(bru.getVar("onceAfterRunAt"));
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

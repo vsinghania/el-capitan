@@ -1,0 +1,24 @@
+info:
+  name: Pause once schedule
+  type: http
+  seq: 14
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/schedules/{{onceAfterId}}/pause"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("A paused schedule keeps its planned time", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().status).to.equal("paused");
+          expect(res.getBody().run_at).to.equal("2099-06-01T00:00:00Z");
+          expect(res.getBody()).to.not.have.property("next_run_at");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

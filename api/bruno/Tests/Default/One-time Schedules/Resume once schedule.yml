@@ -1,0 +1,23 @@
+info:
+  name: Resume once schedule
+  type: http
+  seq: 15
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/schedules/{{onceAfterId}}/resume"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The planned time is pending again", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().status).to.equal("active");
+          expect(res.getBody().next_run_at).to.equal("2099-06-01T00:00:00Z");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

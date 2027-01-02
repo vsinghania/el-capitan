@@ -24,8 +24,8 @@ export class ScheduleResponse {
       id: Fields.id(fields.id),
       name: Fields.string(fields.name),
       definition: this.scheduleDefinitionReference(fields.definition),
-      type: Fields.oneOf(fields.type, 'cron', 'interval'),
-      status: Fields.oneOf(fields.status, 'active', 'paused', 'expired'),
+      type: Fields.oneOf(fields.type, 'cron', 'interval', 'once'),
+      status: Fields.oneOf(fields.status, 'active', 'paused', 'expired', 'completed'),
       created_at: Fields.timestamp(fields.created_at),
       updated_at: Fields.timestamp(fields.updated_at),
     };
@@ -92,6 +92,9 @@ export class ScheduleResponse {
     }
     if (fields.initial_delay !== undefined) {
       result.initial_delay = Fields.string(fields.initial_delay);
+    }
+    if (fields.run_at !== undefined) {
+      result.run_at = Fields.timestamp(fields.run_at);
     }
     if (fields.starts_at !== undefined) {
       result.starts_at = Fields.timestamp(fields.starts_at);

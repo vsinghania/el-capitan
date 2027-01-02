@@ -6,15 +6,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/vsinghania/el-capitan/internal/integrationtest"
 	"github.com/vsinghania/el-capitan/internal/schedule"
+	scheduleServiceFactory "github.com/vsinghania/el-capitan/internal/schedule/factory"
 	"github.com/vsinghania/el-capitan/internal/schedule/internal/postgres"
 	"github.com/vsinghania/el-capitan/internal/tenant"
+	"github.com/vsinghania/el-capitan/internal/workflowdefinition"
 	"github.com/vsinghania/el-capitan/internal/workflowrun"
 )
 
@@ -438,4 +442,67 @@ func TestCompletedSchedulesCountAndListWithOtherTypes(t *testing.T) {
 		t.Fatal(err)
 	}
 	fixture.create(t, delayedRequest("fourth", time.Hour))
+}
+
+// A terminal schedule reports its state even if the requested target is invalid,
+// also when it becomes terminal while the target is being resolved.
+func TestTerminalStatePrecedesTargetErrors(t *testing.T) {
+	fixture := newFixture(t, schedule.DefaultServiceOptions())
+	scheduler := fixture.newScheduler(t, fixture.runs, schedule.DefaultSchedulerOptions())
+	targets := map[string]schedule.Update{
+		"unavailable version": {Definition: &workflowrun.DefinitionReference{Name: workflowName, Version: 99}},
+		"incompatible input":  {Input: []byte("[]")},
+		"valid input":         {Input: []byte(`{"late":true}`)},
+	}
+	retarget := func(t *testing.T, id string, update schedule.Update, prepare preparerFunc) error {
+		t.Helper()
+		service, err := scheduleServiceFactory.NewPostgresService(fixture.database, prepare, schedule.DefaultServiceOptions())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return second(service.Update(t.Context(), fixture.owner, id, update))
+	}
+	unused := func(context.Context, tenant.TenantContext, workflowrun.PrepareRequest) (workflowrun.Admission, error) {
+		t.Error("resolved a target for a terminal schedule")
+		return workflowrun.Admission{}, nil
+	}
+
+	completed := fixture.create(t, delayedRequest("completed", time.Hour))
+	due := fixture.makeDue(t, completed.ID, time.Second)
+	scheduler.PollTriggers(t.Context())
+	fixture.assertCompleted(t, completed.ID, due)
+	expired := fixture.create(t, intervalRequest("expired", time.Hour))
+	integrationtest.ExecSQL(t, fixture.database, "UPDATE workflow_schedules SET ends_at = clock_timestamp() WHERE id = ?", expired.ID)
+	pending := fixture.create(t, delayedRequest("ppending", time.Hour))
+
+	for name, update := range targets {
+		t.Run(name, func(t *testing.T) {
+			if err := retarget(t, completed.ID, update, unused); !errors.Is(err, schedule.ErrCompleted) {
+				t.Errorf("completed schedule: %v", err)
+			}
+			// The end has passed, but the scheduler has not stored it.
+			if err := retarget(t, expired.ID, update, fixture.runs.Prepare); !errors.Is(err, schedule.ErrExpired) {
+				t.Errorf("ended schedule: %v", err)
+			}
+
+			racing := fixture.create(t, delayedRequest(strings.ReplaceAll("racing "+name, " ", "-"), time.Hour))
+			due := fixture.makeDue(t, racing.ID, time.Second)
+			err := retarget(t, racing.ID, update, func(ctx context.Context, owner tenant.TenantContext, request workflowrun.PrepareRequest) (workflowrun.Admission, error) {
+				scheduler.PollTriggers(ctx)
+				return fixture.runs.Prepare(ctx, owner, request)
+			})
+			if !errors.Is(err, schedule.ErrCompleted) {
+				t.Errorf("completed during the update: %v", err)
+			}
+			fixture.assertCompleted(t, racing.ID, due)
+		})
+	}
+
+	// A schedule that can still change keeps the target's own error.
+	if err := retarget(t, pending.ID, targets["unavailable version"], fixture.runs.Prepare); !errors.Is(err, workflowdefinition.ErrNotFound) {
+		t.Errorf("ppending schedule: %v", err)
+	}
+	if stored := fixture.get(t, pending.ID); !reflect.DeepEqual(stored, pending) {
+		t.Errorf("a rejected target changed the schedule: %+v", stored)
+	}
 }

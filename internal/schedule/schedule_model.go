@@ -146,10 +146,24 @@ func (schedule Schedule) expired(now time.Time) bool {
 	return schedule.Status == StatusExpired || schedule.EndsAt != nil && !now.Before(*schedule.EndsAt)
 }
 
-// requireChangeable rejects management of a schedule in a terminal state.
-func (schedule Schedule) requireChangeable(now time.Time) error {
-	if schedule.Status == StatusCompleted {
+// terminalError reports a stored state that no transition leaves, so it also
+// holds for a schedule that was read without its lock.
+func (schedule Schedule) terminalError() error {
+	switch schedule.Status {
+	case StatusCompleted:
 		return ErrCompleted
+	case StatusExpired:
+		return ErrExpired
+	default:
+		return nil
+	}
+}
+
+// requireChangeable rejects management of a schedule in a terminal state,
+// including an end that the scheduler has not persisted yet.
+func (schedule Schedule) requireChangeable(now time.Time) error {
+	if err := schedule.terminalError(); err != nil {
+		return err
 	}
 	if schedule.expired(now) {
 		return ErrExpired

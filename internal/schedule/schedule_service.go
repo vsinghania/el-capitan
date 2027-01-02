@@ -194,6 +194,9 @@ func (service *scheduleService) Update(ctx context.Context, owner tenant.TenantC
 	if err != nil {
 		return Schedule{}, err
 	}
+	if err := observed.terminalError(); err != nil {
+		return Schedule{}, err
+	}
 	proposed, err := update.applyTo(observed)
 	if err != nil {
 		return Schedule{}, err
@@ -202,7 +205,7 @@ func (service *scheduleService) Update(ctx context.Context, owner tenant.TenantC
 	if retargeted {
 		// Resolve definitions before taking the schedule's lock.
 		if err := service.checkTarget(ctx, owner, proposed); err != nil {
-			return Schedule{}, err
+			return Schedule{}, service.rejectTarget(ctx, key, err)
 		}
 	}
 	return service.dependencies.Repository.Change(ctx, key, func(ctx context.Context, tx ITransaction, current Schedule, now time.Time) (Schedule, bool, error) {
@@ -228,6 +231,18 @@ func (service *scheduleService) Update(ctx context.Context, owner tenant.TenantC
 		revised, err := service.timetable.revise(current, merged, now, lastFinishedAt)
 		return revised, true, err
 	})
+}
+
+// rejectTarget prefers a terminal state to the target's own error, because the
+// schedule can complete or expire while its target is being resolved.
+func (service *scheduleService) rejectTarget(ctx context.Context, key Key, targetErr error) error {
+	_, err := service.dependencies.Repository.Change(ctx, key, func(_ context.Context, _ ITransaction, current Schedule, now time.Time) (Schedule, bool, error) {
+		return current, false, current.requireChangeable(now)
+	})
+	if err != nil {
+		return err
+	}
+	return targetErr
 }
 
 func (service *scheduleService) Pause(ctx context.Context, owner tenant.TenantContext, id string) (Schedule, error) {

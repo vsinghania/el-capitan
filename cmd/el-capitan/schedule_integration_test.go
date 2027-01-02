@@ -468,6 +468,12 @@ func TestOnceScheduleThroughWorkers(t *testing.T) {
 			_, err := client.UpdateSchedule(ctx, item.ID, elcapitan.UpdateScheduleRequest{RunAt: &later})
 			return err
 		},
+		"unavailable version": func() error {
+			_, err := client.UpdateSchedule(ctx, item.ID, elcapitan.UpdateScheduleRequest{
+				Definition: &elcapitan.ScheduleDefinitionReference{Name: item.Definition.Name, Version: 99},
+			})
+			return err
+		},
 		"pause":  func() error { _, err := client.PauseSchedule(ctx, item.ID); return err },
 		"resume": func() error { _, err := client.ResumeSchedule(ctx, item.ID); return err },
 	} {

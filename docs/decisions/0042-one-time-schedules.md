@@ -21,7 +21,8 @@ clock once. Responses never contain the delay, and neither a replay nor an edit 
 
 **`completed` means that the run exists.** It is terminal and says nothing about the run's
 outcome. It is separate from `expired`, which means that a schedule ended without regard to a
-run. Changes return 409 `schedule_completed`. Reconciliation ignores these schedules.
+run. Changes return 409 `schedule_completed`, also when the requested workflow version or input
+is invalid and when the schedule completes during the request. Reconciliation ignores these schedules.
 
 **A late occurrence always fires.** The misfire grace, overlap and window settings are
 rejected, because skipping the only occurrence would lose the work. Downtime, tenant

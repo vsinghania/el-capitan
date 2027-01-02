@@ -5,6 +5,13 @@ and [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.9.0]
+
+Go and TypeScript SDK release. It is compatible with 0.7.0, apart from the TypeScript cases
+noted here and under 0.8.0. Version 0.8.0 was prepared but not published, so this release also
+brings its changes. The engine source at this version is released without binaries or a
+container image. The worker protocol is unchanged.
+
 ### Added
 
 - Schedules can have the type `once`, which creates a single run at `run_at` or after

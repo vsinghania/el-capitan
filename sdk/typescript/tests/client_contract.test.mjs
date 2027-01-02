@@ -56,6 +56,14 @@ const interval_schedule = {
   interval: '1h30m', initial_delay: '0s', starts_at: date, ends_at: date, last_run_id: 'run',
   last_error: 'invalid_workflow_input', created_at: date, updated_at: date
 };
+const once_schedule = {
+  id: 'report', name: 'Report', definition: { name: workflow_version.name }, type: 'once', status: 'active',
+  run_at: date, next_run_at: date, created_at: date, updated_at: date
+};
+const completed_schedule = {
+  id: 'report', name: 'Report', definition: { name: workflow_version.name }, type: 'once', status: 'completed',
+  run_at: date, last_run_id: 'run', created_at: date, updated_at: date
+};
 const transition = { suspension_id: suspension.id, status: 'resumed', dispatch_id: 'dispatch' };
 
 test('public client rejects the shared malformed success responses without retrying', async t => {
@@ -153,6 +161,7 @@ test('every public operation uses its canonical route, payload and response cont
     name: 'Sync', definition: { name: workflow_version.name, version: max_int64 }, type: 'interval', interval: '90m',
     initial_delay: '0s', starts_at: date, ends_at: null, input: false
   };
+  const once_creation = { name: 'Report', definition: { name: workflow_version.name }, type: 'once', input: null };
   const schedule_update = { definition: { name: workflow_version.name }, input: null, starts_at: null, ends_at: date };
   const task_summary = { id: 'definition', scope: 'tenant', name: 'test.echo', latest_version: max_int64 };
   const workflow_summary = { id: 'definition', name: 'test.pipeline', latest_version: max_int64 };
@@ -233,6 +242,12 @@ test('every public operation uses its canonical route, payload and response cont
     call('/v1/schedules', { ...interval_schedule, input: false },
       c => c.schedules.create({ ...interval_creation, idempotency_key: key }),
       { schedule: { ...interval_schedule, input: false }, created: false }, { status: 200, body: interval_creation }),
+    call('/v1/schedules', { ...once_schedule, input: null },
+      c => c.schedules.create({ ...once_creation, run_at: date, idempotency_key: key }),
+      { schedule: { ...once_schedule, input: null }, created: true }, { status: 201, body: { ...once_creation, run_at: date } }),
+    call('/v1/schedules', { ...completed_schedule, input: null },
+      c => c.schedules.create({ ...once_creation, delay: '90m', idempotency_key: key }),
+      { schedule: { ...completed_schedule, input: null }, created: false }, { status: 200, body: { ...once_creation, delay: '90m' } }),
     call('/v1/schedules/daily', { ...cron_schedule, input: null }, c => c.schedules.get('daily'), { ...cron_schedule, input: null }),
     call('/v1/tenants/me/broker-credentials',
       { tenant_id: 'tenant', broker_credentials: { url: 'amqps://user:secret@broker.example/', future: true } },
@@ -242,6 +257,10 @@ test('every public operation uses its canonical route, payload and response cont
       { id: 'tenant', status: 'suspended' }),
     call('/v1/schedules?limit=2&after_id=first', { items: [cron_schedule, interval_schedule], next_after_id: 'sync' },
       c => c.schedules.list({ limit: 2, after_id: 'first' }), { items: [cron_schedule, interval_schedule], next_after_id: 'sync' }),
+    call('/v1/schedules', { items: [once_schedule, completed_schedule] }, c => c.schedules.list(),
+      { items: [once_schedule, completed_schedule] }),
+    call('/v1/schedules/report', { ...once_schedule, input: null }, c => c.schedules.update('report', { run_at: date }),
+      { ...once_schedule, input: null }, { method: 'PATCH', keyless: true, body: { run_at: date } }),
     call('/v1/schedules/sync', { ...interval_schedule, input: null }, c => c.schedules.update('sync', schedule_update),
       { ...interval_schedule, input: null }, { method: 'PATCH', keyless: true, body: schedule_update }),
     call('/v1/schedules/sync/pause', { ...interval_schedule, input: null }, c => c.schedules.pause('sync'),
@@ -408,7 +427,7 @@ test('schedule requests keep omitted, null and invalid members distinct', async 
   ]) {
     await assert.rejects(client.schedules.create(invalid), RequestValidationError);
   }
-  for (const invalid of [{ starts_at: undefined }, { type: 'interval' }, { idempotency_key: 'key' }, { input: 'x'.repeat(64 << 10) }]) {
+  for (const invalid of [{ starts_at: undefined }, { type: 'interval' }, { idempotency_key: 'key' }, { delay: '1h' }, { input: 'x'.repeat(64 << 10) }]) {
     await assert.rejects(client.schedules.update('daily', invalid), RequestValidationError);
   }
   await assert.rejects(client.schedules.delete('../daily'), RequestValidationError);
@@ -421,6 +440,7 @@ test('schedule mutations reject a response for another resource or transition', 
   const client = ElCapitanClient.create({ endpoint, api_key });
   const active = { ...cron_schedule, input: null };
   const paused = { ...active, status: 'paused' };
+  const completed = { ...completed_schedule, input: null };
   const create = () => client.schedules.create({
     idempotency_key: 'key', name: 'Daily report', definition: { name: workflow_version.name }, type: 'cron',
     cron_expression: '0 9 * * *', input: { original: true }
@@ -432,6 +452,7 @@ test('schedule mutations reject a response for another resource or transition', 
     [create, { ...active, definition: { name: 'other.flow' } }], [create, { ...active, type: 'interval' }],
     [update, { ...active, id: 'other' }],
     [pause, { ...paused, id: 'other' }], [pause, active], [pause, { ...active, status: 'expired' }],
+    [pause, { ...completed, id: 'daily' }], [resume, { ...completed, id: 'daily' }],
     [resume, { ...active, id: 'other' }], [resume, paused], [resume, { ...active, status: 'expired' }]
   ];
   for (const [invoke, mismatch] of mismatches) {
@@ -461,7 +482,7 @@ test('schedule rejections keep their documented codes', async t => {
   for (failure of [
     { status: 409, code: 'idempotency_conflict' }, { status: 409, code: 'schedule_limit_reached' },
     { status: 409, code: 'schedule_expired' }, { status: 409, code: 'schedule_activated' },
-    { status: 409, code: 'schedule_changed' }, { status: 422, code: 'invalid_workflow_input' },
+    { status: 409, code: 'schedule_changed' }, { status: 409, code: 'schedule_completed' }, { status: 422, code: 'invalid_workflow_input' },
     { status: 422, code: 'invalid_policy' }
   ]) {
     await assert.rejects(client.schedules.update('daily', { input: null }), error => error instanceof APIError &&

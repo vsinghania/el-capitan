@@ -21,6 +21,7 @@ type scheduleSummaryResponse struct {
 	MisfirePolicy  schedule.MisfirePolicy `json:"misfire_policy,omitempty"`
 	Interval       string                 `json:"interval,omitempty"`
 	InitialDelay   string                 `json:"initial_delay,omitempty"`
+	RunAt          *time.Time             `json:"run_at,omitempty"`
 	Status         schedule.Status        `json:"status"`
 	StartsAt       *time.Time             `json:"starts_at,omitempty"`
 	EndsAt         *time.Time             `json:"ends_at,omitempty"`
@@ -55,6 +56,7 @@ func summarize(item schedule.Schedule) scheduleSummaryResponse {
 		Timezone:       item.Cron.Timezone,
 		OverlapPolicy:  item.Cron.Overlap,
 		MisfirePolicy:  item.Cron.Misfire,
+		RunAt:          item.RunAt,
 		Status:         item.Status,
 		StartsAt:       item.StartsAt,
 		EndsAt:         item.EndsAt,

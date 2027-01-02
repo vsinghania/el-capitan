@@ -36,6 +36,7 @@ type scheduleBody struct {
 	MisfirePolicy string `json:"misfire_policy"`
 	Interval      string
 	InitialDelay  string     `json:"initial_delay"`
+	RunAt         *time.Time `json:"run_at"`
 	StartsAt      *time.Time `json:"starts_at"`
 	NextRunAt     *time.Time `json:"next_run_at"`
 	LastRunID     string     `json:"last_run_id"`
@@ -289,6 +290,207 @@ func TestGoClientManagesSchedules(t *testing.T) {
 	}
 	_, err = client.GetSchedule(ctx, interval.ID)
 	integrationtest.CheckAPIError(t, err, http.StatusNotFound, "not_found")
+}
+
+func TestOnceScheduleAPIContract(t *testing.T) {
+	database, _ := postgrestest.New(t, true)
+	owner := newIntegrationActor(t, database, "once-api")
+	server := newWorkflowRunTestServer(t, database, taskpolicy.DefaultPolicyLimits())
+	registerScheduleWorkflow(t, workflowRunTestClient(t, server.URL, owner), "once.flow")
+	send := func(t *testing.T, method, path, key, body string, status int, code string) scheduleBody {
+		t.Helper()
+		raw, _ := registryHTTP(t, server.URL, method, path, owner.key, key, body, status)
+		if code != "" && !strings.Contains(raw, `"code":"`+code+`"`) {
+			t.Fatalf("%s %s: got %s, want code %s", method, path, raw, code)
+		}
+		var decoded scheduleBody
+		if status < 300 && status != http.StatusNoContent {
+			if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return decoded
+	}
+	creation := func(members string) string {
+		return `{"name":"once","definition":{"name":"once.flow"},"type":"once","input":{}` + members + `}`
+	}
+
+	for name, body := range map[string]string{
+		"no run time":          creation(""),
+		"both":                 creation(`,"run_at":"2126-01-01T00:00:00Z","delay":"30m"`),
+		"null run time":        creation(`,"run_at":null`),
+		"null delay":           creation(`,"delay":null`),
+		"null beside delay":    creation(`,"run_at":null,"delay":"30m"`),
+		"empty run time":       creation(`,"run_at":""`),
+		"empty delay":          creation(`,"delay":""`),
+		"missing offset":       creation(`,"run_at":"2126-01-01T00:00:00"`),
+		"date only":            creation(`,"run_at":"2126-01-01"`),
+		"numeric run time":     creation(`,"run_at":4922899200`),
+		"past run time":        creation(`,"run_at":"2020-01-01T00:00:00Z"`),
+		"unrepresentable time": creation(`,"run_at":"9999-12-31T23:30:00-01:00"`),
+		"zero delay":           creation(`,"delay":"0s"`),
+		"negative delay":       creation(`,"delay":"-30m"`),
+		"subsecond delay":      creation(`,"delay":"999ms"`),
+		"fractional delay":     creation(`,"delay":"1000.5ms"`),
+		"calendar delay":       creation(`,"delay":"1 day"`),
+		"overflowing delay":    creation(`,"delay":"9999999999h"`),
+		"cron expression":      creation(`,"delay":"30m","cron_expression":"0 9 * * *"`),
+		"timezone":             creation(`,"delay":"30m","timezone":"UTC"`),
+		"overlap policy":       creation(`,"delay":"30m","overlap_policy":"skip"`),
+		"misfire policy":       creation(`,"delay":"30m","misfire_policy":"fire_once"`),
+		"interval":             creation(`,"delay":"30m","interval":"1m"`),
+		"initial delay":        creation(`,"delay":"30m","initial_delay":"1m"`),
+		"window start":         creation(`,"delay":"30m","starts_at":"2126-01-01T00:00:00Z"`),
+		"null window start":    creation(`,"delay":"30m","starts_at":null`),
+		"null window end":      creation(`,"delay":"30m","ends_at":null`),
+		"run time on cron":     `{"name":"n","definition":{"name":"once.flow"},"type":"cron","cron_expression":"0 9 * * *","run_at":"2126-01-01T00:00:00Z","input":{}}`,
+		"delay on interval":    `{"name":"n","definition":{"name":"once.flow"},"type":"interval","interval":"1m","delay":"1m","input":{}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			send(t, http.MethodPost, testSchedulesPath, "invalid", body, http.StatusBadRequest, "invalid_input")
+		})
+	}
+
+	absolute := send(t, http.MethodPost, testSchedulesPath, "absolute", creation(`,"run_at":"2126-01-03T00:00:00.1234567+05:30"`), http.StatusCreated, "")
+	if want := time.Date(2126, time.January, 2, 18, 30, 0, 123_456_000, time.UTC); !absolute.RunAt.Equal(want) || !absolute.NextRunAt.Equal(want) ||
+		absolute.RunAt.Location() != time.UTC || absolute.Status != "active" {
+		t.Fatalf("absolute schedule: %+v", absolute)
+	}
+	relativeBody := creation(`,"delay":"90m"`)
+	relative := send(t, http.MethodPost, testSchedulesPath, "relative", relativeBody, http.StatusCreated, "")
+	path := testSchedulesPath + "/" + relative.ID
+	if !relative.RunAt.Equal(relative.UpdatedAt.Add(90*time.Minute)) || !relative.NextRunAt.Equal(*relative.RunAt) {
+		t.Fatalf("relative schedule: %+v", relative)
+	}
+	raw, _ := registryHTTP(t, server.URL, http.MethodGet, path, owner.key, "", "", http.StatusOK)
+	for _, member := range []string{`"delay"`, `"timezone"`, `"interval"`, `"initial_delay"`, `"starts_at"`} {
+		if strings.Contains(raw, member) {
+			t.Errorf("a one-time schedule returned %s: %s", member, raw)
+		}
+	}
+	if replay := send(t, http.MethodPost, testSchedulesPath, "relative", strings.Replace(relativeBody, "90m", "1h30m0s", 1), http.StatusOK, ""); replay.ID != relative.ID ||
+		!replay.RunAt.Equal(*relative.RunAt) {
+		t.Fatalf("equivalent replay: %+v", replay)
+	}
+	send(t, http.MethodPost, testSchedulesPath, "relative", strings.Replace(relativeBody, "90m", "91m", 1), http.StatusConflict, "idempotency_conflict")
+	send(t, http.MethodPost, testSchedulesPath, "relative", creation(`,"run_at":"`+relative.RunAt.Format(time.RFC3339Nano)+`"`), http.StatusConflict, "idempotency_conflict")
+
+	for _, body := range []string{
+		`{"delay":"1h"}`, `{"run_at":null}`, `{"run_at":"2020-01-01T00:00:00Z"}`, `{"run_at":"tomorrow"}`, `{"ends_at":null}`,
+		`{"starts_at":"2126-01-01T00:00:00Z"}`, `{"interval":"1h"}`, `{"timezone":"UTC"}`, `{"type":"cron","cron_expression":"0 9 * * *"}`,
+	} {
+		send(t, http.MethodPatch, path, "", body, http.StatusBadRequest, "invalid_input")
+	}
+	moved := send(t, http.MethodPatch, path, "", `{"run_at":"2126-02-01T00:00:00+01:00","name":"moved"}`, http.StatusOK, "")
+	if want := time.Date(2126, time.January, 31, 23, 0, 0, 0, time.UTC); !moved.RunAt.Equal(want) || !moved.NextRunAt.Equal(want) || moved.Name != "moved" {
+		t.Fatalf("moved schedule: %+v", moved)
+	}
+	if paused := send(t, http.MethodPost, path+"/pause", "", "", http.StatusOK, ""); paused.NextRunAt != nil || !paused.RunAt.Equal(*moved.RunAt) {
+		t.Fatalf("paused schedule: %+v", paused)
+	}
+	if resumed := send(t, http.MethodPost, path+"/resume", "", "", http.StatusOK, ""); !resumed.NextRunAt.Equal(*moved.RunAt) {
+		t.Fatalf("resumed schedule: %+v", resumed)
+	}
+
+	cron := send(t, http.MethodPost, testSchedulesPath, "cron",
+		`{"name":"c","definition":{"name":"once.flow"},"type":"cron","cron_expression":"0 9 * * *","input":{}}`, http.StatusCreated, "")
+	send(t, http.MethodPost, testSchedulesPath, "interval",
+		`{"name":"i","definition":{"name":"once.flow"},"type":"interval","interval":"1h","initial_delay":"1h","input":{}}`, http.StatusCreated, "")
+	send(t, http.MethodPatch, testSchedulesPath+"/"+cron.ID, "", `{"run_at":"2126-01-01T00:00:00Z"}`, http.StatusBadRequest, "invalid_input")
+	raw, _ = registryHTTP(t, server.URL, http.MethodGet, testSchedulesPath, owner.key, "", "", http.StatusOK)
+	if strings.Count(raw, `"run_at"`) != 2 || !strings.Contains(raw, `"type":"cron"`) || !strings.Contains(raw, `"type":"interval"`) {
+		t.Fatalf("list of all types: %s", raw)
+	}
+}
+
+func TestOnceScheduleThroughWorkers(t *testing.T) {
+	database, _ := postgrestest.New(t, true)
+	actor := newIntegrationActor(t, database, "once-worker")
+	ctx, server := startWorkflowEngine(t, database, actor, 25*time.Second)
+	client := workflowRunTestClient(t, server.URL, actor)
+	task := registerScheduleWorkflow(t, client, "once.flow")
+	release := make(chan struct{})
+	var executions atomic.Int64
+	integrationtest.StartWorker(t, ctx, elcapitan.WorkerOptions{
+		ServiceURL: server.URL, APIKey: actor.key, BrokerURL: os.Getenv("TEST_BROKER_URL"), WorkerID: "once-worker",
+		Handlers: []elcapitan.TaskHandler{integrationtest.NewHandler(task, func(ctx context.Context, _ elcapitan.Task) (elcapitan.HandlerResult, error) {
+			executions.Add(1)
+			select {
+			case <-release:
+				return elcapitan.HandlerResult{}, elcapitan.Permanent(errors.New("rejected by test"))
+			case <-ctx.Done():
+				return elcapitan.HandlerResult{}, ctx.Err()
+			}
+		})},
+	})
+	creation := elcapitan.CreateScheduleRequest{
+		IdempotencyKey: "once", Name: "once", Type: elcapitan.OnceSchedule, Delay: (2 * time.Second).String(),
+		Definition: elcapitan.ScheduleDefinitionReference{Name: "once.flow"}, Input: json.RawMessage(`{}`),
+	}
+	item, created, err := client.CreateSchedule(ctx, creation)
+	if err != nil || !created || item.RunAt == nil || !item.RunAt.Equal(item.CreatedAt.Add(2*time.Second)) || item.Status != elcapitan.ScheduleActive {
+		t.Fatalf("created schedule: %+v, created=%t, %v", item, created, err)
+	}
+	runAt := item.RunAt.Add(time.Second)
+	if item, err = client.UpdateSchedule(ctx, item.ID, elcapitan.UpdateScheduleRequest{RunAt: &runAt}); err != nil || !item.NextRunAt.Equal(runAt) {
+		t.Fatalf("moved schedule: %+v, %v", item, err)
+	}
+
+	// The schedule completes at admission, while its task still runs.
+	awaitWorkerCondition(t, ctx, "one-time execution", func() bool { return executions.Load() == 1 })
+	completed, err := client.GetSchedule(ctx, item.ID)
+	if err != nil || completed.Status != elcapitan.ScheduleCompleted || completed.LastRunID == "" || completed.NextRunAt != nil || !completed.RunAt.Equal(runAt) {
+		t.Fatalf("completed schedule: %+v, %v", completed, err)
+	}
+	run, err := client.GetWorkflowRun(ctx, completed.LastRunID)
+	if err != nil || run.Status != elcapitan.WorkflowRunRunning || run.ScheduleID != item.ID || !run.ScheduledAt.Equal(runAt) || run.CreatedAt.Before(runAt) {
+		t.Fatalf("scheduled run: %+v, %v", run, err)
+	}
+	close(release)
+	awaitWorkerCondition(t, ctx, "failed one-time run", func() bool {
+		run, err := client.GetWorkflowRun(ctx, completed.LastRunID)
+		return err == nil && run.Status == elcapitan.WorkflowRunFailed
+	})
+	// Several polls of both loops pass without another run.
+	time.Sleep(2500 * time.Millisecond)
+	replay, created, err := client.CreateSchedule(ctx, creation)
+	if err != nil || created || replay.ID != item.ID || replay.Status != elcapitan.ScheduleCompleted || !replay.UpdatedAt.Equal(completed.UpdatedAt) {
+		t.Fatalf("completed replay: %+v, created=%t, %v", replay, created, err)
+	}
+	history, err := client.ListWorkflowRuns(ctx, elcapitan.ListWorkflowRunsOptions{ScheduleID: item.ID})
+	if err != nil || len(history.Items) != 1 {
+		t.Fatalf("history: %+v, %v", history, err)
+	}
+
+	later := time.Now().Add(time.Hour)
+	for name, change := range map[string]func() error{
+		"update": func() error {
+			_, err := client.UpdateSchedule(ctx, item.ID, elcapitan.UpdateScheduleRequest{RunAt: &later})
+			return err
+		},
+		"unavailable version": func() error {
+			_, err := client.UpdateSchedule(ctx, item.ID, elcapitan.UpdateScheduleRequest{
+				Definition: &elcapitan.ScheduleDefinitionReference{Name: item.Definition.Name, Version: 99},
+			})
+			return err
+		},
+		"pause":  func() error { _, err := client.PauseSchedule(ctx, item.ID); return err },
+		"resume": func() error { _, err := client.ResumeSchedule(ctx, item.ID); return err },
+	} {
+		t.Run(name, func(t *testing.T) {
+			integrationtest.CheckAPIError(t, change(), http.StatusConflict, "schedule_completed")
+		})
+	}
+	registryHTTP(t, server.URL, http.MethodHead, testSchedulesPath+"/"+item.ID, actor.key, "", "", http.StatusOK)
+	if page, err := client.ListSchedules(ctx, elcapitan.ListSchedulesOptions{}); err != nil || len(page.Items) != 1 || page.Items[0].Status != elcapitan.ScheduleCompleted {
+		t.Fatalf("listed schedules: %+v, %v", page, err)
+	}
+	if err := client.DeleteSchedule(ctx, item.ID); err != nil {
+		t.Fatal(err)
+	}
+	if history, err := client.ListWorkflowRuns(ctx, elcapitan.ListWorkflowRunsOptions{ScheduleID: item.ID}); err != nil || len(history.Items) != 1 {
+		t.Fatalf("history after deletion: %+v, %v", history, err)
+	}
 }
 
 // A real worker proves that suspension holds the interval, a failed run ends

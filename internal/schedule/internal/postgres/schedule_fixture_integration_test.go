@@ -137,7 +137,10 @@ func (fixture fixture) history(t *testing.T, id string) []workflowrun.Summary {
 func (fixture fixture) makeDue(t *testing.T, id string, lag time.Duration) time.Time {
 	t.Helper()
 	due := integrationtest.DatabaseTime(t, fixture.database).Add(-lag).Truncate(time.Microsecond)
-	integrationtest.ExecSQL(t, fixture.database, "UPDATE workflow_schedules SET next_run_at = ?, retry_at = NULL WHERE id = ?", due, id)
+	integrationtest.ExecSQL(t, fixture.database, `
+		UPDATE workflow_schedules
+		SET next_run_at = ?, retry_at = NULL, run_at = CASE WHEN schedule_type = 'once' THEN ?::timestamptz END
+		WHERE id = ?`, due, due, id)
 	return due
 }
 
@@ -197,6 +200,44 @@ func intervalRequest(key string, every time.Duration) schedule.CreateRequest {
 		Definition: workflowrun.DefinitionReference{Name: workflowName},
 		Timing:     schedule.Timing{Interval: &every},
 	}
+}
+
+func (fixture fixture) replay(t *testing.T, request schedule.CreateRequest) schedule.Schedule {
+	t.Helper()
+	item, created, err := fixture.service.Create(t.Context(), fixture.owner, request)
+	if err != nil || created {
+		t.Fatalf("replay: %+v, %t, %v", item, created, err)
+	}
+	return item
+}
+
+// assertCompleted requires one run for the planned time and nothing pending.
+func (fixture fixture) assertCompleted(t *testing.T, id string, runAt time.Time) workflowrun.Summary {
+	t.Helper()
+	stored, runs := fixture.get(t, id), fixture.history(t, id)
+	if len(runs) != 1 || runs[0].Schedule.ScheduleID != id || !runs[0].Schedule.ScheduledAt.Equal(runAt) {
+		t.Fatalf("runs of the one-time schedule: %+v", runs)
+	}
+	if stored.Status != schedule.StatusCompleted || stored.LastRunID != runs[0].ID || stored.NextRunAt != nil ||
+		!stored.RunAt.Equal(runAt) || stored.LastError != "" || fixture.retryState(t, id) != (retryState{}) {
+		t.Fatalf("completed schedule: %+v", stored)
+	}
+	return runs[0]
+}
+
+func onceRequest(key string, timing schedule.Timing) schedule.CreateRequest {
+	return schedule.CreateRequest{
+		Key:        key,
+		Name:       "one report",
+		Type:       schedule.TypeOnce,
+		Input:      []byte("{}"),
+		Definition: workflowrun.DefinitionReference{Name: workflowName},
+		Timing:     timing,
+	}
+}
+
+func delayedRequest(key string, delay time.Duration) schedule.CreateRequest {
+	return onceRequest(key, schedule.Timing{Delay: &delay})
 }
 
 type preparerFunc func(context.Context, tenant.TenantContext, workflowrun.PrepareRequest) (workflowrun.Admission, error)

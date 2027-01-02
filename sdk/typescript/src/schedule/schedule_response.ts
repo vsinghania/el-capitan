@@ -24,13 +24,14 @@ export class ScheduleResponse {
       id: Fields.id(fields.id),
       name: Fields.string(fields.name),
       definition: this.scheduleDefinitionReference(fields.definition),
-      type: Fields.oneOf(fields.type, 'cron', 'interval'),
-      status: Fields.oneOf(fields.status, 'active', 'paused', 'expired'),
+      type: Fields.oneOf(fields.type, 'cron', 'interval', 'once'),
+      status: Fields.oneOf(fields.status, 'active', 'paused', 'expired', 'completed'),
       created_at: Fields.timestamp(fields.created_at),
       updated_at: Fields.timestamp(fields.updated_at),
     };
     this.assignTiming(result, value);
     this.assignProgress(result, value);
+    this.checkLifecycle(result);
     return result;
   }
 
@@ -73,6 +74,15 @@ export class ScheduleResponse {
     return result;
   }
 
+  private static checkLifecycle(schedule: ScheduleSummary): void {
+    if (schedule.type === 'once' && schedule.run_at === undefined) {
+      throw new TypeError('One-time schedule has no run time');
+    }
+    if (schedule.status === 'completed' && (schedule.type !== 'once' || schedule.last_run_id === undefined)) {
+      throw new TypeError('Completed schedule is not a one-time schedule with a run');
+    }
+  }
+
   private static assignTiming(result: ScheduleSummary, value: JSONValue | undefined): void {
     const fields = Fields.object(value);
     if (fields.cron_expression !== undefined) {
@@ -92,6 +102,9 @@ export class ScheduleResponse {
     }
     if (fields.initial_delay !== undefined) {
       result.initial_delay = Fields.string(fields.initial_delay);
+    }
+    if (fields.run_at !== undefined) {
+      result.run_at = Fields.timestamp(fields.run_at);
     }
     if (fields.starts_at !== undefined) {
       result.starts_at = Fields.timestamp(fields.starts_at);

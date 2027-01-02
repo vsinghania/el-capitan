@@ -266,11 +266,31 @@ async function schedules() {
   assert.equal(Object.hasOwn(first.items[0], 'input'), false);
 
   await assert.rejects(other.schedules.get(cron.id, options), isNotFound);
+  await schedule_once();
   for (const { id } of [cron, interval]) {
     assert.equal(await client.schedules.delete(id, options), undefined);
     await assert.rejects(client.schedules.delete(id, options), isNotFound);
   }
   return {};
+}
+
+async function schedule_once() {
+  const creation = {
+    idempotency_key: 'ts-once', name: 'report', definition: { name: workflow_name }, type: 'once', delay: '8760h', input: {}
+  };
+  const { schedule: delayed, created } = await client.schedules.create(creation, options);
+  assert.equal(created, true);
+  assert.equal(delayed.type, 'once');
+  assert.equal(delayed.next_run_at, delayed.run_at);
+  assert.deepEqual(await client.schedules.create(creation, options), { schedule: delayed, created: false });
+
+  const run_at = '2126-01-01T00:00:00Z';
+  const moved = await client.schedules.update(delayed.id, { run_at }, options);
+  assert.deepEqual([moved.run_at, moved.next_run_at], [run_at, run_at]);
+  await assert.rejects(client.schedules.update(delayed.id, { run_at: '2020-01-01T00:00:00Z' }, options), isRejection(400, 'invalid_input'));
+  const paused = await client.schedules.pause(delayed.id, options);
+  assert.deepEqual([paused.run_at, paused.next_run_at], [run_at, undefined]);
+  assert.equal(await client.schedules.delete(delayed.id, options), undefined);
 }
 
 function isRejection(status, code) {

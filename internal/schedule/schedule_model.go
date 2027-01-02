@@ -1,5 +1,6 @@
-// Package schedule owns recurring creation of ordinary workflow runs. It
-// decides when a registered workflow starts and never takes part in executing it.
+// Package schedule owns recurring and one-time creation of ordinary workflow
+// runs. It decides when a registered workflow starts and never takes part in
+// executing it.
 package schedule
 
 import (
@@ -16,8 +17,11 @@ import (
 
 const (
 	MinInterval     = time.Second
+	MinDelay        = time.Second
 	DefaultTimezone = "UTC"
 	maxNameLength   = 128
+	// maxRunYear is the last year that RFC 3339 can represent.
+	maxRunYear = 9999
 )
 
 var (
@@ -28,6 +32,7 @@ var (
 	ErrConflict       = errors.New("schedule creation key already has different content")
 	ErrLimitReached   = errors.New("tenant schedule limit reached")
 	ErrExpired        = errors.New("schedule has expired")
+	ErrCompleted      = errors.New("one-time schedule has already created its run")
 	ErrActivated      = errors.New("initial delay is fixed after first activation")
 	ErrChanged        = errors.New("schedule changed during the update")
 	ErrUnavailable    = errors.New("schedule storage is unavailable")
@@ -38,6 +43,7 @@ type Type string
 const (
 	TypeCron     Type = "cron"
 	TypeInterval Type = "interval"
+	TypeOnce     Type = "once"
 )
 
 type Status string
@@ -46,6 +52,9 @@ const (
 	StatusActive  Status = "active"
 	StatusPaused  Status = "paused"
 	StatusExpired Status = "expired"
+	// StatusCompleted means that a one-time schedule created its run. It says
+	// nothing about the outcome of that run.
+	StatusCompleted Status = "completed"
 )
 
 type OverlapPolicy string
@@ -99,14 +108,18 @@ type Schedule struct {
 	Type       Type
 	Cron       CronTiming
 	Interval   IntervalTiming
-	Status     Status
-	StartsAt   *time.Time
-	EndsAt     *time.Time
+	// RunAt is the planned occurrence of a one-time schedule in every state. It
+	// is nil for the other types.
+	RunAt    *time.Time
+	Status   Status
+	StartsAt *time.Time
+	EndsAt   *time.Time
 	// ActivatedAt starts an interval schedule's first activation. It can be in
 	// the future. Nil means the schedule was paused before activating.
 	ActivatedAt *time.Time
 	// NextRunAt is nil for an active interval schedule until reconciliation
-	// observes that LastRunID finished. The run may already be terminal.
+	// observes that LastRunID finished. The run may already be terminal. It
+	// equals RunAt for an active one-time schedule.
 	NextRunAt *time.Time
 	LastRunID string
 	LastError FailureCode
@@ -131,6 +144,31 @@ func (schedule Schedule) PlannedRunAt() *time.Time {
 // scheduler has persisted the expired status.
 func (schedule Schedule) expired(now time.Time) bool {
 	return schedule.Status == StatusExpired || schedule.EndsAt != nil && !now.Before(*schedule.EndsAt)
+}
+
+// terminalError reports a stored state that no transition leaves, so it also
+// holds for a schedule that was read without its lock.
+func (schedule Schedule) terminalError() error {
+	switch schedule.Status {
+	case StatusCompleted:
+		return ErrCompleted
+	case StatusExpired:
+		return ErrExpired
+	default:
+		return nil
+	}
+}
+
+// requireChangeable rejects management of a schedule in a terminal state,
+// including an end that the scheduler has not persisted yet.
+func (schedule Schedule) requireChangeable(now time.Time) error {
+	if err := schedule.terminalError(); err != nil {
+		return err
+	}
+	if schedule.expired(now) {
+		return ErrExpired
+	}
+	return nil
 }
 
 // eligible requires both the due time and any retry backoff to have passed.
@@ -168,9 +206,20 @@ func (schedule Schedule) validate() error {
 		return schedule.Cron.validate()
 	case TypeInterval:
 		return schedule.Interval.validate()
+	case TypeOnce:
+		return schedule.validateOnce()
 	default:
 		return ErrInvalidRequest
 	}
+}
+
+// validateOnce rejects an activation window, because the run time already is
+// one. Only a creation draft with an unresolved delay has no run time.
+func (schedule Schedule) validateOnce() error {
+	if schedule.RunAt != nil && schedule.RunAt.Year() > maxRunYear || schedule.StartsAt != nil || schedule.EndsAt != nil {
+		return ErrInvalidRequest
+	}
+	return nil
 }
 
 func (timing CronTiming) validate() error {
@@ -198,13 +247,18 @@ type Timing struct {
 	Misfire        *MisfirePolicy
 	Interval       *time.Duration
 	InitialDelay   *time.Duration
+	RunAt          *time.Time
+	// Delay is accepted only on creation, which resolves it to a run time.
+	Delay *time.Duration
 }
 
-// applyTo rejects fields that belong to the other schedule type.
+// applyTo rejects fields that belong to another schedule type.
 func (timing Timing) applyTo(schedule *Schedule) error {
 	hasCronFields := timing.CronExpression != nil || timing.Timezone != nil || timing.Overlap != nil || timing.Misfire != nil
 	hasIntervalFields := timing.Interval != nil || timing.InitialDelay != nil
-	if schedule.Type == TypeCron && hasIntervalFields || schedule.Type == TypeInterval && hasCronFields {
+	hasOnceFields := timing.RunAt != nil || timing.Delay != nil
+	if schedule.Type != TypeCron && hasCronFields || schedule.Type != TypeInterval && hasIntervalFields ||
+		schedule.Type != TypeOnce && hasOnceFields {
 		return ErrInvalidRequest
 	}
 	assign(&schedule.Cron.Expression, timing.CronExpression)
@@ -213,6 +267,20 @@ func (timing Timing) applyTo(schedule *Schedule) error {
 	assign(&schedule.Cron.Misfire, timing.Misfire)
 	assign(&schedule.Interval.Every, timing.Interval)
 	assign(&schedule.Interval.InitialDelay, timing.InitialDelay)
+	if timing.RunAt != nil {
+		schedule.RunAt = databaseTime(timing.RunAt)
+	}
+	return nil
+}
+
+// validateOnceCreation requires exactly one way to choose the run time.
+func (timing Timing) validateOnceCreation() error {
+	if (timing.RunAt == nil) == (timing.Delay == nil) {
+		return ErrInvalidRequest
+	}
+	if timing.Delay != nil && (*timing.Delay < MinDelay || *timing.Delay%time.Millisecond != 0) {
+		return ErrInvalidRequest
+	}
 	return nil
 }
 
@@ -246,6 +314,9 @@ type Update struct {
 
 // applyTo merges and validates configuration without changing timing state.
 func (update Update) applyTo(schedule Schedule) (Schedule, error) {
+	if update.Timing.Delay != nil || schedule.Type == TypeOnce && (update.StartsAt.Supplied || update.EndsAt.Supplied) {
+		return Schedule{}, ErrInvalidRequest
+	}
 	assign(&schedule.Name, update.Name)
 	if update.Definition != nil {
 		if update.Definition.Name != schedule.Definition.Name {

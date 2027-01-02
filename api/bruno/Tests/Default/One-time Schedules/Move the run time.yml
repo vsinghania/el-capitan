@@ -1,0 +1,32 @@
+info:
+  name: Move the run time
+  type: http
+  seq: 7
+
+http:
+  method: PATCH
+  url: "{{baseUrl}}/v1/schedules/{{onceAfterId}}"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "run_at": "2099-06-01T00:00:00Z"
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The schedule has the new time", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().run_at).to.equal("2099-06-01T00:00:00Z");
+          expect(res.getBody().next_run_at).to.equal("2099-06-01T00:00:00Z");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

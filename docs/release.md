@@ -67,6 +67,12 @@ registration that contains a display name. Code that uses SDK 0.7.0 needs no cha
 except a TypeScript class that implements a definition client interface itself, such as a
 test double, which must add `update`. The SDK and engine can be upgraded separately.
 
+The source after 0.8.0 adds [one-time schedules](../api/schedules-v1.md#create-a-schedule),
+which need a [schema 19](configuration.md#upgrade-to-schema-19) engine. An earlier engine
+rejects their creation. Existing SDK code needs no change. Release both SDKs before
+consumers create one-time schedules, because SDKs up to 0.8.0 cannot decode a schedule
+list that contains one.
+
 ## Rehearse the release
 
 Run `npm ci --prefix sdk/typescript`, `make check test-race`, and the

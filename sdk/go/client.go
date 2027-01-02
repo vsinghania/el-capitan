@@ -647,7 +647,8 @@ func (client *Client) PauseSchedule(ctx context.Context, scheduleID string) (Sch
 	return client.transitionSchedule(ctx, scheduleID, "pause", SchedulePaused)
 }
 
-// ResumeSchedule continues from the current time and clears LastError.
+// ResumeSchedule continues from the current time and clears LastError. An
+// overdue one-time schedule creates its run promptly.
 // Resuming an active schedule changes nothing. It is never retried, because a
 // repeat can undo a concurrent pause. After an uncertain outcome, read the
 // schedule before resuming it again.

@@ -20,7 +20,7 @@ the Go or TypeScript SDK. PostgreSQL is authoritative. Broker messages are hints
 | `cmd/el-capitan` | Commands (`serve`, `migrate`, `check`, administration) and process assembly in `server_wiring.go` and `serve.go`. |
 | `internal/taskdefinition`, `internal/workflowdefinition` | Immutable, versioned contracts and DAGs. `internal/displayname` has the rules of their mutable display names. |
 | `internal/task`, `internal/workflowrun` | Admission and inspection of tasks and runs. |
-| `internal/schedule` | Cron and fixed-delay schedules. `schedule_service.go` manages them and `schedule_timing.go` holds pure timing. `scheduler_service.go` runs the loops in `schedule_trigger.go` and `schedule_reconciliation.go`. |
+| `internal/schedule` | Cron, fixed-delay and one-time schedules. `schedule_service.go` manages them and `schedule_timing.go` holds pure timing. `scheduler_service.go` runs the loops in `schedule_trigger.go` and `schedule_reconciliation.go`. |
 | `internal/orchestration` | Terminal task events, DAG progress and run completion. |
 | `internal/execution` | Claims, leases, fencing, retries, suspension and the lifecycle loops. |
 | `internal/dispatch` | Outbox publishing to RabbitMQ. |
@@ -116,6 +116,9 @@ Scheduling:
   run's `finished_at`. Its `next_run_at` is null until reconciliation observes
   that completion, so null alone does not mean the run is still active.
 - `starts_at` is inclusive, `ends_at` is exclusive and `expired` is terminal.
+- A one-time schedule keeps `run_at` in every state and fires however late it is. It becomes
+  `completed`, which is terminal, in the transaction that creates its run. A delay is resolved
+  once, at creation. Stored creation fingerprints of every type must stay valid.
 - Missed occurrences coalesce. Resuming never repays paused time.
 - A failed workflow run never pauses its schedule. A permanent trigger failure
   does. Transient failures and admission limits defer.

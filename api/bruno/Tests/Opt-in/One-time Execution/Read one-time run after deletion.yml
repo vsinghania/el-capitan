@@ -1,0 +1,26 @@
+info:
+  name: Read one-time run after deletion
+  type: http
+  seq: 9
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/workflow-runs?schedule_id={{onceRunScheduleId}}"
+  auth: inherit
+  params:
+    - name: schedule_id
+      value: "{{onceRunScheduleId}}"
+      type: query
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The only run outlives its schedule", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().items.map((run) => run.id)).to.deep.equal([bru.getVar("onceRunId")]);
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

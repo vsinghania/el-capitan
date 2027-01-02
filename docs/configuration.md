@@ -29,8 +29,8 @@ ignored `.env`. See [the template](../.env.example) for defaults and units.
 | `ORCHESTRATION_RETRY_WRITE_TIMEOUT_MS` | Deadline for recording failure and retry eligibility after an event transaction fails. Default 5,000 ms. |
 | `SCHEDULER_TRIGGER_POLL_INTERVAL_MS`, `SCHEDULER_TRIGGER_BATCH_SIZE` | Delay after each pass over due and ended schedules, and the maximum of each per pass. Defaults 1,000 ms and 100. Batch range 1–1,000. |
 | `SCHEDULER_RECONCILE_POLL_INTERVAL_MS`, `SCHEDULER_RECONCILE_BATCH_SIZE` | Delay after each pass over finished interval runs, and its maximum. Defaults 1,000 ms and 100. Batch range 1–1,000. |
-| `SCHEDULER_MISFIRE_GRACE_MS` | How late a cron occurrence can start and still be on time. Default 60,000 ms. At least twice the trigger interval. |
-| `SCHEDULER_MAX_SCHEDULES_PER_TENANT` | Schedules a tenant can hold, counting paused and expired ones. Default 100, range 1–100,000. Lowering it keeps existing schedules. |
+| `SCHEDULER_MISFIRE_GRACE_MS` | How late a cron occurrence can start and still be on time. One-time schedules start however late they are. Default 60,000 ms. At least twice the trigger interval. |
+| `SCHEDULER_MAX_SCHEDULES_PER_TENANT` | Schedules a tenant can hold, counting paused, expired and completed ones. Default 100, range 1–100,000. Lowering it keeps existing schedules. |
 | `EXECUTION_RECOVERY_INTERVAL`, `EXECUTION_RETRY_INTERVAL`, `EXECUTION_RECONCILE_INTERVAL`, `EXECUTION_SUSPENSION_EXPIRY_INTERVAL` | Independent delays after each scan. Defaults are 1s, 1s, 5s and 1s respectively. Use whole milliseconds from 1ms through 24h. |
 | `EXECUTION_RECONCILE_STALE_AGE`, `EXECUTION_BATCH_SIZE` | Dispatch reconciliation eligibility age and the batch size shared by all four loops. |
 
@@ -198,7 +198,7 @@ RabbitMQ and the engine restart after a crash or a Docker restart. The one-shot
 containers do not, but every `make up` runs them again with the current image.
 
 `make up` migrates the database while an earlier engine container is still running.
-If the [upgrade notes](#upgrade-to-schema-18) require stopped replicas, run
+If the [upgrade notes](#upgrade-to-schema-19) require stopped replicas, run
 `docker compose stop el-capitan` first. Migrations do not promise an upgrade
 without downtime.
 
@@ -260,6 +260,27 @@ The optional `task_timeout_ms` policy has no default. `MAX_TASK_TIMEOUT` bounds
 new definitions and admissions in whole milliseconds from 1ms through 24h.
 The default ceiling is 24h. Lowering it preserves accepted tasks and matching
 replays. See [overall task timeout](../api/tasks-v1.md#overall-task-timeout).
+
+## Upgrade to schema 19
+
+Migration 19 adds [one-time schedules](../api/schedules-v1.md#create-a-schedule): a nullable
+`run_at` column, the type `once` and the status `completed`. Existing schedules, their due
+times and their creation keys stay as they are.
+
+1. Upgrade every client that lists or reads schedules before anyone creates a one-time
+   schedule. Both SDKs up to 0.8.0 reject a response, including a whole list page, that
+   contains `once` or `completed`. Clients of tenants without one-time schedules are
+   unaffected.
+2. Back up PostgreSQL and stop all engine replicas. A schema 18 server does not start
+   against schema 19, so no old scheduler can read a new row. Workers can keep running and
+   reconnect.
+3. Run `make migrate startup-check`, then start the new revision.
+
+Migration 19 briefly locks `workflow_schedules` while it checks the existing rows.
+
+The down migration refuses to run while one-time schedules exist, including completed ones.
+No engine command runs it. Delete those schedules through the API first, which keeps their
+runs. Then stop all replicas, apply the script by hand and set the version to 18.
 
 ## Upgrade to schema 18
 

@@ -11,7 +11,7 @@ versioned separately from engine and SDK releases.
   tenant-scoped admission and inspection.
 - PostgreSQL-backed retries, transactional dispatch outbox, leased and fenced
   execution, and worker crash recovery.
-- Cron and fixed-delay workflow schedules.
+- Cron, fixed-delay and one-time workflow schedules.
 - Checkpointing, suspension, external resume, and terminal run processing.
 - Independent Go and TypeScript clients and workers, local Compose deployment,
   and operational metrics.

@@ -103,6 +103,7 @@ func TestSchemaSeventeenUpgradeKeepsDefinitionsAndReplays(t *testing.T) {
 		t.Fatalf("upgraded definition was not labelled: %+v, %v", updated, err)
 	}
 
+	execFile(t, database, "migrations/000019_one_time_schedules.down.sql")
 	execFile(t, database, "migrations/000018_definition_display_names.down.sql")
 	var remaining []string
 	if err := json.Unmarshal([]byte(readText(t, database, `

@@ -1,0 +1,13 @@
+info:
+  name: One-time Execution
+  type: folder
+  seq: 6
+
+request:
+  auth: inherit
+
+docs:
+  content: |-
+    Needs the SHA-256 worker with the same tenant key. Creates a schedule with a two-second
+    delay, waits for its only run and deletes the schedule. The run stays.
+  type: text/markdown

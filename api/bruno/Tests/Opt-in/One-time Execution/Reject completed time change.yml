@@ -1,0 +1,31 @@
+info:
+  name: Reject completed time change
+  type: http
+  seq: 6
+
+http:
+  method: PATCH
+  url: "{{baseUrl}}/v1/schedules/{{onceRunScheduleId}}"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "run_at": "2099-01-01T00:00:00Z"
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("A completed schedule cannot change", function () {
+          expect(res.getStatus()).to.equal(409);
+          expect(res.getBody().error.code).to.equal("schedule_completed");
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

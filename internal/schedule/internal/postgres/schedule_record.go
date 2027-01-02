@@ -23,6 +23,7 @@ type scheduleRecord struct {
 	MisfirePolicy       *schedule.MisfirePolicy
 	IntervalMS          *int64
 	InitialDelayMS      *int64
+	RunAt               *time.Time
 	Status              schedule.Status
 	StartsAt            *time.Time
 	EndsAt              *time.Time
@@ -53,6 +54,7 @@ func (row scheduleRecord) schedule() schedule.Schedule {
 			Every:        time.Duration(valueOrZero(row.IntervalMS)) * time.Millisecond,
 			InitialDelay: time.Duration(valueOrZero(row.InitialDelayMS)) * time.Millisecond,
 		},
+		RunAt:        utc(row.RunAt),
 		Status:       row.Status,
 		StartsAt:     utc(row.StartsAt),
 		EndsAt:       utc(row.EndsAt),
@@ -84,15 +86,18 @@ func mutableColumns(item schedule.Schedule) map[string]any {
 		"trigger_failure_count": item.FailureCount,
 		"updated_at":            item.UpdatedAt,
 	}
-	if item.Type == schedule.TypeCron {
+	switch item.Type {
+	case schedule.TypeCron:
 		columns["cron_expression"] = item.Cron.Expression
 		columns["timezone"] = item.Cron.Timezone
 		columns["overlap_policy"] = item.Cron.Overlap
 		columns["misfire_policy"] = item.Cron.Misfire
-		return columns
+	case schedule.TypeInterval:
+		columns["interval_ms"] = item.Interval.Every.Milliseconds()
+		columns["initial_delay_ms"] = item.Interval.InitialDelay.Milliseconds()
+	case schedule.TypeOnce:
+		columns["run_at"] = item.RunAt
 	}
-	columns["interval_ms"] = item.Interval.Every.Milliseconds()
-	columns["initial_delay_ms"] = item.Interval.InitialDelay.Milliseconds()
 	return columns
 }
 

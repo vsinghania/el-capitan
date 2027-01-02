@@ -18,7 +18,7 @@ import (
 
 const scheduleColumns = `
 	s.id, s.tenant_id, s.name, d.name AS definition_name, s.workflow_version, s.schedule_type,
-	s.cron_expression, s.timezone, s.overlap_policy, s.misfire_policy, s.interval_ms, s.initial_delay_ms,
+	s.cron_expression, s.timezone, s.overlap_policy, s.misfire_policy, s.interval_ms, s.initial_delay_ms, s.run_at,
 	s.status, s.starts_at, s.ends_at, s.activated_at, s.next_run_at, s.last_run_id, s.last_error,
 	s.retry_at, s.trigger_failure_count, s.created_at, s.updated_at
 `

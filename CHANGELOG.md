@@ -5,6 +5,26 @@ and [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Schedules can have the type `once`, which creates a single run at `run_at` or after
+  `delay`. The engine resolves a delay once, and a replay never restarts it. The run
+  starts however late it is, and the schedule becomes `completed` in the same transaction.
+  Changes to a completed schedule return 409 `schedule_completed`. See
+  [Schedules](api/schedules-v1.md#create-a-schedule).
+- The SDKs add `OnceSchedule`, `ScheduleCompleted`, `RunAt` and `Delay` in Go, and
+  `OnceScheduleTiming`, `run_at` and `delay` in TypeScript. They need an engine with schema 19.
+
+### Changed
+
+- **Upgrade step:** migration 19 keeps existing schedules unchanged, but all engine replicas
+  must stop for it. Upgrade clients before creating one-time schedules, because both SDKs
+  up to 0.8.0 reject a schedule list that contains one. `ScheduleType` and `ScheduleStatus`
+  have a new value, so an exhaustive TypeScript `switch` needs another case. See the
+  [schema 19 notes](docs/configuration.md#upgrade-to-schema-19).
+- Completed one-time schedules count toward `SCHEDULER_MAX_SCHEDULES_PER_TENANT` until they
+  are deleted.
+
 ## [0.8.0]
 
 Go and TypeScript SDK release. It is compatible with 0.7.0. The engine source at this

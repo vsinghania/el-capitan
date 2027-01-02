@@ -1,0 +1,41 @@
+info:
+  name: Replay the same instant
+  type: http
+  seq: 3
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/schedules"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{onceName}}.at"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "bruno-once-at",
+        "definition": {
+          "name": "{{onceName}}"
+        },
+        "type": "once",
+        "run_at": "2099-01-01T00:00:00Z",
+        "input": {
+          "value": "scheduled checksum"
+        }
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Another offset of the same instant is the same request", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().id).to.equal(bru.getVar("onceAtId"));
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false

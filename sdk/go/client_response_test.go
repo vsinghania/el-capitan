@@ -84,6 +84,7 @@ func TestPublicClientRejectsMismatchedMutationResponses(t *testing.T) {
 		{"active schedule after pause", "pauseSchedule", scheduleReply("schedule-1", ScheduleActive, cronReplyMembers)},
 		{"paused schedule after resume", "resumeSchedule", scheduleReply("schedule-1", SchedulePaused, cronReplyMembers)},
 		{"expired schedule after resume", "resumeSchedule", scheduleReply("schedule-1", ScheduleExpired, cronReplyMembers)},
+		{"completed schedule after resume", "resumeSchedule", scheduleReply("schedule-1", ScheduleCompleted, onceReplyMembers+`,"last_run_id":"run"`)},
 		{"wrong suspension status", "terminateTaskSuspension", `{"suspension_id":"suspension-1","status":"resumed","dispatch_id":"dispatch-1"}`},
 	} {
 		t.Run(example.name, func(t *testing.T) {

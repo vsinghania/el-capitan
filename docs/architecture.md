@@ -89,7 +89,7 @@ reports that their original commit ended the attempt.
 | `internal/displayname` | The text rule for display names and their part in a registration fingerprint. |
 | `internal/workflowrun` | Exact-version and inline admission, immutable runtime snapshots, eager graph persistence and tenant-scoped inspection. |
 | `internal/orchestration` | Durable terminal event processing, dependency eligibility and activation, branch failure and workflow finalization. |
-| `internal/schedule` | Tenant-scoped cron and fixed-delay schedules, durable due times, atomic scheduled admission and completion reconciliation. |
+| `internal/schedule` | Tenant-scoped cron, fixed-delay and one-time schedules, durable due times, atomic scheduled admission and completion reconciliation. |
 | `internal/tenant` and `internal/authentication` | Tenant identity and status, and current tenant/operator credentials. `internal/tenant/admission` checks the status inside an admitting transaction. |
 | `internal/provisioning` | Resumable tenant creation and broker credential rotation across PostgreSQL and the RabbitMQ Management API. Stores the issued broker password encrypted and returns it to API keys with that right. |
 | `internal/execution` | Worker capabilities, named claims, fenced attempt ownership, outcome validation, retry and recovery, checkpointing, suspensions and attempt history. |
@@ -238,10 +238,12 @@ obligation and retry with durable backoff.
 A schedule is durable state that decides when a workflow run is created. The
 scheduler prepares the run through workflow admission, then locks the schedule
 and commits the run with the next due time in one transaction. The resulting
-run follows the ordinary dispatch and orchestration path.
+run follows the ordinary dispatch and orchestration path. A one-time schedule has
+no next due time and becomes `completed` in that transaction.
 
 One loop triggers due schedules and expires ended ones. The other finds
 interval schedules whose last run finished and sets the next due time from the
 run's `finished_at`. Both poll PostgreSQL in every replica and coordinate
 through row locks. Orchestration has no dependency on schedules.
-[Workflow scheduling ADR](decisions/0034-workflow-scheduling.md)
+[Workflow scheduling ADR](decisions/0034-workflow-scheduling.md),
+[One-time schedules ADR](decisions/0042-one-time-schedules.md)

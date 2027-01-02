@@ -123,6 +123,7 @@ so they are runtime variables with the scenario name as prefix.
 | Pagination | Two pages of every tenant list with the returned cursor, except attempts and suspensions, which Worker Lifecycle covers |
 | Definitions | Every definition member, exact versions, display name edits, runs, nodes and `HEAD` |
 | Schedules | Cron and interval changes, pause, resume and deletion |
+| One-time Schedules | Run times and delays, their replay and conflict, changes, pause and deletion |
 | Failed Branch | A failed node and the skipped node that depends on it |
 
 ### Opt-in tests
@@ -136,6 +137,7 @@ proves nothing, so check the summary.
 | Isolation | `SECOND_TENANT_API_KEY`, a key of another tenant | Resources of one tenant look missing to another |
 | Workflow Execution | SHA-256 worker | A successful run with its nodes, tasks and attempts |
 | Scheduled Execution | SHA-256 worker | Two runs of a two-second interval and the history after deletion |
+| One-time Execution | SHA-256 worker | The only run of a two-second delay, its completed schedule and the history after deletion |
 | Worker Lifecycle | `BROKER_API_URL`, `BROKER_API_USER` and `BROKER_API_PASSWORD` | Completion, retries, fencing, failures, checkpoints and suspensions |
 
 Worker Lifecycle exercises HTTP claim and lifecycle operations and inspects dispatch IDs through the

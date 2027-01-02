@@ -1,7 +1,7 @@
 info:
   name: Update interval schedule
   type: http
-  seq: 8
+  seq: 10
 
 http:
   method: PATCH

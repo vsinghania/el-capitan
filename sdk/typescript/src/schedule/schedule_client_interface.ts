@@ -30,8 +30,9 @@ export interface ScheduleClientInterface {
    */
   pause(schedule_id: string, options?: RequestOptions): Promise<Schedule>;
   /**
-   * Continue from the current time. Resuming is never retried, because a repeat
-   * can undo a concurrent pause. Read the schedule when the outcome is unknown.
+   * Continue from the current time. An overdue one-time schedule creates its run
+   * promptly. Resuming is never retried, because a repeat can undo a concurrent
+   * pause. Read the schedule when the outcome is unknown.
    */
   resume(schedule_id: string, options?: RequestOptions): Promise<Schedule>;
   /**

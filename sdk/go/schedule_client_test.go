@@ -22,11 +22,22 @@ func scheduleReply(id string, status ScheduleStatus, members string) string {
 		id, members, status, responseTestTimestamp, responseTestTimestamp)
 }
 
-const cronReplyMembers = `"definition":{"name":"sum"},"type":"cron"`
+const (
+	cronReplyMembers = `"definition":{"name":"sum"},"type":"cron"`
+	onceReplyMembers = `"definition":{"name":"sum"},"type":"once","run_at":"` + responseTestTimestamp + `"`
+)
 
 func cronCreation() CreateScheduleRequest {
 	return CreateScheduleRequest{
 		IdempotencyKey: "operation-key", Name: "daily", Type: CronSchedule, CronExpression: "0 9 * * *",
+		Definition: ScheduleDefinitionReference{Name: "sum"}, Input: json.RawMessage("null"),
+	}
+}
+
+// onceCreation has no time. A caller sets RunAt or Delay.
+func onceCreation() CreateScheduleRequest {
+	return CreateScheduleRequest{
+		IdempotencyKey: "operation-key", Name: "report", Type: OnceSchedule,
 		Definition: ScheduleDefinitionReference{Name: "sum"}, Input: json.RawMessage("null"),
 	}
 }
@@ -70,6 +81,26 @@ func TestScheduleClientSendsDocumentedRequests(t *testing.T) {
 			},
 		},
 		{
+			name: "create once at a time", method: http.MethodPost, uri: "/v1/schedules", key: "operation-key", status: http.StatusCreated,
+			body: `{"name":"report","definition":{"name":"sum"},"type":"once","input":null,"run_at":"2030-01-02T03:04:05Z"}`,
+			send: func(client *Client) error {
+				creation := onceCreation()
+				creation.RunAt = &boundary
+				_, _, err := client.CreateSchedule(t.Context(), creation)
+				return err
+			},
+		},
+		{
+			name: "create once after a delay", method: http.MethodPost, uri: "/v1/schedules", key: "operation-key", status: http.StatusCreated,
+			body: `{"name":"report","definition":{"name":"sum"},"type":"once","input":null,"delay":"1h30m0s"}`,
+			send: func(client *Client) error {
+				creation := onceCreation()
+				creation.Delay = (90 * time.Minute).String()
+				_, _, err := client.CreateSchedule(t.Context(), creation)
+				return err
+			},
+		},
+		{
 			name: "get", method: http.MethodGet, uri: schedule, status: http.StatusOK,
 			send: func(client *Client) error {
 				_, err := client.GetSchedule(t.Context(), "daily")
@@ -100,6 +131,11 @@ func TestScheduleClientSendsDocumentedRequests(t *testing.T) {
 			name: "update moves a boundary", method: http.MethodPatch, uri: schedule, status: http.StatusOK,
 			body: `{"ends_at":"2030-01-02T03:04:05Z"}`,
 			send: update(UpdateScheduleRequest{EndsAt: SetScheduleBoundary(boundary)}),
+		},
+		{
+			name: "update moves the run time", method: http.MethodPatch, uri: schedule, status: http.StatusOK,
+			body: `{"run_at":"2030-01-02T03:04:05Z"}`,
+			send: update(UpdateScheduleRequest{RunAt: &boundary}),
 		},
 		{
 			name: "pause", method: http.MethodPost, uri: schedule + "/pause", status: http.StatusOK,
@@ -145,7 +181,11 @@ func TestScheduleClientSendsDocumentedRequests(t *testing.T) {
 				if strings.HasSuffix(request.URL.Path, "/pause") {
 					status = SchedulePaused
 				}
-				return definitionTestResponse(test.status, scheduleReply("daily", status, cronReplyMembers)), nil
+				members := cronReplyMembers
+				if strings.Contains(test.body, `"type":"once"`) {
+					members = onceReplyMembers
+				}
+				return definitionTestResponse(test.status, scheduleReply("daily", status, members)), nil
 			})
 			err := test.send(client)
 			var rejection *APIError
@@ -189,6 +229,38 @@ func TestScheduleClientDecodesSchedules(t *testing.T) {
 		item.LastRunID != "run" || item.LastError != "workflow_not_found" || item.NextRunAt != nil {
 		t.Fatalf("schedule summary: %+v", item)
 	}
+}
+
+func TestScheduleClientDecodesCompletedSchedules(t *testing.T) {
+	client := newDefinitionTestClient(t)
+	completed := scheduleReply("report", ScheduleCompleted, onceReplyMembers+`,"last_run_id":"run"`)
+	body := completed
+	client.httpClient.Transport = definitionRoundTripper(func(*http.Request) (*http.Response, error) {
+		return definitionTestResponse(http.StatusOK, body), nil
+	})
+	expectCompleted := func(schedule ScheduleSummary) {
+		t.Helper()
+		if schedule.Type != OnceSchedule || schedule.Status != ScheduleCompleted || schedule.RunAt == nil ||
+			schedule.NextRunAt != nil || schedule.LastRunID != "run" {
+			t.Fatalf("completed schedule: %+v", schedule)
+		}
+	}
+
+	// A replay after the run is not a rejection.
+	creation := onceCreation()
+	creation.Delay = "1h"
+	replay, isNew, err := client.CreateSchedule(t.Context(), creation)
+	if err != nil || isNew {
+		t.Fatalf("replay: created=%t, %v", isNew, err)
+	}
+	expectCompleted(replay.ScheduleSummary)
+
+	body = `{"items":[` + completed + `]}`
+	page, err := client.ListSchedules(t.Context(), ListSchedulesOptions{})
+	if err != nil || len(page.Items) != 1 {
+		t.Fatalf("schedule page: %+v, %v", page, err)
+	}
+	expectCompleted(page.Items[0])
 }
 
 func TestScheduleClientRequiresInputAndKey(t *testing.T) {
@@ -493,8 +565,9 @@ func TestScheduleClientReportsRepeatedDeletion(t *testing.T) {
 
 func TestScheduleClientPreservesRejectionCodes(t *testing.T) {
 	for code, status := range map[string]int{
-		"idempotency_conflict": 409, "schedule_limit_reached": 409, "schedule_expired": 409, "schedule_activated": 409,
-		"schedule_changed": 409, "invalid_workflow_input": 422, "invalid_policy": 422,
+		"idempotency_conflict": 409, "schedule_limit_reached": 409, "schedule_expired": 409, "schedule_completed": 409,
+		"schedule_activated": 409,
+		"schedule_changed":   409, "invalid_workflow_input": 422, "invalid_policy": 422,
 	} {
 		client := newDefinitionTestClient(t)
 		client.httpClient.Transport = definitionRoundTripper(func(*http.Request) (*http.Response, error) {

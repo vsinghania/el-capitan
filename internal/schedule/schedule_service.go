@@ -49,7 +49,7 @@ func (service *scheduleService) Create(ctx context.Context, owner tenant.TenantC
 	if err != nil {
 		return Schedule{}, false, err
 	}
-	fingerprint, err := creationFingerprint(draft)
+	fingerprint, err := creationFingerprint(draft, request.Timing.Delay)
 	if err != nil {
 		return Schedule{}, false, err
 	}
@@ -70,6 +70,9 @@ func (service *scheduleService) Create(ctx context.Context, owner tenant.TenantC
 		if draft.expired(now) {
 			return Schedule{}, ErrInvalidRequest
 		}
+		if draft.Type == TypeOnce {
+			return service.timetable.scheduleOnce(draft, request.Timing.Delay, now)
+		}
 		return service.timetable.activate(draft, now)
 	})
 	if err != nil || created {
@@ -85,6 +88,8 @@ func replayed(existing Schedule, stored, requested string) (Schedule, bool, erro
 	return existing, false, nil
 }
 
+// newDraft validates the declaration. A one-time draft with a delay has no run
+// time until creation reads PostgreSQL's clock.
 func newDraft(owner tenant.TenantContext, request CreateRequest) (Schedule, error) {
 	draft := Schedule{
 		Key:        Key{TenantID: owner.TenantID},
@@ -104,16 +109,31 @@ func newDraft(owner tenant.TenantContext, request CreateRequest) (Schedule, erro
 	if draft.Input, err = canonicalInput(request.Input); err != nil {
 		return Schedule{}, err
 	}
+	if draft.Type == TypeOnce {
+		if err := request.Timing.validateOnceCreation(); err != nil {
+			return Schedule{}, err
+		}
+	}
 	return draft, draft.validate()
 }
 
 // creationFingerprint covers the resolved declaration, so omitting a field and
-// supplying its default identify the same request.
-func creationFingerprint(draft Schedule) (string, error) {
-	payload, err := json.Marshal([]any{
+// supplying its default identify the same request. Stored fingerprints must stay
+// valid, so the members of an existing type cannot change. A one-time schedule
+// contributes its requested timing and never the time that a delay resolved to.
+func creationFingerprint(draft Schedule, delay *time.Duration) (string, error) {
+	declaration := []any{
 		draft.Name, draft.Definition.Name, draft.Definition.Version, json.RawMessage(draft.Input), draft.Type,
-		draft.Cron, draft.Interval, draft.StartsAt, draft.EndsAt,
-	})
+	}
+	switch {
+	case draft.Type != TypeOnce:
+		declaration = append(declaration, draft.Cron, draft.Interval, draft.StartsAt, draft.EndsAt)
+	case delay != nil:
+		declaration = append(declaration, "delay_ms", delay.Milliseconds())
+	default:
+		declaration = append(declaration, "run_at", draft.RunAt)
+	}
+	payload, err := json.Marshal(declaration)
 	if err != nil {
 		return "", err
 	}
@@ -174,6 +194,9 @@ func (service *scheduleService) Update(ctx context.Context, owner tenant.TenantC
 	if err != nil {
 		return Schedule{}, err
 	}
+	if err := observed.terminalError(); err != nil {
+		return Schedule{}, err
+	}
 	proposed, err := update.applyTo(observed)
 	if err != nil {
 		return Schedule{}, err
@@ -182,12 +205,12 @@ func (service *scheduleService) Update(ctx context.Context, owner tenant.TenantC
 	if retargeted {
 		// Resolve definitions before taking the schedule's lock.
 		if err := service.checkTarget(ctx, owner, proposed); err != nil {
-			return Schedule{}, err
+			return Schedule{}, service.rejectTarget(ctx, key, err)
 		}
 	}
 	return service.dependencies.Repository.Change(ctx, key, func(ctx context.Context, tx ITransaction, current Schedule, now time.Time) (Schedule, bool, error) {
-		if current.expired(now) {
-			return current, false, ErrExpired
+		if err := current.requireChangeable(now); err != nil {
+			return current, false, err
 		}
 		merged, err := update.applyTo(current)
 		if err != nil {
@@ -210,14 +233,26 @@ func (service *scheduleService) Update(ctx context.Context, owner tenant.TenantC
 	})
 }
 
+// rejectTarget prefers a terminal state to the target's own error, because the
+// schedule can complete or expire while its target is being resolved.
+func (service *scheduleService) rejectTarget(ctx context.Context, key Key, targetErr error) error {
+	_, err := service.dependencies.Repository.Change(ctx, key, func(_ context.Context, _ ITransaction, current Schedule, now time.Time) (Schedule, bool, error) {
+		return current, false, current.requireChangeable(now)
+	})
+	if err != nil {
+		return err
+	}
+	return targetErr
+}
+
 func (service *scheduleService) Pause(ctx context.Context, owner tenant.TenantContext, id string) (Schedule, error) {
 	key, err := scheduleKey(owner, id)
 	if err != nil {
 		return Schedule{}, err
 	}
 	return service.dependencies.Repository.Change(ctx, key, func(_ context.Context, _ ITransaction, current Schedule, now time.Time) (Schedule, bool, error) {
-		if current.expired(now) {
-			return current, false, ErrExpired
+		if err := current.requireChangeable(now); err != nil {
+			return current, false, err
 		}
 		if current.Status == StatusPaused {
 			return current, false, nil
@@ -232,8 +267,8 @@ func (service *scheduleService) Resume(ctx context.Context, owner tenant.TenantC
 		return Schedule{}, err
 	}
 	return service.dependencies.Repository.Change(ctx, key, func(ctx context.Context, tx ITransaction, current Schedule, now time.Time) (Schedule, bool, error) {
-		if current.expired(now) {
-			return current, false, ErrExpired
+		if err := current.requireChangeable(now); err != nil {
+			return current, false, err
 		}
 		if current.Status == StatusActive {
 			return current, false, nil

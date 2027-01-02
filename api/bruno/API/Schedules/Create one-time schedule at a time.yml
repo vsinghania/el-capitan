@@ -1,0 +1,46 @@
+info:
+  name: Create one-time schedule at a time
+  type: http
+  seq: 3
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/schedules"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "bruno-once-at-schedule-1"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "bruno-example-once-at",
+        "definition": {
+          "name": "{{workflowName}}",
+          "version": 1
+        },
+        "type": "once",
+        "run_at": "2099-01-01T00:00:00+05:30",
+        "input": {
+          "value": "scheduled checksum"
+        }
+      }
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if ([200, 201].includes(res.getStatus())) {
+          bru.setVar("lastScheduleId", res.getBody().id);
+          bru.setVar("lastOnceScheduleId", res.getBody().id);
+        }
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false
+
+docs: |-
+  run_at needs an explicit UTC offset and must be in the future. The response has it in UTC.
+  A time in the past is rejected for a new schedule but not for a replay.

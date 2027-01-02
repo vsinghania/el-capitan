@@ -1,0 +1,43 @@
+info:
+  name: Replay completed creation
+  type: http
+  seq: 5
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/schedules"
+  auth: inherit
+  headers:
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{onceRunName}}"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "bruno-once-execution",
+        "definition": {
+          "name": "{{onceRunName}}"
+        },
+        "type": "once",
+        "delay": "2s",
+        "input": {
+          "value": "scheduled checksum"
+        }
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("A replay returns the completed schedule", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().id).to.equal(bru.getVar("onceRunScheduleId"));
+          expect(res.getBody().status).to.equal("completed");
+          expect(res.getBody().last_run_id).to.equal(bru.getVar("onceRunId"));
+        });
+
+settings:
+  followRedirects: false
+  forwardAuthorizationHeader: false
